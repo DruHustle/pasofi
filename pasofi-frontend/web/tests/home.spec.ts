@@ -55,7 +55,7 @@ for (const width of [320, 390, 768, 1280]) test(`photo-led Home stays compact, r
   await expect(page.locator('.pasofi-home-hero')).toHaveCount(0);
 });
 
-test('Hotspot locations opens a responsive map with both pins and no location panel', async ({ page }) => {
+test('Home lists both hotspots before loading the optional map', async ({ page }) => {
   const state = await fixture(page);
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', route => {
@@ -67,8 +67,25 @@ test('Hotspot locations opens a responsive map with both pins and no location pa
   });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/');
-  await expect(page.getByText('Find a PasoFi location', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('Check listed locations before you visit.', { exact: true })).toHaveCount(0);
+  const locations = page.getByRole('region', { name: 'Find Wi-Fi', exact: true });
+  const publishedLocations = [
+    ['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'],
+    ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86'],
+  ];
+  await expect(locations).toBeVisible();
+  await expect(locations.getByRole('list', { name: 'PasoFi locations' }).getByRole('listitem')).toHaveCount(2);
+  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
+  for (const [name, url] of publishedLocations) {
+    await expect(locations.getByRole('heading', { name, exact: true })).toBeVisible();
+    const directions = locations.getByRole('link', { name: 'Directions to ' + name, exact: true });
+    await expect(directions).toBeVisible();
+    await expect(directions).toHaveAttribute('href', url);
+    await expect(directions).toHaveAttribute('target', '_blank');
+    await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');
+    const box = await directions.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
+  }
+  expect(state.locationReads).toBe(0);
   expect(tileRequests).toBe(0);
 
   const opener = page.getByRole('button', { name: 'Hotspot locations', exact: true });
@@ -82,10 +99,7 @@ test('Hotspot locations opens a responsive map with both pins and no location pa
   await expect.poll(() => map.locator('img.leaflet-tile-loaded').count()).toBeGreaterThan(0);
   await expect(dialog.getByRole('searchbox')).toHaveCount(0);
 
-  for (const [name, url] of [
-    ['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'],
-    ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86'],
-  ]) {
+  for (const [name, url] of publishedLocations) {
     const pin = map.getByRole('button', { name, exact: true });
     await expect(pin).toBeInViewport();
     await pin.click();

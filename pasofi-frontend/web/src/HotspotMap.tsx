@@ -1,12 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { divIcon, latLngBounds, map, marker, tileLayer, type LatLngTuple } from 'leaflet';
+import { divIcon, latLngBounds, map, marker, tileLayer } from 'leaflet';
+import { hotspots } from './hotspot-locations';
 import 'leaflet/dist/leaflet.css';
-
-// Public pins supplied by the site owner. These identify places, independent of sales eligibility.
-const hotspots: { name: string; position: LatLngTuple; url: string }[] = [
-  { name: 'Kuwadzana', position: [-17.8322389, 30.9223984], url: 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5' },
-  { name: 'Lawfield Farm', position: [-17.7610375, 31.4316094], url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
-];
 
 export default function HotspotMap() {
   const container = useRef<HTMLDivElement>(null);
