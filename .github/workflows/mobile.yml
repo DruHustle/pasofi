@@ -160,6 +160,9 @@ jobs:
             ios/Tests/CustomerApiPolicyTests.swift \
             -o "$RUNNER_TEMP/pasofi-customer-policy-tests"
           "$RUNNER_TEMP/pasofi-customer-policy-tests" | tee native-build/customer-policy-results.txt
+      - name: Verify typed PKCS12 import with an ephemeral identity
+        working-directory: .
+        run: python3 scripts/mobile_release/verify_macos_pkcs12.py
       - name: Install locked web and Capacitor dependencies
         run: npm ci --no-audit --no-fund
       - name: Build and sync fresh iOS assets
