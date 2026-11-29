@@ -169,7 +169,15 @@ def stable_container(item):
     configured = {name: {key: value.get(key) for key in
                         ("IPAMConfig", "Links", "Aliases", "DriverOpts", "GwPriority")}
                   for name, value in network.items()}
-    return {**{key: item.get(key) for key in ("Id", "Image", "Config", "HostConfig")},
+    host = item.get("HostConfig")
+    require(type(host) is dict, "host_config_invalid")
+    host = dict(host)
+    # Docker can initialize an explicit false to null on first start. Both
+    # retain default OOM killing; do not coerce true, numeric zero or strings,
+    # and do not invent a value when the field is absent.
+    if "OomKillDisable" in host and (host["OomKillDisable"] is None or host["OomKillDisable"] is False):
+        host["OomKillDisable"] = False
+    return {**{key: item.get(key) for key in ("Id", "Image", "Config")}, "HostConfig": host,
             "Mounts": sorted(mounts, key=lambda x: x["Destination"]), "Networks": configured}
 
 

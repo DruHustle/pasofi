@@ -173,6 +173,74 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(self.running)
         self.assertEqual(startup.operate("cleanup"), "no_owned_start_attempt")
 
+    def test_explicit_false_and_null_oom_setting_share_a_nonmutating_normal_form(self):
+        created = deepcopy(self.container)
+        created["HostConfig"]["OomKillDisable"] = False
+        running = deepcopy(created)
+        running["HostConfig"]["OomKillDisable"] = None
+        original_created, original_running = deepcopy(created), deepcopy(running)
+        prepared = startup.stable_container(created)
+        initialized = startup.stable_container(running)
+        self.assertEqual(startup.digest(prepared), startup.digest(initialized))
+        self.assertIs(initialized["HostConfig"]["OomKillDisable"], False)
+        self.assertEqual(created, original_created)
+        self.assertEqual(running, original_running)
+        self.assertEqual(initialized["HostConfig"], original_created["HostConfig"])
+
+    def test_first_start_oom_normalization_keeps_the_original_manifest_and_readiness_gate(self):
+        self.container["HostConfig"]["OomKillDisable"] = False
+        self.manifest["staticSha256"] = startup.digest(startup.stable_container(self.container))
+        self.save_manifest()
+        original_manifest = (self.root / "manifest.json").read_bytes()
+
+        def initialize_on_start(args, **kwargs):
+            result = self.command(args, **kwargs)
+            if args[3:] == ["container", "start", CID]:
+                self.container["HostConfig"]["OomKillDisable"] = None
+            return result
+
+        with patch.object(startup, "command", side_effect=initialize_on_start):
+            self.assertEqual(startup.operate("start"), "owned_notification_ready")
+            self.assertTrue(self.running)
+            self.assertIs(self.container["HostConfig"]["OomKillDisable"], None)
+            self.assertEqual(startup.operate("stop"), "owned_container_stopped_and_deny_confirmed")
+            self.assertEqual(startup.operate("inspect"), "prepared_stopped_container_verified")
+        self.assertEqual((self.root / "manifest.json").read_bytes(), original_manifest)
+
+    def test_true_zero_strings_and_missing_oom_setting_remain_distinct(self):
+        self.container["HostConfig"]["OomKillDisable"] = False
+        original = deepcopy(self.container)
+        self.manifest["staticSha256"] = startup.digest(startup.stable_container(original))
+        self.save_manifest()
+        for value in (True, 0, "false", "null", "", [], {}, "missing"):
+            self.container = deepcopy(original)
+            self.calls.clear()
+            if value == "missing":
+                del self.container["HostConfig"]["OomKillDisable"]
+            else:
+                self.container["HostConfig"]["OomKillDisable"] = value
+            before = deepcopy(self.container)
+            with self.subTest(value=value), self.assertRaisesRegex(startup.Blocked, "container_static_changed"):
+                startup.operate("start")
+            self.assertEqual(self.mutations(), [])
+            self.assertIsNone(self.marker())
+            self.assertEqual(self.container, before)
+
+    def test_null_oom_setting_does_not_hide_any_other_host_configuration_change(self):
+        self.container["HostConfig"].update(OomKillDisable=False, ReadonlyRootfs=True, Privileged=False, Runtime="runc")
+        original = deepcopy(self.container)
+        self.manifest["staticSha256"] = startup.digest(startup.stable_container(original))
+        self.save_manifest()
+        for key, value in (("ReadonlyRootfs", False), ("Privileged", True), ("Runtime", "other"),
+                           ("CapDrop", []), ("SecurityOpt", [])):
+            self.container = deepcopy(original)
+            self.container["HostConfig"].update(OomKillDisable=None, **{key: value})
+            self.calls.clear()
+            with self.subTest(field=key), self.assertRaisesRegex(startup.Blocked, "container_static_changed"):
+                startup.operate("start")
+            self.assertEqual(self.mutations(), [])
+            self.assertIsNone(self.marker())
+
     def test_running_wrong_id_image_labels_and_restart_policy_fail_before_mutation(self):
         mutations = [lambda: setattr(self, "running", True),
                      lambda: self.container.update(Id="f" * 64),

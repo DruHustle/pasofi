@@ -102,7 +102,14 @@ with sorted keys and compact separators. `mode` is the numeric permission value
 do not print it or hashes of low-entropy secret values in public receipts.
 
 `staticSha256` covers `Id`, `Image`, full `Config`, full `HostConfig`, all mount
-attributes sorted by destination, and configured network properties. It omits
+attributes sorted by destination, and configured network properties. The one
+HostConfig normalization is a present `OomKillDisable` value that is exactly
+Boolean `false` or JSON `null`: both hash as `false`. An isolated actual Docker
+lifecycle observed that first-start initialization, and reconstructing only that
+field reproduced the affected notification's original prepared hash. Missing,
+`true`, numeric zero, strings and all other fields remain distinct; the input
+inspection object is never mutated. This does not require rewriting a manifest
+prepared with `false`, or infer the host's cgroup version. The projection omits
 dynamic endpoint addresses/IDs and sandbox fields. Network names are fixed;
 separate actual network IDs and structural hashes bind their identity. A never
 started stopped container may have an empty endpoint NetworkID only when the
