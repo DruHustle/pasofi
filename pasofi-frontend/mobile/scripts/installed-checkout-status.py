@@ -52,6 +52,13 @@ def locate(label, exact=False, nodes=None):
     return None
 
 
+def guest_account_ready(nodes):
+    # React can expose the platform word ("app") as a separate node.
+    # Require the stable guest text and the native-only sign-in control.
+    return (locate("No account is active in this", nodes=nodes) is not None
+            and locate("Sign in", exact=True, nodes=nodes) is not None)
+
+
 def visible(label, allow_scroll=False, exact=False):
     end = time.monotonic() + 55
     while time.monotonic() < end:
@@ -162,7 +169,7 @@ if __name__ == "__main__":
             ):
                 if locate(gate, nodes=nodes):
                     unavailable("Installed configured app reports the service unavailable and keeps account access and checkout closed.")
-            if locate("No account is active in this app", nodes=nodes):
+            if guest_account_ready(nodes):
                 break
             time.sleep(1)
         else:

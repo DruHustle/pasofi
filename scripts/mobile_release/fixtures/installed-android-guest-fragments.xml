@@ -1,0 +1,7 @@
+<hierarchy rotation="0">
+  <!--Exact public guest nodes retained from main 1827b806, Actions run 46217113351 attempt 2, artifact 15292972514. No account or payment input was used.-->
+  <node index="3" text="Sign in" resource-id="" class="android.widget.Button" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[16,134][88,179]" />
+  <node index="0" text="No account is active in this " resource-id="" class="android.widget.TextView" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[35,314][182,329]" />
+  <node index="1" text="app" resource-id="" class="android.widget.TextView" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[181,314][202,329]" />
+  <node index="2" text=". Sign in to open your PasoFi account. " resource-id="" class="android.widget.TextView" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[35,314][258,349]" />
+</hierarchy>
