@@ -25,6 +25,18 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes = [node for node in self.nodes if not node.get("text", "").startswith("No account is active")]
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
+    def test_retained_catalogue_error_offers_a_read_only_retry(self):
+        nodes = list(ET.parse(FIXTURE.with_name("installed-android-catalogue-retry.xml")).getroot().iter("node"))
+        self.assertEqual(HELPER["offered_catalogue_retry"](nodes), "Retry bundles")
+        self.assertFalse(HELPER["card_eligibility_ready"](nodes))
+
+    def test_form_labels_alone_do_not_establish_card_eligibility(self):
+        nodes = [ET.Element("node", {"text": label, "bounds": "[1,1][20,20]"})
+                 for label in ("Purchase site", "Payment method", "Card or mobile wallet")]
+        self.assertFalse(HELPER["card_eligibility_ready"](nodes))
+        nodes.append(ET.Element("node", {"text": "Provider limits: ", "bounds": "[1,21][20,40]"}))
+        self.assertTrue(HELPER["card_eligibility_ready"](nodes))
+
 
 if __name__ == "__main__":
     unittest.main()

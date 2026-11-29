@@ -59,6 +59,16 @@ def guest_account_ready(nodes):
             and locate("Sign in", exact=True, nodes=nodes) is not None)
 
 
+def offered_catalogue_retry(nodes):
+    return next((label for label in ("Retry availability", "Retry bundles")
+                 if locate(label, exact=True, nodes=nodes) is not None), None)
+
+
+def card_eligibility_ready(nodes):
+    return (locate("Card or mobile wallet", nodes=nodes) is not None
+            and locate("Provider limits:", nodes=nodes) is not None)
+
+
 def visible(label, allow_scroll=False, exact=False):
     end = time.monotonic() + 55
     while time.monotonic() < end:
@@ -186,30 +196,42 @@ if __name__ == "__main__":
         end = time.monotonic() + 55
         opened_checkout = False
         selected_online = False
+        retried_catalogue = False
         while time.monotonic() < end:
             nodes = screen()
-            if not opened_checkout and (locate("Purchases paused", nodes=nodes) or locate("purchasing is not available", nodes=nodes)):
+            retry = offered_catalogue_retry(nodes) if not opened_checkout else None
+            if retry and not retried_catalogue:
+                print("Installed catalogue offered " + retry + "; using that read-only recovery once", flush=True)
+                tap(retry, exact=True)
+                retried_catalogue = True
+                end = time.monotonic() + 55
+                continue
+            if not opened_checkout and locate("Purchases paused", nodes=nodes):
                 print("Installed app displayed the live catalogue with purchases paused; no payment was attempted", flush=True)
                 break
-            if not opened_checkout and locate(" bundle", nodes=[node for node in nodes if (node.get("content-desc") or node.get("text") or "").startswith("Buy ")]):
-                tap("Buy ")
+            if not opened_checkout and locate("Buy flex bundle", exact=True, nodes=nodes):
+                tap("Buy flex bundle", exact=True)
                 opened_checkout = True
+                print("Installed app selected the published Flex bundle; no checkout was submitted", flush=True)
                 continue
             # The live cash+card deployment opens the agent receipt screen first.
             # Switching the displayed method is read-only; never submit a quote
             # or create a pairing code from this anonymous qualification run.
             if opened_checkout and not selected_online and locate("Online payment", exact=True, nodes=nodes):
+                if locate("Cash with an agent", exact=True, nodes=nodes):
+                    print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED", flush=True)
                 tap("Online payment", exact=True)
                 selected_online = True
                 continue
             if locate("Online checkout is not enabled here", nodes=nodes):
                 print("Installed app displayed the live disabled-checkout state; no payment was attempted", flush=True)
                 break
-            if locate("No configured payment method is available for this bundle and site", nodes=nodes):
-                print("Installed app displayed no eligible online method for the selected bundle and site; no payment was attempted", flush=True)
-                break
-            if locate("Payment method", nodes=nodes) or locate("Purchase site", nodes=nodes):
-                print("Installed app displayed the online checkout form; this does not establish method eligibility and no payment was attempted", flush=True)
+            if (locate("Loading available bundles and locations", nodes=nodes)
+                    or locate("Checking payment methods", nodes=nodes)):
+                time.sleep(1)
+                continue
+            if opened_checkout and card_eligibility_ready(nodes):
+                print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method and provider limits are visible; no order, pairing, payment or wallet authorization was attempted.", flush=True)
                 break
             if not selected_online and (locate("Cash location", nodes=nodes) or locate("Cash bundle", nodes=nodes)):
                 print("Installed app displayed the configured cash purchase choices; no pairing or payment was created", flush=True)
