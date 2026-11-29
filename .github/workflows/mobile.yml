@@ -134,7 +134,7 @@ jobs:
           retention-days: 3
 
   ios:
-    name: iOS unsigned Release simulator app (API unconfigured)
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
     outputs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
     # Preserve the current Intel qualification environment by default. The

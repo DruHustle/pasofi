@@ -38,6 +38,7 @@ permissions:
   actions: read
 jobs:
   installed-ios-account:
+    name: ${{ inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
     runs-on: ${{ inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 35
     defaults:
