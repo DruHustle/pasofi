@@ -272,3 +272,16 @@ physical-device authentication, session persistence, browser-return associations
 wallet authorization or hotspot acceptance. Keep those results separate in the
 release record; the complete acceptance procedure remains in
 [the native connection contract](../../NATIVE_CUSTOMER_CONNECTION.md).
+
+For a bounded Android emulator investigation, the installed observer can opt in
+with `PASOFI_DIAGNOSE_PUBLIC_READS=true`. It requires GitHub Actions and an emulator,
+enables the `PasoFiPublicRead` DEBUG tag for that observation, and restores INFO in
+`finally`. The native tag is otherwise disabled. Its fixed records cover only
+public capability, bundle, site and payment-method GETs; no values, URLs, request
+identifiers or exception messages are logged. The retained tag is filtered again
+to its fixed schema and capped at 80 records. `queue_ms` ends when the worker
+starts; `work_ms` includes request preparation, network, body validation and
+application; `total_ms` starts at admission. `phase` identifies the terminal
+stage. `reason=OK` means the native protocol delivered a valid HTTP response;
+consult `status` separately for service success. The diagnostic changes no
+deadlines, retries, pooling, authentication or response policy.

@@ -8,6 +8,35 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "com.onesa.pasofi"
 REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"
+DIAGNOSE_PUBLIC_READS = os.environ.get("PASOFI_DIAGNOSE_PUBLIC_READS") == "true"
+READ_DIAGNOSTIC_TAG = "PasoFiPublicRead"
+READ_DIAGNOSTIC_PATTERN = re.compile(
+    r"kind=(CAPABILITIES|BUNDLES|SITES|PAYMENT_METHODS) "
+    r"phase=(QUEUED|PREPARE|NETWORK|HEADER_POLICY|BODY|UTF8|JSON|APPLY|COMPLETE) "
+    r"queue_ms=\d{1,5} work_ms=\d{1,5} total_ms=\d{1,5} status=\d{1,3} "
+    r"type=(NONE|JSON|PDF|IDENTITY|OTHER|MULTIPLE) type_count=[0-4] "
+    r"encoding=(NONE|JSON|PDF|IDENTITY|OTHER|MULTIPLE) encoding_count=[0-4] "
+    r"reason=(OK|TIMEOUT|CANCELLED|INVALID_RESPONSE|INVALID_REQUEST|STORAGE_UNAVAILABLE|SESSION_CHANGED|LOGOUT_PENDING|REQUEST_FAILED) "
+    r"exception=(NONE|DNS|CONNECT|TLS_PEER|TLS_HANDSHAKE|TLS|SOCKET_TIMEOUT|SOCKET|EOF|PROTOCOL|UTF8|INTERRUPTED_IO|IO|JSON|STATE|ARGUMENT|OTHER)"
+)
+
+
+def public_read_diagnostic_lines(raw):
+    return [line for line in raw.splitlines() if READ_DIAGNOSTIC_PATTERN.fullmatch(line)][-80:]
+
+
+def capture_public_read_diagnostics():
+    # This dedicated tag emits only fixed enums/counts/timings for public GETs.
+    # The second allowlist rejects unrelated or unexpectedly shaped log lines.
+    lines = public_read_diagnostic_lines(adb("logcat", "-d", "-v", "raw", READ_DIAGNOSTIC_TAG + ":D", "*:S"))
+    evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
+    if evidence:
+        directory = Path(evidence)
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "public-read-diagnostics.txt").write_text("\n".join(lines) + "\n")
+    print("Dedicated public-read diagnostic records: " + str(len(lines)), flush=True)
+    for line in lines:
+        print(line, flush=True)
 
 
 def unavailable(message):
@@ -148,7 +177,13 @@ def account_return_state():
 
 
 if __name__ == "__main__":
+    diagnostic_enabled = False
     try:
+        if DIAGNOSE_PUBLIC_READS:
+            if os.environ.get("GITHUB_ACTIONS") != "true" or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
+                raise RuntimeError("Public-read diagnostics require explicit GitHub Actions emulator qualification")
+            diagnostic_enabled = True
+            adb("shell", "setprop", "log.tag." + READ_DIAGNOSTIC_TAG, "DEBUG")
         # A fresh process launched from the fixed browser return must enter the
         # account surface. Production can still withhold private account access.
         adb("shell", "am", "force-stop", PACKAGE)
@@ -243,4 +278,11 @@ if __name__ == "__main__":
         account_return_diagnostics()
         raise
     finally:
-        adb("shell", "rm", "-f", "/sdcard/onesa-qualification.xml")
+        try:
+            if diagnostic_enabled:
+                try:
+                    capture_public_read_diagnostics()
+                finally:
+                    adb("shell", "setprop", "log.tag." + READ_DIAGNOSTIC_TAG, "INFO")
+        finally:
+            adb("shell", "rm", "-f", "/sdcard/onesa-qualification.xml")

@@ -37,6 +37,13 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes.append(ET.Element("node", {"text": "Provider limits: ", "bounds": "[1,21][20,40]"}))
         self.assertTrue(HELPER["card_eligibility_ready"](nodes))
 
+    def test_diagnostics_accept_only_fixed_bounded_public_records(self):
+        line = "kind=BUNDLES phase=NETWORK queue_ms=4500 work_ms=5500 total_ms=10000 status=0 type=NONE type_count=0 encoding=NONE encoding_count=0 reason=TIMEOUT exception=NONE"
+        self.assertEqual(HELPER["public_read_diagnostic_lines"](line), [line])
+        for unsafe in [line + " body=private", line.replace("BUNDLES", "SESSION"), line.replace("TIMEOUT", "secret_value"), "Cookie: private", line.replace("10000", "123456789")]:
+            self.assertEqual(HELPER["public_read_diagnostic_lines"](unsafe), [])
+        self.assertEqual(len(HELPER["public_read_diagnostic_lines"]("\n".join([line] * 90))), 80)
+
 
 if __name__ == "__main__":
     unittest.main()

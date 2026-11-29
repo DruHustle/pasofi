@@ -1,6 +1,7 @@
 package com.onesa.pasofi;
 
 import android.util.Base64;
+import android.util.Log;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.WebView;
@@ -75,13 +76,18 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         final CustomerApiPolicy.Options original, options;
         final CustomerRequestFence.Ticket ticket;
         final boolean logoutRecovery;
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        final long accepted = System.nanoTime();
+        final long deadline = accepted + TimeUnit.SECONDS.toNanos(10);
+        final CustomerReadDiagnostics diagnostics;
         final AtomicBoolean finished = new AtomicBoolean();
         Call http;
         ScheduledFuture<?> timeout;
         Pending(PluginCall bridgeCall, CustomerApiPolicy.Options original, CustomerApiPolicy.Options options, CustomerRequestFence.Ticket ticket, boolean logoutRecovery) {
             this.bridgeCall = bridgeCall; this.original = original; this.options = options;
             this.ticket = ticket; this.logoutRecovery = logoutRecovery;
+            CustomerReadDiagnostics.Kind kind = CustomerReadDiagnostics.kind(options.method, options.path);
+            diagnostics = kind != null && Log.isLoggable(CustomerReadDiagnostics.TAG, Log.DEBUG)
+                ? new CustomerReadDiagnostics(kind, accepted) : null;
         }
     }
 
@@ -252,6 +258,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
     }
 
     private void perform(Pending pending) {
+        if (pending.diagnostics != null) pending.diagnostics.started(System.nanoTime());
         try {
             String cookie, key;
             synchronized (gate) {
@@ -272,12 +279,13 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
                 requireCurrent(pending); pending.http = outgoing;
                 outgoing.timeout().timeout(Math.max(1, pending.deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             }
+            if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.NETWORK);
             try (Response response = outgoing.execute()) { receive(pending, response); }
         } catch (Failure failure) { fail(pending, failure.code); }
         catch (IllegalStateException error) {
             String code = Arrays.asList("session_changed", "session_unconfirmed", "logout_pending").contains(error.getMessage()) ? error.getMessage() : "request_failed";
-            fail(pending, code);
-        } catch (Exception ignored) { fail(pending, pending.logoutRecovery ? "logout_pending" : "request_failed"); }
+            fail(pending, code, error);
+        } catch (Exception error) { fail(pending, pending.logoutRecovery ? "logout_pending" : "request_failed", error); }
         finally {
             synchronized (gate) { completedLocked(pending); }
         }
@@ -285,13 +293,15 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
 
     private void receive(Pending pending, Response response) throws Exception {
         int status = response.code();
-        if (!CustomerApiPolicy.allowedStatus(pending.options, status)) throw new Failure("invalid_response");
         List<String> types = response.headers("Content-Type"), encodings = response.headers("Content-Encoding");
+        if (pending.diagnostics != null) pending.diagnostics.headers(status, types, encodings);
+        if (!CustomerApiPolicy.allowedStatus(pending.options, status)) throw new Failure("invalid_response");
         if (types.size() > 1 || encodings.size() > 1 || (!encodings.isEmpty() && !encodings.get(0).equalsIgnoreCase("identity"))) throw new Failure("invalid_response");
         String type = types.isEmpty() ? "" : types.get(0);
         boolean pdf = status == 200 && pending.options.responseType.equals("pdf") && type.equalsIgnoreCase("application/pdf");
         if (status != 204 && !pdf && !type.matches("(?i)^application/json(?:\\s*;\\s*charset=utf-8)?$")) throw new Failure("invalid_response");
         CustomerApiPolicy.CookieUpdate update = CustomerApiPolicy.cookieUpdate(response.headers("Set-Cookie"), pending.options, status, System.currentTimeMillis());
+        if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.BODY);
         byte[] bytes = readBody(response.body(), pending);
         Object data;
         if (status == 204) { if (bytes.length != 0) throw new Failure("invalid_response"); data = JSONObject.NULL; }
@@ -299,12 +309,15 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
             if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F' || bytes[4] != '-') throw new Failure("invalid_response");
             data = Base64.encodeToString(bytes, Base64.NO_WRAP);
         } else {
+            if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.UTF8);
             String json = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+            if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.JSON);
             data = parseJson(json);
             if (status >= 200 && status < 300 && pending.options.responseType.equals("pdf")) throw new Failure("invalid_response");
         }
         List<String> retry = response.headers("Retry-After");
         long delay = retry.size() == 1 ? CustomerApiPolicy.retryAfter(retry.get(0), System.currentTimeMillis()) : 0;
+        if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.APPLY);
         synchronized (gate) {
             requireCurrent(pending);
             boolean identitySuccess = (pending.options.creation() && (status == 200 || status == 201)) || (pending.options.recovery() && status == 200);
@@ -325,6 +338,8 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
             result.put("contentType", pdf ? "application/pdf" : "application/json");
             if (delay > 0) result.put("retryAfterMs", delay);
             if (pending.finished.compareAndSet(false, true)) {
+                if (pending.diagnostics != null) pending.diagnostics.phase(CustomerReadDiagnostics.Phase.COMPLETE);
+                diagnostic(pending, "ok", null);
                 // Release admission before the JS promise can request its required
                 // confirming session read. Old finally cannot release a new ticket.
                 completedLocked(pending); pending.bridgeCall.resolve(result);
@@ -368,11 +383,29 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         if (pending.finished.get()) return;
         fence.cancel(pending.ticket);
         if (pending.http != null) pending.http.cancel();
-        if (pending.finished.compareAndSet(false, true)) reject(pending.bridgeCall, code);
+        if (pending.finished.compareAndSet(false, true)) {
+            diagnostic(pending, code, null);
+            reject(pending.bridgeCall, code);
+        }
     }
 
     private void fail(Pending pending, String code) {
-        synchronized (gate) { if (pending.finished.compareAndSet(false, true)) reject(pending.bridgeCall, code); }
+        fail(pending, code, null);
+    }
+
+    private void fail(Pending pending, String code, Throwable error) {
+        synchronized (gate) {
+            if (pending.finished.compareAndSet(false, true)) {
+                diagnostic(pending, code, error);
+                reject(pending.bridgeCall, code);
+            }
+        }
+    }
+
+    private static void diagnostic(Pending pending, String code, Throwable error) {
+        if (pending.diagnostics == null || !Log.isLoggable(CustomerReadDiagnostics.TAG, Log.DEBUG)) return;
+        String line = pending.diagnostics.finish(code, error, System.nanoTime());
+        if (line != null) Log.d(CustomerReadDiagnostics.TAG, line);
     }
 
     private static Object parseJson(String text) throws Exception {
