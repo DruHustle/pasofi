@@ -167,9 +167,23 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/onesa-mobile-release" "$RUNNER_TEMP/bundletool.jar"
 
+  ios-toolchain:
+    name: Verify Apple upload tool capabilities
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'both' || inputs.platform == 'ios'
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Inspect both help streams and qualify offline synthetic key selection
+        run: python3 scripts/mobile_release/verify_macos_altool.py
+
   ios:
     name: Sign and publish internal TestFlight build
-    needs: qualify
+    needs: [qualify, ios-toolchain]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'DruHustle/pasofi' && github.ref == 'refs/heads/main' && (inputs.platform == 'both' || inputs.platform == 'ios')
     environment: mobile-internal
     runs-on: macos-26
