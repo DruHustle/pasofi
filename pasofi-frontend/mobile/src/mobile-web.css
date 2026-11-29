@@ -159,7 +159,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 /* Dedicated locations hub: map interaction stays below the shared header. */
 .mobile-location-map{margin:16px 0 12px}
 .mobile-app .mobile-map-canvas{height:320px;max-height:60dvh;min-height:240px;border:1px solid #cfdbe5;border-radius:16px;isolation:isolate;z-index:0;background:#e8eef3;font-family:var(--pf-font)}
-.mobile-map-canvas .leaflet-control-zoom a{width:44px;height:44px;line-height:44px}
+.mobile-map-canvas .leaflet-control-zoom.leaflet-bar a{width:44px;height:44px;line-height:44px}
 .mobile-map-canvas .leaflet-control-attribution{font-size:10px;max-width:100%;white-space:normal}
 .mobile-map-marker::before{content:"";display:block;position:absolute;width:32px;height:32px;left:6px;top:2px;border:3px solid #fff;border-radius:50% 50% 50% 0;background:#0070f2;box-shadow:0 2px 6px #001a3366;transform:rotate(-45deg)}
 .mobile-map-marker::after{content:"";position:absolute;left:18px;top:14px;width:8px;height:8px;background:#fff;border-radius:50%}

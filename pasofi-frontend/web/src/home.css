@@ -95,7 +95,7 @@
 .pasofi-map-fallback select { width: 100%; min-height: 44px; padding: 8px; font: inherit; }
 .pasofi-map-fallback .pasofi-location-details { margin-top: 16px; }
 .pasofi-map-overview { margin: 4px 16px 8px; min-height: 44px; }
-.pasofi-map-canvas .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+.pasofi-map-canvas .leaflet-control-zoom.leaflet-bar a { width: 44px; height: 44px; line-height: 44px; }
 .pasofi-map-canvas .leaflet-popup a.leaflet-popup-close-button { width: 44px; height: 44px; line-height: 44px; }
 .pasofi-map-canvas .leaflet-popup-content { margin: 16px 20px; }
 .pasofi-map-canvas .leaflet-popup-scrolled { overscroll-behavior: contain; }

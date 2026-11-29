@@ -11,6 +11,15 @@ type Props = {
   focusHeading?: boolean;
 };
 
+export function revealLocationControl(control: HTMLElement) {
+  const scroller = control.closest<HTMLElement>('.leaflet-popup-content');
+  if (!scroller) { control.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }
+  // Scroll only popup content: ancestor scrolling would compete with Leaflet's auto-pan.
+  const bounds = control.getBoundingClientRect(), viewport = scroller.getBoundingClientRect();
+  if (bounds.top < viewport.top) scroller.scrollTop += bounds.top - viewport.top;
+  else if (bounds.bottom > viewport.bottom) scroller.scrollTop += bounds.bottom - viewport.bottom;
+}
+
 export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHeading }: Props) {
   const heading = useRef<HTMLHeadingElement>(null), copyInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(false), copyRequest = useRef(0), directionsRequest = useRef(0);
@@ -27,7 +36,7 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     if (copyResult?.kind === 'manual' && copyInput.current?.isConnected && isActive?.() !== false) {
       copyInput.current.focus({ preventScroll: true });
       copyInput.current.select();
-      copyInput.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      revealLocationControl(copyInput.current);
     }
   }, [copyResult, isActive]);
 

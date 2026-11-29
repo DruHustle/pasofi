@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 const product = { id: 'current-month', price_minor: 1000, currency: 'USD', byte_limit: '75000000000', validity_seconds: 2592000 };
 const caps = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -60,6 +60,35 @@ const publishedLocations = [
   { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', copyLabel: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
 ];
 
+async function expectSettledLocationPopup(map: Locator, manual = false) {
+  await expect.poll(() => map.evaluate((canvas, manual) => {
+    const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])');
+    const scroller = popup?.querySelector<HTMLElement>('.leaflet-popup-content');
+    const details = popup?.querySelector<HTMLElement>('[class$="location-details"]');
+    if (!popup || !scroller || !details) return { present: false };
+    const inside = (child: DOMRect, parent: DOMRect) => child.left >= parent.left && child.right <= parent.right && child.top >= parent.top && child.bottom <= parent.bottom;
+    const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const frame = canvas.getBoundingClientRect(), content = scroller.getBoundingClientRect();
+    const zoom = Array.from(canvas.querySelectorAll('.leaflet-control-zoom a'), element => element.getBoundingClientRect());
+    const targets = manual
+      ? [details.querySelector('input'), popup.querySelector('.leaflet-popup-close-button')]
+      : [details.querySelector('h2,h3'), details.querySelector('p'), ...details.querySelectorAll('a,button,[role="status"]'), popup.querySelector('.leaflet-popup-close-button')];
+    return {
+      present: true,
+      opaque: getComputedStyle(popup).opacity === '1',
+      stationary: !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'),
+      canvasUnscrolled: canvas.scrollTop === 0 && canvas.scrollLeft === 0,
+      popupContained: inside(popup.getBoundingClientRect(), frame),
+      controlsVisible: targets.every(element => element && inside(element.getBoundingClientRect(), frame)
+        && (!details.contains(element) || inside(element.getBoundingClientRect(), content))),
+      controlsUnoccluded: targets.every(element => element && zoom.every(control => !overlaps(element.getBoundingClientRect(), control))),
+    };
+  }, manual), { message: 'Selected location is settled, fully visible, and clear of the zoom controls' }).toEqual({
+    present: true, opaque: true, stationary: true, canvasUnscrolled: true,
+    popupContained: true, controlsVisible: true, controlsUnoccluded: true,
+  });
+}
+
 for (const width of [320, 390, 1280]) test('Home opens pin actions without a duplicate location list at ' + width + 'px', async ({ page }, testInfo) => {
   const state = await fixture(page);
   let tileRequests = 0;
@@ -93,6 +122,10 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
   await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   await expect(dialog.getByRole('combobox')).toHaveCount(0);
   await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
+  for (const control of await map.locator('.leaflet-control-zoom a').all()) {
+    const box = await control.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
 
   // Both button keys expose one place's actions inside its pin popup.
   for (const { name, url, copyLabel, value } of publishedLocations) {
@@ -122,7 +155,8 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
     await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
     await expect(details.getByRole('status')).toHaveText((copyLabel === 'address' ? 'Address' : 'Map link') + ' copied for ' + name + '.');
     await expect(copy).toBeFocused();
-    await page.screenshot({ path: testInfo.outputPath('location-pin-' + width + '-' + name.replaceAll(' ', '-') + '.png'), fullPage: true });
+    await expectSettledLocationPopup(map);
+    await dialog.screenshot({ path: testInfo.outputPath('location-pin-' + width + '-' + name.replaceAll(' ', '-') + '.png') });
     await copy.press('Escape');
     await expect(details).toHaveCount(0);
     await expect(map.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveCount(0);
@@ -137,9 +171,10 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
     await expect(dialog).toBeVisible();
   }
   await dialog.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await expect(map.locator('.leaflet-popup, .leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('locations-hub-' + width + '.png'), fullPage: true });
+  await dialog.screenshot({ path: testInfo.outputPath('locations-hub-' + width + '.png') });
 
   await dialog.getByRole('button', { name: 'Close map' }).focus();
   await page.keyboard.press('Escape');
@@ -185,7 +220,8 @@ test('pin actions and selected manual copying work when map tiles and clipboard 
     await expect(map.getByText('Copy is unavailable. Select the ' + copyLabel + ' below and copy it.', { exact: true })).toBeVisible();
     await copy.click();
     await expect(field).toBeFocused();
-    await page.screenshot({ path: testInfo.outputPath('location-manual-copy-' + name.replaceAll(' ', '-') + '-320.png'), fullPage: true });
+    await expectSettledLocationPopup(map, true);
+    await dialog.screenshot({ path: testInfo.outputPath('location-manual-copy-' + name.replaceAll(' ', '-') + '-320.png') });
     await map.getByRole('button', { name: 'Close popup' }).click();
     await expect(field).toHaveCount(0);
     await expect(map.getByRole('button', { name, exact: true })).toBeFocused();

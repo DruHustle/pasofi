@@ -150,9 +150,11 @@ final class ConfiguredAccessTests: XCTestCase {
         control.tap()
         Thread.sleep(forTimeInterval: 0.5)
         capture(app, "PasoFi native bundle picker - no option selected")
-        let options = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "THREE", "WEEK")).allElementsBoundByIndex
-            .filter { [.staticText, .button, .cell].contains($0.elementType) && $0.isHittable && !$0.frame.isEmpty }
+        // The retained iOS picker exposes native buttons. Bind their accessibility
+        // identities so property reads do not re-resolve an index in a later tree.
+        let options = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "THREE", "WEEK")).allElementsBoundByAccessibilityElement
+            .filter { $0.exists && $0.isEnabled && $0.isHittable && !$0.frame.isEmpty }
         let threeWeek = options.first
         if let row = threeWeek {
             print("PASOFI_NATIVE_THREE_WEEK_PICKER_ROW_OBSERVED width=\(row.frame.width) height=\(row.frame.height); screenshot requires visual review for one-line rendering")
@@ -173,7 +175,7 @@ final class ConfiguredAccessTests: XCTestCase {
             let prefixes = ["Choose a bundle", "MINI", "FLEX", "WEEK", "FORTNIGHT", "THREE", "MONTH"]
             let menu = app.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
                 prefixes.map { NSPredicate(format: "label BEGINSWITH[c] %@", $0) }))
-                .allElementsBoundByIndex.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+                .allElementsBoundByAccessibilityElement.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
             let menuFrame = menu.reduce(CGRect.null) { $0.union($1.frame) }
             let left = brand.frame.maxX + 4, right = help.frame.minX - 4
             let top = max(brand.frame.minY, help.frame.minY) + 4

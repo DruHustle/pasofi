@@ -1,5 +1,5 @@
 import { accountActivity, activitySession, purchaseContext } from './customer-contract-fixture';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -481,8 +481,37 @@ function delayedCatalogueReply() {
 
 const mapTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X7sAAAAASUVORK5CYII=', 'base64');
 
-test('native Hotspot locations keeps address, copy and directions actions inside one selected pin', async ({ page, configuredBaseURL }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+async function expectSettledLocationPopup(map: Locator, manual = false) {
+  await expect.poll(() => map.evaluate((canvas, manual) => {
+    const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])');
+    const scroller = popup?.querySelector<HTMLElement>('.leaflet-popup-content');
+    const details = popup?.querySelector<HTMLElement>('[class$="location-details"]');
+    if (!popup || !scroller || !details) return { present: false };
+    const inside = (child: DOMRect, parent: DOMRect) => child.left >= parent.left && child.right <= parent.right && child.top >= parent.top && child.bottom <= parent.bottom;
+    const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const frame = canvas.getBoundingClientRect(), content = scroller.getBoundingClientRect();
+    const zoom = Array.from(canvas.querySelectorAll('.leaflet-control-zoom a'), element => element.getBoundingClientRect());
+    const targets = manual
+      ? [details.querySelector('input'), popup.querySelector('.leaflet-popup-close-button')]
+      : [details.querySelector('h2,h3'), details.querySelector('p'), ...details.querySelectorAll('a,button,[role="status"]'), popup.querySelector('.leaflet-popup-close-button')];
+    return {
+      present: true,
+      opaque: getComputedStyle(popup).opacity === '1',
+      stationary: !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'),
+      canvasUnscrolled: canvas.scrollTop === 0 && canvas.scrollLeft === 0,
+      popupContained: inside(popup.getBoundingClientRect(), frame),
+      controlsVisible: targets.every(element => element && inside(element.getBoundingClientRect(), frame)
+        && (!details.contains(element) || inside(element.getBoundingClientRect(), content))),
+      controlsUnoccluded: targets.every(element => element && zoom.every(control => !overlaps(element.getBoundingClientRect(), control))),
+    };
+  }, manual), { message: 'Selected location is settled, fully visible, and clear of the zoom controls' }).toEqual({
+    present: true, opaque: true, stationary: true, canvasUnscrolled: true,
+    popupContained: true, controlsVisible: true, controlsUnoccluded: true,
+  });
+}
+
+for (const width of [320, 390]) test('native Hotspot locations keeps address, copy and directions actions inside one selected pin at ' + width + 'px', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width, height: 844 });
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', async route => { tileRequests++; await route.fulfill({ contentType: 'image/png', body: mapTile }); });
   const opened: string[] = [], copied: string[] = [], requests: NativeRequest[] = [];
@@ -506,6 +535,10 @@ test('native Hotspot locations keeps address, copy and directions actions inside
   await expect(locations.getByRole('combobox')).toHaveCount(0);
   await expect(locations.locator('.mobile-location-details')).toHaveCount(0);
   await expect.poll(() => map.locator('img.leaflet-tile-loaded').count()).toBeGreaterThan(0);
+  for (const control of await map.locator('.leaflet-control-zoom a').all()) {
+    const box = await control.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
+  }
 
   for (const [index, place] of [
     { name: 'Kuwadzana', url: 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', label: 'address', value: '3964, Kuwadzana 5' },
@@ -537,6 +570,7 @@ test('native Hotspot locations keeps address, copy and directions actions inside
     await copy.press('Enter');
     await expect(details.getByText(place.label === 'address' ? 'Address copied.' : 'Map link copied.', { exact: true })).toBeVisible();
     await expect(copy).toBeFocused();
+    await expectSettledLocationPopup(map);
     await page.screenshot({ path: testInfo.outputPath('hotspot-pin-' + place.name.replaceAll(' ', '-') + '.png'), fullPage: true });
     await copy.press('Escape');
     await expect(details).toHaveCount(0);
@@ -554,6 +588,7 @@ test('native Hotspot locations keeps address, copy and directions actions inside
   await expect(locations).not.toContainText(/online|available now|buy here/i);
   await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
   await expect(map.getByRole('link', { name: /^Directions to / })).toHaveCount(0);
+  await expect(map.locator('.leaflet-popup, .leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeInViewport();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -610,6 +645,7 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
   // Repeating the action must focus the field again, without re-focusing on unrelated renders.
   await copy.click();
   await expect(fallback).toBeFocused();
+  await expectSettledLocationPopup(map, true);
   await page.screenshot({ path: testInfo.outputPath('hotspot-manual-copy-' + clipboard + '-320.png'), fullPage: true });
   await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
   await expect(fallback).toHaveCount(0);

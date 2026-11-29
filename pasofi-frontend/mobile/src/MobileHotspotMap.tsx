@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { divIcon, latLngBounds, map, marker, tileLayer, type Popup } from 'leaflet';
 import { hotspots } from './hotspot-locations';
-import { MobileLocationDetails } from './MobileLocationDetails';
+import { MobileLocationDetails, revealLocationControl } from './MobileLocationDetails';
 import 'leaflet/dist/leaflet.css';
 
 type OpenLocation = {
@@ -37,7 +37,7 @@ export default function MobileHotspotMap() {
       const content = document.createElement('div');
       content.className = 'mobile-map-popup';
       const pin = marker(hotspot.position, { icon, title: hotspot.name }).addTo(hotspotMap).bindPopup(content, {
-        minWidth: 180, maxWidth: 240, autoPanPadding: [12, 12],
+        minWidth: 160, maxWidth: 240, autoPanPaddingTopLeft: [64, 12], autoPanPaddingBottomRight: [12, 12],
       });
       const element = pin.getElement()!;
       element.setAttribute('aria-label', hotspot.name);
@@ -63,7 +63,8 @@ export default function MobileHotspotMap() {
             const selection = focused instanceof HTMLInputElement ? [focused.selectionStart, focused.selectionEnd] : null;
             const scroller = popupElement.querySelector('.leaflet-popup-content');
             const scrollTop = scroller?.scrollTop ?? 0;
-            popup.options.maxWidth = Math.max(180, Math.min(240, hotspotMap.getSize().x - 64));
+            // Reserve the 44px zoom control + border/margin, right padding, and popup content margins.
+            popup.options.maxWidth = Math.max(160, Math.min(240, hotspotMap.getSize().x - 120));
             popup.options.maxHeight = Math.max(100, hotspotMap.getSize().y - 100);
             // Leaflet detaches/reinserts its content during update(), which loses DOM focus.
             popup.update();
@@ -71,7 +72,7 @@ export default function MobileHotspotMap() {
             if (currentPopup.current === opened && focused?.isConnected) {
               focused.focus({ preventScroll: true });
               if (focused instanceof HTMLInputElement && selection) focused.setSelectionRange(selection[0], selection[1]);
-              focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              revealLocationControl(focused);
             }
           },
         };
