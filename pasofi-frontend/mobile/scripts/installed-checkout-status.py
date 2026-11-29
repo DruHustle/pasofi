@@ -1,6 +1,7 @@
 """Operate the installed qualification APK via Android's accessibility tree."""
 import re
 import os
+import json
 from pathlib import Path
 import subprocess
 import time
@@ -136,6 +137,66 @@ def capture_payment_view(name):
     (directory / (name + ".xml")).write_text(adb("shell", "cat", "/sdcard/onesa-qualification.xml"))
     with (directory / (name + ".png")).open("wb") as output:
         subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=output, check=True, timeout=20)
+
+
+def online_payment_control(nodes):
+    # This content-only guard must not change intentional header/navigation taps.
+    web_nodes = {id(child) for node in nodes if node.get("class") == "android.webkit.WebView" for child in node.iter()}
+    candidates = [node for node in nodes if id(node) in web_nodes and node.get("package") == PACKAGE
+                  and node.get("enabled") == "true" and node.get("clickable") == "true"
+                  and labelled_node("Online payment", [node]) is not None]
+    viewport = review_viewport(nodes)
+    if len(candidates) != 1 or viewport is None:
+        raise RuntimeError("Online payment requires one enabled clickable content control and a verified viewport")
+    frame = node_bounds(candidates[0])  # Signed coordinates; never mirror offscreen bounds.
+    if frame[0] < viewport[0] or frame[2] > viewport[2] or frame[3] - frame[1] > viewport[3] - viewport[1]:
+        raise RuntimeError("The complete Online payment control does not fit the content viewport")
+    return frame, viewport
+
+
+def tap_online_payment():
+    for attempt in range(3):
+        nodes = screen()
+        frame, viewport = online_payment_control(nodes)
+        if attempt == 0:
+            capture_payment_view("online-payment-before-position")
+        lower, upper = viewport[1] - frame[1], viewport[3] - frame[3]
+        if lower <= 0 <= upper:
+            break
+        if attempt == 2:
+            raise RuntimeError("Online payment remains behind app chrome after bounded positioning")
+        # Use the verified left gutter, outside every clickable content control.
+        controls = [node_bounds(node) for node in nodes if node.get("clickable") == "true"
+                    and node.get("class") != "android.webkit.WebView" and node_bounds(node)
+                    and node_bounds(node)[1] < viewport[3] and node_bounds(node)[3] > viewport[1]]
+        if not controls:
+            raise RuntimeError("Online payment has no content controls to establish a safe background gutter")
+        x = (viewport[0] + min(bounds[0] for bounds in controls)) // 2
+        if x <= viewport[0]:
+            raise RuntimeError("Online payment has no verified safe background gutter for positioning")
+        shift = (lower + upper) // 2
+        distance = (1 if shift > 0 else -1) * max(8, min(abs(shift), (viewport[3] - viewport[1]) // 4))
+        y = (viewport[1] + viewport[3]) // 2
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + distance), "600")
+    capture_payment_view("online-payment-before-tap")
+    # The screenshot can take time: fail closed if the target moved before input.
+    confirmed = screen()
+    if online_payment_control(confirmed) != (frame, viewport):
+        raise RuntimeError("Online payment geometry changed before its single tap")
+    point = ((frame[0] + frame[2]) // 2, (frame[1] + frame[3]) // 2)
+    evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
+    if evidence:
+        directory = Path(evidence)
+        (directory / "online-payment-tap.xml").write_text(adb("shell", "cat", "/sdcard/onesa-qualification.xml"))
+        (directory / "online-payment-tap.json").write_text(json.dumps({
+            "label": "Online payment", "bounds": frame, "point": point, "contentViewport": viewport,
+            "enabled": True, "clickable": True, "geometryRechecked": True,
+        }, indent=2) + "\n")
+    print("Tapping the verified Online payment content control once: bounds=" + str(frame) + " point=" + str(point), flush=True)
+    adb("shell", "input", "tap", str(point[0]), str(point[1]))
+    if not screen():
+        raise RuntimeError("A fresh accessibility snapshot was unavailable after Online payment")
+    capture_payment_view("online-payment-after-tap")
 
 
 def native_payment_options(nodes):
@@ -368,7 +429,7 @@ if __name__ == "__main__":
             if opened_checkout and not selected_online and locate("Online payment", exact=True, nodes=nodes):
                 if locate("Cash with an agent", exact=True, nodes=nodes):
                     print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED", flush=True)
-                tap("Online payment", exact=True)
+                tap_online_payment()
                 selected_online = True
                 continue
             if locate("Online checkout is not enabled here", nodes=nodes):
