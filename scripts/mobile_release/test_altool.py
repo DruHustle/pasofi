@@ -76,7 +76,7 @@ class AltoolCapabilityTests(unittest.TestCase):
         lines = output.getvalue().splitlines()
         self.assertFalse(json.loads(lines[0].split(" ", 1)[1])["privateKeysDirectory"])
         self.assertTrue(json.loads(lines[1].split(" ", 1)[1])["privateKeysDirectory"])
-        self.assertEqual(json.loads(lines[2].split(" ", 1)[1]),
+        self.assertEqual(json.loads(lines[3].split(" ", 1)[1]),
                          {"exercised": False, "reason": "required-options-not-advertised"})
         proof.assert_not_called()
         provider.assert_not_called()
@@ -88,6 +88,9 @@ class AltoolCapabilityTests(unittest.TestCase):
         def run(args, **kwargs):
             if args[0] != "/usr/bin/sandbox-exec":
                 return original_run(args, **kwargs)
+            if args[-1] == "/usr/bin/true":
+                self.assertEqual(args, ["/usr/bin/sandbox-exec", "-p", fixture.NO_NETWORK, "/usr/bin/true"])
+                return subprocess.CompletedProcess(args, 0, b"", b"")
             self.assertEqual(args[:5], ["/usr/bin/sandbox-exec", "-p", fixture.NO_NETWORK, "xcrun", "altool"])
             self.assertIn("--generate-jwt", args)
             self.assertNotIn("API_PRIVATE_KEYS_DIR", kwargs["env"])
@@ -112,6 +115,53 @@ class AltoolCapabilityTests(unittest.TestCase):
         self.assertIn('"signatureVerified": true', output.getvalue())
         self.assertIn("ALTOOL_SYNTHETIC_KEY_CLEANUP_CONFIRMED", output.getvalue())
         provider.assert_not_called()
+
+    def test_synthetic_failure_classification_never_echoes_private_output(self):
+        cases = {
+            "sandbox-not-applied": b"sandbox-exec: sandbox_apply: Operation not permitted",
+            "sandbox-launch-failed": b"sandbox-exec: execvp: No such file or directory",
+            "unsupported-option": b"Error: Unknown argument '--synthetic-private-option'",
+            "missing-option": b"Missing required argument synthetic-private-value",
+            "key-read-or-parse": b"Failed to read private key /synthetic-private-path",
+            "network-denied": b"Network operation denied: synthetic-private-value",
+            "unclassified": b"synthetic-private-value",
+        }
+        for expected, output in cases.items():
+            with self.subTest(reason=expected):
+                self.assertEqual(fixture.failure_reason(subprocess.CompletedProcess([], 1, b"", output)), expected)
+        self.assertEqual(fixture.failure_reason(subprocess.CompletedProcess([], 0, b"", b"")), "none")
+
+    def test_public_help_excerpt_is_bounded_and_contains_actual_usage_context(self):
+        usage = "altool --generate-jwt --api-key <id> --api-issuer <uuid> --p8-file-path <path>"
+        help_text = (usage + "\n" + "long public help line " * 1000).encode()
+        result = fixture.public_jwt_help((b"", help_text))
+        self.assertIn(usage, result["excerpt"])
+        self.assertLessEqual(len(result["excerpt"]), 4096)
+        self.assertTrue(result["truncated"])
+        self.assertTrue(fixture.capabilities(help_text)["canonicalApiKey"])
+        self.assertTrue(fixture.capabilities(help_text)["canonicalApiIssuer"])
+
+    def test_failed_sandbox_control_never_runs_jwt_and_cleans_generated_key(self):
+        original_run = subprocess.run
+        observed = {}
+
+        def run(args, **kwargs):
+            if args[0] != "/usr/bin/sandbox-exec":
+                return original_run(args, **kwargs)
+            self.assertEqual(args[-1], "/usr/bin/true")
+            observed["directory"] = kwargs["cwd"]
+            return subprocess.CompletedProcess(args, 1, b"", b"sandbox_apply: Operation not permitted")
+
+        with patch.object(fixture.sys, "platform", "darwin"), patch.dict(os.environ, {"CI": "1"}), \
+                patch("upload.altool_help", return_value=(b"--p8-file-path --apiKey --apiIssuer --generate-jwt", b"")), \
+                patch.object(fixture.Path, "is_file", return_value=True), patch("subprocess.run", side_effect=run), \
+                patch("sys.stdout", new_callable=io.StringIO) as output, \
+                self.assertRaisesRegex(ValueError, "network sandbox control failed"):
+            fixture.main()
+        self.assertFalse(observed["directory"].exists())
+        self.assertIn('"failureReason": "sandbox-not-applied"', output.getvalue())
+        self.assertIn("ALTOOL_SYNTHETIC_KEY_CLEANUP_CONFIRMED", output.getvalue())
+        self.assertNotIn("ALTOOL_SYNTHETIC_JWT_COMMAND", output.getvalue())
 
     def test_jwt_parser_rejects_wrong_identity_malformed_and_ambiguous_tokens(self):
         header = upload.b64url(json.dumps({"alg": "ES256", "kid": "SYNTHETIC1"}).encode())
