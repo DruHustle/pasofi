@@ -10,7 +10,7 @@ async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{co
 // persistContext runs in the attempt-creation transaction, so provider-specific
 // context (e.g. a sealed payer number) is durable before any provider call.
 export async function beginProviderPayment(pool:Pool,customerId:string,orderId:string,requestKey:string,siteId:string,methodCode:string,eligibility:Eligibility,adapter:Adapter,
- persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>){
+ persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>,siteAvailable?:(client:PoolClient)=>Promise<boolean>){
  if(!SETTLEMENT_PROVIDERS.includes(adapter.provider))throw new PaymentError('provider_unavailable');
  customerId=customerId.toLowerCase();orderId=orderId.toLowerCase();requestKey=requestKey.toLowerCase();siteId=siteId.toLowerCase();
  const attempt=await tx(pool,async client=>{
@@ -23,8 +23,20 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
   const payable=(await client.query(`SELECT status='awaiting_payment' AND expired_unused_at IS NULL
     AND quote_expires_at>clock_timestamp() AS payable FROM purchase_orders WHERE id=$1`,[orderId])).rows[0].payable;
   const previous=await client.query('SELECT * FROM provider_payment_attempts WHERE customer_id=$1 AND request_key=$2',[customerId,requestKey]);
-  if(previous.rowCount){if(previous.rows[0].order_id!==orderId || previous.rows[0].site_id!==siteId || previous.rows[0].method_code!==methodCode || previous.rows[0].provider!==adapter.provider)throw new PaymentError('idempotency_conflict');const agentReplayAllowed=attribution?assertAgentAttemptReplay(attribution,order.rows[0],siteId,methodCode,adapter.provider):true;return {created:false,payable:payable&&agentReplayAllowed,row:previous.rows[0],order:order.rows[0],attribution};}
+  if(previous.rowCount){
+   const row=previous.rows[0];
+   if(row.order_id!==orderId||row.site_id!==siteId||row.method_code!==methodCode||row.provider!==adapter.provider)throw new PaymentError('idempotency_conflict');
+   const agentReplayAllowed=attribution?assertAgentAttemptReplay(attribution,order.rows[0],siteId,methodCode,adapter.provider):true;
+   // A lost response may still require remote creation. Recheck the site after
+   // acquiring the order lock, while preserving read-only recovery of this
+   // exact attempt when a concurrent pause has already committed.
+   const canInitiate=payable&&agentReplayAllowed&&(!siteAvailable||row.provider_reference||!['initiating','unknown'].includes(row.state)||await siteAvailable(client));
+   return {created:false,payable:!!canInitiate,row,order:order.rows[0],attribution};
+  }
   if(!payable)throw new PaymentError('order_not_payable');
+  // The boundary locks the current site row until this attempt commits. Its
+  // earlier public availability read alone cannot serialize a site pause.
+  if(siteAvailable&&!await siteAvailable(client))throw new PaymentError('site_unavailable');
   const method=eligibility?.method as {code?:unknown}|undefined;
   if(method?.code!==methodCode || !eligibleMethod(method,order.rows[0].currency,order.rows[0].price_minor,eligibility.merchantEnabledCodes,eligibility.siteQualifiedCodes))throw new PaymentError('method_not_qualified');
   const unresolved=await client.query("SELECT id FROM provider_payment_attempts WHERE order_id=$1 AND state IN ('initiating','unknown','pending','review')",[orderId]);

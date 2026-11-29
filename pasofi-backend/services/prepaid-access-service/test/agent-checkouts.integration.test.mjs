@@ -294,3 +294,38 @@ test('attribution cannot be added after payment starts and mismatched provider e
   intent.metadata.pasofi_site_id=originalSite;await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
  }finally{await f.cleanup();}
 });
+
+for(const retry of [false,true])test(`an ordinary customer checkout delayed on its order cannot ${retry?'retry an unknown payment':'start payment'} after its site is paused`,{skip:!database,timeout:15000},async()=>{
+ const f=await fixture(),blocker=await f.pool.connect();let pending;
+ try{
+  const order=f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
+  const key=randomUUID();let original;
+  if(retry){
+   f.stripe.loseResponse(true);original=f.expectCode(await f.start(order,'customer',key),200);
+   assert.equal(original.state,'unknown');assert.equal(f.stripe.createCalls.length,1);
+   f.stripe.loseResponse(false);
+  }
+  await blocker.query('BEGIN');
+  await blocker.query('SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE',[order.id]);
+  pending=f.start(order,'customer',key).then(result=>result);
+  const deadline=Date.now()+5000;let waiting=false;
+  while(!waiting&&Date.now()<deadline){
+   waiting=(await f.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0) AS waiting")).rows[0].waiting;
+   if(!waiting)await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.ok(waiting,'checkout must already have read the active site and be waiting for its order');
+  await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.site]);
+  await blocker.query('COMMIT');
+  const response=await pending;
+  if(retry){
+   assert.equal(response.statusCode,200,response.body);
+   assert.equal(response.json().attemptId,original.attemptId);
+   assert.equal(response.json().state,'unknown');assert.equal(response.json().stripe,null);
+  }else{
+   assert.equal(response.statusCode,409,response.body);
+   assert.equal(response.json().error,'site_unavailable');
+  }
+  assert.equal(f.stripe.createCalls.length,retry?1:0,'a confirmed site pause must prevent a later payment initiation');
+  assert.equal((await f.pool.query('SELECT id FROM provider_payment_attempts WHERE order_id=$1',[order.id])).rowCount,retry?1:0);
+ }finally{await blocker.query('ROLLBACK').catch(()=>{});if(pending)await pending;blocker.release();await f.cleanup();}
+});

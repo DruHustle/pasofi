@@ -9,6 +9,10 @@ on:
     paths:
       - 'pasofi-frontend/mobile/**'
       - '.github/workflows/mobile.yml'
+      # Store releases require these native checks on the exact main commit.
+      - '.github/workflows/mobile-internal-release.yml'
+      - '.github/mobile-release.json'
+      - 'scripts/mobile_release/**'
   workflow_dispatch:
 
 permissions:

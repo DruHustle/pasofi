@@ -104,7 +104,8 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    }else{
     let persist:((client:import('pg').PoolClient,attemptId:string)=>Promise<void>)|undefined;
     if(chosen instanceof EcoCashCheckoutAdapter&&!previous){const msisdn=payerNumber(b.payerMsisdn);persist=(client,attemptId)=>persistEcoCashContext(client,chosen.config,attemptId,msisdn);}
-    result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row));
+    result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row),async client=>
+     !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount);
    }
    return {...result,redirectUrl:null,simulation:SIMULATED_PROVIDERS.includes(chosen.provider),
     ...(chosen instanceof StripeAdapter?{stripe:await stripePresentation(pool,id,result.attemptId,chosen)}:{}),
