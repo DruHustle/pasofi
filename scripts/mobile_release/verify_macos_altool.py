@@ -78,6 +78,26 @@ def failure_reason(result):
     return "unclassified"
 
 
+def synthetic_failure_excerpt(result, private, key_id, generated_key_pem):
+    """Only the disposable-key fixture may expose this redacted failure excerpt."""
+    stream = "stderr" if result.stderr else "stdout"
+    raw = (result.stderr if result.stderr else result.stdout) or b""
+    release.require(len(raw) <= 256 * 1024, "Synthetic altool failure output exceeds bounds")
+    text = raw.decode(errors="replace")
+    body_lines = [line.strip() for line in generated_key_pem.splitlines() if line and not line.startswith("-----")]
+    sensitive = {generated_key_pem, generated_key_pem.replace("\n", "\\n"), "".join(body_lines),
+                 *body_lines, str(private), str(private.resolve()), key_id, SYNTHETIC_ISSUER}
+    for value in sorted(filter(None, sensitive), key=len, reverse=True):
+        text = text.replace(value, "<redacted-fixture-value>")
+    text = re.sub(r"-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)",
+                  "<redacted-private-key>", text, flags=re.S)
+    text = re.sub(r"eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "<redacted-jwt>", text)
+    text = re.sub(r"[A-Za-z0-9+/=_-]{48,}", "<redacted-data>", text)
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
+    text = "".join(char if char.isprintable() or char in "\n\t" else " " for char in text)
+    return {"stream": stream, "excerpt": text[:2048], "truncated": len(text) > 2048}
+
+
 def jwt_signature(output, key_id):
     """Accept one bounded ES256 token; never return its claims in diagnostics."""
     tokens = set(re.findall(rb"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?![A-Za-z0-9_-])", output))
@@ -134,6 +154,9 @@ def prove_key_selection(private):
     print("ALTOOL_SYNTHETIC_JWT_COMMAND " + json.dumps({"exitCode": result.returncode,
                                                         "networkDenied": True,
                                                         "failureReason": failure_reason(result)}, sort_keys=True), flush=True)
+    if result.returncode != 0:
+        print("ALTOOL_SYNTHETIC_FAILURE " + json.dumps(
+            synthetic_failure_excerpt(result, private, key_id, key.read_text()), sort_keys=True), flush=True)
     release.require(result.returncode == 0, "Offline synthetic altool JWT command failed")
     output = (result.stdout or b"") + b"\n" + (result.stderr or b"")
     release.require(len(output) <= 256 * 1024, "Offline synthetic altool JWT output exceeds bounds")

@@ -141,6 +141,27 @@ class AltoolCapabilityTests(unittest.TestCase):
         self.assertTrue(fixture.capabilities(help_text)["canonicalApiKey"])
         self.assertTrue(fixture.capabilities(help_text)["canonicalApiIssuer"])
 
+    def test_generated_failure_excerpt_redacts_key_identifiers_paths_and_jwt_before_bounding(self):
+        private = Path("/synthetic-owned-directory")
+        key_id = "SYNTHETIC1"
+        body = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/abcdefghijklmnopqrstuvwxABCD"
+        pem = "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----\n"
+        token = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJmaXh0dXJlIn0.c3ludGhldGljLXNpZ25hdHVyZQ"
+        diagnostic = "xcrun: error: fixture operation failed\n" + "\n".join((
+            pem, body, key_id, fixture.SYNTHETIC_ISSUER, str(private / "key.p8"), token))
+        for stderr in (True, False):
+            result = subprocess.CompletedProcess([], 1, b"ignored stdout" if stderr else diagnostic.encode(),
+                                                 diagnostic.encode() if stderr else b"")
+            excerpt = fixture.synthetic_failure_excerpt(result, private, key_id, pem)
+            self.assertEqual(excerpt["stream"], "stderr" if stderr else "stdout")
+            self.assertIn("xcrun: error: fixture operation failed", excerpt["excerpt"])
+            for value in (pem, body, key_id, fixture.SYNTHETIC_ISSUER, str(private), token, "ignored stdout"):
+                self.assertNotIn(value, excerpt["excerpt"])
+        bounded = fixture.synthetic_failure_excerpt(subprocess.CompletedProcess([], 1, b"", b"public error " * 1000),
+                                                     private, key_id, pem)
+        self.assertEqual(len(bounded["excerpt"]), 2048)
+        self.assertTrue(bounded["truncated"])
+
     def test_failed_sandbox_control_never_runs_jwt_and_cleans_generated_key(self):
         original_run = subprocess.run
         observed = {}
