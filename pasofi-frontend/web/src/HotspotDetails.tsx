@@ -46,7 +46,7 @@ export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }
     try {
       await navigator.clipboard.writeText(value);
       if (mounted.current && request === copyRequest.current && isActive?.() !== false) {
-        setCopyResult({ message: `${label} copied for ${hotspot.name}.` });
+        setCopyResult({ message: `${label} copied.` });
       }
     } catch {
       if (mounted.current && request === copyRequest.current && isActive?.() !== false) {
@@ -59,9 +59,9 @@ export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }
     <h3 ref={heading} tabIndex={-1}>{hotspot.name}</h3>
     <p>{hotspot.address ?? hotspot.description}</p>
     <div className="pasofi-location-actions">
-      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name} in Google Maps`}>Get directions</a>
-      <button type="button" aria-label={`Copy ${hotspot.address ? 'address' : 'map link'} for ${hotspot.name}`} onClick={() => void copyLocation()}>Copy {hotspot.address ? 'address' : 'map link'}</button>
       <WhatsAppLink className="pasofi-location-contact"/>
+      <button type="button" aria-label={`Copy Address for ${hotspot.name}${hotspot.address ? '' : ' (map link)'}`} onClick={() => void copyLocation()}>Copy Address</button>
+      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Get Directions to ${hotspot.name} in Google Maps`}>Get Directions</a>
     </div>
     {copyResult && <div className="pasofi-location-copy-result">
       <p role="status">{copyResult.message}</p>

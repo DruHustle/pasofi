@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { characterCount, helpChatAnswer, helpChatHistory, limitQuestion, type HelpTurn } from '../src/help-chat';
 
 type ChatReply = { status?: number; body: unknown; headers?: Record<string, string> };
@@ -31,6 +31,30 @@ async function fixture(page: Page, options: { available?: boolean; post?: (body:
   return state;
 }
 
+// Capture a real viewport in two useful positions. A tall element screenshot
+// expands its clipping region and can composite fixed navigation over content
+// that was not actually behind it in the original viewport.
+async function viewportEvidence(page: Page, start: Locator, visible: Locator[], path: string) {
+  const header = page.getByRole('banner');
+  const top = await start.evaluate(node => node.getBoundingClientRect().top);
+  const headerBottom = await header.evaluate(node => Math.max(0, node.getBoundingClientRect().bottom));
+  await page.evaluate(delta => window.scrollBy({ top: delta, behavior: 'instant' }), top - headerBottom - 16);
+  for (const item of visible) await expect(item).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => {
+    const bottom = await header.evaluate(node => Math.max(0, node.getBoundingClientRect().bottom));
+    const navigation = await page.getByRole('navigation', { name: 'Main navigation', exact: true }).boundingBox();
+    const viewport = page.viewportSize()!;
+    return (await Promise.all(visible.map(async (item, index) => {
+      const box = await item.boundingBox();
+      const inside = !!box && box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height;
+      const belowHeader = !!box && box.y >= bottom;
+      const navigationClear = !box || !navigation || !(box.x < navigation.x + navigation.width && box.x + box.width > navigation.x && box.y < navigation.y + navigation.height && box.y + box.height > navigation.y);
+      return inside && belowHeader && navigationClear ? null : { index, box, headerBottom: bottom, navigation, viewport, inside, belowHeader, navigationClear };
+    }))).filter(Boolean);
+  }).toEqual([]);
+  await page.screenshot({ path });
+}
+
 for (const width of [320, 1280]) test('guest AI conversation keeps plain text, bounded history and no session cookies at ' + width + 'px', async ({ page, baseURL }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   await page.context().addCookies([{ name: 'pasofi_test_session', value: 'synthetic-cookie', url: baseURL! }]);
@@ -41,6 +65,7 @@ for (const width of [320, 1280]) test('guest AI conversation keeps plain text, b
   const input = chat.getByRole('textbox', { name: 'Your PasoFi question', exact: true });
   await expect(input).toBeEnabled();
   await expect(chat).toContainText('Messages are sent to Onesa AI.');
+  await viewportEvidence(page, chat.locator('.help-chat-header'), [chat.getByRole('heading', { name: 'Ask PasoFi', exact: true }), chat.locator('.help-chat-intro'), chat.locator('.help-chat-privacy')], testInfo.outputPath('ai-help-intro-' + width + '.png'));
   await chat.getByRole('button', { name: 'How do I use a voucher?', exact: true }).click();
   await expect(input).toBeFocused(); await expect(input).toHaveValue('How do I use a voucher?');
   expect(state.posts).toHaveLength(0);
@@ -54,7 +79,9 @@ for (const width of [320, 1280]) test('guest AI conversation keeps plain text, b
   await expect(chat.getByRole('log')).toContainText(literal);
   await expect(chat.getByRole('log').locator('b,a,script')).toHaveCount(0);
   await expect(chat.getByText('Related help', { exact: true })).toHaveCount(4);
-  await expect(chat.getByRole('link', { name: 'Chat on WhatsApp +263 715 092 221', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toHaveText('Chat on WhatsApp');
+  await expect(chat.locator('.help-chat-contact')).not.toContainText(/\+?263[\s-]*715[\s-]*092[\s-]*221/);
   await expect(page.getByText('Reviewed FAQ', { exact: true })).toBeVisible();
   expect(state.requests.filter(request => request.path.startsWith('/api/help/chat')).every(request => !request.cookie)).toBe(true);
   expect(state.requests.find(request => request.path === '/api/capabilities')?.cookie).toContain('pasofi_test_session=synthetic-cookie');
@@ -63,7 +90,10 @@ for (const width of [320, 1280]) test('guest AI conversation keeps plain text, b
   for (const control of [input, chat.getByRole('button', { name: 'Send question', exact: true })]) {
     const box = await control.boundingBox(); expect(box!.height).toBeGreaterThanOrEqual(44);
   }
-  await chat.screenshot({ path: testInfo.outputPath('ai-help-conversation-' + width + '.png') });
+  await input.focus(); await expect(input).toBeFocused();
+  const latestAnswer = chat.locator('.help-chat-message-assistant').last();
+  await viewportEvidence(page, latestAnswer, [latestAnswer, input, chat.getByRole('button', { name: 'Send question', exact: true }), chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })], testInfo.outputPath('ai-help-conversation-' + width + '.png'));
+  await expect(input).toBeFocused();
 });
 
 test('unavailable AI keeps reviewed Help and WhatsApp without generating a substitute answer', async ({ page }) => {
@@ -72,7 +102,7 @@ test('unavailable AI keeps reviewed Help and WhatsApp without generating a subst
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
   await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
-  await expect(chat.getByRole('link', { name: 'Chat on WhatsApp +263 715 092 221', exact: true })).toBeVisible();
+  await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.posts).toHaveLength(0);
   state.available = true;
   await chat.getByRole('button', { name: 'Check AI availability', exact: true }).click();
