@@ -38,7 +38,7 @@ permissions:
   actions: read
 jobs:
   installed-ios-account:
-    name: ${{ inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-header-trace-20261129' && 'installed-ios-header-diagnostic' || inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
     runs-on: ${{ inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 35
     defaults:
@@ -50,12 +50,17 @@ jobs:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ inputs.require_connection && 'true' || 'false' }}
       PASOFI_IOS_TOOLCHAIN: ${{ inputs.ios_toolchain || 'current' }}
+      PASOFI_HEADER_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-header-trace-20261129' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
       - name: Select and record the installed qualification toolchain
         run: |
+          if [ "$PASOFI_HEADER_DIAGNOSTICS" = true ]; then
+            test "$PASOFI_IOS_TOOLCHAIN" = current
+            test "$PASOFI_REQUIRE_NATIVE_CONNECTION" = true
+          fi
           case "$PASOFI_IOS_TOOLCHAIN" in
             current) ;;
             27.2)
@@ -70,6 +75,10 @@ jobs:
           esac
           check="$RUNNER_TEMP/pasofi-installed-client"
           mkdir -p "$check"
+          if [ "$PASOFI_HEADER_DIAGNOSTICS" = true ]; then
+            printf '%s\n' 'BUFFERED_SIMULATOR_DIAGNOSTIC; not plain application or store release qualification.' > "$check/OBSERVATION_MODE.txt"
+            cat "$check/OBSERVATION_MODE.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
           xcodebuild -version > "$check/XCODE_VERSION.txt"
           printf '%s\n' "$PASOFI_IOS_TOOLCHAIN" > "$check/REQUESTED_TOOLCHAIN.txt"
       - name: Download the release candidate and verify its checksum
@@ -165,6 +174,10 @@ jobs:
           if [ -d "$check/InstalledClient.xcresult" ]; then
             xcrun xcresulttool export attachments --path "$check/InstalledClient.xcresult" --output-path "$check/attachments"
           fi
+      - name: Export buffered simulator header evidence after the original observation
+        if: always() && env.PASOFI_HEADER_DIAGNOSTICS == 'true'
+        timeout-minutes: 2
+        run: python3 scripts/capture-ios-header-diagnostics.py
       - name: Retain source-bound installed UI observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -176,6 +189,9 @@ jobs:
             ${{ runner.temp }}/pasofi-installed-client/INSTALLED_SOURCE_SHA.txt
             ${{ runner.temp }}/pasofi-installed-client/XCODE_VERSION.txt
             ${{ runner.temp }}/pasofi-installed-client/REQUESTED_TOOLCHAIN.txt
+            ${{ runner.temp }}/pasofi-installed-client/OBSERVATION_MODE.txt
             ${{ runner.temp }}/pasofi-installed-client/SIMULATOR_*.json
+            ${{ runner.temp }}/pasofi-installed-client/HEADER_DIAGNOSTIC*.json
+            ${{ runner.temp }}/pasofi-installed-client/HEADER_DIAGNOSTIC_STATUS.txt
           if-no-files-found: warn
           retention-days: 3

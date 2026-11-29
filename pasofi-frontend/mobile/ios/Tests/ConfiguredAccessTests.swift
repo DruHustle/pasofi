@@ -334,7 +334,7 @@ final class ConfiguredAccessTests: XCTestCase {
         // Target the actual actionable button, not a similarly labelled static text
         // descendant of the WebView. An apparent tap must not count as account entry.
         openAccount.tap()
-        print("PASOFI_OPENED_ACCOUNT")
+        print("PASOFI_ACCOUNT_HEADER_TAP_ATTEMPTED")
         // A configured service may offer the real Onesa sign-in entry, or an
         // explicit unavailable state. Neither is allowed to remain on a spinner.
         let expectedGate = app.descendants(matching: .any).matching(NSPredicate(

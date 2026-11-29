@@ -35,6 +35,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ app: UIApplication, open url: URL,
                      options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        #if targetEnvironment(simulator) && PASOFI_HEADER_DIAGNOSTICS
+        if PasoFiHeaderDiagnosticWindow.consume(url) { return true }
+        #endif
         if PasoFiStripePlugin.consumeReturnURL(url) || PasoFiCustomerApiPlugin.consumeAccountReturn(url) { return true }
         return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
     }

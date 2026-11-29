@@ -48,6 +48,9 @@ defaults:
 
 jobs:
   android:
+    # The isolated manual header trace is an iPhone simulator investigation.
+    # All normal branch, PR and release gates keep their existing behavior.
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/qa/ios-header-trace-20261129'
     name: Android debug APK (API unconfigured)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -134,7 +137,7 @@ jobs:
           retention-days: 3
 
   ios:
-    name: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-header-trace-20261129' && 'iOS buffered header diagnostic (simulator only)' || github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
     outputs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
     # Preserve the current Intel qualification environment by default. The
@@ -143,6 +146,7 @@ jobs:
     timeout-minutes: 55
     env:
       PASOFI_IOS_TOOLCHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain || 'current' }}
+      PASOFI_HEADER_DIAGNOSTICS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-header-trace-20261129' && 'true' || 'false' }}
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -157,6 +161,11 @@ jobs:
           cache-dependency-path: pasofi-frontend/mobile/package-lock.json
       - name: Select and verify the requested Xcode toolchain
         run: |
+          if [ "$PASOFI_HEADER_DIAGNOSTICS" = true ]; then
+            test "$PASOFI_IOS_TOOLCHAIN" = current
+            test '${{ inputs.require_native_connection }}' = true
+            echo 'Simulator-only buffered header diagnostic; not store or release qualification.' >> "$GITHUB_STEP_SUMMARY"
+          fi
           case "$PASOFI_IOS_TOOLCHAIN" in
             current) ;;
             27.2)
@@ -246,6 +255,7 @@ jobs:
           mkdir -p native-build
           cp ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved native-build/ios-package-resolved.json
       - name: Compile unsigned Release simulator app
+        if: env.PASOFI_HEADER_DIAGNOSTICS != 'true'
         run: |
           # Stripe's source package prints analytics payloads under DEBUG.
           # Compile the tested simulator build in Release, with API still unconfigured.
@@ -261,6 +271,7 @@ jobs:
             DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO build
           cmp native-build/ios-package-resolved.json ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Verify simulator executable and report its checksum
+        if: env.PASOFI_HEADER_DIAGNOSTICS != 'true'
         run: |
           executable=native-build/ios/Build/Products/Release-iphonesimulator/App.app/App
           test -x "$executable"
@@ -268,6 +279,10 @@ jobs:
       - name: Select physical-device archive qualification
         id: device_archive
         run: |
+          if [ "$PASOFI_HEADER_DIAGNOSTICS" = true ]; then
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           paths=$(git -C ../.. diff --name-only HEAD^1 HEAD -- .github/workflows/mobile.yml pasofi-frontend/mobile/ios pasofi-frontend/mobile/src pasofi-frontend/mobile/package-lock.json)
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || -n "$paths" ]]; then
             echo 'required=true' >> "$GITHUB_OUTPUT"
@@ -346,6 +361,7 @@ jobs:
           compression-level: 0
           retention-days: 3
       - name: Package simulator app without losing executable permissions
+        if: env.PASOFI_HEADER_DIAGNOSTICS != 'true'
         run: |
           mkdir -p native-artifacts
           tar -czf native-artifacts/pasofi-api-unconfigured-ios-simulator.tar.gz \
@@ -360,7 +376,7 @@ jobs:
           shasum -a 256 pasofi-api-unconfigured-ios-simulator.tar.gz > SHA256SUMS.txt
           shasum -a 256 --check SHA256SUMS.txt
       - name: Upload iOS simulator preview
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.PASOFI_HEADER_DIAGNOSTICS != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pasofi-ios-api-unconfigured-simulator-${{ github.sha }}
@@ -372,15 +388,21 @@ jobs:
         id: configured
         env:
           VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+          VITE_PASOFI_HEADER_DIAGNOSTICS: ${{ env.PASOFI_HEADER_DIAGNOSTICS == 'true' && '1' || '0' }}
         run: |
           npm run build
           npx --no-install cap copy ios
+          diagnostic_flags=()
+          if [ "$PASOFI_HEADER_DIAGNOSTICS" = true ]; then
+            diagnostic_flags+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PASOFI_HEADER_DIAGNOSTICS')
+          fi
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath native-build/ios \
             -clonedSourcePackagesDirPath "$PASOFI_SWIFTPM_DIRECTORY/SourcePackages" \
             -packageCachePath "$PASOFI_SWIFTPM_DIRECTORY/Cache" -disablePackageRepositoryCache \
             -disableAutomaticPackageResolution -scmProvider system CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO \
+            "${diagnostic_flags[@]}" \
             PASOFI_SIMULATOR_ENTITLEMENTS="$PWD/ios/Tests/SimulatorKeychain.entitlements" build
           app="native-build/ios/Build/Products/Release-iphonesimulator/App.app"
           # Simulator securityd reads Xcode's link-time simulated entitlements.
