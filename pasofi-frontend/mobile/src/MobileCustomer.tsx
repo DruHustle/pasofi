@@ -19,7 +19,7 @@ const webShortcuts = {
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
-export default function MobileCustomer({ close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close }: { close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void }) {
+export default function MobileCustomer({ close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close, goWifi }: { close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void; goWifi: () => void }) {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null), [message, setMessage] = useState(''), [loading, setLoading] = useState(true);
   const [accountDisabled, setAccountDisabled] = useState(false);
   const [screen, setScreen] = useState<'account' | 'recover' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
@@ -67,6 +67,7 @@ export default function MobileCustomer({ close, initialTab = 'access', navigatio
   const navigate = (destination: CustomerTab) => { setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   return <div className="mobile-customer"><nav className="mobile-account-links" aria-label="Account tools">
     <button onClick={close}>← Back to PasoFi</button>
+    {!loading && <button onClick={goWifi}>My WiFi</button>}
     {!loading && !showShortcutFallback && <RegistrationLink tab={activeTab}/>}
     {!loading && !showShortcutFallback && (!capabilities || !usesNativeCustomerApi) && <a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a>}
     {capabilities && <>

@@ -56,7 +56,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={busy} onClick={() => signIn()}>
       {busy ? 'Opening sign-in…' : retryAccount ? 'Sign in with a different account' : 'Sign in'}
     </button>
-    {primary && <p className="pf-onesa-sign-in-hint">New to PasoFi. <a href={registrationUrl('user')} aria-disabled={busy || undefined} onClick={event => {
+    {primary && <p className="pf-onesa-sign-in-hint">New to PasoFi? <a href={registrationUrl('user')} aria-disabled={busy || undefined} onClick={event => {
       if (busy) event.preventDefault();
       else rememberRegistration();
     }}>Sign up</a>.</p>}

@@ -140,7 +140,7 @@ export default function MobileApp() {
       <button className="mobile-brand" aria-label="PasoFi home" aria-describedby="pasofi-product-family" onClick={() => accountOpen ? leaveAccount('home') : choose('home')}><span className="mobile-brandmark"><Icon name="wifi" /></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></button>
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount() : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} goWifi={() => accountFeature('wifi')} /></AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
       {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
 
@@ -152,11 +152,10 @@ export default function MobileApp() {
         </section>
         <section className="mobile-quick-actions" aria-label="Quick actions">
           <button onClick={() => accountFeature('voucher')}><span><Icon name="voucher" /></span>Redeem voucher</button>
+          <button onClick={() => choose('locations')}><span><Icon name="pin" /></span>Hotspot locations</button>
           <button onClick={() => accountFeature('access')}><span><Icon name="history" /></span>Check usage</button>
-          <button onClick={() => accountFeature('wifi')}><span><Icon name="wifi" /></span>My WiFi</button>
           <button onClick={() => choose('help')}><span><Icon name="help" /></span>Get help</button>
         </section>
-        <MobileLocations />
         <MobileCatalogue bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
         <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
           <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
@@ -173,7 +172,7 @@ export default function MobileApp() {
       </>}
 
       {tab === 'bundles' && <MobileCatalogue headingLevel={1} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} />}
-      {tab === 'locations' && <MobileLocations headingLevel={1} />}
+      {tab === 'locations' && <MobileLocations />}
 
       {tab === 'history' && <section aria-labelledby="mobile-history">
         <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">Your activity</h1><p>Keep track of your bundles and recent receipts.</p></div>

@@ -8,9 +8,9 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.goto('/');
     await expect(page.getByText('Offline preview')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true }).getByRole('listitem')).toHaveCount(2);
-    await expect(page.getByRole('link', { name: 'Directions to Kuwadzana', exact: true })).toHaveAttribute('href', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5');
-    await expect(page.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true })).toHaveAttribute('href', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86');
+    await expect(page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
+    await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
     const hero = page.locator('.mobile-hero-art img');
     await expect(hero).toHaveJSProperty('complete', true);
     expect(await hero.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);

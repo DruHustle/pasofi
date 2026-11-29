@@ -58,7 +58,7 @@ async function afterLaunchReads<T>(records: T[], path: (record: T) => string | u
 const requestPath = (request: NativeRequest) => request.path;
 const callPath = (call: { method: string; options: Record<string, unknown> }) => call.method === 'request' ? String(call.options.path) : undefined;
 async function nativeBridge(page: Page, handler: (request: NativeRequest) => NativeReply | NativeFailure | Promise<NativeReply | NativeFailure>,
-  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: (url: string) => Promise<string>; openDirections?: (url: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
+  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: (url: string) => Promise<string>; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   await page.exposeFunction('__syntheticCustomerApi', async (method: string, input: Record<string, unknown>) => {
     calls.push({ method, options: input });
@@ -66,11 +66,12 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
     if (method === 'authenticate' && options.authenticate) return {callback: await options.authenticate(String(input.authorizationUrl))};
     if (method === 'openDirections' && options.openDirections) return options.openDirections(String(input.url));
+    if (method === 'writeClipboard' && options.writeClipboard) return options.writeClipboard(String(input.string));
     if (method === 'cancel') { options.cancel?.(String(input.requestId)); return { requestId: input.requestId }; }
     if (method === 'request') return { requestId: input.requestId, ...await handler(input as NativeRequest) };
     throw Error('Unexpected native method');
   });
-  await page.addInitScript(({ platform, absent, apiOrigin, managed, publicDirections, launchUrlFailure, handoffPending }) => {
+  await page.addInitScript(({ platform, absent, apiOrigin, managed, publicDirections, publicClipboard, launchUrlFailure, handoffPending }) => {
     const runtime = window as any;
     let nextListener = 0;
     const identityListeners = new Map<string, (event: { url: string }) => void>();
@@ -107,6 +108,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
           if (launchUrlFailure) throw Error('Synthetic launch URL failure');
           return;
         }
+        if (plugin === 'Clipboard' && method === 'write' && publicClipboard) return runtime.__syntheticCustomerApi('writeClipboard', input);
         if (plugin === 'Browser' && method === 'close') return;
         if (plugin === 'Browser' && method === 'open') {
           if (publicDirections) return runtime.__syntheticCustomerApi('openDirections', { url: input.url });
@@ -133,13 +135,14 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
         {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'},{name:'getLaunchUrl',rtype:'promise'}]},
         {name:'Browser',methods:[{name:'open',rtype:'promise'},{name:'close',rtype:'promise'}]});
     } else if (publicDirections) runtime.Capacitor.PluginHeaders.push({ name: 'Browser', methods: [{ name: 'open', rtype: 'promise' }, { name: 'close', rtype: 'promise' }] });
+    if (publicClipboard) runtime.Capacitor.PluginHeaders.push({ name: 'Clipboard', methods: [{ name: 'write', rtype: 'promise' }] });
     runtime.browserApiFetches = 0;
     const originalFetch = window.fetch;
     window.fetch = (input, init) => {
       if (String(input).startsWith(apiOrigin)) { runtime.browserApiFetches++; return Promise.reject(Error('Unexpected browser API fallback')); }
       return originalFetch(input, init);
     };
-  }, { platform: options.platform || 'ios', absent: !!options.absent, apiOrigin, managed: Boolean(options.authenticate), publicDirections: Boolean(options.openDirections), launchUrlFailure: Boolean(options.launchUrlFailure), handoffPending: Boolean(options.handoffPending) });
+  }, { platform: options.platform || 'ios', absent: !!options.absent, apiOrigin, managed: Boolean(options.authenticate), publicDirections: Boolean(options.openDirections), publicClipboard: Boolean(options.writeClipboard), launchUrlFailure: Boolean(options.launchUrlFailure), handoffPending: Boolean(options.handoffPending) });
   return calls;
 }
 
@@ -407,7 +410,10 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
     for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['My WiFi', 'My WiFi']]) {
-      await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
+      if (action === 'My WiFi') {
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+        await page.getByRole('navigation', { name: 'Account tools' }).getByRole('button', { name: 'My WiFi', exact: true }).click();
+      } else await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await stableHeader();
       await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
@@ -473,33 +479,63 @@ function delayedCatalogueReply() {
   return { promise, resolve };
 }
 
-test('native Find Wi-Fi opens only the established public directions and remains discoverable from Help', async ({ page, configuredBaseURL }, testInfo) => {
+const mapTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X7sAAAAASUVORK5CYII=', 'base64');
+
+test('native Hotspot locations opens a dedicated clickable map and copies the published address or map link', async ({ page, configuredBaseURL }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const opened: string[] = [], requests: NativeRequest[] = [];
-  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, { openDirections: async url => { opened.push(url); } });
+  let tileRequests = 0;
+  await page.route('https://tile.openstreetmap.org/**', async route => { tileRequests++; await route.fulfill({ contentType: 'image/png', body: mapTile }); });
+  const opened: string[] = [], copied: string[] = [], requests: NativeRequest[] = [];
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, {
+    openDirections: async url => { opened.push(url); }, writeClipboard: async value => { copied.push(value); },
+  });
   await page.goto(configuredBaseURL);
-  const locations = page.getByRole('region', { name: 'Find Wi-Fi', exact: true });
+  const quickActions = page.getByRole('region', { name: 'Quick actions', exact: true });
+  await expect(quickActions.getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
+  await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
+  expect(tileRequests).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('home-four-shortcuts.png') });
+  await quickActions.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
+  const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
+  const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+  await expect(map.getByRole('link', { name: 'Google Maps directions to Kuwadzana', exact: true })).toHaveAttribute('href', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5');
+  await map.getByRole('link', { name: 'Google Maps directions to Kuwadzana', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(1);
+  await locations.getByRole('button', { name: 'Show Lawfield Farm on map', exact: true }).click();
+  await expect(map.getByRole('link', { name: 'Google Maps directions to Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations.getByRole('heading', { name: 'Kuwadzana', exact: true })).toBeVisible();
-  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true }).getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
   await expect(locations.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations).not.toContainText(/online|available now|buy here/i);
-  const quickActions = page.getByRole('region', { name: 'Quick actions', exact: true });
-  expect(await locations.evaluate(element => element.previousElementSibling?.getAttribute('aria-label'))).toBe('Quick actions');
-  await quickActions.evaluate(element => window.scrollTo({ top: element.getBoundingClientRect().top + window.scrollY - document.querySelector('.mobile-header')!.getBoundingClientRect().height - 12, behavior: 'instant' }));
-  await page.screenshot({ path: testInfo.outputPath('home-hotspot-cards.png') });
+  let directionCount = 1;
   for (const [name, url] of [['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'], ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']]) {
     const link = locations.getByRole('link', { name: `Directions to ${name}`, exact: true });
-    await expect(link).toHaveAttribute('href', url);
-    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(link).toHaveAttribute('href', url); await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     await link.click();
-    await expect.poll(() => opened.includes(url)).toBe(true);
+    await expect.poll(() => opened.length).toBe(++directionCount);
+    expect(opened.at(-1)).toBe(url);
   }
-  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await locations.getByRole('button', { name: 'Copy address for Kuwadzana', exact: true }).click();
+  await expect(locations.getByText('Address copied.', { exact: true })).toBeVisible();
+  await locations.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
+  await expect(locations.getByText('Map link copied.', { exact: true })).toBeVisible();
+  expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await expect(map.getByRole('link', { name: /^Google Maps directions to / })).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeInViewport();
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('hotspot-locations.png'), fullPage: true });
   await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true }).getByRole('listitem')).toHaveCount(2);
-  await page.screenshot({ path: testInfo.outputPath('hotspot-locations.png') });
   await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
   expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
@@ -507,14 +543,35 @@ test('native Find Wi-Fi opens only the established public directions and remains
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
-test('native directions failure stays in the app without automatic retries or browser-fetch fallback', async ({ page, configuredBaseURL }) => {
-  const opened: string[] = [];
-  await nativeBridge(page, availableCatalogueReply, { openDirections: async url => { opened.push(url); throw Error('Synthetic browser unavailable'); } });
+for (const clipboard of ['unavailable', 'denied'] as const) test(`native location copy ${clipboard} offers selected public text while map tiles and directions fail`, async ({ page, configuredBaseURL }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort());
+  const opened: string[] = [], copies: string[] = [];
+  const bridgeCalls = await nativeBridge(page, availableCatalogueReply, {
+    openDirections: async url => { opened.push(url); throw Error('Synthetic browser unavailable'); },
+    writeClipboard: async value => {
+      // Register the native method in both cases: a missing header on this
+      // custom platform would silently select Capacitor's browser clipboard.
+      if (clipboard === 'unavailable') throw Error('Synthetic clipboard unavailable');
+      copies.push(value); throw Error('Synthetic clipboard denied');
+    },
+  });
   await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  await expect(page.getByText('Map background is unavailable. Select a pin or use the location details below.', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
   await expect(page.getByText('Directions could not be opened. Please try again.', { exact: true })).toBeVisible();
   expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
-  await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
+  const fallback = page.getByRole('textbox', { name: 'Map link for Lawfield Farm', exact: true });
+  await expect(fallback).toHaveValue('https://maps.app.goo.gl/zmJ7f3DXCnHj58T86');
+  await expect(fallback).toHaveAttribute('readonly', '');
+  await expect(fallback).toBeFocused();
+  expect(await fallback.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86'.length]);
+  expect(bridgeCalls.filter(call => call.method === 'writeClipboard')).toHaveLength(1);
+  expect(copies.length).toBe(clipboard === 'denied' ? 1 : 0);
+  await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await expect(fallback).not.toBeFocused();
+  await expect(page.getByRole('region', { name: 'Hotspot map', exact: true })).toBeFocused();
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
@@ -845,6 +902,7 @@ for (const platform of ['ios', 'android'] as const) {
       ['Check usage', 'Check usage on the web', '#usage'],
       ['My WiFi', 'Open My WiFi on the web', '#wifi'],
     ]) {
+      if (title === 'My WiFi') await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
       await page.getByRole('button', { name: title, exact: true }).click();
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: 'This feature is currently unavailable in the app.' })).toBeVisible();

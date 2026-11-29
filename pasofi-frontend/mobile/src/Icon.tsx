@@ -1,7 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-export type IconName = 'wifi' | 'home' | 'bundles' | 'history' | 'account' | 'arrow' | 'voucher' | 'help' | 'clock' | 'check' | 'shield' | 'devices' | 'chevron' | 'globe' | 'lock' | 'spark' | 'info';
+export type IconName = 'wifi' | 'pin' | 'home' | 'bundles' | 'history' | 'account' | 'arrow' | 'voucher' | 'help' | 'clock' | 'check' | 'shield' | 'devices' | 'chevron' | 'globe' | 'lock' | 'spark' | 'info';
 const paths: Record<IconName, ReactNode> = {
+  pin: <><path d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></>,
   wifi: <><path d="M3 8.5a14 14 0 0 1 18 0M6.5 12a9 9 0 0 1 11 0M10 15.5a3.5 3.5 0 0 1 4 0"/><circle cx="12" cy="19" r=".7" fill="currentColor" stroke="none"/></>,
   home: <><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></>,
   bundles: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,

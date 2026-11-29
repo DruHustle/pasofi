@@ -49,12 +49,65 @@ test('Sign in goes directly to the provider while Sign up uses the approved enro
   releaseAvailability();
   const signIn = page.getByRole('button', {name:'Sign in',exact:true});
   await expect(signIn).toBeVisible();
-  await expect(page.getByText('New to PasoFi. Sign up.', { exact: true })).toBeVisible();
+  await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', {name:'Sign up',exact:true})).toHaveAttribute('href',
     'https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
   await signIn.click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize');
   expect(starts).toBe(1);
+});
+
+test('an inactive member session keeps sign-in and explicit guest continuation separate', async ({ page }) => {
+  const mutations: { method: string; path: string; body: unknown }[] = [];
+  let signedOut = false;
+  const authorizationUrl = 'https://auth.example.invalid/authorize?state=' + 'e'.repeat(43);
+  const savedPurchaseKey = 'pamofi.operation:customer:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:purchase-details';
+  const savedPurchase = JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex' }) });
+  await page.route('**/api/**', route => {
+    const request = route.request(), url = new URL(request.url());
+    const method = request.method(), path = url.pathname;
+    if (method !== 'GET') mutations.push({ method, path, body: request.postDataJSON() });
+    if (path === '/api/onesa/start' && method === 'POST') return route.fulfill({ json: { authorizationUrl } });
+    if (path === '/api/session' && method === 'DELETE') {
+      expect(request.headers()['x-pasofi-end-session']).toBe('onesa');
+      signedOut = true;
+      return route.fulfill({ json: {} });
+    }
+    if (method !== 'GET') return route.fulfill({ status: 405, json: { error: 'unexpected_mutation' } });
+    if (path === '/api/session') return route.fulfill({ status: 401, json: { error: signedOut ? 'not_authenticated' : 'onesa_sign_in_required' } });
+    if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: url.origin } });
+    if (path === '/api/capabilities') return route.fulfill({ json: { ...paused, staffSales: true, receiptPairing: true, paymentCheckout: true, vouchers: true } });
+    if (path === '/api/bundles') return route.fulfill({ json: { products: [bundle], candidate: false } });
+    if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
+    return route.fulfill({ status: 500, json: { error: 'unexpected_request' } });
+  });
+  await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic provider sign-in' }));
+  await page.goto('/#account');
+  const notice = page.locator('.customer-session-notice');
+  await expect(notice).toContainText('Your session is no longer active. Sign in to access your existing purchases, or continue as a guest to buy a new voucher.');
+  await expect(notice.getByText('You’ll return to Home to choose a bundle.', { exact: true })).toBeVisible();
+  await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: savedPurchaseKey, value: savedPurchase });
+  expect(mutations).toEqual([]);
+
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(authorizationUrl);
+  expect(mutations).toEqual([{ method: 'POST', path: '/api/onesa/start', body: { returnTo: '/#account' } }]);
+
+  // Returning without authenticating must still offer the explicit choice;
+  // beginning sign-in must not delete the old session or its saved purchase.
+  await page.goto('/#account');
+  await expect(notice.getByRole('button', { name: 'Continue as guest', exact: true })).toBeVisible();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), savedPurchaseKey)).toBe(savedPurchase);
+  expect(mutations).toHaveLength(1);
+  await notice.getByRole('button', { name: 'Continue as guest', exact: true }).click();
+  await expect(page).toHaveURL(/\/#home$/);
+  await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), savedPurchaseKey)).toBeNull();
+  expect(mutations).toEqual([
+    { method: 'POST', path: '/api/onesa/start', body: { returnTo: '/#account' } },
+    { method: 'DELETE', path: '/api/session', body: null },
+  ]);
 });
 
 test('Sign up preserves the selected screen through central enrollment even when direct signup is advertised', async ({ page }) => {
