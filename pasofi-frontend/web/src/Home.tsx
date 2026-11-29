@@ -2,7 +2,6 @@ import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import type { Capabilities } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import Icon from './Icon';
-import { hotspots } from './hotspot-locations';
 
 type Props = {
   capabilities: Capabilities | null; children: ReactNode;
@@ -42,19 +41,6 @@ export default function Home({ capabilities, children, browse, account, help }: 
     </section>
 
     {children}
-
-    <section className="pasofi-home-locations" aria-labelledby="home-locations-heading">
-      <h2 id="home-locations-heading">Find Wi-Fi</h2>
-      <p>Find a PasoFi location. Ask the local agent about opening hours and current Wi-Fi availability.</p>
-      <ul className="pasofi-home-location-list" aria-label="PasoFi locations">{hotspots.map(hotspot => <li key={hotspot.name}>
-        <span className="pasofi-home-section-icon"><Icon name="location"/></span>
-        <div>
-          <h3>{hotspot.name}</h3>
-          <p>{hotspot.description}</p>
-          <a className="pf-text-link" href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name}`}>Get directions</a>
-        </div>
-      </li>)}</ul>
-    </section>
 
     <details className="pasofi-home-guide"><summary><span className="pasofi-home-section-icon"><Icon name="bolt"/></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="plus"/></summary><ol>
       <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p><button className="pf-text-link" aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}>Find a location <Icon name="arrow"/></button></div></li>

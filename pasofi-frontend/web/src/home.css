@@ -20,15 +20,6 @@
 .pf-home .pasofi-home-actions > button:nth-child(n) > span { color: var(--home-blue); background: transparent; width: 22px; height: 22px; }
 .pf-home .pasofi-home-actions > button strong { font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--home-navy); }
 .pf-home .pasofi-home-actions > button:hover:not(:disabled) { border-color: var(--home-blue); background: #edf4ff; }
-.pasofi-home-locations { margin: 0 0 20px; }
-.pasofi-home-locations h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; color: var(--home-navy); }
-.pasofi-home-locations > p { margin: 8px 0 14px; font-size: 1rem; line-height: 1.6; color: var(--home-muted); }
-.pasofi-home-location-list { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0; }
-.pasofi-home-location-list > li { display: flex; gap: 12px; min-width: 0; padding: 16px; border: 1px solid #dae3da; border-radius: 12px; background: #fff; }
-.pasofi-home-location-list > li > div { min-width: 0; }
-.pasofi-home-location-list h3 { margin: 0 0 6px; font-size: 1rem; line-height: 1.4; color: var(--home-navy); }
-.pasofi-home-location-list p { margin: 0; font-size: 1rem; line-height: 1.5; color: var(--home-muted); }
-.pasofi-home-location-list .pf-text-link { min-height: 44px; font-size: .875rem; color: #084ac0; }
 .pasofi-home-guide { border: 1px solid #dae3da; border-radius: 12px; margin-top: 10px; background: #fff; scroll-margin-top: 16px; }
 .pasofi-home-guide > summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 78px; padding: 14px; }
 .pasofi-home-guide > summary::-webkit-details-marker { display: none; }
@@ -52,7 +43,6 @@
 .pasofi-home-story p { margin: 0 0 8px; color: var(--home-muted); font-size: 14px; line-height: 1.6; }
 .pasofi-home-story .pf-text-link { min-height: 44px; gap: 6px; color: #084ac0; }
 @media (min-width: 600px) {
-  .pasofi-home-location-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pasofi-home-story { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pasofi-home-story > div { padding: 24px; }
 }
@@ -68,7 +58,7 @@
   color: var(--home-navy);
 }
 .pasofi-map-dialog::backdrop { background: rgb(0 26 51 / .56); }
-.pasofi-map-dialog > header { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 16px; }
+.pasofi-map-dialog > header { position: sticky; top: 0; z-index: 1000; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 16px; background: #fff; border-bottom: 1px solid #dae3da; }
 .pasofi-map-dialog h2 { margin: 0; font-size: 18px; }
 .pasofi-map-dialog > header button {
   display: grid;
@@ -83,7 +73,7 @@
   cursor: pointer;
 }
 .pasofi-map-dialog > header button:hover { background: #edf4ff; }
-.pasofi-map-canvas, .pasofi-map-status { height: min(540px, calc(100dvh - 80px)); }
+.pasofi-map-canvas, .pasofi-map-status { height: clamp(220px, 42dvh, 340px); }
 .pasofi-map-status {
   display: grid;
   place-items: center;
@@ -92,6 +82,20 @@
   color: var(--home-muted);
 }
 .pasofi-map-tile-status { margin: 0; padding: 6px 16px; font-size: 13px; }
+.pasofi-locations-intro { margin: 0; padding: 12px 16px; color: var(--home-muted); font-size: 14px; line-height: 1.55; }
+.pasofi-location-list { display: grid; gap: 12px; list-style: none; margin: 0; padding: 16px; }
+.pasofi-location-list > li { min-width: 0; padding: 12px; border: 1px solid #dae3da; border-radius: 12px; background: #fff; }
+.pasofi-location-list h3 { margin: 0; }
+.pasofi-location-list h3 button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--home-navy); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+.pasofi-location-list h3 button:hover { color: #084ac0; }
+.pasofi-location-list h3 .pf-icon { width: 20px; height: 20px; flex-shrink: 0; color: #084ac0; }
+.pasofi-location-list h3 .pf-icon:last-child { margin-left: auto; width: 16px; }
+.pasofi-location-list p { margin: 4px 0 8px; color: var(--home-muted); font-size: 14px; line-height: 1.55; }
+.pasofi-location-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.pasofi-location-actions :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: #084ac0; font: inherit; font-size: 13px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.pasofi-location-list :is(a, button, input):focus-visible { outline: 3px solid #0070f2; outline-offset: 3px; }
+.pasofi-location-copy-result input { width: 100%; min-width: 0; padding: 10px; border: 1px solid #8c9fa2; border-radius: 6px; font: inherit; font-size: 14px; }
+@media (min-width: 600px) { .pasofi-location-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .pasofi-map-canvas .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
 .pasofi-map-marker::before {
   content: '';
@@ -117,6 +121,7 @@
   background: #fff;
 }
 .pasofi-map-popup { margin-right: 8px; }
+.pasofi-map-popup p { margin: 6px 0; }
 .pasofi-map-popup a { display: block; margin-top: 4px; }
 
 @media (min-width: 600px) {

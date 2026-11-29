@@ -400,6 +400,12 @@ final class ConfiguredAccessTests: XCTestCase {
             ("My WiFi", "My WiFi", "wifi")
         ]
         for (label, heading, screen) in destinations {
+            if label == "My WiFi" {
+                let account = button(app, "Account")
+                guard show(account, in: app, allowNavigation: true) else { XCTFail("Home did not expose Account"); return }
+                account.tap()
+                guard button(app, "My WiFi").waitForExistence(timeout: 22) else { XCTFail("Account tools did not expose My WiFi"); return }
+            }
             let entry = button(app, label)
             guard show(entry, in: app, allowNavigation: label == "History" || label == "Account") else {
                 XCTFail("Home did not expose " + label); return
@@ -419,15 +425,28 @@ final class ConfiguredAccessTests: XCTestCase {
             }
             guard returnHome(app) else { return }
         }
-        let find = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Find Wi-Fi")).firstMatch
-        guard show(find, in: app) else { XCTFail("Home did not expose its inline Find Wi-Fi section"); return }
-        capture(app, "PasoFi Home Find Wi-Fi section")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Find Wi-Fi")).firstMatch.exists, "Home must not retain the old inline location list")
+        let locationsEntry = button(app, "Hotspot locations")
+        guard show(locationsEntry, in: app) else { XCTFail("Home did not expose Hotspot locations"); return }
+        locationsEntry.tap()
+        let hubHeading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Hotspot locations")).firstMatch
+        guard hubHeading.waitForExistence(timeout: 10), header(app, screen: "locations-hub", baseline: baseline) != nil else {
+            XCTFail("The Hotspot locations shortcut did not open its map hub"); return
+        }
         for name in ["Kuwadzana", "Lawfield Farm"] {
+            let pin = button(app, name)
+            guard pin.waitForExistence(timeout: 10), show(pin, in: app) else { XCTFail("The hotspot map lacks its selectable pin: " + name); return }
+        }
+        for (name, action, confirmation) in [("Kuwadzana", "Copy address", "Address copied."), ("Lawfield Farm", "Copy map link", "Map link copied.")] {
             let directions = app.links.matching(NSPredicate(format: "label ==[c] %@", "Directions to " + name)).firstMatch
             guard show(directions, in: app) else { XCTFail("The public location lacks its directions link: " + name); return }
+            let copy = button(app, action + " for " + name)
+            guard show(copy, in: app) else { XCTFail("The public location lacks its labelled copy action: " + name); return }
+            copy.tap()
+            guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
             capture(app, "PasoFi public location - " + name)
         }
-        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; both inline Home location cards and directions controls observed; no direction, geolocation or online-status check performed")
+        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; dedicated map pins, location cards, directions controls and public address/map-link copy observed; no direction, geolocation or online-status check performed")
         guard returnHome(app) else { return }
         button(app, "Help").tap()
         let helpLocations = button(app, "Find Wi-Fi locations")
