@@ -481,6 +481,24 @@ function delayedCatalogueReply() {
 
 const mapTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X7sAAAAASUVORK5CYII=', 'base64');
 
+async function zoomOutAndSettle(map: Locator) {
+  const pins = map.getByRole('button', { name: /^(Kuwadzana|Lawfield Farm)$/ });
+  await expect(pins).toHaveCount(2);
+  const separation = () => pins.evaluateAll(elements => {
+    if (elements.length !== 2) return Number.POSITIVE_INFINITY;
+    const [first, second] = elements.map(element => element.getBoundingClientRect());
+    if (!first.width || !first.height || !second.width || !second.height) return Number.POSITIVE_INFINITY;
+    return Math.abs(first.x + first.width / 2 - second.x - second.width / 2);
+  });
+  const before = await separation();
+  expect(Number.isFinite(before) && before > 0).toBe(true);
+  await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  // Leaflet starts zoom on a later frame: first observe the real zoom result.
+  await expect.poll(separation).toBeLessThan(before * 0.75);
+  await expect.poll(() => map.evaluate(canvas =>
+    !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'))).toBe(true);
+}
+
 async function expectSettledLocationPopup(map: Locator, manual = false) {
   await expect.poll(() => map.evaluate((canvas, manual) => {
     const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])');
@@ -527,6 +545,41 @@ async function expectSettledLocationPopup(map: Locator, manual = false) {
   });
 }
 
+test('a native pin selected before the zoom frame keeps its actions visible after zooming', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
+  const copied: string[] = [], requests: NativeRequest[] = [];
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, {
+    writeClipboard: async value => { copied.push(value); },
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  const zoomOut = map.getByRole('button', { name: 'Zoom out', exact: true });
+  await zoomOut.evaluate(control => {
+    const pin = control.closest('[aria-label="Hotspot map"]')!.querySelector<HTMLElement>('[aria-label="Lawfield Farm"]')!;
+    // Queue the actual pin keyboard handler in the zoom click task, before Leaflet's next frame.
+    control.addEventListener('click', () => {
+      pin.focus({ preventScroll: true });
+      pin.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+    }, { once: true });
+  });
+  await zoomOut.click();
+  const copy = map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true });
+  await copy.focus(); await copy.press('Enter');
+  await expect(map.getByText('Map link copied.', { exact: true })).toBeVisible();
+  expect(copied).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await expectSettledLocationPopup(map);
+  await expect(copy).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('rapid-zoom-pin-320.png'), fullPage: true });
+  await copy.press('Escape');
+  await expect(map.locator('.mobile-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
 for (const width of [320, 390]) test('native Hotspot locations keeps address, copy and directions actions inside one selected pin at ' + width + 'px', async ({ page, configuredBaseURL }, testInfo) => {
   await page.setViewportSize({ width, height: 844 });
   let tileRequests = 0;
@@ -564,8 +617,7 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
     { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', label: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
   ].entries()) {
     if (index === 1) {
-      await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
-      await expect(map.locator('.leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
+      await zoomOutAndSettle(map);
     }
     const pin = map.getByRole('button', { name: place.name, exact: true });
     await expect(pin).toBeInViewport();
@@ -750,8 +802,7 @@ test('delayed native copy, WhatsApp and directions failures cannot replace anoth
   await map.getByRole('button', { name: 'Close popup', exact: true }).click();
   await expect(map.locator('.mobile-location-details')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeFocused();
-  await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
-  await expect(map.locator('.leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
+  await zoomOutAndSettle(map);
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
   await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
   await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();

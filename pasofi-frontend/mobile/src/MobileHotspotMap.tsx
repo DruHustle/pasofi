@@ -95,7 +95,8 @@ export default function MobileHotspotMap() {
       });
       return pin;
     });
-    hotspotMap.on('resize', () => currentPopup.current?.updateLayout());
+    // A pin can open before an animated zoom finishes; recheck its auto-pan afterward.
+    hotspotMap.on('resize zoomend', () => currentPopup.current?.updateLayout());
 
     return () => {
       currentPopup.current = null;

@@ -240,7 +240,7 @@ test('home actions and heading retain readable contrast', async ({ page }) => {
 
 test('support and published service policies remain reachable directly and from the footer', async ({ page }) => {
   await fixture(page); await page.goto('/#help');
-  await expect(page.getByRole('link', { name: '+263 715 092 221' })).toHaveAttribute('href', 'tel:+263715092221');
+  await expect(page.getByRole('link', { name: '+263 715 092 221', exact: true })).toHaveAttribute('href', 'tel:+263715092221');
   await page.getByRole('link', { name: 'Service terms' }).click();
   await expect(page.getByRole('heading', { name: 'Service terms', exact: true })).toBeVisible();
   await expect(page.getByText('Operated by Onesa', { exact: true })).toBeVisible();

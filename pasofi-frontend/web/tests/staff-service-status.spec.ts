@@ -27,7 +27,9 @@ async function fixture(page: Page) {
     ], candidate: false } });
     if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
     if (path === '/api/staff/password-reset/availability') return route.fulfill({ json: { enabled: false } });
-    if (path === '/api/staff/onesa/availability' || path === '/api/onesa/availability') return route.fulfill({ json: { origin: url.origin } });
+    // Staff federation accepts only HTTPS origins; the local test server is HTTP.
+    if (path === '/api/staff/onesa/availability') return route.fulfill({ json: { origin: 'https://pasofi-staff.example.invalid' } });
+    if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: url.origin } });
     return route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
   });
   await page.goto('/');
