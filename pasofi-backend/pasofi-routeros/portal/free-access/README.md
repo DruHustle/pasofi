@@ -27,8 +27,10 @@ without a bundle. Qualify the canonical hostname and its actual requests too.
 
 ## Inventory boundaries
 
-- The company product page publicly links the eight `publicWebsiteHosts`. A link
-  proves publication, not destination availability or all of its dependencies.
+- The company product page publicly links eight of the `publicWebsiteHosts`.
+  The canonical Smart Factory and Smart Logistics repositories document the two
+  additional website origins. These sources identify the websites; they do not
+  establish destination availability or all of their dependencies.
 - Customer registration/identity and the dedicated portal are separately listed
   because the existing PasoFi flow uses them. Observe essential assets and
   redirects on the intended flow before proposing additional exact hosts.
@@ -107,6 +109,8 @@ availability; this inventory publishes no APK and changes no distribution path.
 ## Sources
 
 - Owner product directory: <https://onesa.eu/en/products> (read 29 November 2026).
+- Smart Factory canonical release runbook: <https://github.com/DruHustle/smart-factory/blob/main/docs/consolidated-release.md> (read 29 November 2026).
+- Smart Logistics canonical website: <https://github.com/DruHustle/smart-logistics/blob/main/docs/SMART_LOGISTICS_RENAME.md> (read 29 November 2026).
 - MikroTik current HotSpot guide: <https://manual.mikrotik.com/docs/authentication-authorization-accounting/hotspot-captive-portal/>.
 - MikroTik customization: <https://manual.mikrotik.com/docs/authentication-authorization-accounting/hotspot-captive-portal/hotspot-customisation/>.
 - Apple network requirements: <https://support.apple.com/en-us/101555>.
