@@ -81,6 +81,10 @@ jobs:
 
   android:
     name: Sign and publish Google Play internal bundle
+    permissions:
+      contents: read
+      checks: read
+      id-token: write
     needs: qualify
     if: github.event_name == 'workflow_dispatch' && github.repository == 'DruHustle/pasofi' && github.ref == 'refs/heads/main' && (inputs.platform == 'both' || inputs.platform == 'android')
     environment: mobile-internal
@@ -91,6 +95,8 @@ jobs:
       RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
       ANDROID_PLAY_UPLOAD_ALIAS: ${{ vars.ANDROID_PLAY_UPLOAD_ALIAS }}
       ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
+      GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+      GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL: ${{ vars.GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -104,7 +110,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
           ANDROID_PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_STORE_PASSWORD }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
         run: python3 scripts/mobile_release/release.py preflight --platform android
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -130,10 +136,23 @@ jobs:
           ANDROID_PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_STORE_PASSWORD }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
         run: python3 scripts/mobile_release/release.py sign --platform android --work "$RUNNER_TEMP/onesa-mobile-release"
+      - name: Obtain short-lived Google Play upload credentials
+        id: google_play_auth
+        if: vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 1800s
+          create_credentials_file: false
+          export_environment_variables: false
       - name: Upload verified bundle to existing internal track
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
+          GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.google_play_auth.outputs.access_token }}
           PLAY_CONSOLE_REVIEWED: ${{ inputs.play_console_reviewed }}
         run: python3 scripts/mobile_release/release.py upload --platform android --work "$RUNNER_TEMP/onesa-mobile-release"
       - name: Retain only signed bundle and sanitized receipt

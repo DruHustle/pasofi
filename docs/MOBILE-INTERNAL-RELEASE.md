@@ -64,12 +64,84 @@ values in this repository's protected `mobile-internal` environment.
 | `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64` | Base64 bytes of the existing Google Play upload keystore |
 | `ANDROID_PLAY_UPLOAD_STORE_PASSWORD` | Its keystore password |
 | `ANDROID_PLAY_UPLOAD_KEY_PASSWORD` | The independently confirmed upload-key password |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Existing service account with access to this Play app |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Existing service-account key, required only when Workload Identity Federation is not configured |
 
 | Android variable | Purpose |
 | --- | --- |
 | `ANDROID_PLAY_UPLOAD_ALIAS` | Existing upload-key alias |
 | `ANDROID_PLAY_UPLOAD_CERT_SHA256` | SHA-256 fingerprint independently read from Play Console |
+| `GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER` | Optional full Workload Identity Provider resource name; requires the service-account email below |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL` | Service account already granted access to this Play app; required together with the provider |
+
+### Google Play authentication
+
+Workload Identity Federation uses GitHub OIDC to impersonate the existing Play
+publisher service account without exporting a service-account private key. Configure
+both nonsecret environment variables together. The PasoFi configuration is:
+
+```text
+GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER=projects/756595281178/locations/global/workloadIdentityPools/pasofi-github-internal/providers/github-actions
+GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL=pasofi-play-publisher@onesa-mobile-releases.iam.gserviceaccount.com
+```
+
+The Android job alone receives `id-token: write`. Its pinned Google authentication
+action runs after the signed bundle has been verified, obtains a 30-minute OAuth
+access token with only the `androidpublisher` scope, and passes that token only to
+the upload step. It creates no credentials file and exports no ambient Google
+credentials. This also preserves the prepared-source guard: the action's default
+`gha-creds-*.json` file would be an unexpected untracked source file. Dependency
+build processes clear the job's OIDC request credentials before running package
+tools; Python build children also exclude the ephemeral token and OIDC inputs.
+
+The access token is a runtime credential, not a GitHub secret or variable to save.
+Preflight checks configuration without requesting OIDC or contacting Google. A
+partially configured provider/email pair, invalid configuration, or missing token
+after WIF selection fails closed. It never silently falls back to the JSON key.
+With both WIF variables unset, the existing `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`
+flow remains supported. Pull requests, source checks and unsigned previews never
+run the authentication action. Android upload-key signing remains required in
+either authentication mode.
+
+Use a dedicated pool/provider with issuer
+`https://token.actions.githubusercontent.com`; keep the provider resource name as
+the expected audience. Map `google.subject=assertion.sub` and map the following
+claims to identically named custom attributes: `repository_id`,
+`repository_owner_id`, `ref`, `ref_type`, `environment`, `event_name`,
+`workflow_ref`, and `runner_environment`. The provider condition is:
+
+```text
+assertion.repository_id == '1442255592' &&
+assertion.repository_owner_id == '51920419' &&
+assertion.ref == 'refs/heads/main' &&
+assertion.ref_type == 'branch' &&
+assertion.environment == 'mobile-internal' &&
+assertion.event_name == 'workflow_dispatch' &&
+assertion.workflow_ref == 'DruHustle/pasofi/.github/workflows/mobile-internal-release.yml@refs/heads/main' &&
+assertion.runner_environment == 'github-hosted'
+```
+
+Pin the immutable repository/owner IDs, not only their reusable names. Explicit
+environment and branch claims avoid assumptions about GitHub's old and immutable
+subject-string formats. On the publisher service account, grant only
+`roles/iam.workloadIdentityUser` to this principal set:
+
+```text
+principalSet://iam.googleapis.com/projects/756595281178/locations/global/workloadIdentityPools/pasofi-github-internal/attribute.repository_id/1442255592
+```
+
+The service account keeps its existing app-only Play permissions: view app
+information and release to testing tracks. No domain-wide delegation, project-wide
+resource role or service-account key-creation exception is needed. The IAM
+Credentials and Security Token Service APIs must be enabled. Retain main-only
+deployment restrictions on the `mobile-internal` GitHub environment. A successful
+token exchange is authentication evidence; it is not a store upload or a device
+acceptance result.
+
+References: [Google's deployment-pipeline federation guide](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines),
+[Google authentication action](https://github.com/google-github-actions/auth),
+and [GitHub OIDC claims](https://docs.github.com/en/actions/reference/security/oidc).
+
+### Android signing identity
 
 The key password is not assumed to equal the store password. An existing direct APK
 `android-distribution` key is not automatically the Play upload key. No replacement

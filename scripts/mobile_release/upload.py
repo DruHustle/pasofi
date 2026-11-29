@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from release import command, require, sha256
+from release import command, google_play_auth_mode, require, sha256
 
 APPLE = "https://api.appstoreconnect.apple.com"
 GOOGLE = "https://androidpublisher.googleapis.com"
@@ -74,6 +74,13 @@ def jwt(header, claims, key, *, ec=False):
 
 
 def google_token(private):
+    if google_play_auth_mode() == "workload_identity_federation":
+        token = os.environ.get("GOOGLE_PLAY_ACCESS_TOKEN", "")
+        require(0 < len(token) <= 8192 and re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token),
+                "Missing or malformed Google Play workload-identity access token")
+        return token
+    require(not os.environ.get("GOOGLE_PLAY_ACCESS_TOKEN"),
+            "Google Play access token requires configured workload identity")
     try:
         account = json.loads(os.environ["GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"])
     except (ValueError, KeyError):
