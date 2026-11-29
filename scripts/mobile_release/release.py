@@ -489,6 +489,9 @@ def validate_ios_info(info, config, record):
             and info.get("CFBundleShortVersionString") == record["version"], "Packaged iOS identity/version differs")
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"] and info.get("DTPlatformName") == "iphoneos"
             and int(str(info.get("DTXcode", "0"))) >= 2600, "Expected an iPhoneOS build made with Xcode 26 or later")
+    if config.get("repository") == "DruHustle/pasofi":
+        require(info.get("ITSAppUsesNonExemptEncryption") is False,
+                "Exported PasoFi encryption declaration differs from the reviewed platform-cryptography assessment")
     if "pasofiApplePay" in record:
         selection = record["pasofiApplePay"]
         require(info.get("PasoFiApplePayMerchantIdentifier") == selection["merchantId"]

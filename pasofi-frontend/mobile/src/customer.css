@@ -25,6 +25,9 @@
 .mobile-customer :where(.purchase-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
 .mobile-customer :where(.form-grid, .recovery-form) { display: grid; gap: 19px; margin: 20px 0 0; width: 100%; min-width: 0; }
 .mobile-customer :where(.form-grid fieldset) { display: grid; gap: 18px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.mobile-customer .customer-cash-fields { min-width: 0; padding: 0; margin-bottom: 0; border: 0; }
+.mobile-customer .customer-pairing-action { margin-top: 18px; }
+.mobile-customer .customer-pairing-action > button { width: 100%; }
 .mobile-customer :where(label) { display: grid; gap: 8px; min-width: 0; font-size: 13px; font-weight: 600; color: #36594a; line-height: 1.6; }
 .mobile-customer :where(input, select, textarea) { width: 100%; min-width: 0; max-width: 100%; min-height: 49px; padding: 12px 14px; border: 1px solid #d2e0d7; border-radius: 12px; background: #fbfdfc; color: #103c35; font-size: 16px; }
 .mobile-customer :where(input[type='checkbox']) { flex: 0 0 20px; width: 20px; min-width: 20px; height: 20px; min-height: 20px; margin: 2px 0 0; accent-color: #087b5a; }

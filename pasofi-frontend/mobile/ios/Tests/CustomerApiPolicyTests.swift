@@ -53,6 +53,16 @@ struct CustomerApiPolicyTests {
         for path in ["https://evil.example/api/session", "//evil.example/api/session", "/api/staff/session", "/api/admin/routers", "/api/customer/invoices/../staff", "/api/%73ession", "/api/session#fragment", "/api/session?path=staff/session", "/api/session?__pamofi_path=staff/session", "/api/access?offset=0&offset=1", "/api/access?limit=101", "/api/access?offset=1000001", "/api/usage?entitlementIds=" + id + ",", "/api/orders?requestKey=short", "/api/help?q=%00", "/api/help?q=%zz", "/api/session\n"] {
             rejects("Host/path/query escape rejected") { _ = try request(path) }
         }
+        for query in ["view=activity", "view=activity&limit=25", "view=activity&offset=0", "limit=100&view=activity&offset=1000000", "view=%61ctivity&limit=1&offset=0"] {
+            let activity = try request("/api/usage?" + query)
+            check(!activity.isPublicRead && !activity.changesIdentity, "Activity remains a private read without client-selected ownership")
+        }
+        for query in ["view=account", "view=guest", "view=", "view=Activity", "view=activity%00", "view=activity&view=activity", "view=activity&%76iew=activity", "limit=25", "offset=0", "limit=25&offset=0", "entitlementIds=" + id + "&limit=1", "entitlementIds=" + id + "&offset=0", "view=activity&entitlementIds=" + id, "entitlementIds=" + id + "&view=activity", "view=activity&limit=0", "view=activity&limit=101", "view=activity&limit=01", "view=activity&limit=-1", "view=activity&offset=-1", "view=activity&offset=1000001", "view=activity&offset=01", "view=activity&customerId=" + id, "view=activity&scope=account", "view=activity&guest=true"] {
+            rejects("Activity query cannot widen ownership, mix views or escape pagination bounds") { _ = try request("/api/usage?" + query) }
+        }
+        _ = try request("/api/usage"); checks += 1
+        _ = try request("/api/usage?entitlementIds=" + id); checks += 1
+        rejects("Activity is a read-only view") { _ = try request("/api/usage?view=activity", "POST") }
         rejects("Staff mutation rejected") { _ = try request("/api/staff/login", "POST", data: "{}") }
         rejects("Query on mutation rejected") { _ = try request("/api/session?x=y", "POST") }
         rejects("Native session key cannot enter from JavaScript") { _ = try request("/api/session", "POST", key: retry) }

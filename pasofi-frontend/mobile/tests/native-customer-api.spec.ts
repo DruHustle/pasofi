@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { usageSnapshot } from './usage-fixture';
 
 const apiOrigin = 'https://api.pamofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -56,18 +57,19 @@ async function afterLaunchReads<T>(records: T[], path: (record: T) => string | u
 const requestPath = (request: NativeRequest) => request.path;
 const callPath = (call: { method: string; options: Record<string, unknown> }) => call.method === 'request' ? String(call.options.path) : undefined;
 async function nativeBridge(page: Page, handler: (request: NativeRequest) => NativeReply | NativeFailure | Promise<NativeReply | NativeFailure>,
-  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: (url: string) => Promise<string>; cancel?: (requestId: string) => void } = {}) {
+  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: (url: string) => Promise<string>; openDirections?: (url: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   await page.exposeFunction('__syntheticCustomerApi', async (method: string, input: Record<string, unknown>) => {
     calls.push({ method, options: input });
     if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1, ...options.availability };
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
     if (method === 'authenticate' && options.authenticate) return {callback: await options.authenticate(String(input.authorizationUrl))};
+    if (method === 'openDirections' && options.openDirections) return options.openDirections(String(input.url));
     if (method === 'cancel') { options.cancel?.(String(input.requestId)); return { requestId: input.requestId }; }
     if (method === 'request') return { requestId: input.requestId, ...await handler(input as NativeRequest) };
     throw Error('Unexpected native method');
   });
-  await page.addInitScript(({ platform, absent, apiOrigin, managed, launchUrlFailure, handoffPending }) => {
+  await page.addInitScript(({ platform, absent, apiOrigin, managed, publicDirections, launchUrlFailure, handoffPending }) => {
     const runtime = window as any;
     let nextListener = 0;
     const identityListeners = new Map<string, (event: { url: string }) => void>();
@@ -106,6 +108,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
         }
         if (plugin === 'Browser' && method === 'close') return;
         if (plugin === 'Browser' && method === 'open') {
+          if (publicDirections) return runtime.__syntheticCustomerApi('openDirections', { url: input.url });
           const {callback} = await runtime.__syntheticCustomerApi('authenticate',{authorizationUrl:input.url});
           if (!identityListeners.size) throw Error('appUrlOpen listener was not registered');
           runtime.__deliverIdentityReturn(callback);
@@ -128,14 +131,14 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
       runtime.Capacitor.PluginHeaders.push(
         {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'},{name:'getLaunchUrl',rtype:'promise'}]},
         {name:'Browser',methods:[{name:'open',rtype:'promise'},{name:'close',rtype:'promise'}]});
-    }
+    } else if (publicDirections) runtime.Capacitor.PluginHeaders.push({ name: 'Browser', methods: [{ name: 'open', rtype: 'promise' }, { name: 'close', rtype: 'promise' }] });
     runtime.browserApiFetches = 0;
     const originalFetch = window.fetch;
     window.fetch = (input, init) => {
       if (String(input).startsWith(apiOrigin)) { runtime.browserApiFetches++; return Promise.reject(Error('Unexpected browser API fallback')); }
       return originalFetch(input, init);
     };
-  }, { platform: options.platform || 'ios', absent: !!options.absent, apiOrigin, managed: Boolean(options.authenticate), launchUrlFailure: Boolean(options.launchUrlFailure), handoffPending: Boolean(options.handoffPending) });
+  }, { platform: options.platform || 'ios', absent: !!options.absent, apiOrigin, managed: Boolean(options.authenticate), publicDirections: Boolean(options.openDirections), launchUrlFailure: Boolean(options.launchUrlFailure), handoffPending: Boolean(options.handoffPending) });
   return calls;
 }
 
@@ -307,6 +310,9 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
     await nativeBridge(page, request => { requests.push(request); return reply({ ...capabilities, ...patch }); });
     await page.goto(configuredBaseURL); await afterLaunchReads(requests, requestPath); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    await expect(page.getByRole('banner')).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Help', exact: true })).toBeVisible();
     await expect(page.getByRole('link',{name:'Continue to PasoFi account on the web',exact:true})).toHaveAttribute('href','https://pasofi.mobile.onesa.eu/#account');
     await expect(page.getByRole('link',{name:'Sign up',exact:true})).toHaveAttribute('href','https://account.onesa.eu/register?audience=user&product=pasofi&platform=ios');
     await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
@@ -318,6 +324,138 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
 
 const recoveryBundle = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
 const openCatalogueCapabilities = { ...capabilities, paymentMode: 'production', paymentCheckout: true };
+const headerBundles = [
+  { id: 'mini', price_minor: 50, currency: 'USD', byte_limit: '2000000000', validity_seconds: 259200 },
+  recoveryBundle,
+  { id: 'week', price_minor: 300, currency: 'USD', byte_limit: '20000000000', validity_seconds: 604800 },
+  { id: 'fortnight', price_minor: 500, currency: 'USD', byte_limit: '35000000000', validity_seconds: 1209600 },
+  { id: 'three-week', price_minor: 800, currency: 'USD', byte_limit: '60000000000', validity_seconds: 1814400 },
+  { id: 'month', price_minor: 1000, currency: 'USD', byte_limit: '75000000000', validity_seconds: 2592000 },
+];
+const offeredCard = { code: 'STRIPE_CARD', name: 'Card or mobile wallet', currency: 'USD', minMinor: 100, maxMinor: 99999999 };
+function headerJourneyReply(request: NativeRequest): NativeReply {
+  if (request.path === '/api/capabilities') return reply({ ...openCatalogueCapabilities, staffSales: true });
+  if (request.path === '/api/bundles') return reply({ products: headerBundles });
+  if (request.path === '/api/session') return reply({ customerId });
+  if (request.path === '/api/access') return reply({ customerId, entitlements: [], hasMore: false, nextOffset: null });
+  if (request.path === '/api/usage') return reply(usageSnapshot('0', { allowanceBytes: '0' }));
+  if (request.path === '/api/sites') return reply({ sites: [{ id: orderId, name: 'Synthetic cash location' }] });
+  if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'mini' ? [] : [offeredCard] });
+  return availableCatalogueReply(request);
+}
+
+for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 844, height: 390 }]) {
+  test(`configured iPhone keeps a stable top bar ${viewport.width}x${viewport.height} across account and bundle entry`, async ({ page, configuredBaseURL }, testInfo) => {
+    await page.setViewportSize(viewport);
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      return headerJourneyReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    const header = page.locator('.mobile-header');
+    const baseline = await header.boundingBox();
+    expect(baseline).not.toBeNull();
+    async function stableHeader() {
+      await expect(header).toBeVisible();
+      const box = await header.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.y).toBeCloseTo(0, 0);
+      expect(box!.height).toBeCloseTo(baseline!.height, 0);
+      const buttons = await header.getByRole('button').all();
+      expect(buttons).toHaveLength(3);
+      for (const label of ['PasoFi home', 'Help', 'My PasoFi']) {
+        const button = header.getByRole('button', { name: label, exact: true });
+        await expect(button).toBeVisible();
+        const frame = (await button.boundingBox())!;
+        expect(frame.x).toBeGreaterThanOrEqual(0);
+        expect(frame.x + frame.width).toBeLessThanOrEqual(viewport.width);
+        expect(frame.y).toBeGreaterThanOrEqual(box!.y);
+        expect(frame.y + frame.height).toBeLessThanOrEqual(box!.y + box!.height);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      // Heading focus must not scroll the destination underneath the sticky bar.
+      await expect.poll(() => page.evaluate(() => {
+        const topBar = document.querySelector('.mobile-header')!.getBoundingClientRect();
+        const heading = document.querySelector('#mobile-content h1, #mobile-content h2')?.getBoundingClientRect();
+        return !!heading && heading.top >= topBar.bottom - 1;
+      })).toBe(true);
+    }
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
+    if (viewport.width === 390) await page.screenshot({ path: testInfo.outputPath('history-header.png') });
+    await stableHeader();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+    await stableHeader();
+    await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+    await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+    await header.getByRole('button', { name: 'Help', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
+    await stableHeader();
+    await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
+    for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['My WiFi', 'My WiFi']]) {
+      await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+      await stableHeader();
+      await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
+    }
+    const story = page.getByRole('region', { name: 'More from every connection.', exact: true });
+    await story.getByRole('button', { name: 'Compare bundles', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
+    await stableHeader();
+    await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
+    await stableHeader();
+    const pairing = page.getByRole('button', { name: 'Create private pairing code', exact: true });
+    const cashBundle = page.getByRole('combobox', { name: 'Cash bundle', exact: true });
+    expect((await cashBundle.locator('option').allTextContents()).map(text => text.replace(/\s/g, ' '))).toEqual([
+      'Choose a bundle', 'MINI · $0.50', 'FLEX · $1.00', 'WEEK · $3.00',
+      'FORTNIGHT · $5.00', 'THREE WEEK · $8.00', 'MONTH · $10.00',
+    ]);
+    await page.evaluate(() => document.fonts.ready);
+    const optionFit = await cashBundle.evaluate((select: HTMLSelectElement) => {
+      const style = getComputedStyle(select), context = document.createElement('canvas').getContext('2d')!;
+      context.font = style.font;
+      const available = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 24;
+      return [...select.options].filter(option => option.value).map(option => ({ id: option.value, fits: context.measureText(option.text).width <= available }));
+    });
+    expect(optionFit).toEqual(headerBundles.map(bundle => ({ id: bundle.id, fits: true })));
+    for (const bundle of headerBundles) { await cashBundle.selectOption(bundle.id); await expect(cashBundle).toHaveValue(bundle.id); }
+    await cashBundle.selectOption('flex');
+    await pairing.scrollIntoViewIfNeeded();
+    const fields = await page.locator('.customer-workspace fieldset.form-grid').boundingBox();
+    const action = await pairing.boundingBox();
+    expect(fields).not.toBeNull(); expect(action).not.toBeNull();
+    expect(action!.x).toBeCloseTo(fields!.x, 0);
+    expect(action!.width).toBeCloseTo(fields!.width, 0);
+    expect(action!.y - fields!.y - fields!.height).toBeGreaterThanOrEqual(16);
+    expect(action!.y - fields!.y - fields!.height).toBeLessThanOrEqual(24);
+    expect(action!.height).toBeGreaterThanOrEqual(48);
+    if (viewport.width === 390) await page.screenshot({ path: testInfo.outputPath('cash-pairing-spacing.png') });
+    await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
+    await expect(page.getByRole('checkbox')).not.toBeChecked();
+    await stableHeader();
+    await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
+    await stableHeader();
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
 function availableCatalogueReply(request: NativeRequest): NativeReply {
   if (request.path === '/api/bundles') return reply({ products: [recoveryBundle] });
   if (request.path === '/api/capabilities') return reply(openCatalogueCapabilities);
@@ -330,6 +468,108 @@ function delayedCatalogueReply() {
   const promise = new Promise<NativeReply>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+test('native Find Wi-Fi opens only the established public directions and remains discoverable from Help', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const opened: string[] = [], requests: NativeRequest[] = [];
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, { openDirections: async url => { opened.push(url); } });
+  await page.goto(configuredBaseURL);
+  const locations = page.getByRole('region', { name: 'Find Wi-Fi', exact: true });
+  await expect(locations.getByRole('heading', { name: 'Kuwadzana', exact: true })).toBeVisible();
+  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeVisible();
+  await expect(locations).not.toContainText(/online|available now|buy here/i);
+  for (const [name, url] of [['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'], ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']]) {
+    const link = locations.getByRole('link', { name: `Directions to ${name}`, exact: true });
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    await link.click();
+    await expect.poll(() => opened.includes(url)).toBe(true);
+  }
+  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
+  await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true }).getByRole('listitem')).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath('hotspot-locations.png') });
+  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('native directions failure stays in the app without automatic retries or browser-fetch fallback', async ({ page, configuredBaseURL }) => {
+  const opened: string[] = [];
+  await nativeBridge(page, availableCatalogueReply, { openDirections: async url => { opened.push(url); throw Error('Synthetic browser unavailable'); } });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
+  await expect(page.getByText('Directions could not be opened. Please try again.', { exact: true })).toBeVisible();
+  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('native payment-method read failure offers an explicit retry and distinguishes an empty bundle offer', async ({ page, configuredBaseURL }) => {
+  const requests: NativeRequest[] = [], retry = delayedCatalogueReply();
+  let phase: 'failed' | 'retrying' | 'ready' = 'failed';
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path.startsWith('/api/payments/methods?')) {
+      if (phase === 'failed') return reply({ error: 'temporarily_unavailable' }, 503);
+      if (phase === 'retrying') return retry.promise;
+    }
+    return headerJourneyReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+  await expect(page.getByText('Payment methods could not be loaded.', { exact: true })).toBeVisible();
+  await expect(method).toBeDisabled();
+  await expect(method.locator('option:checked')).toHaveText('Choose method');
+  await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
+  const initialReads = requests.filter(request => request.path.startsWith('/api/payments/methods?')).length;
+  phase = 'retrying';
+  await page.getByRole('button', { name: 'Retry payment methods', exact: true }).click();
+  await expect(method).toBeDisabled();
+  await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
+  await expect.poll(() => requests.filter(request => request.path.startsWith('/api/payments/methods?')).length).toBe(initialReads + 1);
+  phase = 'ready'; retry.resolve(reply({ enabled: true, methods: [offeredCard] }));
+  await expect(method).toBeEnabled(); await expect(method).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
+  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
+  await expect(page.getByText('No online payment method is currently available for this bundle and location.', { exact: false })).toBeVisible();
+  await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
+  await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('checkbox')).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('late payment methods from a previous bundle cannot enable the current empty offer', async ({ page, configuredBaseURL }) => {
+  const oldMethods = delayedCatalogueReply(), requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path.startsWith('/api/payments/methods?') && new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'flex') return oldMethods.promise;
+    return headerJourneyReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+  await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
+  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
+  await expect(page.getByText('No online payment method is currently available for this bundle and location.', { exact: false })).toBeVisible();
+  oldMethods.resolve(reply({ enabled: true, methods: [offeredCard] }));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
+  await expect(method.getByRole('option', { name: 'Card or mobile wallet', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
 
 for (const failedPath of ['/api/capabilities', '/api/bundles']) {
   test(`mobile catalogue recovers initial ${failedPath} failure after account return`, async ({ page, configuredBaseURL }) => {

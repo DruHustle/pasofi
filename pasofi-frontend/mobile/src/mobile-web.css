@@ -9,7 +9,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-hero h1{color:#fff}
 
 /* Header: navy bar like the website, help and account as round icon buttons. */
-.mobile-app .mobile-header{max-width:none;background:var(--pf-navy);border-bottom:3px solid var(--pf-blue);min-height:calc(72px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) 16px 12px}
+.mobile-app .mobile-header{position:sticky;top:0;z-index:20;max-width:none;background:var(--pf-navy);border-bottom:3px solid var(--pf-blue);min-height:calc(72px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left))}
 .mobile-app .mobile-brand{color:#fff;font-size:24px}
 .mobile-app .mobile-brandmark{background:#16704f;color:#fff;transform:none;border-radius:12px;width:42px;height:42px}
 .mobile-app .mobile-brandmark .mobile-icon{transform:none}
@@ -137,11 +137,30 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
 .mobile-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700}
 
-/* Account shell: the same navy header as the app's main screens, with white
-   pill links instead of a white bar of grey buttons. */
-.mobile-app .mobile-account-links{gap:8px;align-items:center;padding:calc(12px + env(safe-area-inset-top)) 16px 14px;background:var(--pf-navy);border-bottom:0;color:#fff}
-.mobile-app .mobile-account-brand{color:#c7f5b5;font-size:12px}
-.mobile-app .mobile-account-brand strong{color:#fff;font-size:22px;font-weight:800;letter-spacing:-.03em;margin-right:6px}
-.mobile-app .mobile-account-links :is(button,a){display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid #ffffff40;border-radius:999px;background:transparent;color:#fff;font-size:13px;font-weight:700;text-decoration:none}
-.mobile-app .mobile-account-links button:first-of-type{background:#fff;border-color:#fff;color:var(--pf-navy)}
-.mobile-app .mobile-account-links :is(button,a):focus-visible{outline:2px solid #9cc7ff;outline-offset:2px}
+/* Account actions sit below the persistent header; its safe-area inset is
+   applied once, even while the account is loading or unavailable. */
+.mobile-app .mobile-account-links{gap:8px;align-items:center;padding:12px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));background:transparent;border-bottom:0;color:var(--pf-navy)}
+.mobile-app .mobile-account-links :is(button,a){display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid #cfdbe5;border-radius:999px;background:#fff;color:var(--pf-navy);font-size:13px;font-weight:700;text-decoration:none}
+.mobile-app .mobile-account-links button:first-of-type{background:#e7efff;border-color:#d0def8}
+.mobile-app .mobile-account-links :is(button,a):focus-visible{outline:2px solid #0057d9;outline-offset:2px}
+
+/* The established website story, including the full uncropped photograph. */
+.mobile-home-story{display:grid;grid-template-columns:minmax(0,1fr);margin-top:12px;background:#e7efff;border:1px solid #d0def8;border-radius:15px;overflow:hidden}
+.mobile-home-story>img{display:block;width:100%;height:auto;align-self:center}
+.mobile-home-story>div{min-width:0;padding:20px;align-self:center}
+.mobile-app .mobile-home-story h2{font-size:clamp(22px,3vw,30px);line-height:1.15;margin:0 0 10px;color:var(--pf-navy)}
+.mobile-home-story p{margin:0 0 8px;color:#55697a;font-size:14px;line-height:1.6}
+.mobile-home-story .pf-text-link{min-height:44px;gap:6px;color:#084ac0}
+@media(min-width:600px){.mobile-home-story{grid-template-columns:repeat(2,minmax(0,1fr))}.mobile-home-story>div{padding:24px}}
+
+.mobile-locations{margin:20px 0}
+.mobile-locations>p{margin:0 0 12px;font-size:13px;line-height:1.6;color:#55697a}
+.mobile-location-list{display:grid;gap:10px;list-style:none;margin:0;padding:0}
+.mobile-location-list>li{display:flex;gap:12px;align-items:flex-start;min-width:0;padding:16px;background:#fff;border:1px solid #dfe6ee;border-radius:14px}
+.mobile-location-list>li>div{min-width:0}
+.mobile-location-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:10px;background:#e7efff;color:#0057d9}
+.mobile-app .mobile-location-list :is(h2,h3){margin:0 0 5px;font-size:17px;line-height:1.4;color:var(--pf-navy)}
+.mobile-location-list p{margin:0;color:#55697a;font-size:13px;line-height:1.6}
+.mobile-location-list .pf-text-link{font-size:13px;white-space:normal}
+.mobile-location-list [role=status]{margin-top:6px}
+@media(min-width:600px){.mobile-location-list{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -78,6 +78,10 @@ enum CustomerApiPolicy {
                       let value = String(parts[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
                       seen.insert(name).inserted, validQuery(route: route, name: name, value: value) else { throw CustomerApiFailure.request }
             }
+            if route == "/api/usage" {
+                guard !seen.contains("entitlementIds") || seen.count == 1,
+                      seen.isDisjoint(with: ["limit", "offset"]) || seen.contains("view") else { throw CustomerApiFailure.request }
+            }
         }
         var body: Data?
         if let data {
@@ -89,7 +93,7 @@ enum CustomerApiPolicy {
     }
 
     private static func validQuery(route: String, name: String, value: String) -> Bool {
-        if ["/api/access", "/api/customer/invoices"].contains(route), ["limit", "offset"].contains(name) {
+        if ["/api/access", "/api/customer/invoices", "/api/usage"].contains(route), ["limit", "offset"].contains(name) {
             guard matches(value, "0|[1-9][0-9]{0,6}"), let number = Int(value) else { return false }
             return name == "limit" ? (1...100).contains(number) : (0...1_000_000).contains(number)
         }
@@ -98,6 +102,7 @@ enum CustomerApiPolicy {
         if route == "/api/payments/methods" {
             return name == "siteId" ? matches(value, uuid) : name == "bundleId" && matches(value, "[a-z][a-z0-9-]{0,39}")
         }
+        if route == "/api/usage", name == "view" { return value == "activity" }
         if route == "/api/usage", name == "entitlementIds" {
             let ids = value.split(separator: ",", omittingEmptySubsequences: false)
             return (1...100).contains(ids.count) && ids.allSatisfy { matches(String($0), uuid) }

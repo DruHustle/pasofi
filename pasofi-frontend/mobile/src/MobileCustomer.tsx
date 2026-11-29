@@ -19,11 +19,14 @@ const webShortcuts = {
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
-export default function MobileCustomer({ close, initialTab = 'access', checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close }: { close: () => void; initialTab?: CustomerTab; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void }) {
+export default function MobileCustomer({ close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close }: { close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void }) {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null), [message, setMessage] = useState(''), [loading, setLoading] = useState(true);
   const [accountDisabled, setAccountDisabled] = useState(false);
   const [screen, setScreen] = useState<'account' | 'recover' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
+  // A deliberate shared-header entry can revisit the same destination without
+  // remounting the account or discarding its selected/saved checkout state.
+  useEffect(() => { setActiveTab(initialTab); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
   useEffect(() => { if (checkoutEntryVersion) { setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   const live = useRef(false);
@@ -61,17 +64,17 @@ export default function MobileCustomer({ close, initialTab = 'access', checkoutE
   }, [attempt]);
   const webShortcut = shortcut && webShortcuts[shortcut];
   const showShortcutFallback = webShortcut && !loading && !capabilities;
-  return <div className="mobile-customer"><div className="mobile-account-links">
-    <p className="mobile-account-brand"><strong>PasoFi</strong> An Onesa Mobile product</p>
+  const navigate = (destination: CustomerTab) => { setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
+  return <div className="mobile-customer"><nav className="mobile-account-links" aria-label="Account tools">
     <button onClick={close}>← Back to PasoFi</button>
     {!loading && !showShortcutFallback && <RegistrationLink tab={activeTab}/>}
     {!loading && !showShortcutFallback && (!capabilities || !usesNativeCustomerApi) && <a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a>}
     {capabilities && <>
       {usesNativeCustomerApi && screen !== 'onesa' && <button onClick={() => setScreen('onesa')}>Sign in</button>}
-      <button onClick={() => { setActiveTab('recovery'); setScreen('account'); }}>My account</button>
+      <button onClick={() => navigate('recovery')}>My account</button>
       <button onClick={() => setScreen('recover')}>Recover</button>
     </>}
-  </div>
+  </nav>
     {loading && <p className="mobile-notice" role="status">Checking the configured PasoFi service…</p>}
     {showShortcutFallback ? <section className="workspace" aria-labelledby="mobile-shortcut-heading">
       <h2 id="mobile-shortcut-heading">{webShortcut.title}</h2>
@@ -90,8 +93,8 @@ export default function MobileCustomer({ close, initialTab = 'access', checkoutE
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>
       <button aria-current={screen === 'account' && (activeTab === 'purchase' || activeTab === 'receipt' || activeTab === 'voucher') ? 'page' : undefined} onClick={goBundles}><span className="mobile-nav-icon"><Icon name="bundles" /></span>Bundles</button>
-      <button aria-current={screen === 'account' && activeTab === 'history' ? 'page' : undefined} onClick={() => { setScreen('account'); setActiveTab('history'); }}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
-      <button aria-current={screen !== 'account' || activeTab === 'recovery' || activeTab === 'access' || activeTab === 'wifi' ? 'page' : undefined} onClick={() => { setScreen('account'); setActiveTab('recovery'); }}><span className="mobile-nav-icon"><Icon name="account" /></span>Account</button>
+      <button aria-current={screen === 'account' && activeTab === 'history' ? 'page' : undefined} onClick={() => navigate('history')}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
+      <button aria-current={screen !== 'account' || activeTab === 'recovery' || activeTab === 'access' || activeTab === 'wifi' ? 'page' : undefined} onClick={() => navigate('recovery')}><span className="mobile-nav-icon"><Icon name="account" /></span>Account</button>
     </nav>}
   </div>;
 }

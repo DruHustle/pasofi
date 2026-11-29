@@ -105,6 +105,28 @@ public class CustomerApiPolicyTest {
         assertNull(request("POST", "/api/orders?requestKey=" + repeat('R', 43)));
     }
 
+    @Test public void activityQueriesAreBoundedPrivateReadsWithoutClientSelectedOwnership() {
+        for (String query : new String[]{"view=activity", "view=activity&limit=25", "view=activity&offset=0",
+            "limit=100&view=activity&offset=1000000", "view=%61ctivity&limit=1&offset=0"}) {
+            CustomerApiPolicy.Options value = request("GET", "/api/usage?" + query);
+            assertNotNull(query, value);
+            assertFalse(query, value.publicRead());
+            assertFalse(query, value.changesIdentity());
+        }
+        for (String query : new String[]{"view=account", "view=guest", "view=", "view=Activity", "view=activity%00",
+            "view=activity&view=activity", "view=activity&%76iew=activity", "limit=25", "offset=0", "limit=25&offset=0",
+            "entitlementIds=" + ID + "&limit=1", "entitlementIds=" + ID + "&offset=0",
+            "view=activity&entitlementIds=" + ID, "entitlementIds=" + ID + "&view=activity",
+            "view=activity&limit=0", "view=activity&limit=101", "view=activity&limit=01", "view=activity&limit=-1",
+            "view=activity&offset=-1", "view=activity&offset=1000001", "view=activity&offset=01",
+            "view=activity&customerId=" + ID, "view=activity&scope=account", "view=activity&guest=true"}) {
+            assertNull(query, request("GET", "/api/usage?" + query));
+        }
+        assertNotNull(request("GET", "/api/usage"));
+        assertNotNull(request("GET", "/api/usage?entitlementIds=" + ID));
+        assertNull(request("POST", "/api/usage?view=activity"));
+    }
+
     @Test public void boundsRequestBodiesAndKeepsCreationRetryKeysOutOfJavascript() {
         assertNotNull(CustomerApiPolicy.parse(ID, "/api/orders", "POST", "{}", repeat('K', 43), "json"));
         assertNull(CustomerApiPolicy.parse(ID, "/api/session", "POST", null, repeat('K', 43), "json"));

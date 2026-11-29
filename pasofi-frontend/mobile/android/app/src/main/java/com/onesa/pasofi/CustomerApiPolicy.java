@@ -106,7 +106,10 @@ final class CustomerApiPolicy {
         String limit = "(?:[1-9][0-9]?|100)", offset = "(?:0|[1-9][0-9]{0,5}|1000000)";
         if (path.equals("/api/access") || path.equals("/api/customer/invoices")) { fields.put("limit", limit); fields.put("offset", offset); }
         if (path.equals("/api/customer/invoices")) { fields.put("saleId", UUID); fields.put("orderId", UUID); }
-        if (path.equals("/api/usage")) fields.put("entitlementIds", UUID + "(?:," + UUID + "){0,99}");
+        if (path.equals("/api/usage")) {
+            fields.put("entitlementIds", UUID + "(?:," + UUID + "){0,99}");
+            fields.put("view", "activity"); fields.put("limit", limit); fields.put("offset", offset);
+        }
         if (path.equals("/api/orders")) fields.put("requestKey", "[A-Za-z0-9_-]{16,128}");
         if (path.equals("/api/payments/methods")) { fields.put("siteId", UUID); fields.put("bundleId", "[a-z][a-z0-9-]{0,39}"); }
         if (path.equals("/api/help")) fields.put("q", "[^\\x00-\\x1f\\x7f\\ufffd]{0,200}");
@@ -118,6 +121,8 @@ final class CustomerApiPolicy {
             String pattern = fields.get(key);
             if (!seen.add(key) || pattern == null || !value.matches("^" + pattern + "$")) return false;
         }
+        if (path.equals("/api/usage") && ((seen.contains("entitlementIds") && seen.size() != 1) ||
+            ((seen.contains("limit") || seen.contains("offset")) && !seen.contains("view")))) return false;
         return true;
     }
 
