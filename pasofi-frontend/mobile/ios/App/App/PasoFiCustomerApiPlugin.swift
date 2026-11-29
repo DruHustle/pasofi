@@ -15,7 +15,7 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
     public let identifier = "PasoFiCustomerApiPlugin"
     public let jsName = "PasoFiCustomerApi"
     public let pluginMethods: [CAPPluginMethod] = {
-        var methods = [
+        var methods: [CAPPluginMethod] = [
             CAPPluginMethod(name: "availability", returnType: CAPPluginReturnPromise),
             CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
             CAPPluginMethod(name: "openSignIn", returnType: CAPPluginReturnPromise),
