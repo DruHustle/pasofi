@@ -49,6 +49,11 @@ EPHEMERAL_CREDENTIAL_NAMES = ("GOOGLE_PLAY_ACCESS_TOKEN", "ACTIONS_ID_TOKEN_REQU
 PASOFI_APPLE_PAY_MERCHANT = "merchant.com.onesa.pasofi"
 PASOFI_APPLE_PAY_TEAM = "YSD6XK5CLU"
 PASOFI_ASSOCIATED_DOMAINS = ["applinks:pasofi.mobile.onesa.eu", "webcredentials:pasofi.mobile.onesa.eu"]
+APPLE_SIGNING_PHASES = frozenset({
+    "keychains-read", "profile-decode", "keychain-create", "keychain-settings", "keychain-unlock",
+    "pkcs12-import", "key-access-configure", "certificates-read", "identity-read",
+    "keychain-search-set", "keychain-search-restore", "keychain-delete",
+})
 
 
 def require(condition, message):
@@ -56,13 +61,48 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def command(*args, cwd=None, data=None, env=None, quiet=True, timeout=180):
+def command(*args, cwd=None, data=None, env=None, quiet=True, timeout=180, signing_phase=None):
     """Never include secret-bearing command arguments or tool output in exceptions."""
-    result = subprocess.run([str(x) for x in args], cwd=cwd, input=data, env=env,
-                            stdout=subprocess.PIPE if quiet else None,
-                            stderr=subprocess.PIPE if quiet else None, timeout=timeout)
-    require(result.returncode == 0, f"{Path(str(args[0])).name} failed (exit {result.returncode})")
+    require(signing_phase is None or signing_phase in APPLE_SIGNING_PHASES, "Unknown Apple signing phase")
+    label = f"Apple signing [{signing_phase}]" if signing_phase else Path(str(args[0])).name
+    try:
+        result = subprocess.run([str(x) for x in args], cwd=cwd, input=data, env=env,
+                                stdout=subprocess.PIPE if quiet else None,
+                                stderr=subprocess.PIPE if quiet else None, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{label} timed out") from None
+    except OSError:
+        raise ValueError(f"{label} could not start") from None
+    require(result.returncode == 0, f"{label} failed (exit {result.returncode})")
     return result.stdout or b""
+
+
+def import_apple_identity(p12, keychain, password):
+    # An explicit format selects SecPKCS12Import, whose decoder supports PBES2.
+    # Autodetection can enter the legacy SecKeychainItemImport decoder instead.
+    return command("security", "import", p12, "-f", "pkcs12", "-k", keychain, "-P", password,
+                   "-T", "/usr/bin/codesign", "-T", "/usr/bin/security", signing_phase="pkcs12-import")
+
+
+def cleanup_apple_signing(installed_profile, keychain, original_keychains, created_keychain):
+    """Attempt each owned cleanup without replacing a more useful primary error."""
+    actions = []
+    if installed_profile:
+        actions.append(("profile-remove", lambda: installed_profile.unlink(missing_ok=True)))
+    if created_keychain:
+        actions.extend([
+            ("keychain-search-restore", lambda: command("security", "list-keychains", "-d", "user", "-s",
+                                                       *original_keychains, signing_phase="keychain-search-restore")),
+            ("keychain-delete", lambda: command("security", "delete-keychain", keychain,
+                                               signing_phase="keychain-delete")),
+        ])
+    failures = []
+    for phase, action in actions:
+        try:
+            action()
+        except (ValueError, OSError, subprocess.SubprocessError):
+            failures.append(phase)
+    require(not failures, "Apple signing cleanup failed: " + ", ".join(failures))
 
 
 def public_environment():
@@ -461,7 +501,8 @@ def sign_ios(config, record, work):
     artifacts = work / "artifacts"
     artifacts.mkdir(parents=True, exist_ok=True)
     require(not list(artifacts.iterdir()), "Use an empty release artifact directory")
-    original_keychains = shlex.split(command("security", "list-keychains", "-d", "user").decode())
+    original_keychains = shlex.split(command("security", "list-keychains", "-d", "user",
+                                            signing_phase="keychains-read").decode())
     installed_profile = None
     with tempfile.TemporaryDirectory(prefix="apple-signing-", dir=work) as directory:
         private = Path(directory)
@@ -471,17 +512,19 @@ def sign_ios(config, record, work):
             p12, profile_file = private / "identity.p12", private / "profile.mobileprovision"
             decode_secret("APPLE_DISTRIBUTION_P12_BASE64", p12)
             decode_secret("APPLE_PROVISIONING_PROFILE_BASE64", profile_file)
-            profile = plistlib.loads(command("security", "cms", "-D", "-i", profile_file))
+            profile = plistlib.loads(command("security", "cms", "-D", "-i", profile_file,
+                                             signing_phase="profile-decode"))
             application_id = validate_profile(profile, config, team, expected, apple_pay=selection)
             password = secrets.token_urlsafe(32)
-            command("security", "create-keychain", "-p", password, keychain)
+            command("security", "create-keychain", "-p", password, keychain, signing_phase="keychain-create")
             created_keychain = True
-            command("security", "set-keychain-settings", "-lut", "21600", keychain)
-            command("security", "unlock-keychain", "-p", password, keychain)
-            command("security", "import", p12, "-k", keychain, "-P", os.environ["APPLE_DISTRIBUTION_P12_PASSWORD"],
-                    "-T", "/usr/bin/codesign", "-T", "/usr/bin/security")
-            command("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, keychain)
-            certificates = command("security", "find-certificate", "-a", "-p", keychain)
+            command("security", "set-keychain-settings", "-lut", "21600", keychain, signing_phase="keychain-settings")
+            command("security", "unlock-keychain", "-p", password, keychain, signing_phase="keychain-unlock")
+            import_apple_identity(p12, keychain, os.environ["APPLE_DISTRIBUTION_P12_PASSWORD"])
+            command("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, keychain,
+                    signing_phase="key-access-configure")
+            certificates = command("security", "find-certificate", "-a", "-p", keychain,
+                                   signing_phase="certificates-read")
             leaf = None
             for pem in re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", certificates, re.S):
                 der = command("openssl", "x509", "-outform", "DER", data=pem)
@@ -489,10 +532,12 @@ def sign_ios(config, record, work):
                     leaf = der
             require(leaf is not None, "P12 does not contain the pinned Apple certificate")
             leaf_sha1 = hashlib.sha1(leaf).hexdigest().upper()
-            identities = command("security", "find-identity", "-v", "-p", "codesigning", keychain).decode()
+            identities = command("security", "find-identity", "-v", "-p", "codesigning", keychain,
+                                 signing_phase="identity-read").decode()
             require(re.search(re.escape(leaf_sha1) + r'\s+"(?:Apple Distribution|iPhone Distribution):', identities),
                     "Pinned identity is not a usable Apple distribution private key")
-            command("security", "list-keychains", "-d", "user", "-s", keychain, *original_keychains)
+            command("security", "list-keychains", "-d", "user", "-s", keychain, *original_keychains,
+                    signing_phase="keychain-search-set")
             profiles = Path.home() / "Library/MobileDevice/Provisioning Profiles"
             profiles.mkdir(parents=True, exist_ok=True)
             target_profile = profiles / (profile["UUID"] + ".mobileprovision")
@@ -566,13 +611,13 @@ p.save
                        "signerSha256": expected, "teamId": team, "distribution": "signed-not-uploaded"}
             (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         finally:
-            if installed_profile:
-                installed_profile.unlink(missing_ok=True)
-            if created_keychain:
-                try:
-                    command("security", "list-keychains", "-d", "user", "-s", *original_keychains)
-                finally:
-                    command("security", "delete-keychain", keychain)
+            primary_failure = sys.exc_info()[0] is not None
+            try:
+                cleanup_apple_signing(installed_profile, keychain, original_keychains, created_keychain)
+            except ValueError:
+                if not primary_failure:
+                    raise
+                print("Apple signing cleanup failed; primary error preserved.", file=sys.stderr)
 
 
 def main():
