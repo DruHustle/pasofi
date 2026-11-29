@@ -545,9 +545,14 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
 for (const clipboard of ['unavailable', 'denied'] as const) test(`native location copy ${clipboard} offers selected public text while map tiles and directions fail`, async ({ page, configuredBaseURL }) => {
   await page.route('https://tile.openstreetmap.org/**', route => route.abort());
   const opened: string[] = [], copies: string[] = [];
-  await nativeBridge(page, availableCatalogueReply, {
+  const bridgeCalls = await nativeBridge(page, availableCatalogueReply, {
     openDirections: async url => { opened.push(url); throw Error('Synthetic browser unavailable'); },
-    ...(clipboard === 'denied' ? { writeClipboard: async (value: string) => { copies.push(value); throw Error('Synthetic clipboard denied'); } } : {}),
+    writeClipboard: async value => {
+      // Register the native method in both cases: a missing header on this
+      // custom platform would silently select Capacitor's browser clipboard.
+      if (clipboard === 'unavailable') throw Error('Synthetic clipboard unavailable');
+      copies.push(value); throw Error('Synthetic clipboard denied');
+    },
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
@@ -561,6 +566,7 @@ for (const clipboard of ['unavailable', 'denied'] as const) test(`native locatio
   await expect(fallback).toHaveAttribute('readonly', '');
   await expect(fallback).toBeFocused();
   expect(await fallback.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86'.length]);
+  expect(bridgeCalls.filter(call => call.method === 'writeClipboard')).toHaveLength(1);
   expect(copies.length).toBe(clipboard === 'denied' ? 1 : 0);
   await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
   await expect(fallback).not.toBeFocused();
