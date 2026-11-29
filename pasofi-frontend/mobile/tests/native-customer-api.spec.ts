@@ -629,6 +629,15 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844]]) test('native
     await expect(details.getByText(place.label === 'address' ? place.value : 'Use the published map pin to find this location.', { exact: true })).toHaveCount(0);
     const link = details.getByRole('link', { name: 'Get Directions to ' + place.name, exact: true });
     await expect(link).toHaveText('Get Directions');
+    await expect.poll(() => link.locator('img').evaluate(element => {
+      const image = element as HTMLImageElement;
+      const source = new URL(image.currentSrc || image.src);
+      return {
+        loaded: image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+        sameOrigin: source.origin === location.origin && source.protocol === location.protocol,
+        inline: source.protocol === 'data:',
+      };
+    })).toEqual({ loaded: true, sameOrigin: true, inline: false });
     await expect(link).toHaveAttribute('href', place.url);
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     const copy = details.getByRole('button', { name: 'Copy Address for ' + place.name + (place.label === 'address' ? '' : ' (map link)'), exact: true });

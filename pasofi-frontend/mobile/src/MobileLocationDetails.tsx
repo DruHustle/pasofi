@@ -6,7 +6,7 @@ import { hotspots, type Hotspot } from './hotspot-locations';
 import { pasofiContact } from './support-contact';
 import Icon from './Icon';
 import WhatsAppLink from './WhatsAppLink';
-import googleMapsPin from './assets/google-maps-pin.webp';
+import googleMapsPin from './assets/google-maps-pin.webp?no-inline';
 
 type Props = {
   hotspot: Hotspot;

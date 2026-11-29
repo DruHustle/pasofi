@@ -215,6 +215,15 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
     await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toHaveCount(0);
     const directions = details.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true });
     await expect(directions).toHaveText('Get Directions');
+    await expect.poll(() => directions.locator('img').evaluate(element => {
+      const image = element as HTMLImageElement;
+      const source = new URL(image.currentSrc || image.src);
+      return {
+        loaded: image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+        sameOrigin: source.origin === location.origin && source.protocol === location.protocol,
+        inline: source.protocol === 'data:',
+      };
+    })).toEqual({ loaded: true, sameOrigin: true, inline: false });
     await expect(directions).toHaveAttribute('href', url);
     await expect(directions).toHaveAttribute('target', '_blank');
     await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hotspots } from './hotspot-locations';
 import Icon from './Icon';
 import WhatsAppLink from './WhatsAppLink';
-import googleMapsPin from './assets/google-maps-pin.webp';
+import googleMapsPin from './assets/google-maps-pin.webp?no-inline';
 
 type Props = {
   hotspot: typeof hotspots[number];
