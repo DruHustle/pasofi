@@ -172,8 +172,13 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .mobile-location-details h2{margin:0 22px 6px 0;color:var(--pf-navy);font-size:16px;line-height:1.4}
 .mobile-app .mobile-location-details p{margin:6px 0;color:#55697a;font-size:13px;line-height:1.5}
 .mobile-map-status,.mobile-map-tile-status{margin:10px 0;padding:14px;border:1px solid #dfe6ee;border-radius:12px;background:#fff;font-size:13px;line-height:1.6;color:#55697a}
-.mobile-location-actions{display:grid;gap:2px}
+.mobile-location-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 8px}
 .mobile-location-actions :is(a,button){display:flex;align-items:center;min-height:44px;padding:4px 0;border:0;background:transparent;color:#003a99;font:inherit;font-size:13px;font-weight:700;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.mobile-location-contact{grid-column:1/-1;gap:8px}
+.mobile-whatsapp-link .mobile-icon{width:20px;height:20px;flex-shrink:0;color:#128c7e}
+.mobile-whatsapp-help{margin:16px 0}
+.mobile-whatsapp-help .mobile-whatsapp-link{display:inline-flex;align-items:center;gap:10px;color:#003a99;line-height:1.5;text-decoration:none}
+.mobile-whatsapp-help p{font-size:13px;line-height:1.5}
 .mobile-location-details :is(a,button,input):focus-visible,.mobile-map-fallback select:focus-visible{outline:3px solid #0070f2;outline-offset:2px}
 .mobile-location-copy{display:grid;gap:6px;margin-top:12px;font-size:13px;color:#55697a}
 .mobile-location-copy input{width:100%;min-width:0;min-height:44px;padding:9px;border:1px solid #cfdbe5;border-radius:8px;background:#fff;color:var(--pf-navy);font-size:16px}

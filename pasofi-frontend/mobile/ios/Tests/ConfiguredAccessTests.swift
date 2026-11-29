@@ -454,14 +454,20 @@ final class ConfiguredAccessTests: XCTestCase {
             copy.tap()
             guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
             capture(app, "PasoFi selected map pin - " + name)
-            let overview = button(app, "Show all locations")
-            guard show(overview, in: app) else { XCTFail("The hotspot map cannot restore its overview"); return }
-            overview.tap()
-            guard copy.waitForNonExistence(timeout: 5), directions.waitForNonExistence(timeout: 5) else {
-                XCTFail("Show all locations did not close the selected popup: " + name); return
+            let close = button(app, "Close popup")
+            guard close.waitForExistence(timeout: 5), show(close, in: app) else { XCTFail("The selected location popup lacks its close control: " + name); return }
+            close.tap()
+            guard close.waitForNonExistence(timeout: 5), copy.waitForNonExistence(timeout: 5), directions.waitForNonExistence(timeout: 5) else {
+                XCTFail("Close popup did not close the selected location: " + name); return
+            }
+            if name == "Kuwadzana" {
+                // Closing preserves the map position; widen the view before selecting the other pin.
+                let zoomOut = button(app, "Zoom out")
+                guard zoomOut.waitForExistence(timeout: 5), show(zoomOut, in: app) else { XCTFail("The hotspot map lacks a visible Zoom out control"); return }
+                zoomOut.tap()
             }
         }
-        capture(app, "PasoFi map overview - no location selected")
+        capture(app, "PasoFi map - no location selected")
         print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; named map pins, selected popup directions and public address/map-link copy observed; no direction, geolocation or online-status check performed")
         guard returnHome(app) else { return }
         button(app, "Help").tap()

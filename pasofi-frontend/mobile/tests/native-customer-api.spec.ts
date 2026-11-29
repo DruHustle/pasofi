@@ -546,6 +546,8 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
   const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(locations.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
@@ -561,8 +563,12 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
     { name: 'Kuwadzana', url: 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', label: 'address', value: '3964, Kuwadzana 5' },
     { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', label: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
   ].entries()) {
-    await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
+    if (index === 1) {
+      await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
+      await expect(map.locator('.leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
+    }
     const pin = map.getByRole('button', { name: place.name, exact: true });
+    await expect(pin).toBeInViewport();
     if (index === 0) await pin.click();
     else { await pin.focus(); await pin.press('Space'); }
     const details = map.locator('.mobile-location-details');
@@ -576,10 +582,18 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
     await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
     await link.click();
-    await expect.poll(() => opened.length).toBe(index + 1);
+    await expect.poll(() => opened.length).toBe(index * 2 + 1);
     expect(opened.at(-1)).toBe(place.url);
     const copy = details.getByRole('button', { name: 'Copy ' + place.label + ' for ' + place.name, exact: true });
-    for (const action of [link, copy]) {
+    const chat = details.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true });
+    await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+    await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(chat).toHaveText('Agent+263 715 092 221');
+    await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    await chat.click();
+    await expect.poll(() => opened.length).toBe(index * 2 + 2);
+    expect(opened.at(-1)).toBe('https://wa.me/263715092221');
+    for (const action of [link, copy, chat]) {
       const box = await action.boundingBox();
       // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
       expect(Number(box!.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box!.width.toFixed(2))).toBeGreaterThanOrEqual(44);
@@ -601,10 +615,9 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
     await expect(details).toHaveCount(0);
     await expect(pin).toBeFocused();
   }
-  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://wa.me/263715092221', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
   expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
   await expect(locations).not.toContainText(/online|available now|buy here/i);
-  await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
   await expect(map.getByRole('link', { name: /^Directions to / })).toHaveCount(0);
   await expect(map.locator('.leaflet-popup, .leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeInViewport();
@@ -646,7 +659,12 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
   await map.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
   await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toBeVisible();
   await expect(map.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true })).toBeFocused();
-  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  const chat = map.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true });
+  await chat.click();
+  await expect(map.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toBeVisible();
+  await expect(chat).toBeFocused();
+  await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
   const copy = map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true });
   await copy.click();
   const fallback = map.getByRole('textbox', { name: 'Map link for Lawfield Farm', exact: true });
@@ -665,9 +683,9 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
   await expect(fallback).toBeFocused();
   await expectSettledLocationPopup(map, true);
   await page.screenshot({ path: testInfo.outputPath('hotspot-manual-copy-' + clipboard + '-320.png'), fullPage: true });
-  await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await map.getByRole('button', { name: 'Close popup', exact: true }).click();
   await expect(fallback).toHaveCount(0);
-  await expect(map).toBeFocused();
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
@@ -693,14 +711,16 @@ test('a failed native map module preserves directions and copying for one select
   await expect(locations.locator('.mobile-location-details')).toHaveCount(1);
   await locations.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
   await expect.poll(() => opened.length).toBe(1);
+  await locations.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(2);
   await locations.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
   await expect(locations.getByText('Map link copied.', { exact: true })).toBeVisible();
-  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
   expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
-test('delayed native copy and directions failures cannot replace another pin or reclaim focus after leaving the map', async ({ page, configuredBaseURL }) => {
+test('delayed native copy, WhatsApp and directions failures cannot replace another pin or reclaim focus after leaving the map', async ({ page, configuredBaseURL }) => {
   await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
   let rejectCopy: ((error: Error) => void) | null = null, rejectDirections: ((error: Error) => void) | null = null;
   const calls = await nativeBridge(page, availableCatalogueReply, {
@@ -723,11 +743,16 @@ test('delayed native copy and directions failures cannot replace another pin or 
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
   await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
-  await map.getByRole('link', { name: 'Directions to Kuwadzana', exact: true }).click();
+  await map.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true }).click();
   await map.getByRole('button', { name: 'Copy address for Kuwadzana', exact: true }).click();
   await expect.poll(() => calls.filter(call => call.method === 'writeClipboard').length).toBe(1);
   await expect.poll(() => calls.filter(call => call.method === 'openDirections').length).toBe(1);
-  await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await map.getByRole('button', { name: 'Close popup', exact: true }).click();
+  await expect(map.locator('.mobile-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeFocused();
+  await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  await expect(map.locator('.leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
   await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
   await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
   rejectCopy!(Error('Delayed native clipboard failure'));
@@ -736,6 +761,7 @@ test('delayed native copy and directions failures cannot replace another pin or 
   await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
   await expect(map.getByRole('textbox')).toHaveCount(0);
   await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  await expect(map.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
   await expect(map.locator('.mobile-location-details')).toHaveCount(1);
   await map.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
   await map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
@@ -747,6 +773,62 @@ test('delayed native copy and directions failures cannot replace another pin or 
   await expect(page.locator('body')).toHaveAttribute('data-location-actions-settled', '4');
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
   await expect(page.getByRole('region', { name: 'Hotspot map', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('guest Help opens the shared WhatsApp chat and handles native failures without stale feedback', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const opened: string[] = [], requests: NativeRequest[] = [];
+  let mode: 'success' | 'failed' | 'pending' = 'success';
+  let rejectChat: ((error: Error) => void) | null = null;
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, {
+    openDirections: async url => {
+      opened.push(url);
+      if (mode === 'failed') throw Error('Synthetic browser unavailable');
+      if (mode === 'pending') await new Promise<void>((_, reject) => { rejectChat = reject; });
+    },
+  });
+  await page.goto(configuredBaseURL);
+  await page.evaluate(() => {
+    const runtime = window as any, original = runtime.__syntheticCustomerApi;
+    runtime.__syntheticCustomerApi = async (method: string, input: unknown) => {
+      try { return await original(method, input); }
+      finally {
+        if (method === 'openDirections') document.body.dataset.helpChatSettled = String(Number(document.body.dataset.helpChatSettled ?? 0) + 1);
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeFocused();
+  const chat = page.getByRole('link', { name: 'Chat on WhatsApp +263 715 092 221', exact: true });
+  await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await chat.focus();
+  await chat.press('Enter');
+  await expect.poll(() => opened.length).toBe(1);
+  await expect(chat).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('help-whatsapp-320.png'), fullPage: true });
+
+  mode = 'failed';
+  await chat.press('Enter');
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toBeVisible();
+  await expect(chat).toBeFocused();
+  mode = 'pending';
+  await chat.press('Enter');
+  await expect.poll(() => opened.length).toBe(3);
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  rejectChat!(Error('Delayed native browser failure after leaving Help'));
+  await expect(page.locator('body')).toHaveAttribute('data-help-chat-settled', '3');
+  await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await expect(chat).toBeVisible();
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  expect(opened).toEqual(Array(3).fill('https://wa.me/263715092221'));
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 

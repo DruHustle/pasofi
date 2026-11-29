@@ -3,6 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { Clipboard } from '@capacitor/clipboard';
 import { hotspots, type Hotspot } from './hotspot-locations';
+import { pasofiContact } from './support-contact';
+import WhatsAppLink from './WhatsAppLink';
 
 type Props = {
   hotspot: Hotspot;
@@ -23,12 +25,12 @@ export function revealLocationControl(control: HTMLElement) {
 
 export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHeading }: Props) {
   const heading = useRef<HTMLHeadingElement>(null), copyInput = useRef<HTMLInputElement>(null);
-  const mounted = useRef(false), copyRequest = useRef(0), directionsRequest = useRef(0);
+  const mounted = useRef(false), copyRequest = useRef(0), browserRequest = useRef(0);
   const [copyResult, setCopyResult] = useState<{ kind: 'copied' | 'manual' } | null>(null);
-  const [directionsFailed, setDirectionsFailed] = useState(false);
+  const [browserFailure, setBrowserFailure] = useState<'directions' | 'whatsapp' | null>(null);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; copyRequest.current++; directionsRequest.current++; };
+    return () => { mounted.current = false; copyRequest.current++; browserRequest.current++; };
   }, []);
   // Keep expanded feedback inside the map, including a selected manual-copy field.
   useLayoutEffect(() => { updateLayout?.(); });
@@ -41,13 +43,13 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     }
   }, [copyResult, isActive]);
 
-  function directions(event: { preventDefault: () => void }) {
+  function openExternal(event: { preventDefault: () => void }, url: string, action: 'directions' | 'whatsapp') {
     if (!Capacitor.isNativePlatform()) return;
     event.preventDefault();
-    const request = ++directionsRequest.current;
-    setDirectionsFailed(false);
-    void Browser.open({ url: hotspot.url }).catch(() => {
-      if (mounted.current && request === directionsRequest.current && isActive?.() !== false) setDirectionsFailed(true);
+    const request = ++browserRequest.current;
+    setBrowserFailure(null);
+    void Browser.open({ url }).catch(() => {
+      if (mounted.current && request === browserRequest.current && isActive?.() !== false) setBrowserFailure(action);
     });
   }
 
@@ -66,12 +68,13 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     <h2 ref={heading} tabIndex={-1}>{hotspot.name}</h2>
     <p>{hotspot.address ?? hotspot.description}</p>
     <div className="mobile-location-actions">
-      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name}`} onClick={directions}>Get directions</a>
+      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name}`} onClick={event => openExternal(event, hotspot.url, 'directions')}>Get directions</a>
       <button type="button" onClick={() => void copy()} aria-label={`${hotspot.address ? 'Copy address' : 'Copy map link'} for ${hotspot.name}`}>{hotspot.address ? 'Copy address' : 'Copy map link'}</button>
+      <WhatsAppLink className="mobile-location-contact" onClick={event => openExternal(event, pasofiContact.whatsappUrl, 'whatsapp')}/>
     </div>
     {copyResult?.kind === 'copied' && <p role="status">{hotspot.address ? 'Address copied.' : 'Map link copied.'}</p>}
     {copyResult?.kind === 'manual' && <label className="mobile-location-copy">{hotspot.address ? 'Copy this address' : 'Copy this map link'}<input readOnly value={hotspot.address ?? hotspot.url} aria-label={`${hotspot.address ? 'Address' : 'Map link'} for ${hotspot.name}`} ref={copyInput} onFocus={event => event.currentTarget.select()}/><span>Copy could not complete. Select the text above and copy it.</span></label>}
-    {directionsFailed && <p role="status">Directions could not be opened. Please try again.</p>}
+    {browserFailure && <p role="status">{browserFailure === 'directions' ? 'Directions' : 'WhatsApp'} could not be opened. Please try again.</p>}
   </div>;
 }
 

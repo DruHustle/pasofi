@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hotspots } from './hotspot-locations';
+import WhatsAppLink from './WhatsAppLink';
 
 type Props = {
   hotspot: typeof hotspots[number];
@@ -60,6 +61,7 @@ export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }
     <div className="pasofi-location-actions">
       <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name} in Google Maps`}>Get directions</a>
       <button type="button" aria-label={`Copy ${hotspot.address ? 'address' : 'map link'} for ${hotspot.name}`} onClick={() => void copyLocation()}>Copy {hotspot.address ? 'address' : 'map link'}</button>
+      <WhatsAppLink className="pasofi-location-contact"/>
     </div>
     {copyResult && <div className="pasofi-location-copy-result">
       <p role="status">{copyResult.message}</p>

@@ -11,7 +11,7 @@ type OpenLocation = {
 };
 
 export default function HotspotMap() {
-  const container = useRef<HTMLDivElement>(null), activeMap = useRef<ReturnType<typeof map> | null>(null);
+  const container = useRef<HTMLDivElement>(null);
   const currentPopup = useRef<OpenLocation | null>(null);
   const [openLocation, setOpenLocation] = useState<OpenLocation | null>(null);
   const [tilesUnavailable, setTilesUnavailable] = useState(false);
@@ -19,7 +19,6 @@ export default function HotspotMap() {
   useEffect(() => {
     if (!container.current) return;
     const hotspotMap = map(container.current, { maxZoom: 19, scrollWheelZoom: false });
-    activeMap.current = hotspotMap;
     hotspotMap.attributionControl.setPrefix(false);
     // A view makes added markers initialize their DOM before keyboard setup.
     hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [40, 40], maxZoom: 16 });
@@ -103,23 +102,13 @@ export default function HotspotMap() {
       pins.forEach(pin => pin.off());
       tiles.off();
       hotspotMap.remove();
-      activeMap.current = null;
     };
   }, []);
-
-  function showAll() {
-    const hotspotMap = activeMap.current;
-    if (!hotspotMap) return;
-    hotspotMap.closePopup();
-    hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [40, 40], maxZoom: 16, animate: false });
-    container.current?.focus({ preventScroll: true });
-  }
 
   return <>
     <p className="pasofi-locations-intro">Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.</p>
     <div ref={container} className="pasofi-map-canvas" role="region" aria-label="Hotspot map"/>
     {openLocation && createPortal(<HotspotDetails hotspot={openLocation.hotspot} isActive={openLocation.isActive} updateLayout={openLocation.updateLayout} focusHeading/>, openLocation.content, String(openLocation.id))}
     {tilesUnavailable && <p className="pasofi-map-tile-status" role="status">Map background is unavailable. Select a pin for its location details and directions.</p>}
-    <button type="button" className="pf-text-link pasofi-map-overview" onClick={showAll}>Show all locations</button>
   </>;
 }
