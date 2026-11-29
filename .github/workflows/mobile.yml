@@ -42,6 +42,9 @@ defaults:
 jobs:
   android:
     name: Android debug APK (API unconfigured)
+    # The temporary navigation diagnostic needs only the installed iOS simulator.
+    # All normal PR, main and other manually dispatched builds retain this job.
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/qa/ios-home-diagnostic-fast-20261129'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -247,6 +250,11 @@ jobs:
       - name: Select physical-device archive qualification
         id: device_archive
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/qa/ios-home-diagnostic-fast-20261129 ]]; then
+            echo 'required=false' >> "$GITHUB_OUTPUT"
+            echo 'Simulator-only navigation diagnostics: no physical-device archive or store-release qualification.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           paths=$(git -C ../.. diff --name-only HEAD^1 HEAD -- .github/workflows/mobile.yml pasofi-frontend/mobile/ios pasofi-frontend/mobile/src pasofi-frontend/mobile/package-lock.json)
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || -n "$paths" ]]; then
             echo 'required=true' >> "$GITHUB_OUTPUT"
