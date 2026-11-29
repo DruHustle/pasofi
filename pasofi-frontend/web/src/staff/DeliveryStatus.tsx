@@ -8,6 +8,7 @@ const labels: Record<string, string> = { queued: 'Waiting for the delivery servi
 export default function DeliveryStatus({ staff, sale, enabled, close }: { staff: Staff; sale: Sale; enabled: boolean; close: () => void }) {
   const [delivery, setDelivery] = useState<Delivery | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reason, setReason] = useState(''), [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false);
+  const smsRequested = sale.delivery === 'sms' || sale.delivery === 'both';
   const live = useRef(false), owner = `staff:${staff.staffId}`, operation = `resend:${sale.id}`;
   async function verify() { const current = await api<Staff>('/api/staff/session'); if (current.staffId !== staff.staffId || current.version !== staff.version || current.status !== 'approved') { setDelivery(null); throw new ApiError(401, 'staff_changed'); } }
   async function load() {
@@ -17,12 +18,12 @@ export default function DeliveryStatus({ staff, sale, enabled, close }: { staff:
     finally { if (live.current) setBusy(false); }
   }
   useEffect(() => {
-    live.current = true; if (sale.delivery !== 'receipt') void load();
+    live.current = true; if (smsRequested) void load();
     try { const saved = sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`); if (saved) { const payload = JSON.parse(JSON.parse(saved).payload) as { reason: string }; setReason(payload.reason); setPending(true); } } catch { /* A new mutation will refuse unsafe storage before sending. */ }
     return () => { live.current = false; };
   }, [sale.id, staff.staffId, staff.version]);
   const terminal = !!delivery && ['failed', 'delivered', 'canceled'].includes(delivery.state);
-  const mayResend = enabled && staff.role !== 'support' && sale.delivery !== 'receipt';
+  const mayResend = enabled && staff.role !== 'support' && smsRequested;
   async function resend(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed || !mayResend || (!terminal && !pending) || reason.trim().length < 10) return;
     setBusy(true); setMessage('');
@@ -36,7 +37,7 @@ export default function DeliveryStatus({ staff, sale, enabled, close }: { staff:
   }
   return <section className="workspace-card" aria-label="Delivery status"><div className="workspace-section-head"><div><h3>Voucher delivery</h3><p>{sale.siteName} · {sale.bundleId.toUpperCase()} · {localDate(sale.soldAt)}</p></div><button className="secondary" onClick={close}>Close delivery status</button></div>
     {message && <p className="feedback" role="status">{message}</p>}
-    {sale.delivery === 'receipt' ? <p>This sale uses a private Wi-Fi receipt. No SMS was requested. The customer can open the receipt in their paired account.</p> : <>
+    {!smsRequested ? <p>{sale.delivery === 'paper' ? 'This sale uses a paper receipt. No SMS was requested. Print or hand the authorized receipt to this customer.' : 'This sale uses a private Wi-Fi receipt. No SMS was requested. The customer can open the receipt in their paired account.'}</p> : <>
       {delivery && <><p className="notice"><strong>{delivery.simulation ? 'Simulated SMS: ' : 'SMS: '}{labels[delivery.state] ?? 'Status requires review'}</strong></p><p>A submitted message or accepted sale does not confirm delivery. An unknown outcome must be reconciled before a resend is allowed.</p>
         {delivery.attempts.length > 0 && <ol className="audit-list">{delivery.attempts.map(attempt => <li key={attempt.id}><strong>{labels[attempt.state] ?? attempt.state.replace(/_/g, ' ')}</strong><small>Submitted {localDate(attempt.createdAt)}{attempt.deliveredAt ? ` · Delivery reported ${localDate(attempt.deliveredAt)}` : ''}</small>{attempt.chargeAmount !== null && attempt.chargeScale !== null && <small>Reported provider charge: {(Number(attempt.chargeAmount) / 10 ** attempt.chargeScale).toFixed(Math.min(attempt.chargeScale, 8))} {attempt.chargeCurrency}</small>}</li>)}</ol>}
       </>}

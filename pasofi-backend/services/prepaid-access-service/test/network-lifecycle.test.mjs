@@ -17,9 +17,9 @@ test('pausing new network access preserves authenticated session reads and own-g
   let state='active';
   const pool={async query(sql,params){
     statements.push({sql,params});
-    if(sql.startsWith('SELECT id,site_id')){
+    if(sql.includes('FROM access_grants g')){
       assert.deepEqual(params,[customerId]);
-      assert.match(sql,/WHERE customer_id=\$1 AND state<>'closed'/);
+      assert.match(sql,/WHERE g.customer_id=\$1 AND g.state<>'closed'/);
       return {rowCount:1,rows:[{id:ownGrant,state,connected:state==='active'}]};
     }
     assert.match(sql,/UPDATE access_grants/);
@@ -35,7 +35,7 @@ test('pausing new network access preserves authenticated session reads and own-g
   try{
     const status=await send('GET','/v1/network/session');
     assert.equal(status.statusCode,200);
-    assert.deepEqual(status.json(),{session:{id:ownGrant,state:'active',connected:true}});
+    assert.deepEqual(status.json(),{customerId,session:{id:ownGrant,state:'active',connected:true}});
     const beforeDenied=statements.length;
     assert.equal((await send('GET','/v1/network/session',undefined,false)).statusCode,401);
     assert.equal((await send('POST','/v1/network/disconnect',{grantId:ownGrant},false)).statusCode,401);
@@ -47,7 +47,7 @@ test('pausing new network access preserves authenticated session reads and own-g
     assert.equal(pending.statusCode,202);
     assert.deepEqual(pending.json(),{state:'disconnect_pending'});
     const after=await send('GET','/v1/network/session');
-    assert.deepEqual(after.json(),{session:{id:ownGrant,state:'uncertain',connected:false}});
+    assert.deepEqual(after.json(),{customerId,session:{id:ownGrant,state:'uncertain',connected:false}});
     state='closed';
     const replay=await send('POST','/v1/network/disconnect',{grantId:ownGrant});
     assert.equal(replay.statusCode,200);

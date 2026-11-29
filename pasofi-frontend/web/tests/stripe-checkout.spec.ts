@@ -1,3 +1,4 @@
+import {purchaseContext} from './customer-contract-fixture';
 import {test,expect,type Page} from '@playwright/test';
 import {usageSnapshot} from './usage-fixture';
 
@@ -23,7 +24,8 @@ async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
   if(path==='/api/capabilities')return json({demo:true,paymentMode:'sandbox',paymentCheckout:true,vouchers:true,receiptPairing:false,staffSales:false,deliverySms:false,networkAccess:false,mobileCookies:false});
   if(path==='/api/session')return json({customerId:owner});
   if(path==='/api/bundles')return json({products:[{id:bundleId,price_minor:priceMinor,currency:'USD',byte_limit:minimumRejection?'2000000000':'5000000000',validity_seconds:minimumRejection?259200:604800}]});
-  if(path==='/api/sites')return json({sites:[{id:siteId,name:'Synthetic payment site'}]});
+  if(path==='/api/sites')return json({sites:[{id:siteId,name:'Synthetic payment site'}],purchaseContext:purchaseContext([{id:siteId,name:'Synthetic payment site'}])});
+  if(path==='/api/network/session')return json({customerId:owner,session:null,purchaseContext:purchaseContext([{id:siteId,name:'Synthetic payment site'}])});
   if(path==='/api/help')return json({articles:[]});
   if(path==='/api/recovery/status')return json({configured:false});
   if(path==='/api/usage')return json(usageSnapshot('0',{allowanceBytes:'0'}));

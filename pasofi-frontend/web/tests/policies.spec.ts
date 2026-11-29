@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Route } from '@playwright/test';
 import { usageSnapshot, usageCustomerId } from './usage-fixture';
 
@@ -42,8 +43,10 @@ test('reading inline policies preserves a saved cash request and its safe retry'
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: false, mobileCookies: false });
     if (path === '/api/bundles') return json(route, { products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '10000000000', validity_seconds: 604800 }], candidate: false });
-    if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Test location' }] });
+    if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Test location' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Test location' }]) });
+    if (path === '/api/network/session') return json(route, { customerId: usageCustomerId, session: null, purchaseContext: purchaseContext([{ id: siteId, name: 'Test location' }]) });
     if (path === '/api/session') return json(route, { customerId: usageCustomerId });
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(usageCustomerId));
     if (path === '/api/usage') return json(route, usageSnapshot());
     if (path === '/api/access') return json(route, { customerId: usageCustomerId, entitlements: [], hasMore: false, nextOffset: null });
     if (path === '/api/help') return json(route, { articles: [] });

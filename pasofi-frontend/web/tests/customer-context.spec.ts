@@ -1,0 +1,114 @@
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { accountActivity, activitySession, fixtureCustomerId as customerId, purchaseContext } from './customer-contract-fixture';
+import { usageSnapshot } from './usage-fixture';
+
+const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic purchase attribution' };
+const secondSite = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Verified connected location' };
+const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
+async function fixture(page: Page, handle?: (route: Route, path: string) => Promise<boolean>) {
+  const requests: { path: string; method: string }[] = [];
+  await page.route('**/api/**', async route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    requests.push({ path: path + url.search, method: route.request().method() });
+    if (await handle?.(route, path)) return;
+    if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'production', paymentCheckout: true, vouchers: true, receiptPairing: true, staffSales: true, invoices: true, deliverySms: false, networkAccess: false, mobileCookies: false });
+    if (path === '/api/session') return json(route, { customerId, guest: false });
+    if (path === '/api/bundles') return json(route, { products: [{ id: 'mini', price_minor: 50, currency: 'USD', byte_limit: '2000000000', validity_seconds: 259200 }, { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }], candidate: false });
+    if (path === '/api/sites') return json(route, { sites: [site], purchaseContext: purchaseContext([site]) });
+    if (path === '/api/network/session') return json(route, { customerId, session: null, purchaseContext: purchaseContext([site]) });
+    if (path === '/api/usage') return json(route, url.searchParams.get('view') === 'activity' ? accountActivity(customerId) : usageSnapshot('1000000000'));
+    if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
+    if (path === '/api/payments/methods') return json(route, { enabled: true, methods: [{ code: 'STRIPE_CARD', name: 'Card or mobile wallet', currency: 'USD', minMinor: 100, maxMinor: 99999999 }] });
+    if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
+    if (path === '/api/help') return json(route, { articles: [] });
+    return json(route, { error: 'unexpected_request' }, 500);
+  });
+  return requests;
+}
+
+test('member Activity pages authorized connection history and removes account data if scope becomes guest', async ({ page }) => {
+  let guest = false;
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/usage') return false;
+    const url = new URL(route.request().url()); expect(url.searchParams.get('view')).toBe('activity'); expect(url.searchParams.has('entitlementIds')).toBe(false);
+    if (guest) { await json(route, { customerId, asOf: new Date().toISOString(), scope: 'session', availability: 'none', session: null }); return true; }
+    const older = url.searchParams.get('offset') === '1';
+    await json(route, { ...accountActivity(customerId), lifetimeAccountedBytes: '3000000000', sessions: [{ ...activitySession(), grantId: older ? '22222222-2222-4222-8222-222222222222' : activitySession().grantId, siteName: older ? 'Earlier owned hotspot' : 'Recent owned hotspot', state: 'closed', closedAt: new Date().toISOString(), connected: false }], hasMore: !older, nextOffset: older ? null : 1 });
+    return true;
+  });
+  await page.goto('/#history');
+  await expect(page.getByText('3.000 GB', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recent owned hotspot', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show earlier connections', exact: true }).click();
+  await expect(page.locator('.customer-activity-list > li')).toHaveCount(2);
+  await expect(page.getByText('Earlier owned hotspot', { exact: true })).toBeVisible();
+  guest = true; await page.getByRole('button', { name: 'Refresh activity', exact: true }).click();
+  await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('Activity refuses a legacy allowance response and retries without exposing guest lifetime history', async ({ page }) => {
+  let ready = false;
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/usage') return false;
+    await json(route, ready ? { customerId, asOf: new Date().toISOString(), scope: 'session', availability: 'current', session: activitySession() } : usageSnapshot('4000000000'));
+    return true;
+  });
+  await page.goto('/#history');
+  await expect(page.getByRole('button', { name: 'Retry activity', exact: true })).toBeVisible();
+  await expect(page.getByText('4.000 GB', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+  ready = true; await page.getByRole('button', { name: 'Retry activity', exact: true }).click();
+  await expect(page.getByText('0.250 GB', { exact: true })).toBeVisible();
+  await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+  expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('Activity never renders another customer response or falls back to the old account', async ({ page }) => {
+  await fixture(page, async (route, path) => {
+    if (path !== '/api/usage') return false;
+    await json(route, { ...accountActivity('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'), lifetimeAccountedBytes: '9000000000', sessions: [{ ...activitySession(), siteName: 'Foreign private history' }] }); return true;
+  });
+  await page.goto('/#history');
+  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Foreign private history', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('9.000 GB', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+});
+
+test('web checkout uses the fresh owned connection instead of the public attribution or a manual site selector', async ({ page }) => {
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/network/session') return false;
+    const selection = { status: 'ready', site: secondSite, source: 'network_session' };
+    await json(route, { customerId, session: null, purchaseContext: { asOf: new Date().toISOString(), cash: selection, online: selection } }); return true;
+  });
+  await page.goto('/#checkout');
+  await expect(page.locator('.purchase-location')).toContainText(secondSite.name);
+  await expect(page.locator('.purchase-location')).toContainText('Matched to your PasoFi connection at the last check.');
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
+  expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, 'https://fixture.invalid').searchParams.get('siteId') === secondSite.id)).toBe(true);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('web payment-method failure has a deliberate retry and the provider minimum explains an empty offer', async ({ page }) => {
+  let ready = false;
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/payments/methods') return false;
+    await json(route, ready ? { enabled: true, methods: [], unavailableReason: 'amount_below_minimum', minimumMinor: 100, currency: 'USD' } : { error: 'unavailable' }, ready ? 200 : 503); return true;
+  });
+  await page.goto('/#checkout');
+  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+  await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toBeVisible();
+  await expect(method.locator('option:checked')).toHaveText('Choose method');
+  ready = true; await page.getByRole('button', { name: 'Retry payment methods', exact: true }).click();
+  await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
+  await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});

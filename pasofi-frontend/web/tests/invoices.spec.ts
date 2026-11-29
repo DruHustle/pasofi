@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload, invoiceFilename, invoiceStatusText, parseInvoicePage } from '../src/invoice-delivery';
 import { usageSnapshot } from './usage-fixture';
@@ -21,9 +22,11 @@ async function mock(page: Page, caps = capabilities, handle?: (route: Route, pat
     if (await handle?.(route, path, method)) return;
     if (path === '/api/capabilities') return json(route, caps);
     if (path === '/api/bundles') return json(route, { products: [product], candidate: false });
-    if (path === '/api/sites' || path === '/api/staff/sites') return json(route, { sites: [{ id: siteId, name: 'Example site' }] });
+    if (path === '/api/sites' || path === '/api/staff/sites') return json(route, { sites: [{ id: siteId, name: 'Example site' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Example site' }]) });
+    if (path === '/api/network/session') return json(route, { customerId: customerId, session: null, purchaseContext: purchaseContext([{ id: siteId, name: 'Example site' }]) });
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/session') return json(route, { customerId });
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') return json(route, usageSnapshot('0', { allowanceBytes: '0' }));
     if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
     if (path === '/api/staff/session') return json(route, staff);

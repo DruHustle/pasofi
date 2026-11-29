@@ -1,3 +1,4 @@
+import { accountActivity, activitySession, purchaseContext } from './customer-contract-fixture';
 import { test as base, expect, type Page } from '@playwright/test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -212,7 +213,8 @@ for (const platform of ['ios', 'android'] as const) {
         return reply({customerId,entitlements:[{id:orderId,bundle_id:'flex',byte_limit:'1000000000',consumed_bytes:'0',
           validity_seconds:86400,purchased_at:'2024-01-01T00:00:00Z',start_by:'2030-01-01T00:00:00Z',activated_at:null,revoked_at:null}],hasMore:false,nextOffset:null});
       }
-      if(req.path==='/api/sites')return reply({sites:[]});
+      if(req.path.startsWith('/api/usage?view=activity')) return reply(accountActivity(customerId));
+      if(req.path==='/api/sites')return reply({sites:[],purchaseContext:purchaseContext([])});
       if(req.path==='/api/bundles')return reply({products:[]});
       return reply({error:'unavailable'},503);
     },{platform,authenticate:async value=>{
@@ -339,7 +341,9 @@ function headerJourneyReply(request: NativeRequest): NativeReply {
   if (request.path === '/api/session') return reply({ customerId });
   if (request.path === '/api/access') return reply({ customerId, entitlements: [], hasMore: false, nextOffset: null });
   if (request.path === '/api/usage') return reply(usageSnapshot('0', { allowanceBytes: '0' }));
-  if (request.path === '/api/sites') return reply({ sites: [{ id: orderId, name: 'Synthetic cash location' }] });
+  if (request.path === '/api/sites') return reply({ sites: [{ id: orderId, name: 'Synthetic cash location' }], purchaseContext: purchaseContext([{ id: orderId, name: 'Synthetic cash location' }]) });
+  if (request.path === '/api/network/session') return reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Synthetic cash location' }]) });
+  if (request.path.startsWith('/api/usage?view=activity')) return reply(accountActivity(customerId));
   if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'mini' ? [] : [offeredCard] });
   return availableCatalogueReply(request);
 }
@@ -479,6 +483,10 @@ test('native Find Wi-Fi opens only the established public directions and remains
   await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
   await expect(locations.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations).not.toContainText(/online|available now|buy here/i);
+  const quickActions = page.getByRole('region', { name: 'Quick actions', exact: true });
+  expect(await locations.evaluate(element => element.previousElementSibling?.getAttribute('aria-label'))).toBe('Quick actions');
+  await quickActions.evaluate(element => window.scrollTo({ top: element.getBoundingClientRect().top + window.scrollY - document.querySelector('.mobile-header')!.getBoundingClientRect().height - 12, behavior: 'instant' }));
+  await page.screenshot({ path: testInfo.outputPath('home-hotspot-cards.png') });
   for (const [name, url] of [['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'], ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']]) {
     const link = locations.getByRole('link', { name: `Directions to ${name}`, exact: true });
     await expect(link).toHaveAttribute('href', url);
@@ -567,6 +575,112 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
   await expect(method.getByRole('option', { name: 'Card or mobile wallet', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as const) {
+  test(`native guest Activity shows only the current authorized session: ${availability}`, async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (request.path === '/api/capabilities') return reply({ ...openCatalogueCapabilities, staffSales: true, invoices: true });
+      if (request.path.startsWith('/api/usage?view=activity')) return reply({ customerId, asOf: new Date().toISOString(), scope: 'session', availability, session: availability === 'current' ? activitySession() : null });
+      return headerJourneyReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+    await expect(page.getByText('Guest activity shows only the current authorized hotspot session.', { exact: true })).toBeVisible();
+    if (availability === 'current') await expect(page.getByText('0.250 GB', { exact: true })).toBeVisible();
+    else await expect(page.getByText(availability === 'none' ? 'No current hotspot session.' : 'Current session usage could not be verified.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
+    expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
+    expect(requests.some(request => request.path.startsWith('/api/customer/invoices'))).toBe(false);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
+test('native private purchase-location failure cannot fall back to the public site and recovers only on explicit retry', async ({ page, configuredBaseURL }) => {
+  const requests: NativeRequest[] = [], selected = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Verified connection site' };
+  let ready = false;
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path === '/api/network/session') return ready ? reply({ customerId, session: null, purchaseContext: { ...purchaseContext([selected]), cash: { status: 'ready', site: selected, source: 'network_session' }, online: { status: 'ready', site: selected, source: 'network_session' } } }) : reply({ error: 'unavailable' }, 503);
+    return headerJourneyReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await expect(page.getByText('The purchase location could not be verified.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0);
+  expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
+  ready = true; await page.getByRole('button', { name: 'Retry purchase location', exact: true }).click();
+  await expect(page.locator('.purchase-location')).toContainText(selected.name);
+  await expect(page.locator('.purchase-location')).toContainText('Matched to your PasoFi connection at the last check.');
+  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+  expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, apiOrigin).searchParams.get('siteId') === selected.id)).toBe(true);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session'] as const) {
+  test(`native automatic purchase location stays closed for ${reason}`, async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (request.path === '/api/network/session') return reply({ customerId, session: null, purchaseContext: { asOf: new Date().toISOString(), cash: { status: 'unavailable', reason }, online: { status: 'unavailable', reason } } });
+      return headerJourneyReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Retry purchase location', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Retry purchase location', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+    await expect(page.getByRole('combobox', { name: /^(Cash location|Purchase site)$/ })).toHaveCount(0);
+    expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}
+
+test('native late cash-location response cannot replace the fresh online attribution', async ({ page, configuredBaseURL }) => {
+  const held = delayedCatalogueReply(), requests: NativeRequest[] = [];
+  const selected = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Fresh online attribution' };
+  let online = false;
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path === '/api/network/session') return online ? reply({ customerId, session: null, purchaseContext: purchaseContext([selected]) }) : held.promise;
+    return headerJourneyReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await expect(page.getByText('Checking the purchase location…', { exact: true })).toBeVisible();
+  online = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.locator('.purchase-location')).toContainText(selected.name);
+  held.resolve(reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Old cash attribution' }]) }));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.locator('.purchase-location')).toContainText(selected.name);
+  expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, apiOrigin).searchParams.get('siteId') === selected.id)).toBe(true);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('native empty card offer explains the authoritative minimum without creating a checkout', async ({ page, configuredBaseURL }) => {
+  const requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: [], unavailableReason: 'amount_below_minimum', minimumMinor: 100, currency: 'USD' });
+    return headerJourneyReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy mini bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });

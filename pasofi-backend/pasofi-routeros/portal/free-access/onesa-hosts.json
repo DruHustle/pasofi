@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "status": "review_inventory_only",
+  "routerConfigurationApplied": false,
+  "inventoryDate": "2026-11-29",
+  "scope": "Owner-published Onesa sites and existing PasoFi customer entry points. This is not a complete runtime dependency list or proof of access before hotspot login.",
+  "preserve": {
+    "trialLimitSeconds": 300,
+    "trialResetSeconds": 86400,
+    "trialUploadBitsPerSecond": 1000000,
+    "trialDownloadBitsPerSecond": 3000000,
+    "generalInternetAfterTrial": "deny",
+    "guestIsolation": true,
+    "trustedHttps": true,
+    "paidAccessAccounting": true
+  },
+  "publicWebsiteHosts": [
+    { "host": "onesa.eu", "purpose": "Company website and published product directory", "evidence": "https://onesa.eu/en/products" },
+    { "host": "docs.onesa.eu", "purpose": "Published product documentation", "evidence": "https://onesa.eu/en/products" },
+    { "host": "drone.onesa.eu", "purpose": "Published Onesa Drone site", "evidence": "https://onesa.eu/en/products" },
+    { "host": "farmer.onesa.eu", "purpose": "Published farming product site", "evidence": "https://onesa.eu/en/products" },
+    { "host": "mobile.onesa.eu", "purpose": "Published Onesa Mobile site", "evidence": "https://onesa.eu/en/products" },
+    { "host": "pasofi.mobile.onesa.eu", "purpose": "Canonical PasoFi web and compiled native customer origin", "evidence": "https://onesa.eu/en/products" },
+    { "host": "platform.onesa.eu", "purpose": "Published Onesa platform site", "evidence": "https://onesa.eu/en/products" },
+    { "host": "robot.onesa.eu", "purpose": "Published Onesa Robot site", "evidence": "https://onesa.eu/en/products" }
+  ],
+  "existingCustomerServiceHosts": [
+    { "host": "hotspot.pasofi.mobile.onesa.eu", "purpose": "Dedicated hosted captive browser portal and same-origin portal API", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" },
+    { "host": "account.onesa.eu", "purpose": "Onesa registration and account service", "evidence": "pasofi-frontend/web/src/registration.ts" },
+    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer; its actual asset/authentication dependencies remain to be qualified", "evidence": "AGENTS.md" }
+  ],
+  "existingWebsiteAliases": [
+    { "host": "pasofi.onesa.eu", "purpose": "Existing PasoFi website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" },
+    { "host": "pamofi.onesa.eu", "purpose": "Existing historical website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" }
+  ],
+  "routerLocalHosts": [
+    { "host": "login.pasofi.mobile.onesa.eu", "purpose": "Router-local HTTPS login only on the independently inspected guest network", "evidence": "docs/CANONICAL_HOSTNAME.md" },
+    { "host": "wifi.pasofi.mobile.onesa.eu", "purpose": "Source-supported router login alternative; use only if the actual site profile/certificate matches", "evidence": "pasofi-backend/pasofi-routeros/portal/welcome/trial-policy.rsc" }
+  ],
+  "notClientAllowances": [
+    { "host": "api.pasofi.mobile.onesa.eu", "reason": "Private-proxy customer API upstream. The browser uses its qualified same-origin gateway; this entry does not request new anonymous upstream access." }
+  ],
+  "qualification": {
+    "guestReachability": "not_qualified",
+    "runtimeDependencies": "not_complete",
+    "physicalSites": ["K0", "G0"],
+    "newHostsRequireSourceReview": true,
+    "sharedCdnIpAllowances": false,
+    "wildcardHostnameAllowances": false,
+    "tlsInterception": false
+  },
+  "storeDownloads": {
+    "status": "separate_unqualified_scope",
+    "perAppNetworkIsolationEstablished": false,
+    "automaticVendorAllowances": false,
+    "reason": "Apple and Google installations depend on shared store, authentication and content delivery services. HTTPS host rules cannot isolate an individual Onesa app download path. Store eligibility and publication remain separate from hotspot reachability.",
+    "primaryReferences": [
+      "https://support.apple.com/en-us/101555",
+      "https://support.google.com/work/android/answer/10513641?hl=en"
+    ]
+  }
+}

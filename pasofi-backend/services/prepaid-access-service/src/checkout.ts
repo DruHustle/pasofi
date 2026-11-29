@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import type Stripe from 'stripe';
-import {eligibleMethod,type PaymentAdapter,type PaymentInput,type PaymentTerms} from './payment-provider.js';
+import {eligibleMethod,parseMinorUnits,type PaymentAdapter,type PaymentInput,type PaymentTerms} from './payment-provider.js';
 import {beginProviderPayment,reconcileProviderPayment,expireUnusedOrder,PaymentError} from './payments.js';
 import {processPaymentReconciliation} from './payment-reconciliation.js';
 import {StripeAdapter,stripeMethod,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
@@ -43,6 +43,13 @@ export function paymentConfiguration(demo:boolean):Configuration {
 export function ecocashCheckoutAvailable(demo:boolean):boolean{
  return paymentConfiguration(demo).enabled&&ecocashCheckoutConfiguration(demo)?.newCheckout===true;
 }
+// This selects sale attribution only. A qualified online sale location does
+// not restrict the locations where the resulting entitlement can be used.
+export function paymentSiteQualifier(demo:boolean):(siteId:string)=>boolean{
+ const config=paymentConfiguration(demo),stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo);
+ return siteId=>config.enabled&&(config.mode==='mock'||stripe?.siteIds.has(siteId)===true
+  ||(ecocash?.newCheckout===true&&ecocash.siteIds.has(siteId)));
+}
 type MethodItem={active:boolean;code:string;name:string;currencies:string[];minimumAmount:string;maximumAmount:string};
 type Offered={adapter:PaymentAdapter;item:MethodItem;siteQualified:(siteId:string)=>boolean};
 function offered(adapters:PaymentAdapter[],ecocashOpen:boolean):Offered[]{
@@ -75,7 +82,30 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
  const adapter=adapters[0]??null;
  if(stripeAdapter)registerStripeWebhook(app,pool,stripeAdapter);
  async function account(request:FastifyRequest,reply:FastifyReply){if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
- app.get('/v1/payments/methods',async(request,reply)=>{if(!config.enabled||!adapter)return reply.code(404).send({error:'payments_disabled'});const q=object(request.query);if(typeof q.siteId!=='string'||!uuid.test(q.siteId)||typeof q.bundleId!=='string')return reply.code(400).send({error:'site_and_bundle_required'});try{const product=(await pool.query('SELECT b.* FROM bundle_versions b,sales_locations s WHERE b.id=$1 AND b.published AND s.id=$2 AND s.enabled',[q.bundleId,q.siteId])).rows[0];if(!product)return reply.code(404).send({error:'site_or_bundle_unavailable'});const list=methods(offers,q.siteId);return {enabled:true,mode:config.mode,simulation:config.mode!=='production',methods:list.items.filter(m=>eligibleMethod(m,product.currency,product.price_minor,list.merchant,list.site)).map(m=>({code:m.code,name:m.name,currency:product.currency,minMinor:Math.round(Number(m.minimumAmount)*100),maxMinor:Math.round(Number(m.maximumAmount)*100)}))};}catch{return reply.code(503).send({error:'payment_methods_unavailable'});}});
+ app.get('/v1/payments/methods',async(request,reply)=>{
+  if(!config.enabled||!adapter)return reply.code(404).send({error:'payments_disabled'});
+  const q=object(request.query);if(typeof q.siteId!=='string'||!uuid.test(q.siteId)||typeof q.bundleId!=='string')return reply.code(400).send({error:'site_and_bundle_required'});
+  try{
+   const product=(await pool.query('SELECT b.* FROM bundle_versions b,sales_locations s WHERE b.id=$1 AND b.published AND s.id=$2 AND s.enabled',[q.bundleId,q.siteId])).rows[0];
+   if(!product)return reply.code(404).send({error:'site_or_bundle_unavailable'});
+   const list=methods(offers,q.siteId.toLowerCase());
+   const available=list.items.filter(m=>eligibleMethod(m,product.currency,product.price_minor,list.merchant,list.site));
+   const qualified=list.items.filter(m=>m.active&&list.merchant.has(m.code)&&list.site.has(m.code));
+   const currencyMethods=qualified.filter(m=>m.currencies.includes(product.currency));
+   const bounds=currencyMethods.map(m=>({min:parseMinorUnits(m.minimumAmount),max:parseMinorUnits(m.maximumAmount)})).filter((b):b is {min:number;max:number}=>b.min!==null&&b.max!==null&&b.min<=b.max);
+   let unavailableReason:string|null=null,minimumMinor:number|undefined,maximumMinor:number|undefined;
+   if(!available.length){
+    if(!qualified.length)unavailableReason='site_not_qualified';
+    else if(!currencyMethods.length)unavailableReason='currency_not_supported';
+    else if(bounds.length&&bounds.every(b=>product.price_minor<b.min)){unavailableReason='amount_below_minimum';minimumMinor=Math.min(...bounds.map(b=>b.min));}
+    else if(bounds.length&&bounds.every(b=>product.price_minor>b.max)){unavailableReason='amount_above_maximum';maximumMinor=Math.max(...bounds.map(b=>b.max));}
+    else unavailableReason='no_qualified_method';
+   }
+   return {enabled:true,mode:config.mode,simulation:config.mode!=='production',unavailableReason,
+    ...(minimumMinor!==undefined?{minimumMinor,currency:product.currency}:{}),...(maximumMinor!==undefined?{maximumMinor,currency:product.currency}:{}),
+    methods:available.map(m=>({code:m.code,name:m.name,currency:product.currency,minMinor:parseMinorUnits(m.minimumAmount),maxMinor:parseMinorUnits(m.maximumAmount)}))};
+  }catch{return reply.code(503).send({error:'payment_methods_unavailable'});}
+ });
  app.post<{Params:{id:string}}>('/v1/orders/:id/checkout',{
   config:{rateLimit:{max:10,timeWindow:'1 minute'}},
   preValidation:async(_request,reply)=>{if(!adapter||(!config.enabled&&!stripeAdapter))return reply.code(404).send({error:'payments_disabled'});},

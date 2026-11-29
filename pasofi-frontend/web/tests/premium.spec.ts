@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
 
@@ -22,13 +23,15 @@ async function fixture(page: Page, options: { guest?: boolean; queued?: boolean;
     if (path === '/api/capabilities') return json(route, capabilities);
     if (path === '/api/bundles') return json(route, { products: options.products ?? products, candidate: false });
     if (path === '/api/help') return json(route, { articles: [{ question: 'When does bundle time start?', answer: 'Bundle validity starts after a successful hotspot connection.' }] });
-    if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Kuwadzana test hotspot' }] });
+    if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Kuwadzana test hotspot' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Kuwadzana test hotspot' }]) });
+    if (path === '/api/network/session') return json(route, { customerId: customerId, session: null, purchaseContext: purchaseContext([{ id: siteId, name: 'Kuwadzana test hotspot' }]) });
     if (path === '/api/network/sites') return json(route, { accessPoints: [{ siteId, nasId: '11111111-1111-4111-8111-111111111111', siteName: 'Kuwadzana test site', name: 'Kuwadzana test hotspot', loginUrl: 'https://hotspot.example.test/login' }] });
     if (path === '/api/session') {
       if (request.method() === 'POST') { state.sessionCreates++; state.signedIn = true; }
       return json(route, state.signedIn ? { customerId } : { error: 'not_authenticated' }, state.signedIn ? 200 : 401);
     }
     if (path === '/api/access') return json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: state.queued ? '0' : '1000000000', validity_seconds: 604800, activated_at: state.queued ? null : new Date(Date.now() - (7 * 24 - 18) * 3600000).toISOString(), revoked_at: null, start_by: new Date(Date.now() + 86400000).toISOString() }], hasMore: false, nextOffset: null });
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') {
       const snapshot = usageSnapshot(state.queued ? '0' : '1000000000', { queuedBytes: state.queued ? '5000000000' : '0' });
       if (!state.queued) snapshot.entitlementUpdates[0].expires_at = new Date(Date.now() + 18 * 3600000).toISOString();

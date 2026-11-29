@@ -35,9 +35,12 @@ export async function createEcoCashVoucher(client:PoolClient,creditId:string,key
 }
 // These domain functions are called only after the commerce boundary resolves
 // the current MFA-verified staff role and enforces its approved site scope.
-export type SaleOptions={replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both';pairingCode?:string;phone?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
+export type SaleOptions={replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both'|'paper';pairingCode?:string;phone?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
 export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bundleId:string, requestKey:string, deliveryKey:DeliveryKeys,options:SaleOptions={}) {
  const commissionBps=options.commissionBps??0,delivery=options.delivery??'receipt';
+ // A paper handoff is a deliberate, separately persisted sale intent. Keep
+ // the paired-private receipt default and reject mixed delivery authorities.
+ if(!['receipt','sms','both','paper'].includes(delivery)||(delivery==='paper'&&(!options.siteInventory||options.pairingCode!==undefined||options.phone!==undefined)))throw new VoucherError('invalid_delivery');
  const payment=options.payment&&typeof options.payment==='object'&&!Array.isArray(options.payment)?options.payment as Record<string,unknown>:null;
  const intent={siteId,bundleId,delivery,pairingCode:options.pairingCode??null,phone:options.phone??null};
  const legacyFingerprint=digest(JSON.stringify(intent));
@@ -93,8 +96,8 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
    if(reference.bundle_id!==bundleId||reference.site_id!==siteId||reference.price_minor!==terms.price_minor||reference.currency!==terms.currency||String(reference.byte_limit)!==String(terms.byte_limit)||reference.validity_seconds!==terms.validity_seconds)throw new VoucherError('pairing_terms_mismatch');
    pairedCustomer=reference.customer_id;pairingId=reference.id;
   }
-  if(options.siteInventory&&delivery!=='sms'&&!pairingId)throw new VoucherError('pairing_required');
-  if(options.siteInventory&&delivery!=='receipt'&&(!options.phone||!/^263[0-9]{9}$/.test(options.phone)))throw new VoucherError('invalid_phone');
+  if(options.siteInventory&&['receipt','both'].includes(delivery)&&!pairingId)throw new VoucherError('pairing_required');
+  if(options.siteInventory&&['sms','both'].includes(delivery)&&(!options.phone||!/^263[0-9]{9}$/.test(options.phone)))throw new VoucherError('invalid_phone');
   const item=product.rows[0], saleId=randomUUID();
   await client.query(`INSERT INTO agent_sales (id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,site_name,commission_bps,commission_minor,delivery,simulation,request_hash,payment_method,cash_received_minor,cash_confirmed_at,shift_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '30 days',$10,$11,$12,$13,$14,$15,$16,$17,CASE WHEN $16='cash' THEN now() ELSE NULL END,$18)`,[saleId,agentId,siteId,requestKey,bundleId,item.price_minor,item.currency,item.byte_limit,item.validity_seconds,siteName,commissionBps,Math.floor(item.price_minor*commissionBps/10000),delivery,options.simulation??true,options.siteInventory?fingerprint:legacyFingerprint,options.siteInventory?'cash':null,options.siteInventory?item.price_minor:null,shiftId]);

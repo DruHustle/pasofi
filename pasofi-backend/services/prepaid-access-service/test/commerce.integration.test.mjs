@@ -1008,3 +1008,49 @@ test('a stale staff authenticator cannot change prices while read access remains
   assert.equal((await f.call('POST','/v1/admin/bundles',{})).statusCode,400);
  }finally{await f.cleanup();}
 });
+
+test('explicit paper cash receipt needs no customer app, keeps cash/stock guards and exposes its voucher only to the authorized private receipt',{skip:!url},async()=>{
+ const f=await setup({shifts:false}),key=randomUUID();let paused;
+ try{
+  assert.equal((await f.call('GET','/v1/capabilities')).json().paperCashReceipts,true);
+  const allocation=await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,siteId:f.site,bundleId:'mini',quantity:2,reason:'Exercise deliberate paper handoff without a customer app'});
+  assert.equal(allocation.statusCode,201);
+  const payload={siteId:f.site,bundleId:'mini',delivery:'paper',payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}};
+  assert.equal((await f.app.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,'idempotency-key':key},payload})).statusCode,401);
+  assert.equal((await f.call('POST','/v1/staff/sales',payload,'support')).statusCode,403);
+  const noShift=await f.call('POST','/v1/staff/sales',payload,'agent');assert.equal(noShift.statusCode,409);assert.equal(noShift.json().error,'shift_required');
+  assert.equal((await f.call('POST','/v1/staff/cash-shifts',{siteId:f.site,currency:'USD',openingMinor:0},'agent')).statusCode,201);
+  const missingCash=await f.call('POST','/v1/staff/sales',{...payload,payment:{...payload.payment,confirmed:false}},'agent');assert.equal(missingCash.json().error,'cash_confirmation_required');
+  const wrongCash=await f.call('POST','/v1/staff/sales',{...payload,payment:{...payload.payment,amountMinor:100}},'agent');assert.equal(wrongCash.json().error,'cash_amount_mismatch');
+  for(const extra of [{phone:'263771234567'},{pairingCode:'ABCDEFGHJK'}])assert.equal((await f.call('POST','/v1/staff/sales',{...payload,...extra},'agent')).statusCode,400);
+  assert.equal((await f.call('POST','/v1/staff/sales',{...payload,delivery:'receipt'},'agent')).statusCode,400,'paired receipt default still requires a customer pairing');
+  assert.equal((await f.call('POST','/v1/staff/sales',{...payload,siteId:f.otherSite},'agent')).statusCode,403);
+  const response=await f.call('POST','/v1/staff/sales',payload,'agent',key);assert.equal(response.statusCode,201,response.body);
+  const sale=response.json().sale;assert.equal(sale.delivery,'paper');assert.equal(response.json().voucher,undefined);assert.equal(response.json().code,undefined);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,'mini'])).rows[0].quantity,1);
+  const persisted=(await f.pool.query('SELECT channel,paired_customer_id FROM agent_sale_deliveries WHERE sale_id=$1',[sale.id])).rows[0];assert.deepEqual(persisted,{channel:'paper',paired_customer_id:null});
+  assert.equal((await f.pool.query('SELECT count(*)::integer AS count FROM paid_invoices WHERE sale_id=$1',[sale.id])).rows[0].count,1);
+  const path=`/v1/staff/sales/${sale.id}/receipt`;
+  assert.equal((await f.call('GET',path,undefined,'customer')).statusCode,401);
+  assert.equal((await f.call('GET',path,undefined,'other')).statusCode,404);
+  assert.equal((await f.call('GET',path,undefined,'support')).statusCode,403);
+  const receipt=(await f.call('GET',path,undefined,'agent')).json().receipt;assert.ok(receipt.voucher.code);
+  assert.equal(response.body.includes(receipt.voucher.code),false);
+  const token=await new SignJWT({scope:'delivery:read'}).setProtectedHeader({alg:'HS256'}).setIssuer('notification').setSubject('notification').setAudience('prepaid-access').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(deliverySecret));
+  const delivery=await f.app.inject({url:`/internal/v1/deliveries/${sale.id}`,headers:{authorization:`Bearer ${token}`}});
+  assert.equal(delivery.statusCode,200);assert.equal(delivery.json().channel,'none');assert.equal(delivery.body.includes(receipt.voucher.code),false);
+  assert.equal((await f.call('POST',`/v1/staff/sales/${sale.id}/resend`,{reason:'Paper has no remote delivery to retry'},'agent')).statusCode,404);
+  const replay=await f.call('POST','/v1/staff/sales',payload,'agent',key);assert.equal(replay.statusCode,200);assert.equal(replay.json().sale.id,sale.id);
+  const paired=(await f.call('POST','/v1/receipt-pairings',{siteId:f.site,bundleId:'mini'},'customer')).json().pairing;
+  const changed=await f.call('POST','/v1/staff/sales',{...payload,delivery:'receipt',pairingCode:paired.code},'agent',key);
+  assert.equal(changed.statusCode,409);assert.equal(changed.json().error,'idempotency_conflict');
+  const redeemed=await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.equal(redeemed.statusCode,200,redeemed.body);
+  const again=await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.equal(again.statusCode,200);assert.equal(again.json().entitlementId,redeemed.json().entitlementId);
+  assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer2')).statusCode,409);
+  process.env.PAMOFI_COMMERCE_ENABLED='false';paused=buildApp();
+  const recovered=await paused.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,cookie:'staff=agent','idempotency-key':key},payload});
+  assert.equal(recovered.statusCode,200);assert.equal(recovered.json().sale.id,sale.id);
+  const refused=await paused.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,cookie:'staff=agent','idempotency-key':randomUUID()},payload});
+  assert.equal(refused.statusCode,409);assert.equal(refused.json().error,'sale_not_recorded');
+ }finally{if(paused)await paused.close();await f.cleanup();}
+});

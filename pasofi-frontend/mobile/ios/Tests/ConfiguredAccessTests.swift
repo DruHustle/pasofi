@@ -165,13 +165,26 @@ final class ConfiguredAccessTests: XCTestCase {
             if close.exists && close.isHittable { close.tap(); dismissed = true; break }
         }
         if !dismissed, let row = threeWeek {
-            // A live frame establishes an empty upper edge outside the option.
-            // Never tap an option or guess at a picker-wheel value.
-            let point = CGPoint(x: app.frame.minX + 4, y: app.frame.minY + 4)
-            let controls = app.buttons.allElementsBoundByIndex.filter { $0.isHittable }
-            if !row.frame.insetBy(dx: -12, dy: -12).contains(point)
-                && !controls.contains(where: { $0.frame.contains(point) }) {
-                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 4, dy: 4)).tap()
+            // iOS 26 exposes this select as a context menu. The retained device
+            // screenshot showed that a status-bar corner tap does not dismiss it.
+            // Use only the observed empty gap within the app's shared header,
+            // outside the complete visible option list and all header controls.
+            let brand = button(app, "PasoFi home"), help = button(app, "Help")
+            let prefixes = ["Choose a bundle", "MINI", "FLEX", "WEEK", "FORTNIGHT", "THREE", "MONTH"]
+            let menu = app.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
+                prefixes.map { NSPredicate(format: "label BEGINSWITH[c] %@", $0) }))
+                .allElementsBoundByIndex.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+            let menuFrame = menu.reduce(CGRect.null) { $0.union($1.frame) }
+            let left = brand.frame.maxX + 4, right = help.frame.minX - 4
+            let top = max(brand.frame.minY, help.frame.minY) + 4
+            let bottom = min(brand.frame.maxY, help.frame.maxY) - 4
+            let gap = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            if visible(brand, in: app), visible(help, in: app), menu.count >= 2,
+                right - left >= 8, bottom - top >= 8, app.frame.contains(gap),
+                !menuFrame.insetBy(dx: -12, dy: -12).intersects(gap),
+                !row.frame.insetBy(dx: -12, dy: -12).intersects(gap) {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                    dx: gap.midX - app.frame.minX, dy: gap.midY - app.frame.minY)).tap()
                 dismissed = true
             }
         }
@@ -281,7 +294,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     print("PASOFI_NATIVE_ONLINE_CHECKOUT_DISABLED; no card eligibility was established")
                     return
                 }
-                if !selectedOnline && !online.exists && text(app, "Cash location").exists {
+                if !selectedOnline && !online.exists && text(app, "Cash bundle").exists {
                     print("PASOFI_NATIVE_CASH_CHOICES_ONLY; no card eligibility was established")
                     return
                 }

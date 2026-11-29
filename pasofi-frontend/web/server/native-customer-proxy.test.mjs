@@ -214,6 +214,26 @@ test('native queries are bounded per customer route after the real Vercel rewrit
   });
 });
 
+test('native activity reads preserve private custody and require the exclusive bounded activity query', async () => {
+  await withProxy({}, async call => {
+    for (const query of ['view=activity', 'view=activity&limit=1', 'view=activity&offset=0', 'view=activity&limit=100&offset=1000000']) {
+      const result = await call(`/api/gateway?__pamofi_path=usage&${query}`, { headers: { cookie: `__Host-pamofi_session=${sessionValue}` } });
+      assert.equal(result.status, 200, query); privateResponse(result);
+      assert.equal(events.at(-1).path, `/api/usage?${query}`);
+      assert.equal(events.at(-1).headers.cookie, `__Host-pamofi_session=${sessionValue}`);
+    }
+    const count = events.length;
+    for (const query of ['view=other', 'view=activity&limit=0', 'view=activity&limit=101', 'view=activity&offset=-1',
+      'view=activity&offset=1000001', 'view=activity&limit=01', 'view=activity&offset=01', 'view=activity&scope=account',
+      'view=activity&view=activity', 'view=activity&%76iew=activity', 'view=activity&limit=1&limit=2',
+      'view=activity&offset=0&offset=1', `view=activity&entitlementIds=${id}`, 'limit=25', 'offset=0']) {
+      const result = await call(`/api/usage?${query}`);
+      assert.equal(result.status, 400, query); privateResponse(result);
+    }
+    assert.equal(events.length, count);
+  });
+});
+
 test('native forwards only customer cookie and the platform client IP, with no marker or spoofed trust headers upstream', async () => {
   await withProxy({}, async call => {
     const body = '{"code":"SYNTHETICVOUCHER"}';

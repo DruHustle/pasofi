@@ -5,6 +5,8 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {readUsageSnapshot} from '../dist/usage.js';
+import {readUsageActivity} from '../dist/usage-activity.js';
+import {readCustomerSites} from '../dist/customer-sites.js';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
 
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
@@ -17,8 +19,8 @@ async function fixture(t,{http=false}={}){
   t.mock.method(globalThis,'fetch',async(_url,options)=>{
    const cookie=options.headers.cookie??'';
    if(cookie==='customer=broken')return new Response('{}',{status:503});
-   if(!['customer=main','customer=other'].includes(cookie))return new Response('{}',{status:401});
-   return new Response(JSON.stringify({customerId:cookie==='customer=other'?other:customer}),{headers:{'content-type':'application/json'}});
+   if(!['customer=main','customer=other','customer=guest','customer=legacy'].includes(cookie))return new Response('{}',{status:401});
+   return new Response(JSON.stringify({customerId:cookie==='customer=other'?other:customer,...(cookie!=='customer=legacy'?{guest:cookie==='customer=guest'}:{})}),{headers:{'content-type':'application/json'}});
   });
   app=buildApp();
  }
@@ -221,4 +223,102 @@ test('a blocked usage read times out on PostgreSQL and releases its only pooled 
   const recovered=await readUsageSnapshot(usagePool,f.customer);
   assert.equal(recovered.totals.remainingBytes,'1000');assert.equal(usagePool.idleCount,1);
  }finally{if(blocker){await blocker.query('ROLLBACK');blocker.release();}await usagePool.end();await f.cleanup();}
+});
+
+test('activity scopes a guest to one verified current session and gives members paginated owned history',{skip:!url},async t=>{
+ const f=await fixture(t,{http:true}),site=randomUUID(),nas=randomUUID();
+ try{
+  const [past]=await f.bundles(1,9007199254740993123n,{consumed:9007199254740993000n,expired:true,activated:true});
+  const [current]=await f.bundles(1,10000n,{consumed:120n,activated:true});
+  const [foreign]=await f.bundles(1,9000n,{owner:f.other,consumed:8000n});
+  const historical=randomUUID();
+  await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,charged_bytes,issued_at,deadline,closed_at,last_accounting_at)
+   VALUES($1,$2,$3,$4,$5,$6,'closed',10000,9000,now()-interval '2 days',now()-interval '1 day',now()-interval '1 day',now()-interval '1 day')`,[historical,f.customer,past,site,nas,randomUUID()]);
+  await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,charged_bytes,issued_at,deadline,closed_at,last_accounting_at)
+   VALUES($1,$2,$3,$4,$5,$6,'closed',9000,8000,now()-interval '2 days',now()-interval '1 day',now()-interval '1 day',now()-interval '1 day')`,[randomUUID(),f.other,foreign,site,nas,randomUUID()]);
+  const grant=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'activity-current');
+  await recordAccounting(f.pool,{grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:'activity-current',kind:'start',upload:100n,download:200n});
+  const get=(cookie,query='')=>f.app.inject({url:'/v1/usage?view=activity'+query,headers:{cookie}});
+  const response=await get('customer=guest','&limit=1&offset=999');assert.equal(response.statusCode,200,response.body);
+  const guest=response.json();assert.equal(response.headers['cache-control'],'no-store');
+  assert.deepEqual(Object.keys(guest).sort(),['asOf','availability','customerId','scope','session']);
+  assert.equal(guest.customerId,f.customer);assert.equal(guest.scope,'session');assert.equal(guest.availability,'current');
+  assert.equal(guest.session.grantId,grant.id);assert.equal(guest.session.chargedBytes,'300');assert.equal(guest.session.connected,true);
+  assert.equal(response.body.includes(historical),false);assert.equal(response.body.includes('9007199254740993000'),false);assert.equal(response.body.includes(f.other),false);
+  const first=(await get('customer=main','&limit=1')).json();
+  assert.equal(first.scope,'account');assert.equal(first.lifetimeAccountedBytes,'9007199254740993420');
+  assert.equal(first.hasMore,true);assert.equal(first.nextOffset,1);assert.deepEqual(first.sessions.map(s=>s.grantId),[grant.id]);
+  const second=(await get('customer=main','&limit=1&offset=1')).json();
+  assert.equal(second.hasMore,false);assert.equal(second.nextOffset,null);assert.deepEqual(second.sessions.map(s=>s.grantId),[historical]);
+  assert.equal(second.sessions[0].state,'closed');assert.equal(second.sessions[0].connected,false);
+  const empty=(await get('customer=main','&offset=2')).json();assert.deepEqual(empty.sessions,[]);assert.equal(empty.lifetimeAccountedBytes,first.lifetimeAccountedBytes);
+  const other=(await get('customer=other')).json();assert.equal(other.customerId,f.other);assert.equal(other.sessions.length,1);assert.equal(other.lifetimeAccountedBytes,'8000');
+  assert.equal((await get('customer=legacy')).statusCode,503,'missing identity classification cannot expose account history');
+  assert.equal((await f.app.inject({url:'/v1/usage?view=activity'})).statusCode,401);
+  for(const query of ['view=account','view=activity&view=activity','view=activity&entitlementIds='+current,'view=activity&customerId='+f.other,'limit=10','offset=1','view=activity&limit=0','view=activity&limit=101','view=activity&offset=-1','view=activity&offset=1000001']){
+   const invalid=await f.app.inject({url:'/v1/usage?'+query,headers:{cookie:'customer=guest'}});
+   assert.equal(invalid.statusCode,400,query+': '+invalid.body);assert.equal(invalid.body.includes('lifetimeAccountedBytes'),false);
+  }
+ }finally{await f.cleanup();}
+});
+
+test('guest activity omits stale, revoked, held, closed and ambiguous network sessions',{skip:!url},async t=>{
+ const f=await fixture(t),site=randomUUID(),nas=randomUUID();
+ try{
+  const [entitlement]=await f.bundles(1,10000n),grant=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'guest-privacy');
+  const identity={customerId:f.customer,guest:true},read=()=>readUsageActivity(f.pool,identity);
+  assert.equal((await read()).availability,'unverified');assert.equal((await read()).session,null);
+  await recordAccounting(f.pool,{grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:'guest-privacy',kind:'start',upload:100n,download:0n});
+  assert.equal((await read()).availability,'current');
+  for(const [change,restore] of [
+   ["last_accounting_at=now()-interval '2 minutes'","last_accounting_at=now()"],
+   ["accounting_anomaly=true","accounting_anomaly=false"],
+   ["disconnect_requested_at=now()","disconnect_requested_at=NULL"]
+  ]){
+   await f.pool.query('UPDATE access_grants SET '+change+' WHERE id=$1',[grant.id]);
+   const blocked=await read();assert.equal(blocked.availability,'unverified');assert.equal(blocked.session,null);assert.equal('totals' in blocked,false);
+   await f.pool.query('UPDATE access_grants SET '+restore+' WHERE id=$1',[grant.id]);
+  }
+  await f.pool.query('UPDATE purchase_entitlements SET revoked_at=now() WHERE id=$1',[entitlement]);
+  assert.equal((await read()).session,null);
+  await f.pool.query('UPDATE purchase_entitlements SET revoked_at=NULL WHERE id=$1',[entitlement]);
+  await f.pool.query("INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'fixture_review')",[f.customer,grant.id]);
+  assert.equal((await read()).session,null);
+  await f.pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[f.customer]);
+  await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline)
+   VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,site,nas,randomUUID()]);
+  const ambiguous=await read();assert.equal(ambiguous.availability,'ambiguous');assert.equal(ambiguous.session,null);
+  await f.pool.query("UPDATE access_grants SET state='closed',closed_at=now() WHERE customer_id=$1",[f.customer]);
+  const none=await read();assert.equal(none.availability,'none');assert.equal(none.session,null);
+  assert.deepEqual(Object.keys(none).sort(),['asOf','availability','customerId','scope','session']);
+ }finally{await f.cleanup();}
+});
+
+test('automatic sales attribution prefers a healthy owned session and never guesses from multiple or unqualified sites',{skip:!url},async t=>{
+ const f=await fixture(t),sites=[randomUUID(),randomUUID(),randomUUID()],nas=randomUUID();
+ try{
+  for(const [index,id] of sites.entries())await f.pool.query('INSERT INTO sales_locations(id,name) VALUES($1,$2)',[id,'Context fixture '+index]);
+  const qualification={cash:id=>id===sites[0]||id===sites[1],online:id=>id===sites[1]};
+  const read=(owner=null)=>readCustomerSites(f.pool,qualification,owner);
+  const publicContext=(await read()).purchaseContext;
+  assert.deepEqual(publicContext.cash,{status:'unavailable',reason:'ambiguous_sites'});
+  assert.deepEqual(publicContext.online,{status:'ready',site:{id:sites[1],name:'Context fixture 1'},source:'sole_qualified_site'});
+  const [entitlement]=await f.bundles(1,10000n),grant=await issueGrant(f.pool,f.customer,sites[0],nas,randomUUID(),'context-current');
+  const pending=(await read(f.customer)).purchaseContext;assert.equal(pending.cash.status,'unavailable');assert.equal(pending.online.source,'sole_qualified_site');
+  await recordAccounting(f.pool,{grantId:grant.id,siteId:sites[0],nasId:nas,generation:grant.generation,sessionId:'context-current',kind:'start',upload:1n,download:2n});
+  assert.deepEqual((await read(f.customer)).purchaseContext.cash,{status:'ready',site:{id:sites[0],name:'Context fixture 0'},source:'network_session'});
+  assert.equal((await read(f.other)).purchaseContext.cash.status,'unavailable','another customer cannot choose this session');
+  assert.equal((await read()).purchaseContext.cash.status,'unavailable','the public read never consumes a private connection');
+  await f.pool.query("UPDATE access_grants SET last_accounting_at=now()-interval '2 minutes' WHERE id=$1",[grant.id]);
+  assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_sites');
+  await f.pool.query('UPDATE access_grants SET last_accounting_at=now() WHERE id=$1',[grant.id]);
+  await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[sites[0]]);
+  assert.equal((await read(f.customer)).purchaseContext.cash.source,'sole_qualified_site');
+  assert.equal((await read(f.customer)).purchaseContext.cash.site.id,sites[1]);
+  await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[sites[1]]);
+  assert.deepEqual((await read(f.customer)).purchaseContext.online,{status:'unavailable',reason:'no_qualified_site'});
+  await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline)
+   VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,sites[0],nas,randomUUID()]);
+  assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_session');
+ }finally{await f.cleanup();await (async()=>{const pool=new pg.Pool({connectionString:url});try{await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[sites]);}finally{await pool.end();}})();}
 });

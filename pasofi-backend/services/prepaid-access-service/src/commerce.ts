@@ -11,7 +11,8 @@ import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError} from './vouchers.js';
 import {loadDeliveryKeys,unseal} from './delivery-crypto.js';
-import {ecocashCheckoutAvailable,paymentConfiguration} from './checkout.js';
+import {ecocashCheckoutAvailable,paymentConfiguration,paymentSiteQualifier} from './checkout.js';
+import {readCustomerSites} from './customer-sites.js';
 import {customerNetworkEnabled} from './network-lifecycle.js';
 import {registerNetworkAdmin} from './network-admin.js';
 import {registerRouterFleet,routerFleetCapabilities} from './router-fleet.js';
@@ -58,6 +59,8 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  const acceptedCashSites=demo?new Set<string>():approvedCashSiteIds(process.env.PAMOFI_CASH_APPROVED_SITE_IDS_JSON);
  const liveCashReady=demo||(process.env.PAMOFI_CASH_CUSTOMER_GO==='true'&&customerNetworkEnabled(demo)&&acceptedCashSites.size>0);
  const newCashSalesEnabled=enabled&&liveCashReady;
+ const siteQualification={cash:(id:string)=>newCashSalesEnabled&&(demo||acceptedCashSites.has(id)),online:paymentSiteQualifier(demo)};
+ const customerSites=(customerId:string|null=null)=>{if(!pool)throw Error('unavailable');return readCustomerSites(pool,siteQualification,customerId);};
  // Existing paid vouchers may be redeemed during a sales outage only via an
  // independently approved recovery switch. No new sale or pairing is unlocked.
  const redemptionEnabled=!!pool&&!!keys&&(enabled||process.env.PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED==='true');
@@ -91,8 +94,10 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  registerInvoices(app,pool,demo,customer,(request,reply)=>staff(request,reply,['admin','agent'],false),originAllowed);
  registerAgentCheckouts(app,pool,demo,(request,reply,roles)=>staff(request,reply,roles,false),originAllowed);
  const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
- app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
- app.get('/v1/sites',async(_request,reply)=>{if(!pool)return reply.code(503).send({error:'unavailable'});try{return {sites:(await pool.query('SELECT id,name FROM sales_locations WHERE enabled ORDER BY name,id')).rows};}catch{return reply.code(503).send({error:'unavailable'});}});
+ app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
+ // This endpoint remains public and never consumes a private customer cookie.
+ // The authenticated /network/session read can prefer an owned connection.
+ app.get('/v1/sites',async(_request,reply)=>{if(!pool)return reply.code(503).send({error:'unavailable'});try{return await customerSites();}catch{return reply.code(503).send({error:'unavailable'});}});
  // Administrators must be able to prepare the service while customer commerce
  // is paused. This bypasses only the selling switch, never staff/MFA/origin checks.
  const setupRoles:Staff['role'][]=['admin','agent','support'];
@@ -153,16 +158,16 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  app.post('/v1/staff/sales',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
   const s=await staff(request,reply,['agent'],false);if(!s)return;const b=record(request.body),key=requestKey(request),destination=phone(b.phone),pairing=typeof b.pairingCode==='string'?b.pairingCode.toUpperCase().replace(/[-\s]/g,''):undefined;
-  if(!key||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.bundleId!=='string'||!['receipt','sms','both'].includes(String(b.delivery))||(b.delivery!=='receipt'&&!destination)||(b.delivery!=='sms'&&(!pairing||!/^[A-Z2-9]{10}$/.test(pairing))))return reply.code(400).send({error:'invalid_sale'});
+  if(!key||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.bundleId!=='string'||!['receipt','sms','both','paper'].includes(String(b.delivery))||(['sms','both'].includes(String(b.delivery))&&!destination)||(['receipt','both'].includes(String(b.delivery))&&(!pairing||!/^[A-Z2-9]{10}$/.test(pairing)))||(b.delivery==='paper'&&(b.pairingCode!==undefined||b.phone!==undefined)))return reply.code(400).send({error:'invalid_sale'});
   if(!allowedSite(s,b.siteId))return reply.code(403).send({error:'site_forbidden'});
   try{const prior=(await pool!.query('SELECT site_name FROM agent_sales WHERE agent_id=$1 AND idempotency_key=$2',[s.staffId,key])).rows[0];
    if(!prior&&!demo&&!acceptedCashSites.has(b.siteId.toLowerCase()))return reply.code(409).send({error:'cash_site_not_accepted'});
-   if(newCashSalesEnabled&&!prior&&b.delivery!=='receipt'){if(!deliverySms)return reply.code(409).send({error:'sms_delivery_disabled'});const capability=await notification(request,'/internal/v1/delivery/capabilities');if(capability.status!==200||capability.data.enabled!==true||capability.data.simulation!==demo)return reply.code(503).send({error:'sms_delivery_unavailable'});}
+   if(newCashSalesEnabled&&!prior&&['sms','both'].includes(String(b.delivery))){if(!deliverySms)return reply.code(409).send({error:'sms_delivery_disabled'});const capability=await notification(request,'/internal/v1/delivery/capabilities');if(capability.status!==200||capability.data.enabled!==true||capability.data.simulation!==demo)return reply.code(503).send({error:'sms_delivery_unavailable'});}
    const invoiceDelivery=normalizeInvoiceDelivery(b.invoiceDelivery);
    // Location availability is checked under the sale transaction's lock after
    // replay. An earlier enabled lookup could reject an in-flight paid retry
    // after its original sale committed and an administrator paused the site.
-   const result=await sellVoucher(pool!,s.staffId,b.siteId,b.bundleId,key,keys,{siteInventory:true,replayOnly:!newCashSalesEnabled,commissionBps:commission,delivery:b.delivery as 'receipt'|'sms'|'both',phone:destination??undefined,pairingCode:pairing,simulation:demo,payment:b.payment,invoiceDelivery});
+   const result=await sellVoucher(pool!,s.staffId,b.siteId,b.bundleId,key,keys,{siteInventory:true,replayOnly:!newCashSalesEnabled,commissionBps:commission,delivery:b.delivery as 'receipt'|'sms'|'both'|'paper',phone:destination??undefined,pairingCode:pairing,simulation:demo,payment:b.payment,invoiceDelivery});
    const sale=(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[result.saleId])).rows[0],invoice=(await pool!.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1',[result.saleId])).rows[0];return reply.code(result.replayed?200:201).send({sale:saleDto(sale),replayed:result.replayed,invoice:invoice?{...invoice,downloadPath:`/v1/staff/invoices/${invoice.id}/pdf`}:null});
   }catch(error){return errors(reply,error);}
  });
@@ -211,7 +216,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     const delivery=await readEcoCashDelivery(pool!,reference,keys!,demo);
     return delivery??reply.code(404).send({error:'not_found'});
    }
-   if(data.channel==='receipt')return {deliveryReference:data.sale_id,saleId:data.sale_id,channel:'none',simulation:data.simulation};
+   if(data.channel==='receipt'||data.channel==='paper')return {deliveryReference:data.sale_id,saleId:data.sale_id,channel:'none',simulation:data.simulation};
    if(data.start_by.getTime()<=Date.now())return reply.code(410).send({error:'voucher_expired'});
    const details=JSON.parse(unseal({keyId:data.key_id,iv:data.payload_iv,cipher:data.payload_cipher,tag:data.payload_tag},keys!,`sale:${data.sale_id}`));
    const voucher=await readVoucher(pool!,data.sale_id,keys!);
@@ -225,5 +230,6 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  });
  async function notification(request:FastifyRequest,path:string,method='GET',body?:unknown){const base=process.env.NOTIFICATION_URL,secret=process.env.INTERNAL_DELIVERY_SECRET;if(!base||!secret||Buffer.byteLength(secret)<32)throw Error();const target=new URL(base);if(target.username||target.password||target.search||target.hash||target.pathname!=='/'||(!demo&&target.protocol!=='https:')||(demo&&!['http:','https:'].includes(target.protocol)))throw Error();const token=await new SignJWT({scope:method==='GET'?'delivery:status':'delivery:resend'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('notification').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));const r=await fetch(new URL(path,target),{method,headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(3000),redirect:'error'});return {status:r.status,data:await boundedJson(r)};}
  app.get<{Params:{id:string}}>('/v1/staff/sales/:id/delivery',async(request,reply)=>{const s=await staff(request,reply);if(!s)return;try{const sale=await visibleSale(s,request.params.id);if(!sale)return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/status`);return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
- app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
+ app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt'||sale.delivery==='paper')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
+ return customerSites;
 }

@@ -97,6 +97,13 @@ jobs:
           xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "platform=iOS Simulator,id=$PASOFI_SIMULATOR" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 \
             -resultBundlePath "$check/InstalledClient.xcresult"
+      - name: Export installed UI attachments for visual review
+        if: always()
+        run: |
+          check="$RUNNER_TEMP/pasofi-installed-client"
+          if [ -d "$check/InstalledClient.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$check/InstalledClient.xcresult" --output-path "$check/attachments"
+          fi
       - name: Retain source-bound installed UI observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -104,6 +111,7 @@ jobs:
           name: pasofi-ios-installed-observations-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             ${{ runner.temp }}/pasofi-installed-client/InstalledClient.xcresult
+            ${{ runner.temp }}/pasofi-installed-client/attachments
             ${{ runner.temp }}/pasofi-installed-client/INSTALLED_SOURCE_SHA.txt
           if-no-files-found: warn
           retention-days: 3

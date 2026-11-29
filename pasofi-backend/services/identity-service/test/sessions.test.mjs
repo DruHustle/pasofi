@@ -40,6 +40,8 @@ test('customer session is opaque, reuses an existing cookie and checks request o
   const internal = await app.inject({method:'GET',url:'/internal/v1/session',headers:{cookie,authorization:`Bearer ${token}`}});
   assert.equal(internal.statusCode,200);
   assert.equal(internal.json().customerId,created.json().customerId);
+  assert.equal(internal.json().guest,true);
+  assert.equal(internal.headers['cache-control'],'no-store');
   const forged = await app.inject({method:'GET',url:'/v1/session',headers:{cookie:'pamofi_demo_session=invalid'}});
   assert.equal(forged.statusCode,401);
   for (const headers of [{}, { cookie: 'pamofi_demo_session=invalid' }]) {

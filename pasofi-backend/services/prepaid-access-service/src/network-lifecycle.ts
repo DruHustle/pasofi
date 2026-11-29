@@ -2,6 +2,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import {SignJWT} from 'jose';
 import {networkAccessEligible,selectNetworkEntitlement} from './grants.js';
+import {healthySessionSql,type readCustomerSites} from './customer-sites.js';
 
 const uuid={type:'string',pattern:'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'};
 class CredentialBoundaryError extends Error {constructor(readonly code:'credential_expired'|'nas_selection_required'|'accounting_review_required'|'session_pending_or_active'|'no_usable_entitlement'){super(code);}}
@@ -14,7 +15,8 @@ export function customerNetworkEnabled(demo:boolean) {
 }
 
 export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:boolean,
-  customer:(request:FastifyRequest)=>Promise<string|null>,originAllowed:(request:FastifyRequest)=>boolean) {
+  customer:(request:FastifyRequest)=>Promise<string|null>,originAllowed:(request:FastifyRequest)=>boolean,
+  customerSites?: (customerId:string)=>ReturnType<typeof readCustomerSites>) {
   async function network(path:string,scope:string,body?:unknown) {
     const token=await new SignJWT({scope}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('network').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(process.env.INTERNAL_NETWORK_SECRET!));
     const response=await fetch(new URL(path,process.env.NETWORK_URL),{method:body===undefined?'GET':'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -77,10 +79,11 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
     if(!pool)return reply.code(503).send({error:'network_unavailable'});
     try {
       const customerId=await customer(request);if(!customerId)return reply.code(401).send({error:'unauthorized'});
-      const rows=await pool.query(`SELECT id,site_id AS "siteId",nas_id AS "nasId",state,last_accounting_at AS "accountedAt",deadline,charged_bytes::text AS "chargedBytes",
-        disconnect_requested_at IS NOT NULL AS "disconnectRequested",state='active' AND last_accounting_at>now()-interval '90 seconds' AND deadline>now() AS connected
-        FROM access_grants WHERE customer_id=$1 AND state<>'closed'`,[customerId]);
-      return {session:rows.rows[0]??null};
+      const rows=await pool.query(`WITH c AS (SELECT statement_timestamp() AS as_of)
+        SELECT g.id,g.site_id AS "siteId",g.nas_id AS "nasId",g.state,g.last_accounting_at AS "accountedAt",g.deadline,g.charged_bytes::text AS "chargedBytes",
+        g.disconnect_requested_at IS NOT NULL AS "disconnectRequested",COALESCE(${healthySessionSql},false) AS connected
+        FROM access_grants g CROSS JOIN c WHERE g.customer_id=$1 AND g.state<>'closed'`,[customerId]);
+      return {customerId,session:rows.rows.length===1?rows.rows[0]:null,...(customerSites?{purchaseContext:(await customerSites(customerId)).purchaseContext}:{})};
     } catch{return reply.code(503).send({error:'network_unavailable'});}
   });
   app.post<{Body:Selection}>('/v1/network/credentials',{

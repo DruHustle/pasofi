@@ -74,7 +74,18 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     } catch { return reply.code(401).send({ error: 'unauthorized' }); }
     try {
       const customerId = await current(request);
-      return customerId ? { customerId } : reply.code(401).send({ error: 'not_authenticated' });
+      // Downstream usage history is scoped by this verified session, never by
+      // a client-supplied guest/member flag. Do not expose the opaque cookie.
+      if(!customerId)return reply.code(401).send({error:'not_authenticated'});
+      const classification=await pool.query(`SELECT false AS guest FROM customer_onesa_sessions
+        WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()
+        UNION ALL SELECT true AS guest FROM customer_sessions s
+        WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+         AND NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)
+        LIMIT 1`,[tokenHash(request.cookies[cookieName]!),customerId]);
+      // Recheck the token after external identity verification. A guest being
+      // claimed or revoked concurrently must not turn into a member lookup.
+      return classification.rowCount?{customerId,guest:classification.rows[0].guest}:reply.code(401).send({error:'not_authenticated'});
     } catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
   app.get<{ Querystring: { restore?: string } }>('/v1/session', async (request, reply) => {

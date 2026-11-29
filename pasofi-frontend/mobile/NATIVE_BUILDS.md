@@ -294,7 +294,8 @@ required evidence; a collapsed label, hidden picker-wheel row or AX row height
 alone does not establish one-line native rendering.
 
 The installed workflow retains the exact source SHA and XCTest result bundle for
-three days, including these screenshots. Review the actual positive destination,
+three days and exports its attachments for direct screenshot review without Xcode.
+Review the actual positive destination,
 header, Home, location and purchase markers together with the native screenshots;
 an unqualified service state supplies no positive account-content evidence.
 

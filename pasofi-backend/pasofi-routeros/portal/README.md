@@ -1,5 +1,9 @@
 # Captive welcome handoff
 
+For the proposed Onesa access after welcome expiry, see the
+[exact-host inventory and site validation plan](free-access/README.md).
+It is review-only and applies no router configuration.
+
 `rlogin.html` is the RouterOS HotSpot redirect page for an unauthenticated
 visitor. It directs them to the Pasofi welcome page without passing the
 original destination, a device identifier or credentials in the URL. The
