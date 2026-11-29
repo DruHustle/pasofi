@@ -1,7 +1,8 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import type { Capabilities } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import Icon from './Icon';
+import { HotspotMapFallback } from './HotspotDetails';
 
 type Props = {
   capabilities: Capabilities | null; children: ReactNode;
@@ -10,6 +11,11 @@ type Props = {
   help: (button?: HTMLButtonElement) => void;
 };
 const HotspotMap = lazy(() => import('./HotspotMap'));
+class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <HotspotMapFallback/> : this.props.children; }
+}
 
 export default function Home({ capabilities, children, browse, account, help }: Props) {
   const [locationsOpen, setLocationsOpen] = useState(false);
@@ -62,7 +68,7 @@ export default function Home({ capabilities, children, browse, account, help }: 
         <h2 id="pasofi-map-heading">Hotspot locations</h2>
         <button type="button" aria-label="Close map" onClick={() => locationsDialog.current?.close()}><Icon name="close"/></button>
       </header>
-      {locationsOpen && <Suspense fallback={<p className="pasofi-map-status" role="status">Loading map…</p>}><HotspotMap/></Suspense>}
+      {locationsOpen && <MapBoundary><Suspense fallback={<p className="pasofi-map-status" role="status">Loading map…</p>}><HotspotMap/></Suspense></MapBoundary>}
     </dialog>
   </div>;
 }

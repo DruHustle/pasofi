@@ -1,5 +1,5 @@
 import { accountActivity, activitySession, purchaseContext } from './customer-contract-fixture';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -481,8 +481,107 @@ function delayedCatalogueReply() {
 
 const mapTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X7sAAAAASUVORK5CYII=', 'base64');
 
-test('native Hotspot locations opens a dedicated clickable map and copies the published address or map link', async ({ page, configuredBaseURL }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+async function zoomOutAndSettle(map: Locator) {
+  const pins = map.getByRole('button', { name: /^(Kuwadzana|Lawfield Farm)$/ });
+  await expect(pins).toHaveCount(2);
+  const separation = () => pins.evaluateAll(elements => {
+    if (elements.length !== 2) return Number.POSITIVE_INFINITY;
+    const [first, second] = elements.map(element => element.getBoundingClientRect());
+    if (!first.width || !first.height || !second.width || !second.height) return Number.POSITIVE_INFINITY;
+    return Math.abs(first.x + first.width / 2 - second.x - second.width / 2);
+  });
+  const before = await separation();
+  expect(Number.isFinite(before) && before > 0).toBe(true);
+  await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  // Leaflet starts zoom on a later frame: first observe the real zoom result.
+  await expect.poll(separation).toBeLessThan(before * 0.75);
+  await expect.poll(() => map.evaluate(canvas =>
+    !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'))).toBe(true);
+}
+
+async function expectSettledLocationPopup(map: Locator, manual = false) {
+  await expect.poll(() => map.evaluate((canvas, manual) => {
+    const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])');
+    const scroller = popup?.querySelector<HTMLElement>('.leaflet-popup-content');
+    const details = popup?.querySelector<HTMLElement>('[class$="location-details"]');
+    if (!popup || !scroller || !details) return { present: false };
+    const inside = (child: DOMRect, parent: DOMRect) => child.left >= parent.left && child.right <= parent.right && child.top >= parent.top && child.bottom <= parent.bottom;
+    const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const frame = canvas.getBoundingClientRect(), content = scroller.getBoundingClientRect();
+    const zoom = Array.from(canvas.querySelectorAll('.leaflet-control-zoom a'), element => element.getBoundingClientRect());
+    const targets = manual
+      ? [details.querySelector('input'), popup.querySelector('.leaflet-popup-close-button')]
+      : [details.querySelector('h2,h3'), details.querySelector('p'), ...details.querySelectorAll('a,button,[role="status"]'), popup.querySelector('.leaflet-popup-close-button')];
+    const edgesOutside = (child: DOMRect, parent: DOMRect) => [
+      ...(child.left < parent.left ? ['left'] : []), ...(child.right > parent.right ? ['right'] : []),
+      ...(child.top < parent.top ? ['top'] : []), ...(child.bottom > parent.bottom ? ['bottom'] : []),
+    ];
+    const rect = (bounds: DOMRect) => ({ left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom });
+    const clippedControls = targets.map(element => {
+      const bounds = element?.getBoundingClientRect();
+      const outsideMap = bounds ? edgesOutside(bounds, frame) : ['missing'];
+      const outsideScroller = bounds && details.contains(element) ? edgesOutside(bounds, content) : [];
+      if (!outsideMap.length && !outsideScroller.length) return null;
+      return {
+        tag: element?.tagName.toLowerCase() ?? 'missing', role: element?.getAttribute('role') ?? null,
+        rect: bounds ? rect(bounds) : null, map: rect(frame), scroller: rect(content), outsideMap, outsideScroller,
+        scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, scrollHeight: scroller.scrollHeight,
+      };
+    }).filter(Boolean);
+    return {
+      present: true,
+      opaque: getComputedStyle(popup).opacity === '1',
+      stationary: !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'),
+      canvasUnscrolled: canvas.scrollTop === 0 && canvas.scrollLeft === 0,
+      popupContained: inside(popup.getBoundingClientRect(), frame),
+      controlsVisible: targets.every(element => element && inside(element.getBoundingClientRect(), frame)
+        && (!details.contains(element) || inside(element.getBoundingClientRect(), content))),
+      controlsUnoccluded: targets.every(element => element && zoom.every(control => !overlaps(element.getBoundingClientRect(), control))),
+      clippedControls,
+    };
+  }, manual), { message: 'Selected location is settled, fully visible, and clear of the zoom controls' }).toEqual({
+    present: true, opaque: true, stationary: true, canvasUnscrolled: true,
+    popupContained: true, controlsVisible: true, controlsUnoccluded: true, clippedControls: [],
+  });
+}
+
+test('a native pin selected before the zoom frame keeps its actions visible after zooming', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
+  const copied: string[] = [], requests: NativeRequest[] = [];
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, {
+    writeClipboard: async value => { copied.push(value); },
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  const zoomOut = map.getByRole('button', { name: 'Zoom out', exact: true });
+  await zoomOut.evaluate(control => {
+    const pin = control.closest('[aria-label="Hotspot map"]')!.querySelector<HTMLElement>('[aria-label="Lawfield Farm"]')!;
+    // Queue the actual pin keyboard handler in the zoom click task, before Leaflet's next frame.
+    control.addEventListener('click', () => {
+      pin.focus({ preventScroll: true });
+      pin.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+    }, { once: true });
+  });
+  await zoomOut.click();
+  const copy = map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true });
+  await copy.focus(); await copy.press('Enter');
+  await expect(map.getByText('Map link copied.', { exact: true })).toBeVisible();
+  expect(copied).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  await expectSettledLocationPopup(map);
+  await expect(copy).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('rapid-zoom-pin-320.png'), fullPage: true });
+  await copy.press('Escape');
+  await expect(map.locator('.mobile-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+for (const [width, height] of [[320, 844], [320, 640], [390, 844]]) test('native Hotspot locations keeps address, copy and directions actions inside one selected pin at ' + width + 'px' + (height === 640 ? ' with 640px height' : ''), async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width, height });
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', async route => { tileRequests++; await route.fulfill({ contentType: 'image/png', body: mapTile }); });
   const opened: string[] = [], copied: string[] = [], requests: NativeRequest[] = [];
@@ -500,34 +599,93 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
   const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(locations.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
-  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
-  await expect(map.getByRole('link', { name: 'Google Maps directions to Kuwadzana', exact: true })).toHaveAttribute('href', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5');
-  await map.getByRole('link', { name: 'Google Maps directions to Kuwadzana', exact: true }).click();
-  await expect.poll(() => opened.length).toBe(1);
-  await locations.getByRole('button', { name: 'Show Lawfield Farm on map', exact: true }).click();
-  await expect(map.getByRole('link', { name: 'Google Maps directions to Lawfield Farm', exact: true })).toBeVisible();
-  await expect(locations.getByRole('heading', { name: 'Kuwadzana', exact: true })).toBeVisible();
-  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true }).getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
-  await expect(locations.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeVisible();
-  await expect(locations).not.toContainText(/online|available now|buy here/i);
-  let directionCount = 1;
-  for (const [name, url] of [['Kuwadzana', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5'], ['Lawfield Farm', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']]) {
-    const link = locations.getByRole('link', { name: `Directions to ${name}`, exact: true });
-    await expect(link).toHaveAttribute('href', url); await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-    await link.click();
-    await expect.poll(() => opened.length).toBe(++directionCount);
-    expect(opened.at(-1)).toBe(url);
+  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
+  await expect(locations.getByRole('combobox')).toHaveCount(0);
+  await expect(locations.locator('.mobile-location-details')).toHaveCount(0);
+  await expect.poll(() => map.locator('img.leaflet-tile-loaded').count()).toBeGreaterThan(0);
+  for (const control of await map.locator('.leaflet-control-zoom a').all()) {
+    const box = await control.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
   }
-  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
-  await locations.getByRole('button', { name: 'Copy address for Kuwadzana', exact: true }).click();
-  await expect(locations.getByText('Address copied.', { exact: true })).toBeVisible();
-  await locations.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
-  await expect(locations.getByText('Map link copied.', { exact: true })).toBeVisible();
+
+  for (const [index, place] of [
+    { name: 'Kuwadzana', url: 'https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', label: 'address', value: '3964, Kuwadzana 5' },
+    { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', label: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
+  ].entries()) {
+    if (index === 1) {
+      await zoomOutAndSettle(map);
+    }
+    const pin = map.getByRole('button', { name: place.name, exact: true });
+    await expect(pin).toBeInViewport();
+    if (index === 0) await pin.click();
+    else { await pin.focus(); await pin.press('Space'); }
+    const details = map.locator('.mobile-location-details');
+    await expect(details).toHaveCount(1);
+    await expect(details.getByRole('heading', { name: place.name, exact: true })).toBeFocused();
+    await expect(details.getByText(place.label === 'address' ? place.value : 'Use the published map pin to find this location.', { exact: true })).toBeVisible();
+    const link = details.getByRole('link', { name: 'Get Directions to ' + place.name, exact: true });
+    await expect(link).toHaveText('Get Directions');
+    await expect(link).toHaveAttribute('href', place.url);
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    const copy = details.getByRole('button', { name: 'Copy Address for ' + place.name + (place.label === 'address' ? '' : ' (map link)'), exact: true });
+    const chat = details.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true });
+    const rows = details.locator('.mobile-location-actions');
+    await expect(rows.locator('a,button')).toHaveText(['Contact Agent', 'Copy Address', 'Get Directions']);
+    await expect(rows).not.toContainText('+263');
+    await page.keyboard.press('Tab'); await expect(chat).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(copy).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(link).toBeFocused();
+    await link.click();
+    await expect.poll(() => opened.length).toBe(index * 2 + 1);
+    expect(opened.at(-1)).toBe(place.url);
+    await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+    await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(chat).toHaveText('Contact Agent');
+    await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    await chat.click();
+    await expect.poll(() => opened.length).toBe(index * 2 + 2);
+    expect(opened.at(-1)).toBe('https://wa.me/263715092221');
+    const rowGeometry = await rows.evaluate(element => ({
+      width: element.getBoundingClientRect().width,
+      boxes: Array.from(element.querySelectorAll('a,button'), action => {
+        const box = action.getBoundingClientRect();
+        return { width: box.width, height: box.height, top: box.top, bottom: box.bottom };
+      }),
+    }));
+    let previousBottom = Number.NEGATIVE_INFINITY;
+    for (const box of rowGeometry.boxes) {
+      // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
+      expect(Number(box.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      expect(Number(box.width.toFixed(2))).toBe(Number(rowGeometry.width.toFixed(2)));
+      expect(box.top).toBeGreaterThanOrEqual(previousBottom); previousBottom = box.bottom;
+    }
+    await copy.focus();
+    await copy.press('Enter');
+    await expect(details.getByText(place.label === 'address' ? 'Address copied.' : 'Map link copied.', { exact: true })).toBeVisible();
+    await expect(copy).toBeFocused();
+    await map.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    await expectSettledLocationPopup(map);
+    await page.screenshot({ path: testInfo.outputPath('hotspot-pin-' + place.name.replaceAll(' ', '-') + '.png') });
+    await copy.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(link).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await pin.press('Enter');
+    const close = map.getByRole('button', { name: 'Close popup' });
+    await close.focus();
+    await close.press(index === 0 ? 'Space' : 'Escape');
+    await expect(details).toHaveCount(0);
+    await expect(pin).toBeFocused();
+  }
+  expect(opened).toEqual(['https://maps.app.goo.gl/K6o1SSb8gzUtYBQr5', 'https://wa.me/263715092221', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
   expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
-  await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
-  await expect(map.getByRole('link', { name: /^Google Maps directions to / })).toHaveCount(0);
+  await expect(locations).not.toContainText(/online|available now|buy here/i);
+  await expect(map.getByRole('link', { name: /^Get Directions to / })).toHaveCount(0);
+  await expect(map.locator('.leaflet-popup, .leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeInViewport();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -535,7 +693,9 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
   await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
-  await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true }).getByRole('listitem')).toHaveCount(2);
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
+  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
   await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
   expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
@@ -543,7 +703,8 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
-for (const clipboard of ['unavailable', 'denied'] as const) test(`native location copy ${clipboard} offers selected public text while map tiles and directions fail`, async ({ page, configuredBaseURL }) => {
+for (const clipboard of ['unavailable', 'denied'] as const) test('native pin copy ' + clipboard + ' keeps selected public text reachable while map tiles and directions fail', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 640 });
   await page.route('https://tile.openstreetmap.org/**', route => route.abort());
   const opened: string[] = [], copies: string[] = [];
   const bridgeCalls = await nativeBridge(page, availableCatalogueReply, {
@@ -556,22 +717,237 @@ for (const clipboard of ['unavailable', 'denied'] as const) test(`native locatio
     },
   });
   await page.goto(configuredBaseURL);
+  await page.evaluate(() => {
+    const runtime = window as any, original = runtime.__syntheticCustomerApi;
+    runtime.__syntheticCustomerApi = async (method: string, input: unknown) => {
+      try { return await original(method, input); }
+      finally {
+        if (method === 'writeClipboard') document.body.dataset.mapCopyResults = String(Number(document.body.dataset.mapCopyResults ?? 0) + 1);
+      }
+    };
+  });
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
-  await expect(page.getByText('Map background is unavailable. Select a pin or use the location details below.', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: 'Directions to Lawfield Farm', exact: true }).click();
-  await expect(page.getByText('Directions could not be opened. Please try again.', { exact: true })).toBeVisible();
-  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
-  await page.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
-  const fallback = page.getByRole('textbox', { name: 'Map link for Lawfield Farm', exact: true });
+  await expect(page.getByText('Map background is unavailable. Select a pin for its location details and directions.', { exact: true })).toBeVisible();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await expect(page.getByRole('combobox', { name: 'Location', exact: true })).toHaveCount(0);
+  await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
+  await map.getByRole('link', { name: 'Get Directions to Lawfield Farm', exact: true }).click();
+  await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toBeVisible();
+  await expect(map.getByRole('link', { name: 'Get Directions to Lawfield Farm', exact: true })).toBeFocused();
+  const chat = map.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true });
+  await chat.click();
+  await expect(map.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toBeVisible();
+  await expect(chat).toBeFocused();
+  await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
+  const copy = map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true });
+  await copy.click();
+  await expect(page.locator('body')).toHaveAttribute('data-map-copy-results', '1');
+  const fallback = map.getByRole('textbox', { name: 'Map link for Lawfield Farm', exact: true });
   await expect(fallback).toHaveValue('https://maps.app.goo.gl/zmJ7f3DXCnHj58T86');
   await expect(fallback).toHaveAttribute('readonly', '');
   await expect(fallback).toBeFocused();
   expect(await fallback.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86'.length]);
+  await expect.poll(() => fallback.evaluate(input => {
+    const field = input.getBoundingClientRect(), map = input.closest('.mobile-map-canvas')!.getBoundingClientRect();
+    return field.top >= map.top && field.bottom <= map.bottom && field.left >= map.left && field.right <= map.right;
+  })).toBe(true);
   expect(bridgeCalls.filter(call => call.method === 'writeClipboard')).toHaveLength(1);
   expect(copies.length).toBe(clipboard === 'denied' ? 1 : 0);
-  await page.getByRole('button', { name: 'Show all locations', exact: true }).click();
-  await expect(fallback).not.toBeFocused();
-  await expect(page.getByRole('region', { name: 'Hotspot map', exact: true })).toBeFocused();
+  // Repeating the action must focus the field again, without re-focusing on unrelated renders.
+  await copy.click();
+  await expect(page.locator('body')).toHaveAttribute('data-map-copy-results', '2');
+  expect(bridgeCalls.filter(call => call.method === 'writeClipboard')).toHaveLength(2);
+  expect(copies.length).toBe(clipboard === 'denied' ? 2 : 0);
+  await expect(fallback).toBeFocused();
+  // Ordinary page scrolling keeps the selected field between the fixed app bars.
+  await map.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await expectSettledLocationPopup(map, true);
+  const fieldClearOfAppBars = () => fallback.evaluate(input => {
+    const field = input.getBoundingClientRect();
+    const header = document.querySelector('.mobile-header')!.getBoundingClientRect();
+    const navigation = document.querySelector('.mobile-nav')!.getBoundingClientRect();
+    return field.top >= header.bottom && field.bottom <= navigation.top
+      && [[field.left + field.width / 2, field.top + 1], [field.left + field.width / 2, field.bottom - 1]].every(([x, y]) => document.elementFromPoint(x, y) === input);
+  });
+  await expect.poll(fieldClearOfAppBars).toBe(true);
+  const captureGeometry = () => map.evaluate(canvas => {
+    const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])')!;
+    const content = popup.querySelector<HTMLElement>('.leaflet-popup-content')!;
+    const input = popup.querySelector<HTMLInputElement>('input')!;
+    const rect = (element: Element) => {
+      const bounds = element.getBoundingClientRect();
+      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom };
+    };
+    return {
+      viewport: { width: innerWidth, height: innerHeight, scrollX, scrollY },
+      map: rect(canvas), popup: rect(popup), content: rect(content), input: rect(input),
+      canvasScroll: { left: canvas.scrollLeft, top: canvas.scrollTop },
+      contentScroll: { top: content.scrollTop, height: content.clientHeight, total: content.scrollHeight },
+      mapPaneTransform: getComputedStyle(canvas.querySelector('.leaflet-map-pane')!).transform,
+      popupTransform: getComputedStyle(popup).transform,
+      location: popup.querySelector('h2')?.textContent,
+      copyResults: Number(document.body.dataset.mapCopyResults), inputFocused: document.activeElement === input,
+      selection: [input.selectionStart, input.selectionEnd],
+      stationary: !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'),
+    };
+  });
+  const before = await captureGeometry();
+  // Keep capture at the viewport used by the strict bounds assertions.
+  await page.screenshot({ path: testInfo.outputPath('hotspot-manual-copy-' + clipboard + '-320.png') });
+  const after = await captureGeometry();
+  await testInfo.attach('manual-copy-' + clipboard + '-geometry', {
+    body: JSON.stringify({ before, after }, null, 2), contentType: 'application/json',
+  });
+  await expectSettledLocationPopup(map, true);
+  await expect(fallback).toBeFocused();
+  await expect.poll(fieldClearOfAppBars).toBe(true);
+  await map.getByRole('button', { name: 'Close popup', exact: true }).click();
+  await expect(fallback).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('a failed native map module preserves directions and copying for one selected location', async ({ page, configuredBaseURL }) => {
+  await page.route(/\/src\/MobileHotspotMap\.tsx(?:\?.*)?$/, route => route.abort());
+  const opened: string[] = [], copied: string[] = [];
+  await nativeBridge(page, availableCatalogueReply, {
+    openDirections: async url => { opened.push(url); }, writeClipboard: async value => { copied.push(value); },
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
+  await expect(locations.getByText('The map could not load. Choose a location for its details and directions.', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('region', { name: 'Hotspot map', exact: true })).toHaveCount(0);
+  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
+  await expect(locations.locator('.mobile-location-details')).toHaveCount(0);
+  await locations.getByRole('combobox', { name: 'Location', exact: true }).selectOption('Kuwadzana');
+  await expect(locations.locator('.mobile-location-details')).toHaveCount(1);
+  await locations.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true }).click();
+  await expect(locations.getByText('Address copied.', { exact: true })).toBeVisible();
+  await locations.getByRole('combobox', { name: 'Location', exact: true }).selectOption('Lawfield Farm');
+  await expect(locations.getByRole('heading', { level: 2 })).toHaveText('Lawfield Farm');
+  await expect(locations.locator('.mobile-location-details')).toHaveCount(1);
+  await locations.getByRole('link', { name: 'Get Directions to Lawfield Farm', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(1);
+  await locations.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(2);
+  await locations.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true }).click();
+  await expect(locations.getByText('Map link copied.', { exact: true })).toBeVisible();
+  expect(opened).toEqual(['https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', 'https://wa.me/263715092221']);
+  expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('delayed native copy, WhatsApp and directions failures cannot replace another pin or reclaim focus after leaving the map', async ({ page, configuredBaseURL }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
+  let rejectCopy: ((error: Error) => void) | null = null, rejectDirections: ((error: Error) => void) | null = null;
+  const calls = await nativeBridge(page, availableCatalogueReply, {
+    writeClipboard: () => new Promise<void>((_, reject) => { rejectCopy = reject; }),
+    openDirections: () => new Promise<void>((_, reject) => { rejectDirections = reject; }),
+  });
+  await page.goto(configuredBaseURL);
+  // Observe delivery back across the synthetic native bridge, not just rejection in Node.
+  await page.evaluate(() => {
+    const runtime = window as any, original = runtime.__syntheticCustomerApi;
+    runtime.__syntheticCustomerApi = async (method: string, input: unknown) => {
+      try { return await original(method, input); }
+      finally {
+        if (method === 'writeClipboard' || method === 'openDirections') {
+          document.body.dataset.locationActionsSettled = String(Number(document.body.dataset.locationActionsSettled ?? 0) + 1);
+        }
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+  await map.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true }).click();
+  await expect.poll(() => calls.filter(call => call.method === 'writeClipboard').length).toBe(1);
+  await expect.poll(() => calls.filter(call => call.method === 'openDirections').length).toBe(1);
+  await map.getByRole('button', { name: 'Close popup', exact: true }).click();
+  await expect(map.locator('.mobile-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeFocused();
+  await zoomOutAndSettle(map);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  rejectCopy!(Error('Delayed native clipboard failure'));
+  rejectDirections!(Error('Delayed native directions failure'));
+  await expect(page.locator('body')).toHaveAttribute('data-location-actions-settled', '2');
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  await expect(map.getByRole('textbox')).toHaveCount(0);
+  await expect(map.getByText('Directions could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  await expect(map.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  await expect(map.locator('.mobile-location-details')).toHaveCount(1);
+  await map.getByRole('link', { name: 'Get Directions to Lawfield Farm', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true }).click();
+  await expect.poll(() => calls.filter(call => call.method === 'writeClipboard').length).toBe(2);
+  await expect.poll(() => calls.filter(call => call.method === 'openDirections').length).toBe(2);
+  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  rejectCopy!(Error('Delayed native clipboard failure after leaving'));
+  rejectDirections!(Error('Delayed native directions failure after leaving'));
+  await expect(page.locator('body')).toHaveAttribute('data-location-actions-settled', '4');
+  await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Hotspot map', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('guest Help opens the shared WhatsApp chat and handles native failures without stale feedback', async ({ page, configuredBaseURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const opened: string[] = [], requests: NativeRequest[] = [];
+  let mode: 'success' | 'failed' | 'pending' = 'success';
+  let rejectChat: ((error: Error) => void) | null = null;
+  await nativeBridge(page, request => { requests.push(request); return availableCatalogueReply(request); }, {
+    openDirections: async url => {
+      opened.push(url);
+      if (mode === 'failed') throw Error('Synthetic browser unavailable');
+      if (mode === 'pending') await new Promise<void>((_, reject) => { rejectChat = reject; });
+    },
+  });
+  await page.goto(configuredBaseURL);
+  await page.evaluate(() => {
+    const runtime = window as any, original = runtime.__syntheticCustomerApi;
+    runtime.__syntheticCustomerApi = async (method: string, input: unknown) => {
+      try { return await original(method, input); }
+      finally {
+        if (method === 'openDirections') document.body.dataset.helpChatSettled = String(Number(document.body.dataset.helpChatSettled ?? 0) + 1);
+      }
+    };
+  });
+  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeFocused();
+  const chat = page.getByRole('link', { name: 'Chat on WhatsApp', exact: true });
+  await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(chat).toHaveText('Chat on WhatsApp');
+  await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await chat.focus();
+  await chat.press('Enter');
+  await expect.poll(() => opened.length).toBe(1);
+  await expect(chat).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('help-whatsapp-320.png'), fullPage: true });
+
+  mode = 'failed';
+  await chat.press('Enter');
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toBeVisible();
+  await expect(chat).toBeFocused();
+  mode = 'pending';
+  await chat.press('Enter');
+  await expect.poll(() => opened.length).toBe(3);
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  rejectChat!(Error('Delayed native browser failure after leaving Help'));
+  await expect(page.locator('body')).toHaveAttribute('data-help-chat-settled', '3');
+  await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await expect(chat).toBeVisible();
+  await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
+  expect(opened).toEqual(Array(3).fill('https://wa.me/263715092221'));
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 

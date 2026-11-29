@@ -150,9 +150,11 @@ final class ConfiguredAccessTests: XCTestCase {
         control.tap()
         Thread.sleep(forTimeInterval: 0.5)
         capture(app, "PasoFi native bundle picker - no option selected")
-        let options = app.descendants(matching: .any).matching(NSPredicate(
-            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "THREE", "WEEK")).allElementsBoundByIndex
-            .filter { [.staticText, .button, .cell].contains($0.elementType) && $0.isHittable && !$0.frame.isEmpty }
+        // The retained iOS picker exposes native buttons. Bind their accessibility
+        // identities so property reads do not re-resolve an index in a later tree.
+        let options = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "THREE", "WEEK")).allElementsBoundByAccessibilityElement
+            .filter { $0.exists && $0.isEnabled && $0.isHittable && !$0.frame.isEmpty }
         let threeWeek = options.first
         if let row = threeWeek {
             print("PASOFI_NATIVE_THREE_WEEK_PICKER_ROW_OBSERVED width=\(row.frame.width) height=\(row.frame.height); screenshot requires visual review for one-line rendering")
@@ -173,7 +175,7 @@ final class ConfiguredAccessTests: XCTestCase {
             let prefixes = ["Choose a bundle", "MINI", "FLEX", "WEEK", "FORTNIGHT", "THREE", "MONTH"]
             let menu = app.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
                 prefixes.map { NSPredicate(format: "label BEGINSWITH[c] %@", $0) }))
-                .allElementsBoundByIndex.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+                .allElementsBoundByAccessibilityElement.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
             let menuFrame = menu.reduce(CGRect.null) { $0.union($1.frame) }
             let left = brand.frame.maxX + 4, right = help.frame.minX - 4
             let top = max(brand.frame.minY, help.frame.minY) + 4
@@ -437,25 +439,55 @@ final class ConfiguredAccessTests: XCTestCase {
             let pin = button(app, name)
             guard pin.waitForExistence(timeout: 10), show(pin, in: app) else { XCTFail("The hotspot map lacks its selectable pin: " + name); return }
         }
-        for (name, action, confirmation) in [("Kuwadzana", "Copy address", "Address copied."), ("Lawfield Farm", "Copy map link", "Map link copied.")] {
-            let directions = app.links.matching(NSPredicate(format: "label ==[c] %@", "Directions to " + name)).firstMatch
-            guard show(directions, in: app) else { XCTFail("The public location lacks its directions link: " + name); return }
-            let copy = button(app, action + " for " + name)
-            guard show(copy, in: app) else { XCTFail("The public location lacks its labelled copy action: " + name); return }
+        for (name, copyLabel, confirmation) in [("Kuwadzana", "Copy Address for Kuwadzana", "Address copied."), ("Lawfield Farm", "Copy Address for Lawfield Farm (map link)", "Map link copied.")] {
+            let contact = app.links.matching(NSPredicate(format: "label ==[c] %@", "Contact Agent on WhatsApp")).firstMatch
+            let directions = app.links.matching(NSPredicate(format: "label ==[c] %@", "Get Directions to " + name)).firstMatch
+            let copy = button(app, copyLabel)
+            guard !contact.exists, !directions.exists, !copy.exists else { XCTFail("Location actions must stay inside a selected map pin popup: " + name); return }
+            let pin = button(app, name)
+            guard show(pin, in: app) else { XCTFail("The hotspot pin is not selectable: " + name); return }
+            pin.tap()
+            let title = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch
+            guard title.waitForExistence(timeout: 5), contact.waitForExistence(timeout: 5), show(contact, in: app) else {
+                XCTFail("The selected pin did not open its location heading and Contact Agent action: " + name); return
+            }
+            guard copy.waitForExistence(timeout: 5), show(copy, in: app) else { XCTFail("The selected pin lacks its labelled copy action: " + name); return }
+            guard directions.waitForExistence(timeout: 5), show(directions, in: app),
+                  visible(contact, in: app), visible(copy, in: app),
+                  contact.frame.maxY <= copy.frame.minY, copy.frame.maxY <= directions.frame.minY else {
+                capture(app, "Missing or unordered location action rows - " + name)
+                XCTFail("The selected pin must show Contact Agent, Copy Address and Get Directions in three ordered rows: " + name); return
+            }
             copy.tap()
             guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
-            capture(app, "PasoFi public location - " + name)
+            capture(app, "PasoFi selected map pin - " + name)
+            let close = button(app, "Close popup")
+            guard close.waitForExistence(timeout: 5), show(close, in: app) else { XCTFail("The selected location popup lacks its close control: " + name); return }
+            close.tap()
+            guard close.waitForNonExistence(timeout: 5), contact.waitForNonExistence(timeout: 5), copy.waitForNonExistence(timeout: 5), directions.waitForNonExistence(timeout: 5) else {
+                XCTFail("Close popup did not close the selected location: " + name); return
+            }
+            if name == "Kuwadzana" {
+                // Closing preserves the map position; widen the view before selecting the other pin.
+                let zoomOut = button(app, "Zoom out")
+                guard zoomOut.waitForExistence(timeout: 5), show(zoomOut, in: app) else { XCTFail("The hotspot map lacks a visible Zoom out control"); return }
+                zoomOut.tap()
+            }
         }
-        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; dedicated map pins, location cards, directions controls and public address/map-link copy observed; no direction, geolocation or online-status check performed")
+        capture(app, "PasoFi map - no location selected")
+        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; named map pins, ordered Contact Agent/Copy Address/Get Directions rows and public address/map-link copy observed; no contact, direction, geolocation or online-status check performed")
         guard returnHome(app) else { return }
         button(app, "Help").tap()
+        let helpChat = app.links.matching(NSPredicate(format: "label ==[c] %@", "Chat on WhatsApp")).firstMatch
+        guard helpChat.waitForExistence(timeout: 5), show(helpChat, in: app) else { XCTFail("Help did not expose Chat on WhatsApp"); return }
+        capture(app, "PasoFi Help WhatsApp action - unopened")
         let helpLocations = button(app, "Find Wi-Fi locations")
         guard show(helpLocations, in: app) else { XCTFail("Help did not expose Find Wi-Fi locations"); return }
         helpLocations.tap()
         let locationHeading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Hotspot locations")).firstMatch
         guard locationHeading.waitForExistence(timeout: 10),
               header(app, screen: "help-locations", baseline: baseline) != nil else {
-            XCTFail("Help did not return to the public location cards"); return
+            XCTFail("Help did not return to the public hotspot map"); return
         }
         print("PASOFI_NATIVE_HELP_LOCATIONS_NAVIGATION_CONFIRMED")
         guard returnHome(app), observeHomeStory(app, baseline: baseline) else { return }

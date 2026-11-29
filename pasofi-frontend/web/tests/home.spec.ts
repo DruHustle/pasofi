@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 const product = { id: 'current-month', price_minor: 1000, currency: 'USD', byte_limit: '75000000000', validity_seconds: 2592000 };
 const caps = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -60,7 +60,107 @@ const publishedLocations = [
   { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', copyLabel: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
 ];
 
-for (const width of [320, 390, 1280]) test(`Home opens the location hub without duplicate cards at ${width}px`, async ({ page }, testInfo) => {
+async function zoomOutAndSettle(map: Locator) {
+  const pins = map.getByRole('button', { name: /^(Kuwadzana|Lawfield Farm)$/ });
+  await expect(pins).toHaveCount(2);
+  const separation = () => pins.evaluateAll(elements => {
+    if (elements.length !== 2) return Number.POSITIVE_INFINITY;
+    const [first, second] = elements.map(element => element.getBoundingClientRect());
+    if (!first.width || !first.height || !second.width || !second.height) return Number.POSITIVE_INFINITY;
+    return Math.abs(first.x + first.width / 2 - second.x - second.width / 2);
+  });
+  const before = await separation();
+  expect(Number.isFinite(before) && before > 0).toBe(true);
+  await map.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  // Leaflet starts zoom on a later frame: first observe the real zoom result.
+  await expect.poll(separation).toBeLessThan(before * 0.75);
+  await expect.poll(() => map.evaluate(canvas =>
+    !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'))).toBe(true);
+}
+
+async function expectSettledLocationPopup(map: Locator, manual = false) {
+  await expect.poll(() => map.evaluate((canvas, manual) => {
+    const popup = canvas.querySelector<HTMLElement>('.leaflet-popup:not([aria-hidden="true"])');
+    const scroller = popup?.querySelector<HTMLElement>('.leaflet-popup-content');
+    const details = popup?.querySelector<HTMLElement>('[class$="location-details"]');
+    if (!popup || !scroller || !details) return { present: false };
+    const inside = (child: DOMRect, parent: DOMRect) => child.left >= parent.left && child.right <= parent.right && child.top >= parent.top && child.bottom <= parent.bottom;
+    const overlaps = (a: DOMRect, b: DOMRect) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const frame = canvas.getBoundingClientRect(), content = scroller.getBoundingClientRect();
+    const zoom = Array.from(canvas.querySelectorAll('.leaflet-control-zoom a'), element => element.getBoundingClientRect());
+    const targets = manual
+      ? [details.querySelector('input'), popup.querySelector('.leaflet-popup-close-button')]
+      : [details.querySelector('h2,h3'), details.querySelector('p'), ...details.querySelectorAll('a,button,[role="status"]'), popup.querySelector('.leaflet-popup-close-button')];
+    const edgesOutside = (child: DOMRect, parent: DOMRect) => [
+      ...(child.left < parent.left ? ['left'] : []), ...(child.right > parent.right ? ['right'] : []),
+      ...(child.top < parent.top ? ['top'] : []), ...(child.bottom > parent.bottom ? ['bottom'] : []),
+    ];
+    const rect = (bounds: DOMRect) => ({ left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom });
+    const clippedControls = targets.map(element => {
+      const bounds = element?.getBoundingClientRect();
+      const outsideMap = bounds ? edgesOutside(bounds, frame) : ['missing'];
+      const outsideScroller = bounds && details.contains(element) ? edgesOutside(bounds, content) : [];
+      if (!outsideMap.length && !outsideScroller.length) return null;
+      return {
+        tag: element?.tagName.toLowerCase() ?? 'missing', role: element?.getAttribute('role') ?? null,
+        rect: bounds ? rect(bounds) : null, map: rect(frame), scroller: rect(content), outsideMap, outsideScroller,
+        scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, scrollHeight: scroller.scrollHeight,
+      };
+    }).filter(Boolean);
+    return {
+      present: true,
+      opaque: getComputedStyle(popup).opacity === '1',
+      stationary: !canvas.matches('.leaflet-zoom-anim, .leaflet-pan-anim') && !canvas.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim'),
+      canvasUnscrolled: canvas.scrollTop === 0 && canvas.scrollLeft === 0,
+      popupContained: inside(popup.getBoundingClientRect(), frame),
+      controlsVisible: targets.every(element => element && inside(element.getBoundingClientRect(), frame)
+        && (!details.contains(element) || inside(element.getBoundingClientRect(), content))),
+      controlsUnoccluded: targets.every(element => element && zoom.every(control => !overlaps(element.getBoundingClientRect(), control))),
+      clippedControls,
+    };
+  }, manual), { message: 'Selected location is settled, fully visible, and clear of the zoom controls' }).toEqual({
+    present: true, opaque: true, stationary: true, canvasUnscrolled: true,
+    popupContained: true, controlsVisible: true, controlsUnoccluded: true, clippedControls: [],
+  });
+}
+
+test('a pin selected before the zoom frame keeps its actions visible after zooming', async ({ page }, testInfo) => {
+  const state = await fixture(page);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({
+    contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X7sAAAAASUVORK5CYII=', 'base64'),
+  }));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copiedLocation = text; } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
+  const map = dialog.getByRole('region', { name: 'Hotspot map' });
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  const zoomOut = map.getByRole('button', { name: 'Zoom out', exact: true });
+  await zoomOut.evaluate(control => {
+    const pin = control.closest('[aria-label="Hotspot map"]')!.querySelector<HTMLElement>('[aria-label="Lawfield Farm"]')!;
+    // Queue the actual pin keyboard handler in the zoom click task, before Leaflet's next frame.
+    control.addEventListener('click', () => {
+      pin.focus({ preventScroll: true });
+      pin.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+    }, { once: true });
+  });
+  await zoomOut.click();
+  const copy = map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true });
+  await copy.focus(); await copy.press('Enter');
+  await expect(page.locator('body')).toHaveAttribute('data-copied-location', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86');
+  await expectSettledLocationPopup(map);
+  await expect(copy).toBeFocused();
+  await dialog.screenshot({ path: testInfo.outputPath('rapid-zoom-pin-320.png') });
+  await copy.press('Escape');
+  await expect(map.locator('.pasofi-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  expect(state.locationReads).toBe(0); expect(state.mutations).toEqual([]);
+});
+
+for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]]) test('Home opens pin actions without a duplicate location list at ' + width + 'px' + (height === 640 ? ' with 640px height' : ''), async ({ page }, testInfo) => {
   const state = await fixture(page);
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', route => {
@@ -74,7 +174,7 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copiedLocation = text; } } });
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition: () => { document.body.dataset.locationRequested = 'true'; }, watchPosition: () => { document.body.dataset.locationRequested = 'true'; } } });
   });
-  await page.setViewportSize({ width, height: 760 });
+  await page.setViewportSize({ width, height });
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
   await expect(page.getByRole('heading', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
@@ -85,52 +185,93 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
   await opener.click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
-  const locations = dialog.getByRole('list', { name: 'PasoFi locations' });
   await expect(map).toBeVisible();
+  await expect(dialog.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Close map' })).toBeFocused();
   await expect(dialog.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();
   await expect.poll(() => tileRequests).toBeGreaterThan(0);
   await expect.poll(() => map.locator('img.leaflet-tile-loaded').count()).toBeGreaterThan(0);
-  await expect(locations.getByRole('listitem')).toHaveCount(2);
-  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
-  await expect(locations.getByText('Use the published map pin to find this location.', { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('searchbox')).toHaveCount(0);
-
-  // The overview pins and the cards both open the corresponding published place.
-  for (const { name, url } of publishedLocations) {
-    const pin = map.getByRole('button', { name, exact: true });
-    await expect(pin).toBeInViewport();
-    await pin.click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
-    await map.getByRole('button', { name: 'Close popup' }).click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
+  for (const control of await map.locator('.leaflet-control-zoom a').all()) {
+    const box = await control.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
   }
 
+  // Both button keys expose one place's actions inside its pin popup.
   for (const { name, url, copyLabel, value } of publishedLocations) {
-    const card = locations.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Show ${name} on map`, exact: true }) });
-    const directions = card.getByRole('link', { name: `Directions to ${name} in Google Maps`, exact: true });
+    if (name === 'Lawfield Farm') {
+      await zoomOutAndSettle(map);
+    }
+    const pin = map.getByRole('button', { name, exact: true });
+    await expect(pin).toBeInViewport();
+    await pin.focus();
+    await pin.press(name === 'Kuwadzana' ? 'Enter' : 'Space');
+    const details = map.locator('.pasofi-location-details');
+    await expect(details).toHaveCount(1);
+    await expect(details.getByRole('heading', { name, exact: true })).toBeFocused();
+    await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toBeVisible();
+    const directions = details.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true });
+    await expect(directions).toHaveText('Get Directions');
     await expect(directions).toHaveAttribute('href', url);
     await expect(directions).toHaveAttribute('target', '_blank');
     await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');
-    await directions.scrollIntoViewIfNeeded();
-    const box = await directions.boundingBox();
-    expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
-    const copy = card.getByRole('button', { name: `Copy ${copyLabel} for ${name}`, exact: true });
-    await expect(copy).toHaveText('Copy ' + copyLabel);
-    await copy.click();
+    const copy = details.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true });
+    const chat = details.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true });
+    await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+    await expect(chat).toHaveAttribute('target', '_blank');
+    await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect(chat).toHaveText('Contact Agent');
+    await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+    const rows = details.locator('.pasofi-location-actions');
+    await expect(rows.locator('a,button')).toHaveText(['Contact Agent', 'Copy Address', 'Get Directions']);
+    await expect(rows).not.toContainText('+263');
+    await page.keyboard.press('Tab'); await expect(chat).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(copy).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(directions).toBeFocused();
+    const rowGeometry = await rows.evaluate(element => ({
+      width: element.getBoundingClientRect().width,
+      boxes: Array.from(element.querySelectorAll('a,button'), action => {
+        const box = action.getBoundingClientRect();
+        return { width: box.width, height: box.height, top: box.top, bottom: box.bottom };
+      }),
+    }));
+    let previousBottom = Number.NEGATIVE_INFINITY;
+    for (const box of rowGeometry.boxes) {
+      // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
+      expect(Number(box.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      expect(Number(box.width.toFixed(2))).toBe(Number(rowGeometry.width.toFixed(2)));
+      expect(box.top).toBeGreaterThanOrEqual(previousBottom); previousBottom = box.bottom;
+    }
+    await copy.focus();
+    await copy.press('Enter');
     await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
-    await expect(card.getByRole('status')).toHaveText(`${copyLabel === 'address' ? 'Address' : 'Map link'} copied for ${name}.`);
-    await card.getByRole('button', { name: `Show ${name} on map`, exact: true }).focus();
-    await page.keyboard.press('Enter');
-    await expect(map.getByRole('button', { name, exact: true })).toBeFocused();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
-    await map.getByRole('button', { name: 'Close popup' }).click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
+    await expect(details.getByRole('status')).toHaveText((copyLabel === 'address' ? 'Address' : 'Map link') + ' copied.');
+    await expect(copy).toBeFocused();
+    await expectSettledLocationPopup(map);
+    await dialog.screenshot({ path: testInfo.outputPath('location-pin-' + width + '-' + name.replaceAll(' ', '-') + '.png') });
+    await copy.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(map.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await expect(dialog).toBeVisible();
+    await pin.press('Enter');
+    const close = map.getByRole('button', { name: 'Close popup' });
+    await close.focus();
+    await close.press(name === 'Kuwadzana' ? 'Space' : 'Escape');
+    await expect(details).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await expect(dialog).toBeVisible();
   }
+  await expect(map.locator('.leaflet-popup, .leaflet-pan-anim, .leaflet-zoom-anim')).toHaveCount(0);
+  for (const { name } of publishedLocations) await expect(map.getByRole('button', { name, exact: true })).toBeInViewport();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath(`locations-hub-${width}.png`), fullPage: true });
+  await dialog.screenshot({ path: testInfo.outputPath('locations-hub-' + width + '.png') });
 
+  await dialog.getByRole('button', { name: 'Close map' }).focus();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
@@ -143,7 +284,7 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
   expect(state.mutations).toEqual([]);
 });
 
-test('location cards and manual copying remain useful when map tiles and clipboard are unavailable', async ({ page }) => {
+test('pin actions and selected manual copying work when map tiles and clipboard are unavailable', async ({ page }, testInfo) => {
   const state = await fixture(page);
   await page.route('https://tile.openstreetmap.org/**', route => route.abort('failed'));
   await page.addInitScript(() => {
@@ -153,17 +294,123 @@ test('location cards and manual copying remain useful when map tiles and clipboa
   await page.goto('/');
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
-  await expect(dialog.getByText('Map background is unavailable. The location details and Google Maps directions below are still available.', { exact: true })).toBeVisible();
+  const map = dialog.getByRole('region', { name: 'Hotspot map' });
+  await expect(dialog.getByText('Map background is unavailable. Select a pin for its location details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   for (const { name, url, copyLabel, value } of publishedLocations) {
-    await expect(dialog.getByRole('link', { name: `Directions to ${name} in Google Maps`, exact: true })).toHaveAttribute('href', url);
-    await dialog.getByRole('button', { name: `Copy ${copyLabel} for ${name}`, exact: true }).click();
-    const field = dialog.getByRole('textbox', { name: `${name} ${copyLabel}`, exact: true });
+    if (name === 'Lawfield Farm') {
+      await zoomOutAndSettle(map);
+    }
+    await expect(map.getByRole('button', { name, exact: true })).toBeInViewport();
+    await map.getByRole('button', { name, exact: true }).click();
+    await expect(map.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    const copy = map.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true });
+    await copy.click();
+    const field = map.getByRole('textbox', { name: name + ' ' + copyLabel, exact: true });
     await expect(field).toHaveValue(value);
     await expect(field).toBeFocused();
     expect(await field.evaluate((input: HTMLInputElement) => input.readOnly && input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
-    await expect(dialog.getByText(`Copy is unavailable. Select the ${copyLabel} below and copy it.`, { exact: true })).toBeVisible();
+    await expect.poll(() => field.evaluate(input => {
+      const field = input.getBoundingClientRect(), map = input.closest('.pasofi-map-canvas')!.getBoundingClientRect();
+      return field.top >= map.top && field.bottom <= map.bottom && field.left >= map.left && field.right <= map.right;
+    })).toBe(true);
+    await expect(map.getByText('Copy is unavailable. Select the ' + copyLabel + ' below and copy it.', { exact: true })).toBeVisible();
+    await copy.click();
+    await expect(field).toBeFocused();
+    await expectSettledLocationPopup(map, true);
+    await dialog.screenshot({ path: testInfo.outputPath('location-manual-copy-' + name.replaceAll(' ', '-') + '-320.png') });
+    await map.getByRole('button', { name: 'Close popup' }).click();
+    await expect(field).toHaveCount(0);
+    await expect(map.getByRole('button', { name, exact: true })).toBeFocused();
   }
   expect(state.locationReads).toBe(0);
+  expect(state.mutations).toEqual([]);
+});
+
+test('a failed map module offers only the selected published location', async ({ page }) => {
+  const state = await fixture(page);
+  await page.route(/\/(?:src\/HotspotMap\.tsx|assets\/HotspotMap-[^/]+\.js)(?:\?.*)?$/, route => route.abort('failed'));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copiedLocation = text; } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
+  await expect(dialog.getByText('The map could not load. Choose a location for its details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Hotspot map' })).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
+  await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
+  for (const { name, url, copyLabel, value } of publishedLocations) {
+    await dialog.getByRole('combobox', { name: 'Location', exact: true }).selectOption(name);
+    await expect(dialog.locator('.pasofi-location-details')).toHaveCount(1);
+    await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(name);
+    await expect(dialog.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    await expect(dialog.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
+    await dialog.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
+  }
+  expect(state.locationReads).toBe(0);
+  expect(state.mutations).toEqual([]);
+});
+
+test('a late clipboard failure cannot reopen a closed pin or move focus from another location', async ({ page }) => {
+  const state = await fixture(page);
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort('failed'));
+  await page.addInitScript(() => {
+    const runtime = window as unknown as { rejectLocationCopy: () => void };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: () => new Promise<void>((_, reject) => {
+        runtime.rejectLocationCopy = () => reject(new Error('Delayed clipboard failure'));
+      }).finally(() => { document.body.dataset.copySettled = 'true'; }),
+    } });
+  });
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Hotspot locations', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
+  const map = dialog.getByRole('region', { name: 'Hotspot map' });
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true }).click();
+  await map.getByRole('button', { name: 'Close popup', exact: true }).click();
+  await expect(map.locator('.pasofi-location-details')).toHaveCount(0);
+  await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeFocused();
+  await zoomOutAndSettle(map);
+  await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
+  await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  await page.evaluate(() => (window as unknown as { rejectLocationCopy: () => void }).rejectLocationCopy());
+  await expect(page.locator('body')).toHaveAttribute('data-copy-settled', 'true');
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  await expect(map.getByRole('textbox')).toHaveCount(0);
+  await expect(map.locator('.pasofi-location-details')).toHaveCount(1);
+  await page.evaluate(() => { delete document.body.dataset.copySettled; });
+  await map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Close map' }).click();
+  await page.evaluate(() => (window as unknown as { rejectLocationCopy: () => void }).rejectLocationCopy());
+  await expect(page.locator('body')).toHaveAttribute('data-copy-settled', 'true');
+  await expect(opener).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  expect(state.mutations).toEqual([]);
+});
+
+test('signed-out Help offers the shared WhatsApp chat without submitting customer data', async ({ page }, testInfo) => {
+  const state = await fixture(page);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto('/#help');
+  await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
+  const chat = page.getByRole('link', { name: 'Chat on WhatsApp', exact: true });
+  await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect(chat).toHaveAttribute('target', '_blank');
+  await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(chat).toHaveText('Chat on WhatsApp');
+  await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await chat.focus();
+  await expect(chat).toBeFocused();
+  const box = await chat.boundingBox();
+  expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.locator('.pf-support-card').screenshot({ path: testInfo.outputPath('help-whatsapp-320.png') });
   expect(state.mutations).toEqual([]);
 });
 
