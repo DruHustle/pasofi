@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { decodeJwt, SignJWT } from 'jose';
 import { buildEmailRelayApp } from '../dist/email-relay-app.js';
 import { RenderInvoiceEmailAdapter, invoiceEmailAdapter } from '../dist/invoice-email-relay.js';
@@ -168,4 +169,34 @@ test('relay selection requires qualified exact configuration and never falls bac
     process.env.INVOICE_EMAIL_RELAY_QUALIFIED = 'false';
     assert.equal(invoiceDeliveryConfiguration(false).email, 'disabled');
   } finally { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+});
+
+test('the direct invoice overlay replaces an inherited Render transport for send and retrieval', async t => {
+  const overlay = await readFile(new URL('../../../infra/production/invoice-delivery.compose.yaml', import.meta.url), 'utf8');
+  // Read the literal override from the deployed overlay. Retained resolved inputs
+  // can still contain the previous relay settings when the overlay is changed.
+  const transport = overlay.match(/^ {6}INVOICE_EMAIL_TRANSPORT: ([a-z]+)$/m)?.[1];
+  const env = { INVOICE_EMAIL_TRANSPORT: 'render', INVOICE_EMAIL_RELAY_QUALIFIED: 'true',
+    INVOICE_EMAIL_FROM: invoiceRelaySender, INVOICE_EMAIL_RELAY_URL: origin,
+    INVOICE_EMAIL_RELAY_SECRET: secret, RESEND_API_KEY: 'synthetic_direct_key',
+    ...(transport ? { INVOICE_EMAIL_TRANSPORT: transport } : {}) };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method ?? 'GET' });
+    assert.equal(new URL(url).origin, 'https://api.resend.com');
+    assert.equal(options.headers.authorization, 'Bearer synthetic_direct_key');
+    if (options.method === 'POST') {
+      assert.equal(options.headers['idempotency-key'], `pasofi-invoice/${input.id}`);
+      assert.deepEqual(Buffer.from(JSON.parse(options.body).attachments[0].content, 'base64'), input.pdf);
+      return json({ id: providerId });
+    }
+    return json({ id: providerId, last_event: 'delivered' });
+  });
+  const adapter = invoiceEmailAdapter(env);
+  assert.deepEqual(await adapter.send(input), { state: 'submitted', providerId, error: null });
+  assert.deepEqual(await adapter.retrieve(providerId), { state: 'delivered', providerId, error: null });
+  assert.deepEqual(calls, [
+    { url: 'https://api.resend.com/emails', method: 'POST' },
+    { url: `https://api.resend.com/emails/${providerId}`, method: 'GET' },
+  ]);
 });

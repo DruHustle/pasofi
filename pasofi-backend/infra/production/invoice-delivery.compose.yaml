@@ -8,6 +8,7 @@ services:
     environment:
       INVOICE_DELIVERY_WORKER_ENABLED: ${PAMOFI_INVOICE_DELIVERY_ENABLED:?Choose true or false explicitly}
       INVOICE_EMAIL_MODE: resend
+      INVOICE_EMAIL_TRANSPORT: direct
       INVOICE_EMAIL_QUALIFIED: ${PAMOFI_INVOICE_EMAIL_QUALIFIED:?Record actual sender and delivery qualification}
       INVOICE_EMAIL_FROM: ${PAMOFI_INVOICE_EMAIL_FROM:?Set the verified invoice sender}
       RESEND_API_KEY_FILE: /run/secrets/resend_api_key
