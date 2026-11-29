@@ -13,8 +13,9 @@ export function revealLocationControl(control: HTMLElement) {
   if (!scroller) { control.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return; }
   // Scroll only popup content: ancestor scrolling would compete with Leaflet's auto-pan.
   const bounds = control.getBoundingClientRect(), viewport = scroller.getBoundingClientRect();
-  if (bounds.top < viewport.top) scroller.scrollTop += bounds.top - viewport.top;
-  else if (bounds.bottom > viewport.bottom) scroller.scrollTop += bounds.bottom - viewport.bottom;
+  // Round outward so fractional layout edges are fully revealed after scrolling.
+  if (bounds.top < viewport.top) scroller.scrollTop = Math.floor(scroller.scrollTop + bounds.top - viewport.top);
+  else if (bounds.bottom > viewport.bottom) scroller.scrollTop = Math.ceil(scroller.scrollTop + bounds.bottom - viewport.bottom);
 }
 
 export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }: Props) {

@@ -73,6 +73,22 @@ async function expectSettledLocationPopup(map: Locator, manual = false) {
     const targets = manual
       ? [details.querySelector('input'), popup.querySelector('.leaflet-popup-close-button')]
       : [details.querySelector('h2,h3'), details.querySelector('p'), ...details.querySelectorAll('a,button,[role="status"]'), popup.querySelector('.leaflet-popup-close-button')];
+    const edgesOutside = (child: DOMRect, parent: DOMRect) => [
+      ...(child.left < parent.left ? ['left'] : []), ...(child.right > parent.right ? ['right'] : []),
+      ...(child.top < parent.top ? ['top'] : []), ...(child.bottom > parent.bottom ? ['bottom'] : []),
+    ];
+    const rect = (bounds: DOMRect) => ({ left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom });
+    const clippedControls = targets.map(element => {
+      const bounds = element?.getBoundingClientRect();
+      const outsideMap = bounds ? edgesOutside(bounds, frame) : ['missing'];
+      const outsideScroller = bounds && details.contains(element) ? edgesOutside(bounds, content) : [];
+      if (!outsideMap.length && !outsideScroller.length) return null;
+      return {
+        tag: element?.tagName.toLowerCase() ?? 'missing', role: element?.getAttribute('role') ?? null,
+        rect: bounds ? rect(bounds) : null, map: rect(frame), scroller: rect(content), outsideMap, outsideScroller,
+        scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, scrollHeight: scroller.scrollHeight,
+      };
+    }).filter(Boolean);
     return {
       present: true,
       opaque: getComputedStyle(popup).opacity === '1',
@@ -82,10 +98,11 @@ async function expectSettledLocationPopup(map: Locator, manual = false) {
       controlsVisible: targets.every(element => element && inside(element.getBoundingClientRect(), frame)
         && (!details.contains(element) || inside(element.getBoundingClientRect(), content))),
       controlsUnoccluded: targets.every(element => element && zoom.every(control => !overlaps(element.getBoundingClientRect(), control))),
+      clippedControls,
     };
   }, manual), { message: 'Selected location is settled, fully visible, and clear of the zoom controls' }).toEqual({
     present: true, opaque: true, stationary: true, canvasUnscrolled: true,
-    popupContained: true, controlsVisible: true, controlsUnoccluded: true,
+    popupContained: true, controlsVisible: true, controlsUnoccluded: true, clippedControls: [],
   });
 }
 
@@ -148,7 +165,8 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
     const copy = details.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true });
     for (const action of [directions, copy]) {
       const box = await action.boundingBox();
-      expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
+      // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
+      expect(Number(box!.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box!.width.toFixed(2))).toBeGreaterThanOrEqual(44);
     }
     await copy.focus();
     await copy.press('Enter');
