@@ -41,6 +41,8 @@ export default function Home({ capabilities, children, browse, account, help }: 
       <button onClick={event => help(event.currentTarget)}><span><Icon name="help"/></span><strong>Get help</strong></button>
     </section>
 
+    {children}
+
     <section className="pasofi-home-locations" aria-labelledby="home-locations-heading">
       <h2 id="home-locations-heading">Find Wi-Fi</h2>
       <p>Find a PasoFi location. Ask the local agent about opening hours and current Wi-Fi availability.</p>
@@ -53,8 +55,6 @@ export default function Home({ capabilities, children, browse, account, help }: 
         </div>
       </li>)}</ul>
     </section>
-
-    {children}
 
     <details className="pasofi-home-guide"><summary><span className="pasofi-home-section-icon"><Icon name="bolt"/></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="plus"/></summary><ol>
       <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p><button className="pf-text-link" aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}>Find a location <Icon name="arrow"/></button></div></li>
