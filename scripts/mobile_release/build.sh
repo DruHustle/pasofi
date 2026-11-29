@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # No signing/provider credentials belong in this dependency/build process.
 set -euo pipefail
+# OIDC request credentials are job-scoped; dependency tools must not inherit them.
+unset GOOGLE_PLAY_ACCESS_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 action=${1:?Use quality, prepare, or android}

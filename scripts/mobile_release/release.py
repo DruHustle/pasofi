@@ -44,6 +44,8 @@ VARIABLE_NAMES = {
             "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_APP_ID",
             "APP_STORE_CONNECT_INTERNAL_GROUP_ID"),
 }
+GOOGLE_PLAY_WIF_VARIABLE_NAMES = ("GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER", "GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL")
+EPHEMERAL_CREDENTIAL_NAMES = ("GOOGLE_PLAY_ACCESS_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")
 PASOFI_APPLE_PAY_MERCHANT = "merchant.com.onesa.pasofi"
 PASOFI_APPLE_PAY_TEAM = "YSD6XK5CLU"
 PASOFI_ASSOCIATED_DOMAINS = ["applinks:pasofi.mobile.onesa.eu", "webcredentials:pasofi.mobile.onesa.eu"]
@@ -65,6 +67,7 @@ def command(*args, cwd=None, data=None, env=None, quiet=True, timeout=180):
 
 def public_environment():
     names = set(sum((list(v) for v in SECRET_NAMES.values()), []))
+    names.update(EPHEMERAL_CREDENTIAL_NAMES)
     # PasoFi's optional wallet settings are applied only to its validated app
     # target, never inherited by package/CocoaPods targets as environment input.
     names.update({"GITHUB_TOKEN", "PASOFI_APPLE_PAY_MERCHANT_ID", "PASOFI_APPLE_PAY_ENTITLEMENTS"})
@@ -156,10 +159,30 @@ def fingerprint(value):
     return normalized
 
 
+def google_play_auth_mode(env=os.environ):
+    provider, account = (env.get(name, "") for name in GOOGLE_PLAY_WIF_VARIABLE_NAMES)
+    if provider or account:
+        missing = [name for name in GOOGLE_PLAY_WIF_VARIABLE_NAMES if not env.get(name, "").strip()]
+        require(not missing, "Missing protected mobile-internal inputs: " + ", ".join(missing))
+        require(re.fullmatch(r"projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+", provider),
+                "Invalid GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER")
+        require(re.fullmatch(r"[^\s@]+@[^\s@]+\.gserviceaccount\.com", account),
+                "Invalid GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL")
+        return "workload_identity_federation"
+    require(env.get("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "").strip(),
+            "Missing protected mobile-internal input: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON; "
+            "or configure GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER and GOOGLE_PLAY_SERVICE_ACCOUNT_EMAIL")
+    return "service_account_json"
+
+
 def preflight(platform, env=os.environ, *, config=None):
-    missing = [key for key in SECRET_NAMES[platform] + VARIABLE_NAMES[platform] if not env.get(key, "").strip()]
+    required = SECRET_NAMES[platform] + VARIABLE_NAMES[platform]
+    if platform == "android":
+        required = tuple(key for key in required if key != "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")
+    missing = [key for key in required if not env.get(key, "").strip()]
     require(not missing, "Missing protected mobile-internal inputs: " + ", ".join(missing))
     if platform == "android":
+        google_play_auth_mode(env)
         fingerprint(env["ANDROID_PLAY_UPLOAD_CERT_SHA256"])
         require(re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", env["ANDROID_PLAY_UPLOAD_ALIAS"]), "Invalid upload-key alias")
     else:
