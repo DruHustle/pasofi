@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import type { Capabilities } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import Icon from './Icon';
+import { hotspots } from './hotspot-locations';
 
 type Props = {
   capabilities: Capabilities | null; children: ReactNode;
@@ -38,6 +39,19 @@ export default function Home({ capabilities, children, browse, account, help }: 
       <button aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}><span><Icon name="location"/></span><strong>Hotspot locations</strong></button>
       <button disabled={!capabilities} onClick={event => account('access', event.currentTarget)}><span><Icon name="history"/></span><strong>Check usage</strong></button>
       <button onClick={event => help(event.currentTarget)}><span><Icon name="help"/></span><strong>Get help</strong></button>
+    </section>
+
+    <section className="pasofi-home-locations" aria-labelledby="home-locations-heading">
+      <h2 id="home-locations-heading">Find Wi-Fi</h2>
+      <p>Find a PasoFi location. Ask the local agent about opening hours and current Wi-Fi availability.</p>
+      <ul className="pasofi-home-location-list" aria-label="PasoFi locations">{hotspots.map(hotspot => <li key={hotspot.name}>
+        <span className="pasofi-home-section-icon"><Icon name="location"/></span>
+        <div>
+          <h3>{hotspot.name}</h3>
+          <p>{hotspot.description}</p>
+          <a className="pf-text-link" href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name}`}>Get directions</a>
+        </div>
+      </li>)}</ul>
     </section>
 
     {children}
