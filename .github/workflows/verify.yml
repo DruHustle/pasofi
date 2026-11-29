@@ -120,11 +120,22 @@ jobs:
           sh -n pasofi-backend/infra/radius-production/entrypoint.sh
           bash 'pasofi-backend/local-tools/manual deployment/test-production-volume-preflight.sh'
           python3 -m unittest discover -s 'pasofi-backend/local-tools/manual deployment' -p 'test_*.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_invoice_egress.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_notification_startup.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/remote-access/operator-mac -p 'test_*.py' -v
           bash -n pasofi-backend/infra/remote-access/operator-mac/Check_PasoFi_Remote.command
           for launcher in Start_PasoFi.command release-deploy.command release-deploy.sh hotspot-readiness.command mac-python.sh; do
             bash -n "pasofi-backend/local-tools/manual deployment/$launcher"
           done
+      - name: Check invoice egress parsing in a fresh network namespace when existing tools are available
+        run: |
+          for tool in ip iptables-save iptables-restore ip6tables-save ip6tables-restore unshare; do
+            if ! command -v "$tool" >/dev/null; then
+              echo 'INVOICE_NETNS_NOT_EXERCISED: existing runner tools unavailable'
+              exit 0
+            fi
+          done
+          sudo unshare --net -- python3 pasofi-backend/infra/production/check-invoice-egress-netns.py
       - name: Validate the site firewall in an isolated network namespace
         run: |
           if ! command -v nft >/dev/null || ! command -v unshare >/dev/null; then

@@ -1,4 +1,6 @@
 from pathlib import Path
+import copy
+import re
 import runpy
 import unittest
 from unittest.mock import Mock, call, patch
@@ -43,6 +45,26 @@ class InstalledAndroidGuestTests(unittest.TestCase):
     def payment_nodes(self):
         return list(ET.parse(FIXTURE.with_name("installed-android-payment-selector.xml")).getroot().iter("node"))
 
+    def chrome_nodes(self):
+        return list(ET.parse(FIXTURE.with_name("installed-android-fixed-chrome.xml")).getroot().iter("node"))
+
+    def positioned_review(self, offset=40):
+        # Positioning model combines the historical checkout controls with the
+        # newly retained chrome. It is not a claimed pre-tap device snapshot.
+        nodes = self.payment_nodes()
+        for node in nodes:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+            node.set("bounds", f"[{x1},{y1 + offset}][{x2},{y2 + offset}]")
+        return self.chrome_nodes() + nodes
+
+    def native_options(self, label="Card or mobile wallet"):
+        view = ET.Element("node", {"class": "android.widget.ListView", "package": "com.onesa.pasofi",
+                                   "bounds": "[20,230][300,390]"})
+        ET.SubElement(view, "node", {"text": label, "class": "android.widget.CheckedTextView",
+                                    "package": "com.onesa.pasofi", "enabled": "true", "checked": "true",
+                                    "bounds": "[30,280][290,340]"})
+        return list(view.iter("node"))
+
     def test_retained_collapsed_selector_exposes_only_its_accessible_name(self):
         nodes = self.payment_nodes()
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
@@ -52,22 +74,92 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertIsNone(HELPER["payment_method_control"](labels))
 
     def test_selector_reads_exact_offered_option_and_closes_without_selection(self):
-        nodes = self.payment_nodes()
-        adb, visible = Mock(), Mock()
+        nodes, popup = self.positioned_review(), self.native_options()
+        adb, capture = Mock(), Mock()
         with patch.dict(HELPER["inspect_payment_method"].__globals__,
-                        {"adb": adb, "visible": visible, "screen": Mock(return_value=nodes)}):
+                        {"adb": adb, "capture_payment_view": capture,
+                         "screen": Mock(side_effect=[nodes, popup, popup, nodes])}):
             self.assertTrue(HELPER["inspect_payment_method"](nodes))
-        visible.assert_called_once_with("Card or mobile wallet", exact=True, timeout=8)
-        self.assertEqual(adb.call_args_list, [call("shell", "input", "tap", "160", "84"),
+        self.assertEqual(adb.call_args_list, [call("shell", "input", "tap", "160", "124"),
                                              call("shell", "input", "keyevent", "4")])
+        self.assertEqual(capture.call_args_list, [call("payment-method-before-position"), call("payment-method-before-tap"),
+                                                 call("payment-method-after-tap"), call("payment-method-after-close")])
 
-    def test_missing_offered_card_fails_and_still_closes_selector(self):
+    def test_missing_card_closes_only_the_recognized_native_popup(self):
+        adb = Mock()
+        nodes, popup = self.positioned_review(), self.native_options("Different method")
+        with patch.dict(HELPER["inspect_payment_method"].__globals__,
+                        {"adb": adb, "capture_payment_view": Mock(), "screen": Mock(side_effect=[nodes, popup, popup]),
+                         "time": Mock(monotonic=Mock(side_effect=[0, 0, 10]))}):
+            with self.assertRaisesRegex(RuntimeError, "native payment options did not expose"):
+                HELPER["inspect_payment_method"](nodes)
+        self.assertEqual(adb.call_args_list[-1], call("shell", "input", "keyevent", "4"))
+
+    def test_no_popup_failure_preserves_the_page_without_back(self):
+        adb = Mock()
+        nodes = self.positioned_review()
+        with patch.dict(HELPER["inspect_payment_method"].__globals__,
+                        {"adb": adb, "capture_payment_view": Mock(), "screen": Mock(return_value=nodes),
+                         "time": Mock(monotonic=Mock(side_effect=[0, 0, 10]))}):
+            with self.assertRaisesRegex(RuntimeError, "native payment options did not expose"):
+                HELPER["inspect_payment_method"](nodes)
+        self.assertEqual(adb.call_args_list, [call("shell", "input", "tap", "160", "124")])
+
+    def test_retained_header_makes_the_old_selector_center_untappable(self):
+        nodes = self.positioned_review(0)
+        self.assertEqual(HELPER["payment_method_control"](nodes), (160, 84))
+        self.assertEqual(HELPER["review_viewport"](nodes), (0, 98, 320, 534))
+        self.assertEqual(HELPER["review_adjustment"](nodes), 40)
+        self.assertEqual(HELPER["review_adjustment"](self.positioned_review()), 0)
+
+    def test_one_small_background_drag_precedes_the_only_safe_selector_tap(self):
+        old, positioned, popup = self.positioned_review(0), self.positioned_review(), self.native_options()
         adb = Mock()
         with patch.dict(HELPER["inspect_payment_method"].__globals__,
-                        {"adb": adb, "visible": Mock(side_effect=RuntimeError("option absent"))}):
-            with self.assertRaisesRegex(RuntimeError, "option absent"):
-                HELPER["inspect_payment_method"](self.payment_nodes())
-        self.assertEqual(adb.call_args_list[-1], call("shell", "input", "keyevent", "4"))
+                        {"adb": adb, "capture_payment_view": Mock(),
+                         "screen": Mock(side_effect=[old, positioned, popup, popup, positioned])}):
+            self.assertTrue(HELPER["inspect_payment_method"](old))
+        self.assertEqual(adb.call_args_list, [call("shell", "input", "swipe", "17", "316", "17", "356", "600"),
+                                             call("shell", "input", "tap", "160", "124"),
+                                             call("shell", "input", "keyevent", "4")])
+
+    def test_positioning_is_bounded_and_never_taps_an_occluded_selector(self):
+        nodes, adb = self.positioned_review(0), Mock()
+        with patch.dict(HELPER["inspect_payment_method"].__globals__,
+                        {"adb": adb, "capture_payment_view": Mock(), "screen": Mock(return_value=nodes)}):
+            with self.assertRaisesRegex(RuntimeError, "remains behind fixed app chrome"):
+                HELPER["inspect_payment_method"](nodes)
+        self.assertEqual(len(adb.call_args_list), 2)
+        self.assertTrue(all(args.args[2] == "swipe" for args in adb.call_args_list))
+
+    def test_missing_chrome_or_review_under_bottom_navigation_cannot_qualify(self):
+        self.assertIsNone(HELPER["review_adjustment"](self.payment_nodes()))
+        home = self.positioned_review()
+        next(node for node in home if node.get("text") == "Account navigation").set("text", "Main navigation")
+        self.assertIsNone(HELPER["review_adjustment"](home))
+        nodes = self.positioned_review(140)
+        self.assertLess(HELPER["review_adjustment"](nodes), 0)
+        method = next(node for node in nodes if node.get("text") == "Payment method" and node.get("clickable") == "true")
+        method.set("bounds", "[-1,198][285,250]")
+        self.assertIsNone(HELPER["review_adjustment"](nodes))
+
+    def test_webview_list_and_radio_nodes_are_not_a_native_popup(self):
+        web = ET.Element("node", {"class": "android.webkit.WebView", "bounds": "[0,24][320,616]"})
+        web.append(copy.deepcopy(self.native_options()[0]))
+        self.assertEqual(HELPER["native_payment_options"](list(web.iter("node"))), [])
+        self.assertEqual(len(HELPER["native_payment_options"](self.native_options())), 1)
+
+    def test_changed_consent_after_native_popup_close_fails(self):
+        nodes, popup = self.positioned_review(), self.native_options()
+        changed = copy.deepcopy(nodes)
+        next(node for node in changed if node.get("class") == "android.widget.CheckBox").set("checked", "true")
+        adb = Mock()
+        with patch.dict(HELPER["inspect_payment_method"].__globals__,
+                        {"adb": adb, "capture_payment_view": Mock(), "screen": Mock(side_effect=[nodes, popup, popup, changed]),
+                         "time": Mock(monotonic=Mock(side_effect=[0, 0, 0, 0, 10]))}):
+            with self.assertRaisesRegex(RuntimeError, "did not return to the unchanged checkout review"):
+                HELPER["inspect_payment_method"](nodes)
+        self.assertEqual(len([args for args in adb.call_args_list if args.args[2] == "tap"]), 1)
 
     def test_inspection_waits_for_the_complete_review_viewport(self):
         for label in ("I have reviewed the price", "Prepare checkout"):

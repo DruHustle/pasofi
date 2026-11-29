@@ -2,6 +2,9 @@
 # Create and restrict the external provider network before using it.
 services:
   notification:
+    # The notification-owned host startup must run guard + refresh before start.
+    # Docker must not auto-start this container ahead of that firewall boundary.
+    restart: 'no'
     environment:
       INVOICE_DELIVERY_WORKER_ENABLED: ${PAMOFI_INVOICE_DELIVERY_ENABLED:?Choose true or false explicitly}
       INVOICE_EMAIL_MODE: resend

@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh PasoFi invoice provider IPv4 allowlist
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+Unit=pasofi-invoice-egress-refresh.service
+
+[Install]
+WantedBy=timers.target

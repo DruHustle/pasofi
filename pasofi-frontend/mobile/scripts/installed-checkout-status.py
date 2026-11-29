@@ -78,6 +78,72 @@ def payment_method_control(nodes):
     return None
 
 
+def node_bounds(node):
+    values = [int(value) for value in re.findall(r"-?\d+", node.get("bounds", ""))]
+    return tuple(values) if len(values) == 4 and values[2] > values[0] and values[3] > values[1] else None
+
+
+def labelled_node(label, nodes, exact=True):
+    return next((node for node in nodes if node_bounds(node) and any(
+        label == (node.get(key) or "") if exact else label in (node.get(key) or "")
+        for key in ("text", "content-desc"))), None)
+
+
+def review_viewport(nodes):
+    web = next((node_bounds(node) for node in nodes if node.get("class") == "android.webkit.WebView" and node_bounds(node)), None)
+    header = [labelled_node(label, nodes) for label in ("PasoFi home", "Help", "My PasoFi")]
+    navigation = labelled_node("Account navigation", nodes)
+    if web is None or any(node is None for node in header) or navigation is None:
+        return None
+    frames = [node_bounds(node) for node in header]
+    # Include the header's bottom padding/border, scaled from its actual controls.
+    inset = max(frame[3] - frame[1] for frame in frames) // 3 + 2
+    top = max(web[1], max(frame[3] for frame in frames) + inset)
+    bottom = min(web[3], node_bounds(navigation)[1]) - 2
+    return (web[0], top, web[2], bottom) if bottom > top else None
+
+
+def review_frames(nodes):
+    method = next((node for node in nodes if node.get("enabled") == "true" and node.get("clickable") == "true"
+                   and labelled_node("Payment method", [node]) is not None), None)
+    controls = [method, labelled_node("Provider limits:", nodes, exact=False),
+                labelled_node("I have reviewed the price", nodes, exact=False), labelled_node("Prepare checkout", nodes)]
+    return [node_bounds(node) for node in controls] if all(node is not None for node in controls) else None
+
+
+def review_adjustment(nodes):
+    viewport, frames = review_viewport(nodes), review_frames(nodes)
+    if viewport is None or frames is None or any(frame[0] < viewport[0] or frame[2] > viewport[2] for frame in frames):
+        return None
+    lower = viewport[1] - min(frame[1] for frame in frames)
+    upper = viewport[3] - max(frame[3] for frame in frames)
+    if lower > upper:
+        return None
+    return max(lower, min(0, upper))
+
+
+def capture_payment_view(name):
+    evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
+    if not evidence:
+        return
+    directory = Path(evidence)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / (name + ".xml")).write_text(adb("shell", "cat", "/sdcard/onesa-qualification.xml"))
+    with (directory / (name + ".png")).open("wb") as output:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=output, check=True, timeout=20)
+
+
+def native_payment_options(nodes):
+    # Web content can also expose ListView/RadioButton nodes. Only an actual
+    # native popup outside the WebView permits the observer's Back dismissal.
+    web_nodes = {id(child) for node in nodes if node.get("class") == "android.webkit.WebView" for child in node.iter()}
+    native = [node for node in nodes if id(node) not in web_nodes and node.get("package") == PACKAGE and node_bounds(node)]
+    if not any(node.get("class") == "android.widget.ListView" for node in native):
+        return []
+    return [node for node in native if node.get("enabled") == "true"
+            and node.get("class") in ("android.widget.CheckedTextView", "android.widget.RadioButton")]
+
+
 def checkout_review_untouched(nodes):
     return (payment_method_control(nodes) is not None
             and locate("Provider limits:", nodes=nodes) is not None
@@ -90,18 +156,56 @@ def checkout_review_untouched(nodes):
 def inspect_payment_method(nodes):
     # Android's collapsed HTML select exposes its accessible name, but can omit
     # its selected value. Read the real option list once, without selecting it.
-    point = payment_method_control(nodes)
-    if point is None or not checkout_review_untouched(nodes):
+    if not checkout_review_untouched(nodes):
         return False
+    nodes = screen()
+    if not nodes:
+        raise RuntimeError("A fresh checkout accessibility snapshot was unavailable before positioning")
+    capture_payment_view("payment-method-before-position")
+    for attempt in range(3):
+        shift = review_adjustment(nodes)
+        if not checkout_review_untouched(nodes) or shift is None:
+            raise RuntimeError("The complete untouched checkout review has no verified usable viewport")
+        if shift == 0:
+            break
+        if attempt == 2:
+            raise RuntimeError("The payment selector remains behind fixed app chrome after bounded positioning")
+        viewport, frames = review_viewport(nodes), review_frames(nodes)
+        # Drag only the blank side gutter, away from consent and action controls.
+        x = (viewport[0] + min(frame[0] for frame in frames)) // 2
+        y = (viewport[1] + viewport[3]) // 2
+        distance = (1 if shift > 0 else -1) * max(8, min(abs(shift), (viewport[3] - viewport[1]) // 4))
+        if x <= viewport[0]:
+            raise RuntimeError("The checkout has no safe background drag for selector positioning")
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + distance), "600")
+        nodes = screen()
+    point = payment_method_control(nodes)
+    capture_payment_view("payment-method-before-tap")
     print("Inspecting the offered payment method options once without changing selection or consent", flush=True)
+    offered = False
     try:
         adb("shell", "input", "tap", str(point[0]), str(point[1]))
-        visible("Card or mobile wallet", exact=True, timeout=8)
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            options = native_payment_options(screen())
+            if locate("Card or mobile wallet", exact=True, nodes=options) is not None:
+                offered = True
+                break
+            time.sleep(0.5)
     finally:
-        adb("shell", "input", "keyevent", "4")
+        current = screen()
+        if not current:
+            raise RuntimeError("A fresh accessibility snapshot was unavailable after the selector tap")
+        capture_payment_view("payment-method-after-tap")
+        if native_payment_options(current):
+            adb("shell", "input", "keyevent", "4")
+    if not offered:
+        raise RuntimeError("The native payment options did not expose the offered Card or mobile wallet method")
     end = time.monotonic() + 8
     while time.monotonic() < end:
-        if checkout_review_untouched(screen()):
+        current = screen()
+        if checkout_review_untouched(current) and review_adjustment(current) == 0:
+            capture_payment_view("payment-method-after-close")
             return True
         time.sleep(1)
     raise RuntimeError("The payment selector did not return to the unchanged checkout review")
