@@ -244,7 +244,8 @@ class UnknownAppleOutcomeTests(unittest.TestCase):
                 private = Path(directory)
                 with patch.dict(os.environ, env), patch("upload.apple_token", return_value=("synthetic", private / "key.p8")), \
                      patch("upload.verify_apple_destination"), patch("upload.request", return_value={"data": []}), \
-                     patch("upload.command", side_effect=[b"--p8-file-path", b"", error]) as command, \
+                     patch("upload.altool_help", return_value=(b"", b"--p8-file-path")), \
+                     patch("upload.command", side_effect=[b"", error]) as command, \
                      self.assertRaisesRegex(ValueError, "Apple upload response unknown") as caught:
                     upload.upload_apple(record, private / "fixture.ipa", private)
                 self.assertNotIn("synthetic-secret", str(caught.exception))
