@@ -18,7 +18,7 @@ npm run mobile:android  # open Android Studio
 
 `npm test` checks TypeScript. After changing React or Capacitor configuration, run `npm run mobile:sync` before rebuilding native projects. Native web assets and generated Capacitor configuration are ignored by Git and regenerated. The app bundles its own frontend; never point a production WebView at a remote development server.
 
-For iPhone, use Xcode with an installed iOS simulator runtime and select a simulator. A signed physical-device or App Store build requires the owner's Apple Developer team and signing configuration. The bundle ID `com.onesa.pasofi` is provisional until registered by the owner. The editable provisional icon is in `assets/app-icon.svg`.
+For iPhone, use Xcode with an installed iOS simulator runtime and select a simulator. A signed physical-device or App Store build requires the owner's Apple Developer team and signing configuration. The bundle ID is `com.onesa.pasofi`. The editable PasoFi icon is in `assets/app-icon.svg`; run `npm run icons:generate` to update the opaque 1024px App Store icon and Android launcher assets. Android's adaptive background uses the same blue gradient in `android/app/src/main/res/drawable/ic_launcher_background.xml`. These assets are bundled into the signed apps, so App Store Connect receives the icon with the next uploaded iOS build.
 
 For Android, use Android Studio, a compatible JDK 21 for Gradle and Android SDK Platform 36. The current Gradle 8.14 project does not support a JDK 25 runtime. A signed release requires an owner-controlled signing key, which must never be committed. Build and sync checks do not replace device/emulator testing.
 

@@ -2,6 +2,11 @@ name: Android release packaging
 
 on:
   workflow_dispatch:
+    inputs:
+      require_native_connection:
+        description: Require the published native protocol and installed guest account entry to work
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -23,6 +28,7 @@ jobs:
         working-directory: pasofi-frontend/mobile
     env:
       VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+      PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -99,6 +105,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Require the enabled public native protocol
+        if: env.PASOFI_REQUIRE_NATIVE_CONNECTION == 'true'
+        run: python3 scripts/check-native-connection.py --origin "$VITE_PAMOFI_API_BASE_URL"
       - name: Observe the published checkout state in the installed application
         id: installed
         env:

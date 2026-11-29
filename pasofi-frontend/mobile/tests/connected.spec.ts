@@ -113,6 +113,52 @@ test('an expired customer session clears the mobile EcoCash checkout form', asyn
   expect(checkoutRequests).toBe(1);
 });
 
+for (const outcome of ['definite', 'unknown', 'mixed'] as const) {
+  test(`mobile card minimum rejection ${outcome} keeps payment assurance tied to verified attempts`, async ({ page, configuredBaseURL }) => {
+    const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const order = { id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 900000).toISOString() };
+    let checkoutRequests = 0;
+    await mock(page, async (_route, path, method, reply) => {
+      if (path === '/api/capabilities') { await reply({ ...capabilities, demo: false, paymentCheckout: true, paymentMode: 'sandbox' }); return true; }
+      if (path === '/api/sites') { await reply({ sites: [{ id: siteId, name: 'Synthetic card site' }] }); return true; }
+      if (path === '/api/payments/methods') { await reply({ enabled: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 50000 }] }); return true; }
+      if (path === '/api/orders' && method === 'POST') { await reply({ order }); return true; }
+      if (path === `/api/orders/${orderId}/checkout`) {
+        checkoutRequests++;
+        await reply({ attemptId: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: 'amount_too_small', simulation: false, redirectUrl: null, stripe: null });
+        return true;
+      }
+      if (path === `/api/orders/${orderId}/status`) {
+        const attempts = [{ id: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: 'amount_too_small' }];
+        if (outcome === 'mixed') attempts.push({ id: entitlementId, state: 'unknown', failureCode: 'amount_too_small' });
+        await reply({ order, attempts, entitlementId: null, entitlementRevokedAt: null, fulfillmentState: 'unconfirmed', simulation: false });
+        return true;
+      }
+      return false;
+    });
+    await openCheckout(page, configuredBaseURL);
+    await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
+    await page.getByRole('button', { name: 'Prepare checkout' }).click();
+    if (outcome === 'unknown') await page.getByRole('button', { name: 'Check verified payment status' }).click();
+    const assurance = page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.', { exact: true });
+    const retry = page.getByRole('button', { name: 'Retry this checkout safely' });
+    if (outcome === 'definite') {
+      await expect(assurance).toBeVisible();
+      await expect(retry).toBeDisabled();
+      await page.getByRole('button', { name: 'Review another bundle' }).click();
+      await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeEnabled();
+    } else {
+      await expect(page.getByText('Payment not confirmed.', { exact: false })).toBeVisible();
+      await expect(assurance).toHaveCount(0);
+      await expect(retry).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Review another bundle' })).toHaveCount(0);
+      expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
+    }
+    await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
+    expect(checkoutRequests).toBe(1);
+  });
+}
+
 for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled']){
   test(`${platform} payment sheet ${outcome} preserves server-only fulfillment and memory-only client secret`,async({page,configuredBaseURL})=>{
     const siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',orderId='ffffffff-ffff-4fff-8fff-ffffffffffff';

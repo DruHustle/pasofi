@@ -14,7 +14,7 @@ import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 import {applyRuntimeGrants} from '../../../infra/production/apply-grants.mjs';
 
 const database=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173';
-async function fixture({stock=2,runtimeGrants=false}={}){
+async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMinor=50}={}){
  const pool=new pg.Pool({connectionString:database,max:10}),site=randomUUID(),otherSite=randomUUID(),agent=randomUUID(),otherAgent=randomUUID(),admin=randomUUID();
  const runtimeRole=runtimeGrants?'agent_checkout_runtime_'+randomUUID().replaceAll('-',''):null;
  let serviceDatabase=database;
@@ -63,7 +63,7 @@ async function fixture({stock=2,runtimeGrants=false}={}){
   PUBLIC_ORIGIN_ALIASES:'[]',PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_AGENT_COMMISSION_BPS:'1000',
   VOUCHER_DELIVERY_ACTIVE_KEY_ID:'synthetic',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({synthetic:randomBytes(32).toString('base64')}),
   PAMOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',
-  PAMOFI_ECOCASH_CHECKOUT_ENABLED:'false',...stripe.environment([site,otherSite]),
+  PAMOFI_ECOCASH_CHECKOUT_ENABLED:'false',...stripe.environment([site,otherSite]),STRIPE_MINIMUM_USD_MINOR:String(minimumUsdMinor),
  };
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const app=buildApp(stripe.client),adapter=new StripeAdapter(stripeConfiguration(true),stripe.client);
@@ -72,7 +72,7 @@ async function fixture({stock=2,runtimeGrants=false}={}){
  const expectCode=(result,status)=>{assert.equal(result.statusCode,status,result.body);return result.json();};
  expectCode(await call('POST','/v1/admin/sites',{id:site,name:'Synthetic agent payment site'},'admin'),201);
  expectCode(await call('POST','/v1/admin/sites',{id:otherSite,name:'Other synthetic site'},'admin'),201);
- expectCode(await call('POST','/v1/admin/bundles',{id:bundle,priceMinor:100,currency:'USD',byteLimit:'5000000000',validitySeconds:604800,published:true,reason:'Isolated agent checkout acceptance'},'admin'),201);
+ expectCode(await call('POST','/v1/admin/bundles',{id:bundle,priceMinor,currency:'USD',byteLimit:'5000000000',validitySeconds:604800,published:true,reason:'Isolated agent checkout acceptance'},'admin'),201);
  if(stock)expectCode(await call('POST','/v1/admin/inventory/allocations',{agentId:agent,siteId:site,bundleId:bundle,quantity:stock,reason:'Isolated stock for digital checkout'},'admin'),201);
  async function offer(key=randomUUID()){return expectCode(await call('POST','/v1/staff/agent-checkouts',{siteId:site,bundleId:bundle},'agent',key),201);}
  const source=offer=>({id:offer.checkout.id,code:offer.handoff.code});
@@ -121,6 +121,119 @@ async function waitForLock(pool){
  }
  throw Error('The intended stock race did not reach both database locks');
 }
+
+function minimumRejection(){return new Response(JSON.stringify({error:{type:'invalid_request_error',code:'amount_too_small',param:'amount',message:'Synthetic settlement-currency minimum'}}),
+ {status:400,headers:{'content-type':'application/json','request-id':'req_SYNTHETIC'}});}
+
+test('merchant USD minimum excludes Mini from customer and agent digital checkout while preserving its cash sale',{skip:!database},async()=>{
+ const f=await fixture({stock:1,priceMinor:50,minimumUsdMinor:100});try{
+  const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
+  assert.deepEqual(methods.methods,[]);
+  const order=f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
+  assert.equal(order.price_minor,50);
+  assert.equal(f.expectCode(await f.start(order),409).error,'method_not_qualified');
+  assert.equal(f.expectCode(await f.call('POST','/v1/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle}),409).error,'method_not_qualified');
+  assert.equal(f.stripe.createCalls.length,0);assert.equal(await f.quantity(),1);
+  assert.equal((await f.pool.query('SELECT id FROM provider_payment_attempts WHERE order_id=$1',[order.id])).rowCount,0);
+  f.expectCode(await f.call('POST','/v1/staff/cash-shifts',{siteId:f.site,currency:'USD',openingMinor:0}),201);
+  const pairing=f.expectCode(await f.call('POST','/v1/receipt-pairings',{siteId:f.site,bundleId:f.bundle},'customer2'),201).pairing;
+  f.expectCode(await f.call('POST','/v1/staff/sales',{siteId:f.site,bundleId:f.bundle,pairingCode:pairing.code,delivery:'receipt',payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}}),201);
+  assert.equal(await f.quantity(),0);assert.equal(f.stripe.createCalls.length,0);
+  assert.equal((await f.pool.query('SELECT price_minor FROM bundle_versions WHERE id=$1',[f.bundle])).rows[0].price_minor,50);
+ }finally{await f.cleanup();}
+});
+
+test('merchant USD minimum still permits Flex and fulfills its signed agent checkout exactly once',{skip:!database},async()=>{
+ const f=await fixture({stock:1,minimumUsdMinor:100});try{
+  const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
+  assert.equal(methods.methods.length,1);assert.equal(methods.methods[0].minMinor,100);
+  const offer=await f.offer(),order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
+  f.stripe.succeed(ref);await f.deliver(ref);
+  assert.equal((await f.reconcile(ref)).state,'fulfilled');assert.equal((await f.reconcile(ref)).state,'fulfilled');
+  assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE order_id=$1',[order.id])).rowCount,1);
+  assert.equal((await f.pool.query('SELECT id FROM paid_invoices WHERE order_id=$1',[order.id])).rowCount,1);
+  assert.equal(await f.quantity(),0);assert.equal((await f.status(offer)).commission.state,'earned');
+ }finally{await f.cleanup();}
+});
+
+for(const attributed of [false,true])test(`first definite Stripe minimum rejection fails ${attributed?'agent':'direct'} checkout without payment or duplicate stock release`,{skip:!database},async()=>{
+ const f=await fixture({stock:1,priceMinor:50,runtimeGrants:attributed&&process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1'});try{
+  const offer=attributed?await f.offer():null;
+  const order=offer?await f.claim(offer):f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
+  f.stripe.beforeCreate(()=>minimumRejection());
+  const key=randomUUID(),result=f.expectCode(await f.start(order,'customer',key),200);
+  assert.equal(result.state,'failed');assert.equal(result.failureCode,'amount_too_small');assert.equal(result.stripe,null);
+  assert.equal(JSON.stringify(result).includes('req_SYNTHETIC'),false,'provider request evidence stays server-side');
+  assert.equal(f.stripe.intents.size,0);assert.equal(f.stripe.createCalls.length,1);assert.equal(await f.quantity(),1);
+  const saved=(await f.pool.query('SELECT state,provider_reference,initiation_failure_code,initiation_provider_request_id FROM provider_payment_attempts WHERE id=$1',[result.attemptId])).rows[0];
+  assert.deepEqual(saved,{state:'failed',provider_reference:null,initiation_failure_code:'amount_too_small',initiation_provider_request_id:'req_SYNTHETIC'});
+  const replays=await Promise.all(Array.from({length:3},()=>f.start(order,'customer',key)));
+  for(const replay of replays){const value=f.expectCode(replay,200);assert.equal(value.attemptId,result.attemptId);assert.equal(value.failureCode,'amount_too_small');assert.equal(value.state,'failed');}
+  assert.equal(await f.quantity(),1);assert.equal(f.stripe.createCalls.length,1);
+  const status=f.expectCode(await f.call('GET','/v1/orders/'+order.id+'/status',undefined,'customer'),200);
+  assert.equal(status.attempts[0].failureCode,'amount_too_small');assert.equal(status.entitlementId,null);
+  assert.equal((await f.pool.query('SELECT id FROM verified_charges WHERE order_id=$1',[order.id])).rowCount,0);
+  assert.equal((await f.pool.query('SELECT id FROM paid_invoices WHERE order_id=$1',[order.id])).rowCount,0);
+  if(offer){
+   const agentStatus=await f.status(offer);assert.equal(agentStatus.stockState,'released');assert.equal(agentStatus.status,'cancelled');assert.equal(agentStatus.commission.state,'unearned');
+   assert.equal(f.expectCode(await f.start(order),409).error,'agent_checkout_closed');assert.equal(f.stripe.createCalls.length,1);
+  }
+ }finally{await f.cleanup();}
+});
+
+test('a minimum rejection of an unknown retry cannot discard an original intent or release its reserved stock',{skip:!database},async()=>{
+ const f=await fixture({stock:1});try{
+  const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();
+  f.stripe.loseResponse(true);const first=f.expectCode(await f.start(order,'customer',key),200);
+  assert.equal(first.state,'unknown');const ref=[...f.stripe.intents.keys()][0];assert.ok(ref);
+  f.stripe.loseResponse(false);f.stripe.beforeCreate(()=>minimumRejection());
+  const retried=f.expectCode(await f.start(order,'customer',key),200);
+  assert.equal(retried.attemptId,first.attemptId);assert.equal(retried.state,'unknown');assert.equal(retried.failureCode,undefined);
+  assert.equal(await f.quantity(),0);assert.equal((await f.status(offer)).stockState,'reserved');
+  assert.equal(new Set(f.stripe.createCalls).size,1);
+  f.stripe.succeed(ref);await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
+  assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE order_id=$1',[order.id])).rowCount,1);
+  assert.equal((await f.status(offer)).stockState,'consumed');assert.equal(await f.quantity(),0);
+ }finally{await f.cleanup();}
+});
+
+test('overlapping initiation is recorded before a minimum rejection can close the original attempt',{skip:!database,timeout:15000},async()=>{
+ const f=await fixture({stock:1}),enteredFirst=Promise.withResolvers(),enteredSecond=Promise.withResolvers(),releaseFirst=Promise.withResolvers(),releaseSecond=Promise.withResolvers();
+ const pending=[];
+ try{
+  const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();
+  f.stripe.beforeCreate(async({call})=>{
+   if(call===1){enteredFirst.resolve();await releaseFirst.promise;return minimumRejection();}
+   enteredSecond.resolve();await releaseSecond.promise;return null;
+  });
+  pending.push(f.start(order,'customer',key).then(value=>value));await enteredFirst.promise;
+  pending.push(f.start(order,'customer',key).then(value=>value));await enteredSecond.promise;
+  releaseFirst.resolve();const first=f.expectCode(await pending[0],200);
+  assert.equal(first.state,'unknown');assert.equal(first.failureCode,undefined);assert.equal(await f.quantity(),0);
+  assert.equal((await f.status(offer)).stockState,'reserved');
+  releaseSecond.resolve();const second=f.expectCode(await pending[1],200);
+  assert.equal(second.attemptId,first.attemptId);assert.equal(second.state,'pending');assert.equal(f.stripe.intents.size,1);
+  assert.equal(new Set(f.stripe.createCalls).size,1);
+  const ref=await f.reference(first.attemptId);f.stripe.succeed(ref);await f.deliver(ref);
+  assert.equal((await f.reconcile(ref)).state,'fulfilled');assert.equal((await f.status(offer)).stockState,'consumed');
+  assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE order_id=$1',[order.id])).rowCount,1);
+ }finally{releaseFirst.resolve();releaseSecond.resolve();await Promise.allSettled(pending);await f.cleanup();}
+});
+
+for(const unknown of [false,true])test(`raising the merchant minimum preserves an existing ${unknown?'unknown':'bound'} Mini attempt without creating a replacement`,{skip:!database},async()=>{
+ const f=await fixture({stock:1,priceMinor:50});try{
+  const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();f.stripe.loseResponse(unknown);
+  const first=f.expectCode(await f.start(order,'customer',key),200),ref=[...f.stripe.intents.keys()][0];
+  f.stripe.loseResponse(false);process.env.STRIPE_MINIMUM_USD_MINOR='100';
+  const raised=buildApp(f.stripe.client);f.extraApps.push(raised);
+  const replay=await f.start(order,'customer',key,raised);
+  if(unknown)assert.equal(f.expectCode(replay,409).error,'method_not_qualified');
+  else {const value=f.expectCode(replay,200);assert.equal(value.attemptId,first.attemptId);assert.equal(value.stripe.clientSecret,f.stripe.get(ref).client_secret);}
+  assert.equal(f.stripe.createCalls.length,1);assert.equal(await f.quantity(),0);
+  f.stripe.succeed(ref);await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
+  assert.equal((await f.status(offer)).stockState,'consumed');
+ }finally{await f.cleanup();}
+});
 
 test('agent handoff is scoped, idempotent and claims one customer-owned source without exposing account authority',{skip:!database},async()=>{
  const f=await fixture();try{
@@ -293,4 +406,39 @@ test('attribution cannot be added after payment starts and mismatched provider e
   assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE order_id=$1',[order.id])).rowCount,0);
   intent.metadata.pasofi_site_id=originalSite;await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
  }finally{await f.cleanup();}
+});
+
+for(const retry of [false,true])test(`an ordinary customer checkout delayed on its order cannot ${retry?'retry an unknown payment':'start payment'} after its site is paused`,{skip:!database,timeout:15000},async()=>{
+ const f=await fixture(),blocker=await f.pool.connect();let pending;
+ try{
+  const order=f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
+  const key=randomUUID();let original;
+  if(retry){
+   f.stripe.loseResponse(true);original=f.expectCode(await f.start(order,'customer',key),200);
+   assert.equal(original.state,'unknown');assert.equal(f.stripe.createCalls.length,1);
+   f.stripe.loseResponse(false);
+  }
+  await blocker.query('BEGIN');
+  await blocker.query('SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE',[order.id]);
+  pending=f.start(order,'customer',key).then(result=>result);
+  const deadline=Date.now()+5000;let waiting=false;
+  while(!waiting&&Date.now()<deadline){
+   waiting=(await f.pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0) AS waiting")).rows[0].waiting;
+   if(!waiting)await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.ok(waiting,'checkout must already have read the active site and be waiting for its order');
+  await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.site]);
+  await blocker.query('COMMIT');
+  const response=await pending;
+  if(retry){
+   assert.equal(response.statusCode,200,response.body);
+   assert.equal(response.json().attemptId,original.attemptId);
+   assert.equal(response.json().state,'unknown');assert.equal(response.json().stripe,null);
+  }else{
+   assert.equal(response.statusCode,409,response.body);
+   assert.equal(response.json().error,'site_unavailable');
+  }
+  assert.equal(f.stripe.createCalls.length,retry?1:0,'a confirmed site pause must prevent a later payment initiation');
+  assert.equal((await f.pool.query('SELECT id FROM provider_payment_attempts WHERE order_id=$1',[order.id])).rowCount,retry?1:0);
+ }finally{await blocker.query('ROLLBACK').catch(()=>{});if(pending)await pending;blocker.release();await f.cleanup();}
 });

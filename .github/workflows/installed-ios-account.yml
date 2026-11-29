@@ -8,6 +8,9 @@ on:
       archive_sha256:
         type: string
         required: true
+      require_connection:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       build_run:
@@ -16,6 +19,10 @@ on:
       archive_sha256:
         description: The released simulator tar.gz checksum
         required: true
+      require_connection:
+        description: Require the published native protocol and installed guest account entry to work
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -30,6 +37,7 @@ jobs:
       BUILD_RUN: ${{ inputs.build_run }}
       ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ inputs.require_connection && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -61,8 +69,14 @@ jobs:
             export GEM_PATH="$check/gems:$(ruby -e 'puts Gem.path.join(":")')"
           fi
           ruby scripts/installed-ios-account.rb "$check/test-host" "$PWD/ios/Tests/ConfiguredAccessTests.swift"
+          connection_condition=''
+          if [ "$PASOFI_REQUIRE_NATIVE_CONNECTION" = true ]; then
+            python3 scripts/check-native-connection.py --origin https://pasofi.mobile.onesa.eu
+            connection_condition=PASOFI_REQUIRE_NATIVE_CONNECTION
+          fi
           xcodebuild build-for-testing -project "$check/test-host/InstalledClient.xcodeproj" -scheme InstalledClient \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="$connection_condition" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -derivedDataPath "$check/test-build"
       - name: Boot iPhone simulator and install the exact packaged application
         timeout-minutes: 12

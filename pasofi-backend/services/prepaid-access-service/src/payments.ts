@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {eligibleMethod,SETTLEMENT_PROVIDERS,type PaymentAdapter as Adapter,type MethodEligibility as Eligibility} from './payment-provider.js';
 import {issueDigitalInvoice} from './invoices.js';
-import {AgentCheckoutError,lockAgentCheckoutForOrder,reserveAgentCheckout,assertAgentAttemptReplay,fulfillAgentCheckout,releaseCanceledAgentCheckout,type AgentCheckoutRow} from './agent-checkouts.js';
+import {AgentCheckoutError,lockAgentCheckoutForOrder,reserveAgentCheckout,assertAgentAttemptReplay,fulfillAgentCheckout,releaseCanceledAgentCheckout,releaseRejectedAgentCheckout,type AgentCheckoutRow} from './agent-checkouts.js';
 export class PaymentError extends Error {constructor(public readonly code:string){super(code);}}
 async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{const client=await pool.connect();try{await client.query('BEGIN');const r=await fn(client);await client.query('COMMIT');return r;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
 // The checkout boundary authenticates ownership and supplies the server's
@@ -10,7 +10,7 @@ async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{co
 // persistContext runs in the attempt-creation transaction, so provider-specific
 // context (e.g. a sealed payer number) is durable before any provider call.
 export async function beginProviderPayment(pool:Pool,customerId:string,orderId:string,requestKey:string,siteId:string,methodCode:string,eligibility:Eligibility,adapter:Adapter,
- persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>){
+ persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>,siteAvailable?:(client:PoolClient)=>Promise<boolean>){
  if(!SETTLEMENT_PROVIDERS.includes(adapter.provider))throw new PaymentError('provider_unavailable');
  customerId=customerId.toLowerCase();orderId=orderId.toLowerCase();requestKey=requestKey.toLowerCase();siteId=siteId.toLowerCase();
  const attempt=await tx(pool,async client=>{
@@ -23,8 +23,30 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
   const payable=(await client.query(`SELECT status='awaiting_payment' AND expired_unused_at IS NULL
     AND quote_expires_at>clock_timestamp() AS payable FROM purchase_orders WHERE id=$1`,[orderId])).rows[0].payable;
   const previous=await client.query('SELECT * FROM provider_payment_attempts WHERE customer_id=$1 AND request_key=$2',[customerId,requestKey]);
-  if(previous.rowCount){if(previous.rows[0].order_id!==orderId || previous.rows[0].site_id!==siteId || previous.rows[0].method_code!==methodCode || previous.rows[0].provider!==adapter.provider)throw new PaymentError('idempotency_conflict');const agentReplayAllowed=attribution?assertAgentAttemptReplay(attribution,order.rows[0],siteId,methodCode,adapter.provider):true;return {created:false,payable:payable&&agentReplayAllowed,row:previous.rows[0],order:order.rows[0],attribution};}
+  if(previous.rowCount){
+   let row=previous.rows[0];
+   if(row.order_id!==orderId||row.site_id!==siteId||row.method_code!==methodCode||row.provider!==adapter.provider)throw new PaymentError('idempotency_conflict');
+   const agentReplayAllowed=attribution?assertAgentAttemptReplay(attribution,order.rows[0],siteId,methodCode,adapter.provider):true;
+   // A lost response may still require remote creation. Recheck the site after
+   // acquiring the order lock, while preserving read-only recovery of this
+   // exact attempt when a concurrent pause has already committed.
+   const canInitiate=payable&&agentReplayAllowed&&(!siteAvailable||row.provider_reference||!['initiating','unknown'].includes(row.state)||await siteAvailable(client));
+   const age=(Date.now()-new Date(row.created_at).getTime())/1000;
+   if(canInitiate&&!row.provider_reference&&row.state==='initiating'&&adapter.initiationReplaySeconds!==undefined
+    &&Number.isFinite(age)&&age>=0&&age<adapter.initiationReplaySeconds){
+    // Persist overlap before allowing another remote request. A first request
+    // that subsequently receives a validation error can no longer prove that
+    // this attempt never created an intent. Stripe does not cache validation
+    // failures in its idempotency layer, so every uncertain replay stays open.
+    const marked=await client.query("UPDATE provider_payment_attempts SET state='unknown',updated_at=now() WHERE id=$1 AND state='initiating' AND provider_reference IS NULL RETURNING *",[row.id]);
+    row=marked.rows[0]??(await client.query('SELECT * FROM provider_payment_attempts WHERE id=$1',[row.id])).rows[0];
+   }
+   return {created:false,payable:!!canInitiate,row,order:order.rows[0],attribution};
+  }
   if(!payable)throw new PaymentError('order_not_payable');
+  // The boundary locks the current site row until this attempt commits. Its
+  // earlier public availability read alone cannot serialize a site pause.
+  if(siteAvailable&&!await siteAvailable(client))throw new PaymentError('site_unavailable');
   const method=eligibility?.method as {code?:unknown}|undefined;
   if(method?.code!==methodCode || !eligibleMethod(method,order.rows[0].currency,order.rows[0].price_minor,eligibility.merchantEnabledCodes,eligibility.siteQualifiedCodes))throw new PaymentError('method_not_qualified');
   const unresolved=await client.query("SELECT id FROM provider_payment_attempts WHERE order_id=$1 AND state IN ('initiating','unknown','pending','review')",[orderId]);
@@ -42,7 +64,8 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
  const age=(Date.now()-new Date(attempt.row.created_at).getTime())/1000;
  const replay=!attempt.created && attempt.payable && !attempt.row.provider_reference && ['initiating','unknown'].includes(attempt.row.state)
   && adapter.initiationReplaySeconds!==undefined && Number.isFinite(age) && age>=0 && age<adapter.initiationReplaySeconds;
- if(!attempt.created&&!replay)return {attemptId:attempt.row.id,state:attempt.row.state,redirectUrl:attempt.row.redirect_url as string|null};
+ if(!attempt.created&&!replay)return {attemptId:attempt.row.id,state:attempt.row.state,redirectUrl:attempt.row.redirect_url as string|null,
+  ...(attempt.row.initiation_failure_code?{failureCode:attempt.row.initiation_failure_code as string}:{})};
   // A lost response may mean Stripe never received the original request. Reusing
   // its idempotency key can therefore create a new intent, so an ambiguous retry
   // must still satisfy today's merchant/method/site qualification. A known
@@ -56,6 +79,26 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
  try{initiated=await adapter.initiate({attemptId:attempt.row.id,orderId,customerId,siteId,amountMinor:attempt.order.price_minor,currency:attempt.order.currency,methodCode,eligibility});}
  catch{initiated={state:'unknown'};}
  try {
+  if(initiated.state==='failed'&&initiated.failure){
+   const failure=initiated.failure;
+   return await tx(pool,async client=>{
+    // Serialize the terminal decision against replay authorization and stock
+    // reservation. Only our new, never-overlapped request is conclusive.
+    await client.query('SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE',[orderId]);
+    let rejected=false;
+    if(attempt.created&&(adapter.provider==='stripe'||adapter.provider==='stripe_test')){
+     rejected=!!(await client.query(`UPDATE provider_payment_attempts SET state='failed',initiation_failure_code=$2,
+       initiation_provider_request_id=$3,updated_at=now()
+      WHERE id=$1 AND state='initiating' AND provider_reference IS NULL RETURNING id`,
+      [attempt.row.id,failure.code,failure.providerRequestId])).rowCount;
+    }
+    if(rejected)await releaseRejectedAgentCheckout(client,orderId,attempt.row.id);
+    else await client.query("UPDATE provider_payment_attempts SET state='unknown',updated_at=now() WHERE id=$1 AND state='initiating' AND provider_reference IS NULL",[attempt.row.id]);
+    const saved=(await client.query('SELECT state,redirect_url,initiation_failure_code FROM provider_payment_attempts WHERE id=$1',[attempt.row.id])).rows[0];
+    return {attemptId:attempt.row.id,state:saved.state,redirectUrl:saved.redirect_url as string|null,
+     ...(saved.initiation_failure_code?{failureCode:saved.initiation_failure_code as string}:{})};
+   });
+  }
   const row=await pool.query(`WITH updated AS (
     UPDATE provider_payment_attempts SET state=$2,provider_reference=$3,redirect_url=$4,updated_at=now()
     WHERE id=$1 AND state IN ('initiating','unknown') RETURNING id,state,redirect_url,provider_reference

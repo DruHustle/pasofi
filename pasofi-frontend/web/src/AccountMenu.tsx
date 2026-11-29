@@ -3,7 +3,7 @@ import { ApiError } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
-import { currentCustomerScreen, signInAvailable, startProductSignIn } from './registration';
+import { currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
 import { peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 
 type Props = {
@@ -20,7 +20,7 @@ type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) =>
 
 export default function AccountMenu({ session, onSession, current, vouchers, open, recover, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
-  const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-out'>(''), [error, setError] = useState('');
+  const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const check = useRef(0);
   const menuId = useId();
@@ -77,6 +77,15 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     } catch { setError('Sign-out could not be confirmed. Check your connection and try again.'); }
     finally { setBusy(''); }
   }
+  async function signUp() {
+    if (busy) return;
+    setBusy('sign-up'); setError('');
+    try {
+      if (!await signInAvailable(false)) throw Error('sign_up_unavailable');
+      rememberRegistration();
+      location.assign(registrationUrl('user'));
+    } catch { setError('Registration is unavailable right now. Please try again.'); setBusy(''); }
+  }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
   const voucher: Item = { label: vouchers ? 'Redeem a voucher' : 'Vouchers paused', icon: 'ticket', run: go(button => open('voucher', button)), disabled: !vouchers };
   const groups: Item[][] = session === 'member' ? [
@@ -93,7 +102,8 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     [{ label: 'Help', icon: 'help', run: go(help) },
       { label: 'Sign out of guest session…', icon: 'logout', run: go(button => open('recovery', button)), tone: 'danger' }],
   ] : [
-    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in or sign up', icon: 'login', run: () => void signIn(false), tone: 'primary', disabled: !!busy }],
+    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(false), tone: 'primary', disabled: !!busy },
+      { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
     [voucher, { label: 'Check usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'Recover a guest account', icon: 'shield', run: go(recover) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],

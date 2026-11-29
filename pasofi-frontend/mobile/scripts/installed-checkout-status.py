@@ -7,10 +7,27 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.onesa.pasofi"
+REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"
+
+
+def unavailable(message):
+    if REQUIRE_CONNECTION:
+        raise RuntimeError("Strict native connection check failed: " + message)
+    print(message + " No payment was attempted.", flush=True)
+    raise SystemExit(0)
 
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=20)
+
+
+def scroll_forward():
+    sizes = re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+    if not sizes:
+        raise RuntimeError("The installed-device viewport could not be determined")
+    width, height = map(int, sizes[-1])
+    adb("shell", "input", "swipe", str(width // 2), str(height * 4 // 5),
+        str(width // 2), str(height // 3), "360")
 
 
 def screen():
@@ -42,7 +59,7 @@ def visible(label, allow_scroll=False, exact=False):
         if point is not None:
             return point
         if allow_scroll:
-            adb("shell", "input", "swipe", "480", "1180", "480", "440", "360")
+            scroll_forward()
         time.sleep(1)
     raise RuntimeError("The installed app never displayed " + label)
 
@@ -136,18 +153,15 @@ if __name__ == "__main__":
             if labels:
                 last_labels = list(dict.fromkeys(labels))
             if locate("Mobile account access is not enabled by this deployment yet", nodes=nodes):
-                print("Installed configured app reports mobile account access disabled before checkout. No payment was attempted.", flush=True)
-                raise SystemExit(0)
+                unavailable("Installed configured app reports mobile account access disabled before checkout.")
             if locate("Account access is paused for this app", nodes=nodes):
-                print("Installed configured app reports account access paused before checkout. No payment was attempted.", flush=True)
-                raise SystemExit(0)
+                unavailable("Installed configured app reports account access paused before checkout.")
             for gate in (
                 "The configured PasoFi service could not be reached.",
                 "The configured PasoFi service did not respond in time.",
             ):
                 if locate(gate, nodes=nodes):
-                    print("Installed configured app reports the service unavailable and keeps account access and checkout closed. No payment was attempted.", flush=True)
-                    raise SystemExit(0)
+                    unavailable("Installed configured app reports the service unavailable and keeps account access and checkout closed.")
             if locate("No account is active in this app", nodes=nodes):
                 break
             time.sleep(1)
@@ -156,26 +170,44 @@ if __name__ == "__main__":
             print("Observed public first-run accessibility labels:", last_labels[:36], flush=True)
             raise RuntimeError("The installed app did not show a recognized hosted access state")
         print("Installed app reached the configured customer service as a guest", flush=True)
+        if REQUIRE_CONNECTION:
+            visible("Sign in", exact=True)
+            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.", flush=True)
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
         tap("Bundles")
         end = time.monotonic() + 55
         opened_checkout = False
+        selected_online = False
         while time.monotonic() < end:
-            if not opened_checkout and (locate("Purchases paused") or locate("purchasing is not available")):
+            nodes = screen()
+            if not opened_checkout and (locate("Purchases paused", nodes=nodes) or locate("purchasing is not available", nodes=nodes)):
                 print("Installed app displayed the live catalogue with purchases paused; no payment was attempted", flush=True)
                 break
-            if not opened_checkout and locate(" bundle", nodes=[node for node in screen() if (node.get("content-desc") or node.get("text") or "").startswith("Buy ")]):
+            if not opened_checkout and locate(" bundle", nodes=[node for node in nodes if (node.get("content-desc") or node.get("text") or "").startswith("Buy ")]):
                 tap("Buy ")
                 opened_checkout = True
                 continue
-            if locate("Online checkout is not enabled here"):
+            # The live cash+card deployment opens the agent receipt screen first.
+            # Switching the displayed method is read-only; never submit a quote
+            # or create a pairing code from this anonymous qualification run.
+            if opened_checkout and not selected_online and locate("Online payment", exact=True, nodes=nodes):
+                tap("Online payment", exact=True)
+                selected_online = True
+                continue
+            if locate("Online checkout is not enabled here", nodes=nodes):
                 print("Installed app displayed the live disabled-checkout state; no payment was attempted", flush=True)
                 break
-            if locate("Payment method") or locate("Purchase site"):
-                print("Installed app displayed the configured checkout choices; no payment was attempted", flush=True)
+            if locate("No configured payment method is available for this bundle and site", nodes=nodes):
+                print("Installed app displayed no eligible online method for the selected bundle and site; no payment was attempted", flush=True)
                 break
-            adb("shell", "input", "swipe", "480", "1180", "480", "440", "360")
+            if locate("Payment method", nodes=nodes) or locate("Purchase site", nodes=nodes):
+                print("Installed app displayed the online checkout form; this does not establish method eligibility and no payment was attempted", flush=True)
+                break
+            if not selected_online and (locate("Cash location", nodes=nodes) or locate("Cash bundle", nodes=nodes)):
+                print("Installed app displayed the configured cash purchase choices; no pairing or payment was created", flush=True)
+                break
+            scroll_forward()
         else:
             raise RuntimeError("Configured checkout state did not appear")
     except Exception:

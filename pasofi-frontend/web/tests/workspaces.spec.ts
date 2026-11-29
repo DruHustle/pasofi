@@ -377,6 +377,44 @@ test('published cash-only bundles open private pairing and require the exact age
   await expect(page.getByText('Cash received: $1.00 · confirmed by agent', { exact: true })).toBeVisible(); expect(received).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } });
 });
 
+test('an agent can switch from a paused cash site to an approved site without enabling sales at the paused site', async ({ page }) => {
+  const pausedSite = { id: '22222222-2222-4222-8222-222222222222', name: 'Paused sales location', cashSalesApproved: false };
+  let received: unknown;
+  await mock(page, async (route, path, method) => {
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, demo: false, paymentMode: 'disabled', paymentCheckout: false, deliverySms: false }); return true; }
+    if (path === '/api/staff/session') { await json(route, { ...staff(), siteIds: [pausedSite.id, siteId] }); return true; }
+    if (path === '/api/staff/sites') { await json(route, { sites: [pausedSite, { ...site, cashSalesApproved: true }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/sales') {
+      if (method === 'POST') { received = route.request().postDataJSON(); await json(route, { sale: { ...sale(), simulation: false }, replayed: false }); }
+      else await json(route, { sales: [], hasMore: false, nextOffset: null });
+      return true;
+    }
+    return false;
+  });
+  await openStaff(page);
+  const location = page.getByRole('combobox', { name: 'Sale site', exact: true });
+  await expect(location).toHaveValue(pausedSite.id);
+  await expect(location).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
+  await location.selectOption(siteId);
+  await page.getByLabel('Customer pairing code').fill('ABCD234567');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true }).check();
+  await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeEnabled();
+  await location.selectOption(pausedSite.id);
+  await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true })).not.toBeChecked();
+  expect(received).toBeUndefined();
+  await location.selectOption(siteId);
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true }).check();
+  await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
+  await expect(page.getByText('Sale confirmed: $1.00.', { exact: false })).toBeVisible();
+  expect(received).toMatchObject({ siteId, bundleId: 'flex', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } });
+});
+
 test('a legacy committed sale retries its exact saved body without inventing cash evidence', async ({ page }) => {
   const key = '12345678-1234-4123-8123-123456789abc', legacy = { siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567' };
   await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(`pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { staffId, key, legacy });

@@ -1,15 +1,17 @@
 import Stripe from 'stripe';
 import type {FastifyInstance} from 'fastify';
 import type {Pool} from 'pg';
-import type {PaymentAdapter,PaymentInput,PaymentTerms,VerifiedStatus} from './payment-provider.js';
+import type {InitiationResult,PaymentAdapter,PaymentInput,PaymentTerms,VerifiedStatus} from './payment-provider.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const intentId=/^pi_[A-Za-z0-9]{8,128}$/;
 export type StripeConfiguration={secretKey:string;publishableKey:string;webhookSecret:string;accountId:string;
- country:string;live:boolean;siteIds:Set<string>;applePayMerchantId:string|null;googlePay:boolean};
+ country:string;live:boolean;siteIds:Set<string>;minimumUsdMinor:number;applePayMerchantId:string|null;googlePay:boolean};
 export type StripePresentation={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:'PasoFi';applePayMerchantId:string|null;googlePay:boolean};
-export const STRIPE_METHOD={active:true,code:'STRIPE_CARD',name:'Card or mobile wallet',currencies:['USD'],minimumAmount:'0.50',maximumAmount:'999999.99'};
+export function stripeMethod(config:Pick<StripeConfiguration,'minimumUsdMinor'>){
+ return {active:true,code:'STRIPE_CARD',name:'Card or mobile wallet',currencies:['USD'],minimumAmount:(config.minimumUsdMinor/100).toFixed(2),maximumAmount:'999999.99'};
+}
 
 export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
  const env=process.env,mode=env.PAMOFI_PAYMENT_MODE;
@@ -30,11 +32,15 @@ export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
   ||!/^whsec_[A-Za-z0-9]{16,256}$/.test(webhookSecret))return null;
  const accountId=env.STRIPE_ACCOUNT_ID??'',country=env.STRIPE_MERCHANT_COUNTRY??'';
  if(!/^acct_[A-Za-z0-9]{8,128}$/.test(accountId)||!/^[A-Z]{2}$/.test(country))return null;
+ // Settlement currency and conversion can make a merchant's USD minimum
+ // higher than USD 0.50. This filters digital eligibility, never bundle prices.
+ const minimum=env.STRIPE_MINIMUM_USD_MINOR??'50',minimumUsdMinor=Number(minimum);
+ if(!/^[1-9]\d{1,7}$/.test(minimum)||!Number.isSafeInteger(minimumUsdMinor)||minimumUsdMinor<50||minimumUsdMinor>99999999)return null;
  let sites:unknown;try{sites=JSON.parse(env.STRIPE_QUALIFIED_SITE_IDS_JSON??'null');}catch{return null;}
  if(!Array.isArray(sites)||!sites.length||sites.length>1000||!sites.every(id=>typeof id==='string'&&uuid.test(id))||new Set(sites).size!==sites.length)return null;
  const apple=env.STRIPE_APPLE_PAY_ENABLED==='true',merchant=env.STRIPE_APPLE_PAY_MERCHANT_ID??'';
  if(apple&&!/^merchant\.[A-Za-z0-9.-]{3,180}$/.test(merchant))return null;
- return {secretKey,publishableKey,webhookSecret,accountId,country,live,siteIds:new Set(sites),
+ return {secretKey,publishableKey,webhookSecret,accountId,country,live,siteIds:new Set(sites),minimumUsdMinor,
   applePayMerchantId:apple?merchant:null,googlePay:env.STRIPE_GOOGLE_PAY_ENABLED==='true'};
 }
 
@@ -72,17 +78,28 @@ export class StripeAdapter implements PaymentAdapter {
    &&intent.payment_method_types.length===1&&intent.payment_method_types[0]==='card'
    &&Object.entries(expected).every(([key,value])=>intent.metadata[key]===value);
  }
- async initiate(input:PaymentInput) {
+ async initiate(input:PaymentInput):Promise<InitiationResult> {
   // Charge acceptance can change independently of account identity. Always
   // recheck it for a live creation, while preserving read-only settlement and
   // refund verification when Stripe temporarily restricts new charges.
   if(this.config.live){if((await this.account()).charges_enabled!==true)throw Error('stripe_account_not_qualified');}
   else await this.verifyAccount();
-  const intent=await this.client.paymentIntents.create({amount:input.amountMinor,currency:input.currency.toLowerCase(),
+  let intent:Stripe.PaymentIntent;
+  try{intent=await this.client.paymentIntents.create({amount:input.amountMinor,currency:input.currency.toLowerCase(),
    // Endive rejects combining an explicit allowlist with automatic_payment_methods.
    // Card-only still permits Apple Pay/Google Pay wallets through Stripe's card method.
    allowed_payment_method_types:['card'],capture_method:'automatic',metadata:metadata(input),description:'PasoFi internet bundle'},
-   {idempotencyKey:`pasofi-payment-${input.attemptId}`});
+   {idempotencyKey:`pasofi-payment-${input.attemptId}`});}
+  catch(error){
+   // Only the official SDK's authenticated response to this creation can
+   // prove validation rejected it without an intent. Timeouts, 5xx, conflicts,
+   // unknown error shapes and errors carrying an intent remain ambiguous.
+   if(error instanceof Stripe.errors.StripeInvalidRequestError&&error.statusCode===400&&error.code==='amount_too_small'
+    &&error.param==='amount'&&!error.payment_intent&&/^req_[A-Za-z0-9]{1,128}$/.test(error.requestId??'')){
+    return {state:'failed',failure:{code:'amount_too_small',providerRequestId:error.requestId!}};
+   }
+   throw error;
+  }
   if(!this.matches(intent,input))throw Error('stripe_intent_mismatch');
   return {state:'initiated' as const,referenceNumber:intent.id,redirectUrl:''};
  }

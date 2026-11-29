@@ -3,7 +3,7 @@ import type {FastifyRequest} from 'fastify';
 import type {Pool,PoolClient} from 'pg';
 import {loadDeliveryKeys,seal,unseal,type DeliveryKeys} from './delivery-crypto.js';
 import {eligibleMethod} from './payment-provider.js';
-import {STRIPE_METHOD,stripeConfiguration,type StripeConfiguration} from './stripe.js';
+import {stripeMethod,stripeConfiguration,type StripeConfiguration} from './stripe.js';
 import {identityStaff} from './staff-identity.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,7 +74,7 @@ export async function assertCurrentCheckoutAgent(request:Pick<FastifyRequest,'he
 }
 
 function methodQualified(config:AgentCheckoutConfiguration,row:AgentCheckoutRow){
- return row.simulation===config.simulation&&eligibleMethod(STRIPE_METHOD,row.currency,row.price_minor,new Set(['STRIPE_CARD']),config.stripe.siteIds.has(row.site_id)?new Set(['STRIPE_CARD']):new Set());
+ return row.simulation===config.simulation&&eligibleMethod(stripeMethod(config.stripe),row.currency,row.price_minor,new Set(['STRIPE_CARD']),config.stripe.siteIds.has(row.site_id)?new Set(['STRIPE_CARD']):new Set());
 }
 
 async function currentTerms(client:Queryable,row:AgentCheckoutRow,lock=false){
@@ -193,18 +193,29 @@ export async function fulfillAgentCheckout(client:PoolClient,orderId:string,char
  else if(partialRefund)await client.query('UPDATE agent_checkouts SET commission_review=true WHERE id=$1',[row.id]);
 }
 
-// Only a freshly retrieved, fully bound Stripe canceled intent may close and
-// release a reservation. A sheet close, decline, timeout or dispute cannot.
-export async function releaseCanceledAgentCheckout(client:PoolClient,orderId:string){
+// The caller holds the order lock and supplies either a freshly retrieved,
+// fully bound canceled intent or a persisted first-request validation rejection.
+// A sheet close, decline, timeout, overlapping retry or dispute cannot release.
+async function releaseAgentCheckout(client:PoolClient,orderId:string,rejectedAttemptId:string|null){
  const row=await lockAgentCheckoutForOrder(client,orderId);if(!row||row.stock_state!=='reserved'||row.closed_at)return;
  const unsafe=(await client.query(
-  "SELECT EXISTS(SELECT 1 FROM purchase_orders WHERE id=$1 AND status<>'awaiting_payment') OR EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1) OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) OR EXISTS(SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL) OR EXISTS(SELECT 1 FROM provider_payment_attempts WHERE order_id=$1 AND (state<>'failed' OR provider_reference IS NULL OR provider<>$2 OR method_code<>'STRIPE_CARD' OR site_id<>$3)) AS unsafe",
-  [orderId,row.simulation?'stripe_test':'stripe',row.site_id],
+  "SELECT EXISTS(SELECT 1 FROM purchase_orders WHERE id=$1 AND status<>'awaiting_payment') OR EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1) OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) OR EXISTS(SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL) OR EXISTS(SELECT 1 FROM provider_payment_attempts WHERE order_id=$1 AND (state<>'failed' OR provider<>$2 OR method_code<>'STRIPE_CARD' OR site_id<>$3 OR (provider_reference IS NULL AND (id IS DISTINCT FROM $4::uuid OR initiation_failure_code IS DISTINCT FROM 'amount_too_small' OR initiation_provider_request_id IS NULL)))) AS unsafe",
+  [orderId,row.simulation?'stripe_test':'stripe',row.site_id,rejectedAttemptId],
  )).rows[0].unsafe;
  if(unsafe)return;
  await client.query("UPDATE agent_checkouts SET stock_state='released',released_at=clock_timestamp(),closed_at=clock_timestamp() WHERE id=$1",[row.id]);
  const restored=await client.query('UPDATE agent_site_inventory SET quantity=quantity+1 WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[row.agent_id,row.site_id,row.bundle_id]);
  if(restored.rowCount!==1)throw new AgentCheckoutError('agent_checkout_stock_unavailable');
+}
+export async function releaseCanceledAgentCheckout(client:PoolClient,orderId:string){
+ return releaseAgentCheckout(client,orderId,null);
+}
+export async function releaseRejectedAgentCheckout(client:PoolClient,orderId:string,attemptId:string){
+ const evidence=await client.query(`SELECT id FROM provider_payment_attempts WHERE id=$1 AND order_id=$2
+  AND provider IN ('stripe','stripe_test') AND state='failed' AND provider_reference IS NULL
+  AND initiation_failure_code='amount_too_small' AND initiation_provider_request_id IS NOT NULL`,[attemptId,orderId]);
+ if(!evidence.rowCount)throw new AgentCheckoutError('agent_checkout_rejection_unverified');
+ return releaseAgentCheckout(client,orderId,attemptId);
 }
 
 export const agentCheckoutStatusColumns=

@@ -53,16 +53,16 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in or sign up', 'Redeem a voucher', 'Check usage', 'Recover a guest account', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover a guest account', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
   expect(rejected).toEqual([]);
   await page.screenshot({ path: info.outputPath(`account-menu-signed-out-${width}.png`) });
 
-  await expect(menu.getByRole('menuitem', { name: 'Sign in or sign up' })).toBeFocused();
+  await expect(menu.getByRole('menuitem', { name: 'Sign in', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeFocused();
+  await expect(menu.getByRole('menuitem', { name: 'Sign up', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await expect(menu.getByRole('menuitem', { name: 'Help' })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -74,9 +74,23 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await expect(menu).toHaveCount(0);
 
   await button.click();
-  await menu.getByRole('menuitem', { name: 'Sign in or sign up' }).click();
+  await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#home' }]);
+});
+
+test('account menu signup preserves the current screen and opens central registration', async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
+    route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
+  await page.goto('/#bundles');
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await expect(page).toHaveURL('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
+  expect(state.starts).toEqual([]);
+  await page.goto('/?registration=complete');
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts).toEqual([{ returnTo: '/#bundles' }]);
 });
 
 test('a signed-in customer reaches account tools from the menu and signs out', async ({ page }) => {

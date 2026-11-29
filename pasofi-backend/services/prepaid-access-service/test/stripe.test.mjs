@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import Stripe from 'stripe';
 import Fastify from 'fastify';
-import {StripeAdapter,stripeConfiguration,registerStripeWebhook} from '../dist/stripe.js';
+import {StripeAdapter,stripeConfiguration,stripeMethod,registerStripeWebhook} from '../dist/stripe.js';
 import {paymentConfiguration} from '../dist/checkout.js';
 
 const synthetic=(kind,mode='test')=>[kind,mode,'SYNTHETIC'.repeat(4)].join('_');
@@ -23,10 +23,18 @@ test('Stripe configuration fails closed across environment, key mode, merchant a
  const c=config(),env={PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_PROVIDER:'stripe',PAMOFI_PAYMENT_MODE:'sandbox',APP_ENV:'demo',NODE_ENV:'development',
   PAMOFI_CUSTOMER_NETWORK_ENABLED:'false',PAMOFI_RADIUS_QUALIFIED:'false',PAMOFI_ROUTER_CONTROL_QUALIFIED:'false',
   STRIPE_SECRET_KEY:c.secretKey,STRIPE_PUBLISHABLE_KEY:c.publishableKey,STRIPE_WEBHOOK_SECRET:c.webhookSecret,STRIPE_ACCOUNT_ID:c.accountId,
-  STRIPE_MERCHANT_COUNTRY:c.country,STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify([randomUUID()]),STRIPE_PRODUCTION_QUALIFIED:'false',STRIPE_APPLE_PAY_ENABLED:'false',STRIPE_APPLE_PAY_MERCHANT_ID:'',STRIPE_GOOGLE_PAY_ENABLED:'false'};
+  STRIPE_MERCHANT_COUNTRY:c.country,STRIPE_MINIMUM_USD_MINOR:'50',STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify([randomUUID()]),STRIPE_PRODUCTION_QUALIFIED:'false',STRIPE_APPLE_PAY_ENABLED:'false',STRIPE_APPLE_PAY_MERCHANT_ID:'',STRIPE_GOOGLE_PAY_ENABLED:'false'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
  try{
   Object.assign(process.env,env);assert.deepEqual(paymentConfiguration(true),{enabled:true,mode:'sandbox'});
+  delete process.env.STRIPE_MINIMUM_USD_MINOR;
+  assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'0.50','existing USD merchants retain the default floor');
+  process.env.STRIPE_MINIMUM_USD_MINOR='100';
+  assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'1.00','the settlement-currency floor controls method eligibility');
+  for(const value of ['', '0', '49', '050', '-100', '1.00', '100.5', '1e2', '100000000', 'invalid']){
+   process.env.STRIPE_MINIMUM_USD_MINOR=value;assert.equal(stripeConfiguration(true),null,`invalid minimum ${value} fails closed`);
+  }
+  Object.assign(process.env,env);
   for(const restricted of ['rk','rkcs']){
    Object.assign(process.env,env,{STRIPE_SECRET_KEY:synthetic(restricted)});
    assert.deepEqual(paymentConfiguration(true),{enabled:true,mode:'sandbox'},`${restricted} only enables isolated test checkout`);
@@ -85,6 +93,32 @@ test('wrong merchant identity prevents any PaymentIntent creation',async()=>{
  const c=config(),t=terms(),requests=[],client=clientFor({...c,accountId:'acct_DifferentMerchant123'},t,()=>({}),requests);
  const adapter=new StripeAdapter(c,client);await assert.rejects(adapter.initiate({...t,eligibility:{}}),/stripe_account_not_qualified/);
  assert.equal(requests.some(r=>r.options.method==='POST'),false);
+});
+
+test('only a definite official Stripe amount validation rejection is classified as a failed creation',async t=>{
+ const c=config(),input={...terms(),eligibility:{}};
+ const rejection={type:'invalid_request_error',code:'amount_too_small',param:'amount',message:'Synthetic minimum rejection'};
+ const cases=[
+  ['minimum rejection',400,rejection,'req_SYNTHETIC',true],
+  ['server error',500,{...rejection,type:'api_error'},'req_SYNTHETIC',false],
+  ['another validation code',400,{...rejection,code:'parameter_invalid_integer'},'req_SYNTHETIC',false],
+  ['another parameter',400,{...rejection,param:'currency'},'req_SYNTHETIC',false],
+  ['no provider request evidence',400,rejection,null,false],
+  ['error carrying an intent',400,{...rejection,payment_intent:intent(input)},'req_SYNTHETIC',false],
+  ['conflicting request',409,{...rejection,code:'idempotency_key_in_use'},'req_SYNTHETIC',false],
+ ];
+ for(const [name,status,error,requestId,definite]of cases)await t.test(name,async()=>{
+  const client=new Stripe(c.secretKey,{apiVersion:'2026-10-28.endive',maxNetworkRetries:0,httpClient:Stripe.createFetchHttpClient(async url=>{
+   if(new URL(url).pathname==='/v1/account')return new Response(JSON.stringify({id:c.accountId,country:c.country}),{status:200,headers:{'content-type':'application/json'}});
+   return new Response(JSON.stringify({error}),{status,headers:{'content-type':'application/json',...(requestId?{'request-id':requestId}:{})}});
+  })});
+  const adapter=new StripeAdapter(c,client);
+  if(definite)assert.deepEqual(await adapter.initiate(input),{state:'failed',failure:{code:'amount_too_small',providerRequestId:requestId}});
+  else await assert.rejects(adapter.initiate(input));
+ });
+ const forged={type:'StripeInvalidRequestError',statusCode:400,code:'amount_too_small',param:'amount',requestId:'req_SYNTHETIC'};
+ const adapter=new StripeAdapter(c,{accounts:{retrieve:async()=>({id:c.accountId,country:c.country})},paymentIntents:{create:async()=>{throw forged;}}});
+ await assert.rejects(adapter.initiate(input),error=>error===forged,'a lookalike thrown object is not provider evidence');
 });
 
 test('merchant charge restrictions preserve captured-payment and refund reconciliation while blocking new intents',async()=>{

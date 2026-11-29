@@ -4,9 +4,10 @@ import {usageSnapshot} from './usage-fixture';
 const customerId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const orderId='ffffffff-ffff-4fff-8fff-ffffffffffff',attemptId='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const secret='pi_SyntheticPayment123_secret_SYNTHETIC';
-async function fixture(page:Page){
+async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
  let verified=false,owner=customerId;const checkoutKeys:string[]=[];
- const order={id:orderId,bundle_id:'flex',price_minor:500,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString(),purchase_mode:'checkout'};
+ const bundleId=minimumRejection?'mini':'flex',priceMinor=minimumRejection?50:500;
+ const order={id:orderId,bundle_id:bundleId,price_minor:priceMinor,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString(),purchase_mode:'checkout'};
  await page.addInitScript(()=>{
   const runtime=window as any;runtime.stripeConfirmCount=0;runtime.stripeDecline=false;
   runtime.Stripe=()=>({_registerWrapper(){},registerAppInfo(){},elements:()=>({create:(_kind:string,options:Record<string,unknown>)=>{
@@ -21,7 +22,7 @@ async function fixture(page:Page){
   const json=(body:unknown,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
   if(path==='/api/capabilities')return json({demo:true,paymentMode:'sandbox',paymentCheckout:true,vouchers:true,receiptPairing:false,staffSales:false,deliverySms:false,networkAccess:false,mobileCookies:false});
   if(path==='/api/session')return json({customerId:owner});
-  if(path==='/api/bundles')return json({products:[{id:'flex',price_minor:500,currency:'USD',byte_limit:'5000000000',validity_seconds:604800}]});
+  if(path==='/api/bundles')return json({products:[{id:bundleId,price_minor:priceMinor,currency:'USD',byte_limit:minimumRejection?'2000000000':'5000000000',validity_seconds:minimumRejection?259200:604800}]});
   if(path==='/api/sites')return json({sites:[{id:siteId,name:'Synthetic payment site'}]});
   if(path==='/api/help')return json({articles:[]});
   if(path==='/api/recovery/status')return json({configured:false});
@@ -31,14 +32,17 @@ async function fixture(page:Page){
   if(path==='/api/orders')return json(request.method()==='POST'?{order}:{customerId:owner,lookupKey:url.searchParams.get('requestKey'),orders:[order]});
   if(path===`/api/orders/${orderId}/checkout`){
    checkoutKeys.push(request.headers()['idempotency-key']);expect(request.postDataJSON()).toEqual({siteId,methodCode:'STRIPE_CARD'});
+   if(minimumRejection)return json({attemptId,state:minimumRejection==='failed'?'failed':'unknown',failureCode:'amount_too_small',redirectUrl:null,simulation:true,stripe:null});
    return json({attemptId,state:'pending',redirectUrl:null,simulation:true,stripe:{provider:'stripe',clientSecret:secret,publishableKey:['pk','test','SYNTHETIC'].join('_'),testMode:true,merchantCountryCode:'GB',merchantDisplayName:'PasoFi',applePayMerchantId:null,googlePay:false}});
   }
-  if(path===`/api/orders/${orderId}/status`)return json({order:{...order,status:verified?'payment_confirmed':'awaiting_payment'},attempts:[{id:attemptId,state:verified?'succeeded':'pending'}],entitlementId:verified?'11111111-1111-4111-8111-111111111111':null,entitlementRevokedAt:null,fulfillmentState:verified?'fulfilled':'unconfirmed',simulation:true});
+  if(path===`/api/orders/${orderId}/status`)return json({order:{...order,status:verified?'payment_confirmed':'awaiting_payment'},attempts:minimumRejection
+   ?[{id:attemptId,state:minimumRejection==='unknown'?'unknown':'failed',failureCode:'amount_too_small'},...(minimumRejection==='mixed'?[{id:customerId,state:'unknown'}]:[])]
+   :[{id:attemptId,state:verified?'succeeded':'pending'}],entitlementId:verified?'11111111-1111-4111-8111-111111111111':null,entitlementRevokedAt:null,fulfillmentState:verified?'fulfilled':'unconfirmed',simulation:true});
   return json({error:'unexpected_request'},500);
  });
- await page.goto('/#checkout?bundle=flex');
+ await page.goto('/#checkout?bundle='+bundleId);
  await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
- await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
+ if(!minimumRejection)await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
  return {checkoutKeys,verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
 }
 
@@ -54,6 +58,31 @@ test('Stripe completion cannot grant access until the server verifies the saved 
  f.verify();await page.getByRole('button',{name:'Check verified payment status'}).click();
  await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(1);expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(1);
+});
+
+test('a confirmed minimum-charge rejection explains that no payment started and allows another bundle',async({page})=>{
+ const f=await fixture(page,'failed');
+ await expect(page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Payment not started',{exact:true})).toBeVisible();
+ await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Retry this checkout safely'})).toBeDisabled();
+ await page.getByRole('button',{name:'Review another bundle'}).click();
+ await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeEnabled();
+ expect(f.checkoutKeys).toHaveLength(1);
+ expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(0);
+ expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('pamofi.operation:')))).toEqual([]);
+});
+
+for(const state of ['unknown','mixed'] as const)test(`${state} payment status retains safe retry without claiming no payment was created`,async({page})=>{
+ const f=await fixture(page,state);
+ await page.getByRole('button',{name:'Check verified payment status'}).click();
+ await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+ await expect(page.getByText('No payment was created.',{exact:false})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Review another bundle'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Retry this checkout safely'}).click();
+ await expect.poll(()=>f.checkoutKeys.length).toBe(2);
+ expect(new Set(f.checkoutKeys).size).toBe(1);
+ expect(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.endsWith(':purchase-details')))).toBe(true);
 });
 
 test('card decline and reload preserve the original checkout key without persisting its client secret',async({page})=>{

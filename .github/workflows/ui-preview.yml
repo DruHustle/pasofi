@@ -8,6 +8,10 @@ on:
     paths:
       - 'pasofi-frontend/**'
       - '.github/workflows/ui-preview.yml'
+      # Keep the exact-source preview gate available after release-only changes.
+      - '.github/workflows/mobile-internal-release.yml'
+      - '.github/mobile-release.json'
+      - 'scripts/mobile_release/**'
   workflow_dispatch:
 
 permissions:
