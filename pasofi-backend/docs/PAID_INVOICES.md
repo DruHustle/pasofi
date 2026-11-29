@@ -45,7 +45,7 @@ Email is the practical free starting point within its quota. This release reuses
 1. Sign in to the business's Resend account. Verify the actual sender domain using the DNS records Resend supplies. Do not assume an old verification is current. [Sender-domain instructions](https://resend.com/docs/dashboard/domains/introduction).
 2. Choose a verified invoice sender. `PasoFi <notifications-pasofi@onesa.eu>` is suitable only if that exact sending domain is verified in the account. A dedicated verified subdomain is also possible.
 3. Create a dedicated protected server-side Resend API key. This polling implementation requires Resend's **Full access** permission: the provider's **Sending access** key cannot retrieve delivery status. [Permission reference](https://resend.com/docs/api-reference/api-keys/create-api-key). Keep the key out of the browser, source code, chat and command history. Store it as the existing protected secret directory's `resend_api_key`, readable only by the deployment administrator/runtime secret mechanism. The production entrypoint reads it through `RESEND_API_KEY_FILE`.
-4. Provision a separately restricted provider egress network for notification's HTTPS calls to `api.resend.com`. The application service/database networks remain internal. Use the host's approved firewall/DNS process; merely creating an unrestricted Docker network is not the same as restricting egress.
+4. Provision the separately restricted direct provider egress network for notification's HTTPS calls to `api.resend.com`, using the exact-network checks and notification-only lifecycle in [Invoice egress](../infra/production/INVOICE_EGRESS.md). The application service/database networks remain internal. Merely creating an unrestricted Docker network is not the same as restricting egress. The direct email overlay disables Docker's notification autostart; its owned host startup must install/verify the guard before starting that container.
 5. Add `infra/production/invoice-delivery.compose.yaml` to the **complete existing overlay list**. Set the non-secret values `PAMOFI_INVOICE_EGRESS_NETWORK`, `PAMOFI_INVOICE_EMAIL_FROM`, `PAMOFI_INVOICE_DELIVERY_ENABLED` and `PAMOFI_INVOICE_EMAIL_QUALIFIED` explicitly in the protected deployment environment. The qualification value must represent a completed sender and operator-owned delivery test, not an assumed capability.
 6. Render/review the complete configuration privately. Preserve current secrets, database volume, gateway/RADIUS configuration and all unrelated sales/payment/network flags. Apply only the reviewed notification/gateway configuration. Use the deployment package's supported configuration workflow; do not remove other overlays.
 7. Check `/api/capabilities`: `invoices` confirms invoice support, while `invoiceEmail` becomes true only after the outbox, encryption keys and notification channel are configured. `invoiceSms` is independent.
@@ -69,11 +69,13 @@ The deployment package defaults to inspection/preflight. It uses the existing Co
 
 Run the existing operations diagnostic with `--queues` after rollout. Investigate `invoice_ambiguous`, `invoice_failed` and `invoice_delayed`. A missing provider report times out after 24 hours. An authorized resend creates a new audited job for the same invoice and recipient. There is no automatic resend after submission. The authenticated PDF remains available if a delivery cannot be confirmed.
 
-For the requested Render-hosted email boundary, use the disabled candidate and
-qualification path in [Render email](../infra/render-email/README.md). The optional
-`invoice-render-email.compose.yaml` overlay replaces direct provider transport,
-not the durable Oracle notification queue. It keeps Resend, the selected
-`notifications-pasofi@onesa.eu` sender and existing provider idempotency/receipt
-semantics. No live delivery is enabled by checking in the Blueprint.
+The current delivery target is **direct Resend from the Oracle notification
+service**, through the restricted provider network above. Do not combine the
+direct overlay with `invoice-render-email.compose.yaml`. The disabled
+[Render email candidate](../infra/render-email/README.md) remains as historical
+source; it is not the deployment recommendation and does not establish that a
+remote relay exists or has been deleted. Any existing provider resource removal
+requires its own observed, reviewed runtime action. The durable Oracle queue,
+verified sender, idempotency and provider receipt semantics remain unchanged.
 
 Automated qualification covers payment-only issuance, immutable retries, ownership/site access, bearer expiry/origin, private lookup scope, outbox/inbox deduplication, exact attachment bytes, mock delivery, ambiguity/crash recovery, narrow gateway PDF forwarding, compact UI and native builds. Actual provider receipts, a real server rollout and physical hotspot acceptance must be evidenced separately.

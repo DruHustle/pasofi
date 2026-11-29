@@ -1,0 +1,26 @@
+[Unit]
+Description=Start only the prepared PasoFi notification container after restricted egress
+Requisite=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+UMask=0077
+ExecStart=/usr/local/sbin/pasofi-notification-startup start --apply
+ExecStop=/usr/local/sbin/pasofi-notification-startup stop --apply
+ExecStopPost=/usr/local/sbin/pasofi-notification-startup cleanup --apply
+# Includes both bounded egress subprocesses, provenance readbacks and readiness.
+TimeoutStartSec=25min
+TimeoutStopSec=10min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/onesa/pasofi-invoice-delivery/notification /run/lock
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

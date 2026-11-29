@@ -215,3 +215,100 @@ for (const width of [390, 1280]) test(`Home scrolls beneath the stationary heade
   await expect(page).toHaveURL(/#usage$/);
   await expect(header).toBeInViewport({ ratio: 1 });
 });
+
+for (const width of [390, 1000, 1440]) test(`header and main navigation keep their shared scroll placement at ${width}px`, async ({ page }, testInfo) => {
+  const state = await fixture(page);
+  state.products = Array.from({ length: 6 }, (_, index) => ({ ...product, id: `scroll-bundle-${index}` }));
+  await page.setViewportSize({ width, height: 580 });
+  await page.goto('/');
+  await expect(page.getByRole('article')).toHaveCount(6);
+  const header = page.getByRole('banner');
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+
+  if (width >= 1000) {
+    // One banner owns the desktop controls, so asynchronous scrolling cannot
+    // anchor the links to a separate viewport-fixed layer.
+    await expect(header.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+  }
+  await page.mouse.move(width / 2, 240);
+  const positions: number[] = [];
+  for (const delta of [420, 900, -650, 1200, -1800]) {
+    const [samples] = await Promise.all([
+      page.evaluate(async () => {
+        const values = [];
+        for (let frame = 0; frame < 10; frame++) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const banner = document.querySelector('header')!.getBoundingClientRect();
+          const nav = document.querySelector('nav[aria-label="Main navigation"]')!;
+          const box = nav.getBoundingClientRect();
+          const buttons = Array.from(nav.querySelectorAll('button'));
+          values.push({ scrollY, headerTop: banner.top, headerBottom: banner.bottom,
+            navTop: box.top, navBottom: box.bottom, viewportHeight: innerHeight,
+            sharedScrollAnchor: (nav as HTMLElement).offsetParent === document.querySelector('header'),
+            controlsReachable: buttons.every(button => {
+              const control = button.getBoundingClientRect();
+              return control.width >= 44 && control.height >= 44
+                && document.elementFromPoint(control.x + control.width / 2, control.y + control.height / 2)?.closest('button') === button;
+            }), overflow: document.documentElement.scrollWidth > innerWidth });
+        }
+        return values;
+      }),
+      page.mouse.wheel(0, delta),
+    ]);
+    for (const sample of samples) {
+      positions.push(sample.scrollY);
+      expect(Math.abs(sample.headerTop)).toBeLessThanOrEqual(1);
+      expect(sample.controlsReachable).toBe(true);
+      expect(sample.overflow).toBe(false);
+      if (width >= 1000) {
+        expect(sample.sharedScrollAnchor).toBe(true);
+        expect(Math.abs(sample.navTop - sample.headerTop)).toBeLessThanOrEqual(1);
+        expect(Math.abs(sample.navBottom - sample.headerBottom)).toBeLessThanOrEqual(1);
+      } else {
+        expect(Math.abs(sample.navBottom - sample.viewportHeight)).toBeLessThanOrEqual(1);
+        expect(sample.navTop).toBeGreaterThan(sample.headerBottom);
+      }
+    }
+  }
+  expect(Math.max(...positions) - Math.min(...positions)).toBeGreaterThan(200);
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  await skip.focus();
+  await expect(skip).toBeInViewport({ ratio: 1 });
+  expect(await skip.evaluate(link => {
+    const box = link.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('a') === link;
+  })).toBe(true);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  if (width < 1000) {
+    await page.keyboard.press('Tab');
+    const home = navigation.getByRole('button', { name: 'Home', exact: true });
+    await home.focus();
+    expect(await home.evaluate(button => {
+      const style = getComputedStyle(button), background = getComputedStyle(button.closest('nav')!).backgroundColor;
+      const luminance = (color: string) => {
+        const channels = color.match(/[\d.]+/g)!.slice(0, 3).map(value => {
+          const channel = Number(value) / 255;
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+        });
+        return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+      };
+      const values = [luminance(style.outlineColor), luminance(background)].sort((a, b) => b - a);
+      return button.matches(':focus-visible') && parseFloat(style.outlineWidth) >= 2
+        && (values[0] + .05) / (values[1] + .05) >= 3;
+    }), 'phone bottom navigation retains a visible focus indicator on its light surface').toBe(true);
+  }
+  await page.getByRole('button', { name: 'Your account', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Your account' });
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  for (const [label, hash] of [['Bundles', 'bundles'], ['History', 'history'], ['Account', 'account'], ['Home', 'home']]) {
+    await navigation.getByRole('button', { name: label, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`#${hash}$`));
+    await expect(header).toBeInViewport({ ratio: 1 });
+    await expect(navigation).toBeInViewport({ ratio: 1 });
+    await expect(navigation.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-current', 'page');
+  }
+  expect(state.mutations).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath(`shared-header-${width}.png`) });
+});

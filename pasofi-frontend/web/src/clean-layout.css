@@ -186,11 +186,15 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pf-brand-mark{width:36px;height:36px;border-radius:11px;background:#0070f2;color:#fff}
 .pf-app .pf-header-tagline{display:none}
 @media (min-width:600px){:root{--pf-header-height:64px}.pf-app .pf-header{padding-left:24px;padding-right:24px}}
+/* The phone bar keeps its dark focus indicator on its light background even
+   though it is now a descendant of the dark header. */
+@media (max-width:999px){.pf-app .pf-navigation>button:focus-visible{outline:3px solid #087c68;outline-offset:4px}}
 
-/* Desktop: the main navigation sits in the header as top links; no sidebar. */
+/* Desktop links share the header's sticky coordinate system during scrolling.
+   On phones the same navigation keeps its viewport-fixed bottom placement. */
 @media (min-width:1000px){
   :root{--pf-header-height:64px}
-  .pf-app .pf-navigation{position:fixed;top:0;left:50%;right:auto;bottom:auto;transform:translateX(-50%);z-index:32;width:auto;height:var(--pf-header-height);display:flex;flex-direction:row;align-items:center;gap:4px;padding:0;background:transparent;border:0;box-shadow:none}
+  .pf-app .pf-navigation{position:absolute;top:0;left:50%;right:auto;bottom:auto;transform:translateX(-50%);z-index:32;width:auto;height:var(--pf-header-height);display:flex;flex-direction:row;align-items:center;gap:4px;padding:0;background:transparent;border:0;box-shadow:none}
   .pf-app .pf-navigation>button{flex-direction:row;min-height:44px;padding:8px 18px;border-radius:999px;background:transparent;color:#e6ecf5;font-size:15px;font-weight:600}
   .pf-app .pf-navigation>button:hover{background:#ffffff1a;color:#fff}
   .pf-app .pf-navigation>button[aria-current=page]{background:#0070f2;color:#fff}
