@@ -3,6 +3,9 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shlex
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +32,7 @@ class DockerBoundary:
         self.wrong_cluster = False
         self.wrong_ledger = False
         self.route = []
+        self.existing_networks = []
 
     def identifier(self):
         self.counter += 1
@@ -40,7 +44,11 @@ class DockerBoundary:
             return json.dumps(self.route)
         assert argv[0] == 'docker', argv
         if argv[1:3] == ['network', 'ls'] and '--quiet' in argv:
-            return ''
+            return '\n'.join(row['Id'] for row in self.existing_networks)
+        if argv[1:3] == ['network', 'inspect'] and self.existing_networks:
+            existing = {row['Id']: row for row in self.existing_networks}
+            if all(identifier in existing for identifier in argv[3:]):
+                return json.dumps([existing[identifier] for identifier in argv[3:]])
         if argv[1] in self.resources:
             kind, operation = argv[1:3]
             rows = self.resources[kind]
@@ -148,7 +156,58 @@ class ExactRestoreTests(unittest.TestCase):
             self.invoke(docker)
         self.assertTrue(docker.resources['volume'])
 
-    def test_mutable_image_bad_label_missing_ledgers_and_route_overlap_stop_before_creation(self):
+    def test_existing_stripe_network_and_route_are_preserved(self):
+        docker = DockerBoundary()
+        network = {'Id': 'f' * 64, 'Name': 'pamofi-production_stripe_egress',
+                   'Labels': {'eu.onesa.product': 'pasofi'},
+                   'IPAM': {'Config': [{'Subnet': '10.245.244.0/28'}]}}
+        docker.existing_networks = [network]
+        original = json.dumps(docker.existing_networks, sort_keys=True)
+        docker.route = [{'dst': '10.245.244.0/28', 'dev': 'stripe-example0'}]
+        result = self.invoke(docker)
+        self.assertEqual(result['status'], 'passed')
+        create = next(argv for argv in docker.calls if argv[:3] == ['docker', 'network', 'create'])
+        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')
+        self.assertEqual(json.dumps(docker.existing_networks, sort_keys=True), original)
+        self.assertFalse(any(identifier == network['Id'] for _, identifier in docker.removed))
+        self.assertTrue(all(not rows for rows in docker.resources.values()))
+
+    def test_designated_restore_overlaps_stop_before_creation(self):
+        for subnet in ('10.245.246.0/24', '10.245.246.16/28', '10.245.244.0/22'):
+            for source in ('network', 'route'):
+                with self.subTest(subnet=subnet, source=source):
+                    docker = DockerBoundary()
+                    if source == 'network':
+                        docker.existing_networks = [{'Id': 'e' * 64, 'Name': 'unrelated-network',
+                                                     'IPAM': {'Config': [{'Subnet': subnet}]}}]
+                    else:
+                        docker.route = [{'dst': subnet}]
+                    with self.assertRaisesRegex(RESTORE.RestoreError, 'overlaps'):
+                        self.invoke(docker)
+                    self.assertFalse(any('create' in argv for argv in docker.calls))
+                    self.assertEqual(docker.removed, [])
+
+    def test_scheduler_checks_and_creation_use_the_same_disjoint_restore_range(self):
+        installer = Path(__file__).with_name('onesa').joinpath('install-restore-timer.sh').read_text()
+        script = installer.split('cat > "$tmp/pamofi-restore-drill" <<\'EOF\'\n', 1)[1].split('\nEOF\n', 1)[0]
+        lines = script.splitlines()
+        create = shlex.split(next(line for line in lines if line.startswith('docker network create ')))
+        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')
+        for prefix, make_input in (
+                ('docker network inspect ', lambda cidr: cidr + '\n'),
+                ('ip -j -4 route ', lambda cidr: json.dumps([{'dst': cidr}]))):
+            arguments = shlex.split(next(line for line in lines if line.startswith(prefix)))
+            code = arguments[arguments.index('python3') + 2]
+            for subnet, accepted in (('10.245.244.0/28', True), ('10.245.246.0/24', False),
+                                     ('10.245.246.16/28', False), ('10.245.244.0/22', False)):
+                with self.subTest(guard=prefix, subnet=subnet):
+                    # Execute only the extracted pure-Python inventory guard;
+                    # never run the installer, shell, Docker or host commands.
+                    result = subprocess.run([sys.executable, '-I', '-c', code], input=make_input(subnet),
+                                            text=True, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_mutable_image_bad_label_and_missing_ledgers_stop_before_inventory(self):
         for overrides in ({'image': 'postgres:latest'}, {'backup_label': BACKUP_LABEL + ';touch bad'}, {'expected_ledgers': {}},
                           {'bucket': 'unapproved-repository'}, {'bucket': None},
                           {'bucket': FIXTURE_BUCKET + '\nrepo1-path=/elsewhere'}):
@@ -156,11 +215,6 @@ class ExactRestoreTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaises(RESTORE.RestoreError):
                 self.invoke(docker, **overrides)
             self.assertEqual(docker.calls, [])
-        docker = DockerBoundary()
-        docker.route = [{'dst': '10.245.244.0/24'}]
-        with self.assertRaisesRegex(RESTORE.RestoreError, 'overlaps'):
-            self.invoke(docker)
-        self.assertFalse(any('create' in argv for argv in docker.calls))
 
     def test_ownership_mismatch_cannot_delete_foreign_resource(self):
         docker = DockerBoundary()
