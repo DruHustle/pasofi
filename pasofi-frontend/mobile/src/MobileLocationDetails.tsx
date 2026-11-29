@@ -68,9 +68,9 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     <h2 ref={heading} tabIndex={-1}>{hotspot.name}</h2>
     <p>{hotspot.address ?? hotspot.description}</p>
     <div className="mobile-location-actions">
-      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name}`} onClick={event => openExternal(event, hotspot.url, 'directions')}>Get directions</a>
-      <button type="button" onClick={() => void copy()} aria-label={`${hotspot.address ? 'Copy address' : 'Copy map link'} for ${hotspot.name}`}>{hotspot.address ? 'Copy address' : 'Copy map link'}</button>
       <WhatsAppLink className="mobile-location-contact" onClick={event => openExternal(event, pasofiContact.whatsappUrl, 'whatsapp')}/>
+      <button type="button" onClick={() => void copy()} aria-label={`Copy Address for ${hotspot.name}${hotspot.address ? '' : ' (map link)'}`}>Copy Address</button>
+      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Get Directions to ${hotspot.name}`} onClick={event => openExternal(event, hotspot.url, 'directions')}>Get Directions</a>
     </div>
     {copyResult?.kind === 'copied' && <p role="status">{hotspot.address ? 'Address copied.' : 'Map link copied.'}</p>}
     {copyResult?.kind === 'manual' && <label className="mobile-location-copy">{hotspot.address ? 'Copy this address' : 'Copy this map link'}<input readOnly value={hotspot.address ?? hotspot.url} aria-label={`${hotspot.address ? 'Address' : 'Map link'} for ${hotspot.name}`} ref={copyInput} onFocus={event => event.currentTarget.select()}/><span>Copy could not complete. Select the text above and copy it.</span></label>}

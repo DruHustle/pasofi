@@ -73,7 +73,7 @@
   cursor: pointer;
 }
 .pasofi-map-dialog > header button:hover { background: #edf4ff; }
-.pasofi-map-canvas, .pasofi-map-status { height: clamp(300px, 52dvh, 420px); }
+.pasofi-map-canvas, .pasofi-map-status { height: clamp(380px, 52dvh, 420px); }
 .pasofi-map-status {
   display: grid;
   place-items: center;
@@ -85,9 +85,9 @@
 .pasofi-locations-intro { margin: 0; padding: 12px 16px; color: var(--home-muted); font-size: 14px; line-height: 1.55; }
 .pasofi-location-details h3 { margin: 0 22px 6px 0; color: var(--home-navy); font-size: 16px; line-height: 1.4; }
 .pasofi-location-details p { margin: 6px 0; color: var(--home-muted); font-size: 13px; line-height: 1.5; }
-.pasofi-location-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; }
-.pasofi-location-actions :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: #084ac0; font: inherit; font-size: 13px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.pasofi-location-contact { grid-column: 1 / -1; gap: 8px; }
+.pasofi-location-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.pasofi-location-actions :is(a, button) { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: #084ac0; font: inherit; font-size: 13px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.pasofi-location-contact { gap: 8px; }
 .pasofi-whatsapp-link .pf-icon { width: 20px; height: 20px; flex-shrink: 0; color: #128c7e; }
 .pasofi-location-details :is(a, button, input):focus-visible, .pasofi-map-fallback select:focus-visible, .pasofi-map-marker:focus-visible { outline: 3px solid #0070f2; outline-offset: 2px; }
 .pasofi-location-copy-result input { width: 100%; min-width: 0; min-height: 44px; padding: 10px; border: 1px solid #8c9fa2; border-radius: 6px; font: inherit; font-size: 16px; }

@@ -148,7 +148,7 @@ test('a pin selected before the zoom frame keeps its actions visible after zoomi
     }, { once: true });
   });
   await zoomOut.click();
-  const copy = map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true });
+  const copy = map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true });
   await copy.focus(); await copy.press('Enter');
   await expect(page.locator('body')).toHaveAttribute('data-copied-location', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86');
   await expectSettledLocationPopup(map);
@@ -160,7 +160,7 @@ test('a pin selected before the zoom frame keeps its actions visible after zoomi
   expect(state.locationReads).toBe(0); expect(state.mutations).toEqual([]);
 });
 
-for (const width of [320, 390, 1280]) test('Home opens pin actions without a duplicate location list at ' + width + 'px', async ({ page }, testInfo) => {
+for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]]) test('Home opens pin actions without a duplicate location list at ' + width + 'px' + (height === 640 ? ' with 640px height' : ''), async ({ page }, testInfo) => {
   const state = await fixture(page);
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', route => {
@@ -174,7 +174,7 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copiedLocation = text; } } });
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition: () => { document.body.dataset.locationRequested = 'true'; }, watchPosition: () => { document.body.dataset.locationRequested = 'true'; } } });
   });
-  await page.setViewportSize({ width, height: 760 });
+  await page.setViewportSize({ width, height });
   await page.goto('/');
   await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
   await expect(page.getByRole('heading', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
@@ -213,35 +213,48 @@ for (const width of [320, 390, 1280]) test('Home opens pin actions without a dup
     await expect(details).toHaveCount(1);
     await expect(details.getByRole('heading', { name, exact: true })).toBeFocused();
     await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toBeVisible();
-    const directions = details.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true });
-    await expect(directions).toHaveText('Get directions');
+    const directions = details.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true });
+    await expect(directions).toHaveText('Get Directions');
     await expect(directions).toHaveAttribute('href', url);
     await expect(directions).toHaveAttribute('target', '_blank');
     await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');
-    await page.keyboard.press('Tab');
-    await expect(directions).toBeFocused();
-    const copy = details.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true });
-    const chat = details.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true });
+    const copy = details.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true });
+    const chat = details.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true });
     await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
     await expect(chat).toHaveAttribute('target', '_blank');
     await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
-    await expect(chat).toHaveText('Agent+263 715 092 221');
+    await expect(chat).toHaveText('Contact Agent');
     await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
-    for (const action of [directions, copy, chat]) {
-      const box = await action.boundingBox();
+    const rows = details.locator('.pasofi-location-actions');
+    await expect(rows.locator('a,button')).toHaveText(['Contact Agent', 'Copy Address', 'Get Directions']);
+    await expect(rows).not.toContainText('+263');
+    await page.keyboard.press('Tab'); await expect(chat).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(copy).toBeFocused();
+    await page.keyboard.press('Tab'); await expect(directions).toBeFocused();
+    const rowGeometry = await rows.evaluate(element => ({
+      width: element.getBoundingClientRect().width,
+      boxes: Array.from(element.querySelectorAll('a,button'), action => {
+        const box = action.getBoundingClientRect();
+        return { width: box.width, height: box.height, top: box.top, bottom: box.bottom };
+      }),
+    }));
+    let previousBottom = Number.NEGATIVE_INFINITY;
+    for (const box of rowGeometry.boxes) {
       // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
-      expect(Number(box!.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box!.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      expect(Number(box.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      expect(Number(box.width.toFixed(2))).toBe(Number(rowGeometry.width.toFixed(2)));
+      expect(box.top).toBeGreaterThanOrEqual(previousBottom); previousBottom = box.bottom;
     }
     await copy.focus();
     await copy.press('Enter');
     await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
-    await expect(details.getByRole('status')).toHaveText((copyLabel === 'address' ? 'Address' : 'Map link') + ' copied for ' + name + '.');
+    await expect(details.getByRole('status')).toHaveText((copyLabel === 'address' ? 'Address' : 'Map link') + ' copied.');
     await expect(copy).toBeFocused();
     await expectSettledLocationPopup(map);
     await dialog.screenshot({ path: testInfo.outputPath('location-pin-' + width + '-' + name.replaceAll(' ', '-') + '.png') });
     await copy.press('Escape');
     await expect(details).toHaveCount(0);
-    await expect(map.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveCount(0);
+    await expect(map.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveCount(0);
     await expect(pin).toBeFocused();
     await expect(dialog).toBeVisible();
     await pin.press('Enter');
@@ -291,8 +304,8 @@ test('pin actions and selected manual copying work when map tiles and clipboard 
     }
     await expect(map.getByRole('button', { name, exact: true })).toBeInViewport();
     await map.getByRole('button', { name, exact: true }).click();
-    await expect(map.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
-    const copy = map.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true });
+    await expect(map.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    const copy = map.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true });
     await copy.click();
     const field = map.getByRole('textbox', { name: name + ' ' + copyLabel, exact: true });
     await expect(field).toHaveValue(value);
@@ -332,9 +345,9 @@ test('a failed map module offers only the selected published location', async ({
     await dialog.getByRole('combobox', { name: 'Location', exact: true }).selectOption(name);
     await expect(dialog.locator('.pasofi-location-details')).toHaveCount(1);
     await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(name);
-    await expect(dialog.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
-    await expect(dialog.getByRole('link', { name: 'Agent on WhatsApp +263 715 092 221', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
-    await dialog.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true }).click();
+    await expect(dialog.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    await expect(dialog.getByRole('link', { name: 'Contact Agent on WhatsApp', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
+    await dialog.getByRole('button', { name: 'Copy Address for ' + name + (copyLabel === 'address' ? '' : ' (map link)'), exact: true }).click();
     await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
   }
   expect(state.locationReads).toBe(0);
@@ -358,7 +371,7 @@ test('a late clipboard failure cannot reopen a closed pin or move focus from ano
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
   await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
-  await map.getByRole('button', { name: 'Copy address for Kuwadzana', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true }).click();
   await map.getByRole('button', { name: 'Close popup', exact: true }).click();
   await expect(map.locator('.pasofi-location-details')).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeFocused();
@@ -372,7 +385,7 @@ test('a late clipboard failure cannot reopen a closed pin or move focus from ano
   await expect(map.getByRole('textbox')).toHaveCount(0);
   await expect(map.locator('.pasofi-location-details')).toHaveCount(1);
   await page.evaluate(() => { delete document.body.dataset.copySettled; });
-  await map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true }).click();
   await dialog.getByRole('button', { name: 'Close map' }).click();
   await page.evaluate(() => (window as unknown as { rejectLocationCopy: () => void }).rejectLocationCopy());
   await expect(page.locator('body')).toHaveAttribute('data-copy-settled', 'true');
@@ -386,11 +399,11 @@ test('signed-out Help offers the shared WhatsApp chat without submitting custome
   await page.setViewportSize({ width: 320, height: 760 });
   await page.goto('/#help');
   await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
-  const chat = page.getByRole('link', { name: 'Chat on WhatsApp +263 715 092 221', exact: true });
+  const chat = page.getByRole('link', { name: 'Chat on WhatsApp', exact: true });
   await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
   await expect(chat).toHaveAttribute('target', '_blank');
   await expect(chat).toHaveAttribute('rel', 'noopener noreferrer');
-  await expect(chat).toHaveText('Chat on WhatsApp+263 715 092 221');
+  await expect(chat).toHaveText('Chat on WhatsApp');
   await expect(chat.locator('svg')).toHaveAttribute('aria-hidden', 'true');
   await chat.focus();
   await expect(chat).toBeFocused();
