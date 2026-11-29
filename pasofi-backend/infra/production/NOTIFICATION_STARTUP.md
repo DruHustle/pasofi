@@ -120,7 +120,7 @@ credential directory is used.
 
 Install the exact reviewed `invoice-egress.py` as root-owned mode 0755 at
 `/usr/local/sbin/pasofi-invoice-egress`. The startup source pins its SHA-256 to
-`3cc17ef07cb569cffb446d6bbcaa7f9ffa973faa1d22be6a7708eb95f062ebbb`;
+`5a4f7f5cbe7e572849a927d92430a15cb91f671b3d2bfe232b593d7bbe687cf7`;
 do not replace either helper with an unreviewed version. Install
 `notification-startup.py` as root-owned mode 0755 at
 `/usr/local/sbin/pasofi-notification-startup`, and install the adjacent startup

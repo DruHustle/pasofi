@@ -109,7 +109,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes = self.positioned_review(0)
         self.assertEqual(HELPER["payment_method_control"](nodes), (160, 84))
         self.assertEqual(HELPER["review_viewport"](nodes), (0, 98, 320, 534))
-        self.assertEqual(HELPER["review_adjustment"](nodes), 40)
+        self.assertEqual(HELPER["review_adjustment"](nodes), 78)
         self.assertEqual(HELPER["review_adjustment"](self.positioned_review()), 0)
 
     def test_one_small_background_drag_precedes_the_only_safe_selector_tap(self):
@@ -119,8 +119,42 @@ class InstalledAndroidGuestTests(unittest.TestCase):
                         {"adb": adb, "capture_payment_view": Mock(),
                          "screen": Mock(side_effect=[old, positioned, popup, popup, positioned])}):
             self.assertTrue(HELPER["inspect_payment_method"](old))
-        self.assertEqual(adb.call_args_list, [call("shell", "input", "swipe", "17", "316", "17", "356", "600"),
+        self.assertEqual(adb.call_args_list, [call("shell", "input", "swipe", "17", "316", "17", "394", "600"),
                                              call("shell", "input", "tap", "160", "124"),
+                                             call("shell", "input", "keyevent", "4")])
+
+    def test_retained_positioning_undershoot_targets_interior_clearance(self):
+        retained = ET.parse(FIXTURE.with_name("installed-android-positioning-observations.xml")).getroot()
+        before, after = [list(retained.find(state).iter("node")) for state in ("before", "after")]
+        self.assertEqual(HELPER["review_viewport"](before), (0, 98, 320, 534))
+        self.assertEqual(HELPER["review_frames"](before)[0], (35, 58, 285, 110))
+        self.assertEqual(HELPER["review_adjustment"](before), 78)
+        self.assertEqual(HELPER["review_viewport"](after), (0, 99, 320, 535))
+        self.assertEqual(HELPER["review_frames"](after)[0], (35, 92, 285, 144))
+        self.assertEqual(HELPER["review_adjustment"](after), 45)
+        # The actual undershoot remains unqualified; clearance does not lower
+        # the unchanged full-control viewport acceptance boundary.
+        self.assertTrue(HELPER["checkout_review_untouched"](after))
+        self.assertNotEqual(HELPER["review_adjustment"](after), 0)
+
+    def test_retained_undershoot_can_recover_within_the_existing_two_swipe_bound(self):
+        retained = ET.parse(FIXTURE.with_name("installed-android-positioning-observations.xml")).getroot()
+        before, after = [list(retained.find(state).iter("node")) for state in ("before", "after")]
+        positioned = copy.deepcopy(after)
+        # A positioning model, not a claimed new device observation: reuse the
+        # retained undershoot as intermediate feedback, then move only content.
+        for node in positioned:
+            if node.get("text", "") in ("Payment method", "Prepare checkout") or node.get("text", "").startswith(("Provider limits:", "I have reviewed the price")):
+                x1, y1, x2, y2 = HELPER["node_bounds"](node)
+                node.set("bounds", f"[{x1},{y1 + 45}][{x2},{y2 + 45}]")
+        popup, adb = self.native_options(), Mock()
+        with patch.dict(HELPER["inspect_payment_method"].__globals__,
+                        {"adb": adb, "capture_payment_view": Mock(),
+                         "screen": Mock(side_effect=[before, after, positioned, popup, popup, positioned])}):
+            self.assertTrue(HELPER["inspect_payment_method"](before))
+        self.assertEqual(adb.call_args_list, [call("shell", "input", "swipe", "17", "316", "17", "394", "600"),
+                                             call("shell", "input", "swipe", "17", "317", "17", "362", "600"),
+                                             call("shell", "input", "tap", "160", "163"),
                                              call("shell", "input", "keyevent", "4")])
 
     def test_positioning_is_bounded_and_never_taps_an_occluded_selector(self):

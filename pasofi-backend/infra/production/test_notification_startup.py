@@ -1,6 +1,7 @@
 """Offline lifecycle regressions. All Docker/egress/health operations are fakes."""
 from copy import deepcopy
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -19,9 +20,23 @@ IMAGE = "sha256:" + "b" * 64
 INVOCATION = "c" * 32
 
 
+def private_fixture_directory(candidates=None):
+    # Hosted /tmp is normally mode1777. Production correctly rejects that
+    # ancestor even when mkdtemp's child is0700; choose a safe existing parent
+    # instead of patching the production check or changing a shared directory.
+    parents = candidates if candidates is not None else (Path.home(), Path.cwd(), Path(tempfile.gettempdir()))
+    for parent in parents:
+        try:
+            startup.check_parents(parent / "fixture-parent-check")
+            return tempfile.TemporaryDirectory(prefix="pasofi-startup-test-", dir=parent)
+        except (startup.Blocked, OSError):
+            continue
+    raise AssertionError("No writable fixture parent satisfies the production path contract")
+
+
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="pasofi-startup-test-")
+        self.directory = private_fixture_directory()
         self.root = Path(self.directory.name)
         self.patches = [patch.object(startup, "ROOT", self.root),
                         patch.object(startup, "ROOT_UID", os.getuid()),
@@ -316,6 +331,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.mutations(), [])
 
     def test_helper_digest_and_permissions_are_checked(self):
+        self.assertEqual(hashlib.sha256(Path(__file__).with_name("invoice-egress.py").read_bytes()).hexdigest(),
+                         startup.EGRESS_SHA256)
         path = self.root / "egress-helper"
         self.write(path, b"unrecognized helper")
         path.chmod(0o755)
@@ -349,6 +366,23 @@ class LifecycleTests(unittest.TestCase):
             self.assertTrue(popen.call_args.kwargs["start_new_session"])
             killpg.assert_called_once_with(43210, startup.signal.SIGKILL)
             self.assertEqual(process.communicate.call_count, 2)
+
+
+class FixtureParentTests(unittest.TestCase):
+    def test_shared_temp_parent_is_rejected_and_private_fallback_is_unchanged(self):
+        with private_fixture_directory() as directory:
+            root = Path(directory)
+            shared, private = root / "shared", root / "private"
+            shared.mkdir(mode=0o700)
+            shared.chmod(0o1777)  # Only this owned disposable fixture is changed.
+            private.mkdir(mode=0o700)
+            with self.assertRaisesRegex(startup.Blocked, "unsafe_input_parent"):
+                startup.check_parents(shared / "candidate")
+            with private_fixture_directory([shared, private]) as selected:
+                self.assertEqual(Path(selected).parent, private)
+                startup.check_parents(Path(selected) / "manifest.json")
+            self.assertEqual(shared.stat().st_mode & 0o7777, 0o1777)
+            self.assertEqual(private.stat().st_mode & 0o7777, 0o700)
 
 
 if __name__ == "__main__":

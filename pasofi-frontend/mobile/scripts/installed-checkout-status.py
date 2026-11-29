@@ -119,7 +119,12 @@ def review_adjustment(nodes):
     upper = viewport[3] - max(frame[3] for frame in frames)
     if lower > upper:
         return None
-    return max(lower, min(0, upper))
+    if lower <= 0 <= upper:
+        return 0
+    # Gesture travel is not guaranteed to equal content translation. Aim inside
+    # the allowed interval so small scrolling losses cannot leave a control
+    # against the chrome edge; fresh bounds still decide whether any tap is safe.
+    return (lower + upper) // 2
 
 
 def capture_payment_view(name):

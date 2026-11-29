@@ -263,6 +263,14 @@ def owned_network(networks: list[dict], *, required: bool) -> dict | None:
     owned = target[0] if target else None
     if owned:
         options = owned.get("Options") or {}
+        configs = owned.get("IPAM", {}).get("Config")
+        # Docker may serialize the unused allocation range as an empty string.
+        # No other IPAM configuration or extra key is part of this network.
+        exact_ipam = (type(configs) is list and len(configs) == 1 and type(configs[0]) is dict
+                      and set(configs[0]) <= {"Subnet", "Gateway", "IPRange"}
+                      and configs[0].get("Subnet") == str(SUBNET)
+                      and configs[0].get("Gateway") == GATEWAY
+                      and configs[0].get("IPRange", "") == "")
         if (owned.get("Driver") != "bridge" or owned.get("Scope") != "local"
                 or owned.get("EnableIPv6") is not False or owned.get("Internal") is not False
                 or options.get("com.docker.network.bridge.name") != BRIDGE
@@ -271,7 +279,7 @@ def owned_network(networks: list[dict], *, required: bool) -> dict | None:
                 or set(options) - {"com.docker.network.bridge.name", "com.docker.network.bridge.enable_icc",
                                    "com.docker.network.bridge.enable_ip_masquerade"}
                 or (owned.get("Labels") or {}).get(LABEL) != "v1"
-                or owned.get("IPAM", {}).get("Config") != [{"Subnet": str(SUBNET), "Gateway": GATEWAY}]):
+                or not exact_ipam):
             raise Blocked("owned_network_contract_mismatch")
     for network in networks:
         if network is not owned and (network.get("Options") or {}).get("com.docker.network.bridge.name") == BRIDGE:

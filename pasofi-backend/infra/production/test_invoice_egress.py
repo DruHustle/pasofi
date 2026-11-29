@@ -117,6 +117,32 @@ class EgressTests(unittest.TestCase):
             with self.assertRaises(egress.Blocked):
                 egress.check_inventory([item], [], [], [], required=True)
 
+    def test_docker_empty_default_iprange_preserves_the_exact_owned_network(self):
+        item = owned_network()
+        item.update(Id="f" * 64, Attachable=False)
+        item["IPAM"] = {"Driver": "default", "Options": {}, "Config": [
+            {"Subnet": "10.245.245.0/28", "IPRange": "", "Gateway": "10.245.245.1"}]}
+        self.assertIs(egress.check_inventory([item], [], [], [], required=True), item)
+        self.assertEqual(item["Containers"], {})
+
+    def test_ipam_config_accepts_only_the_exact_subnet_gateway_and_optional_empty_range(self):
+        expected = {"Subnet": str(egress.SUBNET), "Gateway": egress.GATEWAY}
+        for config in ([expected], [{**expected, "IPRange": ""}]):
+            item = owned_network()
+            item["IPAM"]["Config"] = config
+            self.assertIs(egress.owned_network([item], required=True), item)
+        invalid = ([{**expected, "IPRange": value}] for value in
+                   ("10.245.245.8/29", "10.0.0.0/8", None, False, 0))
+        cases = [*invalid, [{**expected, "AuxiliaryAddresses": {}}],
+                 [{**expected, "Subnet": "10.245.245.0/24"}],
+                 [{**expected, "Gateway": "10.245.245.2"}],
+                 [{"Subnet": str(egress.SUBNET)}], [expected, expected], [], None, expected, [None]]
+        for config in cases:
+            item = owned_network()
+            item["IPAM"]["Config"] = config
+            with self.subTest(config=config), self.assertRaisesRegex(egress.Blocked, "owned_network_contract_mismatch"):
+                egress.owned_network([item], required=True)
+
     def test_tailnet_private_and_advertised_routes_are_all_considered(self):
         data = {"Self": {"AllowedIPs": ["100.80.225.21/32"]}, "Peer": {"peer": {"PrimaryRoutes": ["10.245.245.0/28"]}},
                 "prefs": {"AdvertiseRoutes": ["10.12.0.0/16"]}, "TailscaleIPs": ["fd7a:115c:a1e0::1"]}
