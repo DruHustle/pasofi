@@ -19,13 +19,20 @@ on:
         description: Require the installed iPhone simulator to reach the enabled native account entry
         type: boolean
         default: false
+      ios_toolchain:
+        description: Keep current iOS qualification or separately qualify Xcode and iOS 27.2
+        type: choice
+        default: current
+        options:
+          - current
+          - '27.2'
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: pamofi-native-${{ github.ref }}
+  group: pamofi-native-${{ github.ref }}-${{ inputs.ios_toolchain || 'current' }}
   cancel-in-progress: true
 
 # These artifacts deliberately have no API endpoint or signing secrets.
@@ -127,13 +134,15 @@ jobs:
           retention-days: 3
 
   ios:
-    name: iOS unsigned Release simulator app (API unconfigured)
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
     outputs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
-    # Standard Intel host avoids the ARM runner capacity queue; the Xcode 26+
-    # gate and generic simulator build (all supported architectures) stay intact.
-    runs-on: macos-26-intel
+    # Preserve the current Intel qualification environment by default. The
+    # standard xcode-27 runner is an explicit, separate manual qualification.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}
     timeout-minutes: 55
+    env:
+      PASOFI_IOS_TOOLCHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain || 'current' }}
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -146,8 +155,20 @@ jobs:
           node-version: 24.22.1
           cache: npm
           cache-dependency-path: pasofi-frontend/mobile/package-lock.json
-      - name: Verify Xcode 26 or newer
+      - name: Select and verify the requested Xcode toolchain
         run: |
+          case "$PASOFI_IOS_TOOLCHAIN" in
+            current) ;;
+            27.2)
+              export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+              test -d "$DEVELOPER_DIR"
+              test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+              test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+              test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
+              printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+              ;;
+            *) echo '::error::Unsupported iOS qualification toolchain'; exit 1 ;;
+          esac
           xcodebuild -version
           xcode_major=$(xcodebuild -version | awk '/^Xcode / {split($2, version, "."); print version[1]}')
           test "$xcode_major" -ge 26
@@ -392,3 +413,4 @@ jobs:
       build_run: ${{ format('{0}', github.run_id) }}
       archive_sha256: ${{ needs.ios.outputs.configured_sha256 }}
       require_connection: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection == true }}
+      ios_toolchain: ${{ inputs.ios_toolchain || 'current' }}

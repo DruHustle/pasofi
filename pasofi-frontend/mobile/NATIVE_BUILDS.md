@@ -213,6 +213,35 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
 
 Official requirements: [Capacitor 8 migration guide](https://capacitorjs.com/docs/updating/8-0) and [environment setup](https://capacitorjs.com/docs/getting-started/environment-setup). The official GitHub [macOS 26 runner image](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md) documents installed Xcode versions. Workflow actions are pinned to verified commits in the official `actions` repositories.
 
+### Separate Xcode and iOS 27.2 qualification
+
+Manual **Build PasoFi native previews** runs may select `ios_toolchain=27.2`.
+The default `current` option retains the existing macOS 26 build and installed
+observer environments, including the iOS 26 Home-return investigation. Separate
+toolchain runs use separate concurrency groups. The internal store-release
+workflow remains unchanged; this option does not publish a build or qualify it
+for distribution.
+
+The 27.2 option uses GitHub's standard `xcode-27` ARM64 runner and explicitly sets
+`DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer`. It requires Xcode
+27.2 build `27B52` and both iPhoneOS and simulator SDK version 27.2. The installed
+observer verifies those build values in the exact packaged application, then
+selects the available **iPhone 17 on iOS 27.2**. It does not fall back to another
+runtime. The independent observer uses the same selected Xcode, and retained
+observations include its Xcode version, requested toolchain, runtime inventory
+and selected device. Existing source/hash, connection, navigation and payment
+assertions still apply. Direct installed-observer dispatches must select the
+same toolchain used to build the supplied archive.
+
+The official [runner image inventory](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+lists Xcode 27.2, its SDKs and iOS 27.2 simulators. GitHub's
+[runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+lists `xcode-27` as a standard runner, free for this public repository; the paid
+`xcode-27-xlarge` runner is not selected. Runner images can change, so the runtime
+checks are authoritative. A missing or interrupted runtime fails qualification;
+it is not retried into a passing application result. Actual successful 27.2 build
+and installed-observer evidence remains required before changing store tooling.
+
 ### Verified Onesa sign-in return
 
 The signed apps support `https://pasofi.mobile.onesa.eu/native/onesa-callback.html`.
