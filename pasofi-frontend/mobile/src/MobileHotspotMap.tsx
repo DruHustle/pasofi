@@ -21,6 +21,8 @@ export default function MobileHotspotMap() {
     const hotspotMap = map(container.current, { maxZoom: 19, scrollWheelZoom: false });
     activeMap.current = hotspotMap;
     hotspotMap.attributionControl.setPrefix(false);
+    // A view makes added markers initialize their DOM before keyboard setup.
+    hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [44, 44], maxZoom: 16 });
     const tiles = tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       referrerPolicy: 'strict-origin',
@@ -94,7 +96,6 @@ export default function MobileHotspotMap() {
       return pin;
     });
     hotspotMap.on('resize', () => currentPopup.current?.updateLayout());
-    hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [44, 44], maxZoom: 16 });
 
     return () => {
       currentPopup.current = null;
