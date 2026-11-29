@@ -65,12 +65,50 @@ def offered_catalogue_retry(nodes):
 
 
 def card_eligibility_ready(nodes):
-    return (locate("Card or mobile wallet", nodes=nodes) is not None
+    return (locate("Card or mobile wallet", exact=True, nodes=nodes) is not None
             and locate("Provider limits:", nodes=nodes) is not None)
 
 
-def visible(label, allow_scroll=False, exact=False):
-    end = time.monotonic() + 55
+def payment_method_control(nodes):
+    for node in nodes:
+        if node.get("enabled") == "true" and node.get("clickable") == "true":
+            point = locate("Payment method", exact=True, nodes=[node])
+            if point is not None:
+                return point
+    return None
+
+
+def checkout_review_untouched(nodes):
+    return (payment_method_control(nodes) is not None
+            and locate("Provider limits:", nodes=nodes) is not None
+            and any(node.get("class") == "android.widget.CheckBox" and node.get("checked") == "false"
+                    and locate("I have reviewed the price", nodes=[node]) is not None for node in nodes)
+            and any(node.get("enabled") == "false"
+                    and locate("Prepare checkout", exact=True, nodes=[node]) is not None for node in nodes))
+
+
+def inspect_payment_method(nodes):
+    # Android's collapsed HTML select exposes its accessible name, but can omit
+    # its selected value. Read the real option list once, without selecting it.
+    point = payment_method_control(nodes)
+    if point is None or not checkout_review_untouched(nodes):
+        return False
+    print("Inspecting the offered payment method options once without changing selection or consent", flush=True)
+    try:
+        adb("shell", "input", "tap", str(point[0]), str(point[1]))
+        visible("Card or mobile wallet", exact=True, timeout=8)
+    finally:
+        adb("shell", "input", "keyevent", "4")
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        if checkout_review_untouched(screen()):
+            return True
+        time.sleep(1)
+    raise RuntimeError("The payment selector did not return to the unchanged checkout review")
+
+
+def visible(label, allow_scroll=False, exact=False, timeout=55):
+    end = time.monotonic() + timeout
     while time.monotonic() < end:
         point = locate(label, exact=exact)
         if point is not None:
@@ -197,6 +235,7 @@ if __name__ == "__main__":
         opened_checkout = False
         selected_online = False
         retried_catalogue = False
+        inspected_method_options = False
         while time.monotonic() < end:
             nodes = screen()
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
@@ -230,7 +269,12 @@ if __name__ == "__main__":
                     or locate("Checking payment methods", nodes=nodes)):
                 time.sleep(1)
                 continue
-            if opened_checkout and card_eligibility_ready(nodes):
+            card_ready = card_eligibility_ready(nodes)
+            if (opened_checkout and not card_ready and not inspected_method_options
+                    and checkout_review_untouched(nodes)):
+                inspected_method_options = True
+                card_ready = inspect_payment_method(nodes)
+            if opened_checkout and card_ready:
                 print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method and provider limits are visible; no order, pairing, payment or wallet authorization was attempted.", flush=True)
                 break
             if not selected_online and (locate("Cash location", nodes=nodes) or locate("Cash bundle", nodes=nodes)):
