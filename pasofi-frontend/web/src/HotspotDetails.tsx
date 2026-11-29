@@ -1,0 +1,73 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { hotspots } from './hotspot-locations';
+
+type Props = {
+  hotspot: typeof hotspots[number];
+  isActive?: () => boolean;
+  updateLayout?: () => void;
+  focusHeading?: boolean;
+};
+
+export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }: Props) {
+  const heading = useRef<HTMLHeadingElement>(null), manualCopy = useRef<HTMLInputElement>(null);
+  const mounted = useRef(false), copyRequest = useRef(0);
+  const [copyResult, setCopyResult] = useState<{ message: string; manualValue?: string } | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; copyRequest.current++; };
+  }, []);
+  // Copy feedback can change a popup's height after Leaflet initially positions it.
+  useLayoutEffect(() => { updateLayout?.(); });
+  useLayoutEffect(() => { if (focusHeading) heading.current?.focus({ preventScroll: true }); }, [focusHeading]);
+  useLayoutEffect(() => {
+    if (copyResult?.manualValue && manualCopy.current?.isConnected && isActive?.() !== false) {
+      manualCopy.current.focus({ preventScroll: true });
+      manualCopy.current.select();
+      manualCopy.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [copyResult, isActive]);
+
+  async function copyLocation() {
+    const request = ++copyRequest.current;
+    const label = hotspot.address ? 'Address' : 'Map link';
+    const value = hotspot.address ?? hotspot.url;
+    setCopyResult(null);
+    try {
+      await navigator.clipboard.writeText(value);
+      if (mounted.current && request === copyRequest.current && isActive?.() !== false) {
+        setCopyResult({ message: `${label} copied for ${hotspot.name}.` });
+      }
+    } catch {
+      if (mounted.current && request === copyRequest.current && isActive?.() !== false) {
+        setCopyResult({ message: `Copy is unavailable. Select the ${label.toLowerCase()} below and copy it.`, manualValue: value });
+      }
+    }
+  }
+
+  return <div className="pasofi-location-details">
+    <h3 ref={heading} tabIndex={-1}>{hotspot.name}</h3>
+    <p>{hotspot.address ?? hotspot.description}</p>
+    <div className="pasofi-location-actions">
+      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name} in Google Maps`}>Get directions</a>
+      <button type="button" aria-label={`Copy ${hotspot.address ? 'address' : 'map link'} for ${hotspot.name}`} onClick={() => void copyLocation()}>Copy {hotspot.address ? 'address' : 'map link'}</button>
+    </div>
+    {copyResult && <div className="pasofi-location-copy-result">
+      <p role="status">{copyResult.message}</p>
+      {copyResult.manualValue && <input ref={manualCopy} readOnly aria-label={`${hotspot.name} ${hotspot.address ? 'address' : 'map link'}`} value={copyResult.manualValue} onFocus={event => event.currentTarget.select()}/>}
+    </div>}
+  </div>;
+}
+
+// A map-module failure still exposes one selected place, never a growing card list.
+export function HotspotMapFallback() {
+  const [name, setName] = useState('');
+  const hotspot = hotspots.find(value => value.name === name);
+  return <div className="pasofi-map-fallback">
+    <p role="status">The map could not load. Choose a location for its details and directions.</p>
+    <label>Location<select value={name} onChange={event => setName(event.target.value)}>
+      <option value="">Choose a location</option>
+      {hotspots.map(value => <option key={value.name} value={value.name}>{value.name}</option>)}
+    </select></label>
+    {hotspot && <HotspotDetails key={hotspot.name} hotspot={hotspot}/>}
+  </div>;
+}

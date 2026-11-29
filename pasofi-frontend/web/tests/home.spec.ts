@@ -60,7 +60,7 @@ const publishedLocations = [
   { name: 'Lawfield Farm', url: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86', copyLabel: 'map link', value: 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86' },
 ];
 
-for (const width of [320, 390, 1280]) test(`Home opens the location hub without duplicate cards at ${width}px`, async ({ page }, testInfo) => {
+for (const width of [320, 390, 1280]) test('Home opens pin actions without a duplicate location list at ' + width + 'px', async ({ page }, testInfo) => {
   const state = await fixture(page);
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', route => {
@@ -85,52 +85,63 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
   await opener.click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
-  const locations = dialog.getByRole('list', { name: 'PasoFi locations' });
   await expect(map).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Close map' })).toBeFocused();
   await expect(dialog.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();
   await expect.poll(() => tileRequests).toBeGreaterThan(0);
   await expect.poll(() => map.locator('img.leaflet-tile-loaded').count()).toBeGreaterThan(0);
-  await expect(locations.getByRole('listitem')).toHaveCount(2);
-  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
-  await expect(locations.getByText('Use the published map pin to find this location.', { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
 
-  // The overview pins and the cards both open the corresponding published place.
-  for (const { name, url } of publishedLocations) {
+  // Both button keys expose one place's actions inside its pin popup.
+  for (const { name, url, copyLabel, value } of publishedLocations) {
+    await dialog.getByRole('button', { name: 'Show all locations', exact: true }).click();
     const pin = map.getByRole('button', { name, exact: true });
     await expect(pin).toBeInViewport();
-    await pin.click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
-    await map.getByRole('button', { name: 'Close popup' }).click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
-  }
-
-  for (const { name, url, copyLabel, value } of publishedLocations) {
-    const card = locations.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Show ${name} on map`, exact: true }) });
-    const directions = card.getByRole('link', { name: `Directions to ${name} in Google Maps`, exact: true });
+    await pin.focus();
+    await pin.press(name === 'Kuwadzana' ? 'Enter' : 'Space');
+    const details = map.locator('.pasofi-location-details');
+    await expect(details).toHaveCount(1);
+    await expect(details.getByRole('heading', { name, exact: true })).toBeFocused();
+    await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toBeVisible();
+    const directions = details.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true });
+    await expect(directions).toHaveText('Get directions');
     await expect(directions).toHaveAttribute('href', url);
     await expect(directions).toHaveAttribute('target', '_blank');
     await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');
-    await directions.scrollIntoViewIfNeeded();
-    const box = await directions.boundingBox();
-    expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
-    const copy = card.getByRole('button', { name: `Copy ${copyLabel} for ${name}`, exact: true });
-    await expect(copy).toHaveText('Copy ' + copyLabel);
-    await copy.click();
+    await page.keyboard.press('Tab');
+    await expect(directions).toBeFocused();
+    const copy = details.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true });
+    for (const action of [directions, copy]) {
+      const box = await action.boundingBox();
+      expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
+    }
+    await copy.focus();
+    await copy.press('Enter');
     await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
-    await expect(card.getByRole('status')).toHaveText(`${copyLabel === 'address' ? 'Address' : 'Map link'} copied for ${name}.`);
-    await card.getByRole('button', { name: `Show ${name} on map`, exact: true }).focus();
-    await page.keyboard.press('Enter');
-    await expect(map.getByRole('button', { name, exact: true })).toBeFocused();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
-    await map.getByRole('button', { name: 'Close popup' }).click();
-    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
+    await expect(details.getByRole('status')).toHaveText((copyLabel === 'address' ? 'Address' : 'Map link') + ' copied for ' + name + '.');
+    await expect(copy).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('location-pin-' + width + '-' + name.replaceAll(' ', '-') + '.png'), fullPage: true });
+    await copy.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(map.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await expect(dialog).toBeVisible();
+    await pin.press('Enter');
+    const close = map.getByRole('button', { name: 'Close popup' });
+    await close.focus();
+    await close.press(name === 'Kuwadzana' ? 'Space' : 'Escape');
+    await expect(details).toHaveCount(0);
+    await expect(pin).toBeFocused();
+    await expect(dialog).toBeVisible();
   }
+  await dialog.getByRole('button', { name: 'Show all locations', exact: true }).click();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath(`locations-hub-${width}.png`), fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('locations-hub-' + width + '.png'), fullPage: true });
 
+  await dialog.getByRole('button', { name: 'Close map' }).focus();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(opener).toBeFocused();
@@ -143,7 +154,7 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
   expect(state.mutations).toEqual([]);
 });
 
-test('location cards and manual copying remain useful when map tiles and clipboard are unavailable', async ({ page }) => {
+test('pin actions and selected manual copying work when map tiles and clipboard are unavailable', async ({ page }, testInfo) => {
   const state = await fixture(page);
   await page.route('https://tile.openstreetmap.org/**', route => route.abort('failed'));
   await page.addInitScript(() => {
@@ -153,17 +164,94 @@ test('location cards and manual copying remain useful when map tiles and clipboa
   await page.goto('/');
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
-  await expect(dialog.getByText('Map background is unavailable. The location details and Google Maps directions below are still available.', { exact: true })).toBeVisible();
+  const map = dialog.getByRole('region', { name: 'Hotspot map' });
+  await expect(dialog.getByText('Map background is unavailable. Select a pin for its location details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   for (const { name, url, copyLabel, value } of publishedLocations) {
-    await expect(dialog.getByRole('link', { name: `Directions to ${name} in Google Maps`, exact: true })).toHaveAttribute('href', url);
-    await dialog.getByRole('button', { name: `Copy ${copyLabel} for ${name}`, exact: true }).click();
-    const field = dialog.getByRole('textbox', { name: `${name} ${copyLabel}`, exact: true });
+    await dialog.getByRole('button', { name: 'Show all locations', exact: true }).click();
+    await map.getByRole('button', { name, exact: true }).click();
+    await expect(map.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    const copy = map.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true });
+    await copy.click();
+    const field = map.getByRole('textbox', { name: name + ' ' + copyLabel, exact: true });
     await expect(field).toHaveValue(value);
     await expect(field).toBeFocused();
     expect(await field.evaluate((input: HTMLInputElement) => input.readOnly && input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
-    await expect(dialog.getByText(`Copy is unavailable. Select the ${copyLabel} below and copy it.`, { exact: true })).toBeVisible();
+    await expect.poll(() => field.evaluate(input => {
+      const field = input.getBoundingClientRect(), map = input.closest('.pasofi-map-canvas')!.getBoundingClientRect();
+      return field.top >= map.top && field.bottom <= map.bottom && field.left >= map.left && field.right <= map.right;
+    })).toBe(true);
+    await expect(map.getByText('Copy is unavailable. Select the ' + copyLabel + ' below and copy it.', { exact: true })).toBeVisible();
+    await copy.click();
+    await expect(field).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('location-manual-copy-' + name.replaceAll(' ', '-') + '-320.png'), fullPage: true });
+    await map.getByRole('button', { name: 'Close popup' }).click();
+    await expect(field).toHaveCount(0);
+    await expect(map.getByRole('button', { name, exact: true })).toBeFocused();
   }
   expect(state.locationReads).toBe(0);
+  expect(state.mutations).toEqual([]);
+});
+
+test('a failed map module offers only the selected published location', async ({ page }) => {
+  const state = await fixture(page);
+  await page.route(/\/(?:src\/HotspotMap\.tsx|assets\/HotspotMap-[^/]+\.js)(?:\?.*)?$/, route => route.abort('failed'));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.body.dataset.copiedLocation = text; } } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
+  await expect(dialog.getByText('The map could not load. Choose a location for its details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Hotspot map' })).toHaveCount(0);
+  await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
+  await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
+  for (const { name, url, copyLabel, value } of publishedLocations) {
+    await dialog.getByRole('combobox', { name: 'Location', exact: true }).selectOption(name);
+    await expect(dialog.locator('.pasofi-location-details')).toHaveCount(1);
+    await expect(dialog.getByRole('heading', { level: 3 })).toHaveText(name);
+    await expect(dialog.getByRole('link', { name: 'Directions to ' + name + ' in Google Maps', exact: true })).toHaveAttribute('href', url);
+    await dialog.getByRole('button', { name: 'Copy ' + copyLabel + ' for ' + name, exact: true }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied-location', value);
+  }
+  expect(state.locationReads).toBe(0);
+  expect(state.mutations).toEqual([]);
+});
+
+test('a late clipboard failure cannot reopen a closed pin or move focus from another location', async ({ page }) => {
+  const state = await fixture(page);
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort('failed'));
+  await page.addInitScript(() => {
+    const runtime = window as unknown as { rejectLocationCopy: () => void };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: () => new Promise<void>((_, reject) => {
+        runtime.rejectLocationCopy = () => reject(new Error('Delayed clipboard failure'));
+      }).finally(() => { document.body.dataset.copySettled = 'true'; }),
+    } });
+  });
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Hotspot locations', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
+  const map = dialog.getByRole('region', { name: 'Hotspot map' });
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+  await map.getByRole('button', { name: 'Copy address for Kuwadzana', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  await page.evaluate(() => (window as unknown as { rejectLocationCopy: () => void }).rejectLocationCopy());
+  await expect(page.locator('body')).toHaveAttribute('data-copy-settled', 'true');
+  await expect(map.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeFocused();
+  await expect(map.getByRole('textbox')).toHaveCount(0);
+  await expect(map.locator('.pasofi-location-details')).toHaveCount(1);
+  await page.evaluate(() => { delete document.body.dataset.copySettled; });
+  await map.getByRole('button', { name: 'Copy map link for Lawfield Farm', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Close map' }).click();
+  await page.evaluate(() => (window as unknown as { rejectLocationCopy: () => void }).rejectLocationCopy());
+  await expect(page.locator('body')).toHaveAttribute('data-copy-settled', 'true');
+  await expect(opener).toBeFocused();
+  await expect(dialog).toHaveCount(0);
   expect(state.mutations).toEqual([]);
 });
 

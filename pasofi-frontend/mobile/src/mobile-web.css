@@ -155,15 +155,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 
 .mobile-locations{margin:20px 0}
 .mobile-locations>p{margin:0 0 12px;font-size:13px;line-height:1.6;color:#55697a}
-.mobile-location-list{display:grid;gap:10px;list-style:none;margin:0;padding:0}
-.mobile-location-list>li{display:flex;gap:12px;align-items:flex-start;min-width:0;padding:16px;background:#fff;border:1px solid #dfe6ee;border-radius:14px}
-.mobile-location-list>li>div{min-width:0}
-.mobile-location-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:10px;background:#e7efff;color:#0057d9}
-.mobile-app .mobile-location-list :is(h2,h3){margin:0 0 5px;font-size:17px;line-height:1.4;color:var(--pf-navy)}
-.mobile-location-list p{margin:0;color:#55697a;font-size:13px;line-height:1.6}
-.mobile-location-list .pf-text-link{font-size:13px;white-space:normal}
-.mobile-location-list [role=status]{margin-top:6px}
-@media(min-width:600px){.mobile-location-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* Dedicated locations hub: map interaction stays below the shared header. */
 .mobile-location-map{margin:16px 0 12px}
@@ -173,12 +164,21 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-map-marker::before{content:"";display:block;position:absolute;width:32px;height:32px;left:6px;top:2px;border:3px solid #fff;border-radius:50% 50% 50% 0;background:#0070f2;box-shadow:0 2px 6px #001a3366;transform:rotate(-45deg)}
 .mobile-map-marker::after{content:"";position:absolute;left:18px;top:14px;width:8px;height:8px;background:#fff;border-radius:50%}
 .mobile-map-marker:focus-visible{outline:3px solid #001a33;outline-offset:3px;border-radius:10px}
-.mobile-map-popup{max-width:220px;color:#001a33;font-size:13px}
-.mobile-app .mobile-map-popup p{margin:5px 0;font-size:12px;line-height:1.5}
-.mobile-app .mobile-map-popup a{display:flex;align-items:center;min-height:44px;color:#003a99;font-weight:700}
-.mobile-map-status{margin:10px 0;padding:14px;border:1px solid #dfe6ee;border-radius:12px;background:#fff;font-size:13px;line-height:1.6;color:#55697a}
-.mobile-location-actions{display:flex;align-items:center;flex-wrap:wrap;column-gap:14px;row-gap:4px;margin-top:8px}
-.mobile-location-actions .mobile-secondary{font-size:13px;min-height:44px;color:var(--pf-navy)}
+.mobile-map-popup{color:#001a33;font-size:13px}
+.mobile-map-canvas .leaflet-popup a.leaflet-popup-close-button{width:44px;height:44px;line-height:44px}
+.mobile-map-canvas .leaflet-popup-content{margin:16px 20px}
+.mobile-map-canvas .leaflet-popup-scrolled{overscroll-behavior:contain}
+.mobile-app .mobile-location-details h2{margin:0 22px 6px 0;color:var(--pf-navy);font-size:16px;line-height:1.4}
+.mobile-app .mobile-location-details p{margin:6px 0;color:#55697a;font-size:13px;line-height:1.5}
+.mobile-map-status,.mobile-map-tile-status{margin:10px 0;padding:14px;border:1px solid #dfe6ee;border-radius:12px;background:#fff;font-size:13px;line-height:1.6;color:#55697a}
+.mobile-location-actions{display:grid;gap:2px}
+.mobile-location-actions :is(a,button){display:flex;align-items:center;min-height:44px;padding:4px 0;border:0;background:transparent;color:#003a99;font:inherit;font-size:13px;font-weight:700;text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.mobile-location-details :is(a,button,input):focus-visible,.mobile-map-fallback select:focus-visible{outline:3px solid #0070f2;outline-offset:2px}
 .mobile-location-copy{display:grid;gap:6px;margin-top:12px;font-size:13px;color:#55697a}
-.mobile-location-copy input{width:100%;min-width:0;min-height:44px;padding:9px;border:1px solid #cfdbe5;border-radius:8px;background:#fff;color:var(--pf-navy);font-size:14px}
+.mobile-location-copy input{width:100%;min-width:0;min-height:44px;padding:9px;border:1px solid #cfdbe5;border-radius:8px;background:#fff;color:var(--pf-navy);font-size:16px}
+.mobile-map-fallback{padding:16px;border:1px solid #dfe6ee;border-radius:12px;background:#fff}
+.mobile-map-fallback>p{margin:0 0 12px}
+.mobile-map-fallback>label{display:grid;gap:6px}
+.mobile-map-fallback select{width:100%;min-height:44px;padding:8px;font:inherit}
+.mobile-map-fallback .mobile-location-details{margin-top:16px}
 @media(min-width:600px){.mobile-app .mobile-map-canvas{height:400px;max-height:65dvh}}

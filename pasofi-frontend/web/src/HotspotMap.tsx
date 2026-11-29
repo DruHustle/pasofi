@@ -1,47 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { divIcon, latLngBounds, map, marker, tileLayer } from 'leaflet';
+import { createPortal } from 'react-dom';
+import { divIcon, latLngBounds, map, marker, tileLayer, type Popup } from 'leaflet';
 import { hotspots } from './hotspot-locations';
-import Icon from './Icon';
+import { HotspotDetails } from './HotspotDetails';
 import 'leaflet/dist/leaflet.css';
 
+type OpenLocation = {
+  id: number; hotspot: typeof hotspots[number]; content: HTMLDivElement; popup: Popup;
+  isActive: () => boolean; updateLayout: () => void;
+};
+
 export default function HotspotMap() {
-  const container = useRef<HTMLDivElement>(null);
-  const activeMap = useRef<ReturnType<typeof map> | null>(null);
-  const pins = useRef<Record<string, ReturnType<typeof marker>>>({});
-  const manualCopy = useRef<HTMLInputElement>(null);
+  const container = useRef<HTMLDivElement>(null), activeMap = useRef<ReturnType<typeof map> | null>(null);
+  const currentPopup = useRef<OpenLocation | null>(null);
+  const [openLocation, setOpenLocation] = useState<OpenLocation | null>(null);
   const [tilesUnavailable, setTilesUnavailable] = useState(false);
-  const [copyResult, setCopyResult] = useState<{ name: string; message: string; manualValue?: string } | null>(null);
-
-  function showLocation(name: string) {
-    const pin = pins.current[name];
-    if (!pin || !activeMap.current) return;
-    activeMap.current.setView(pin.getLatLng(), 15, { animate: false });
-    pin.openPopup();
-    container.current?.scrollIntoView({ block: 'nearest' });
-    pin.getElement()?.focus({ preventScroll: true });
-  }
-
-  async function copyLocation(hotspot: typeof hotspots[number]) {
-    const label = hotspot.address ? 'Address' : 'Map link';
-    const value = hotspot.address ?? hotspot.url;
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyResult({ name: hotspot.name, message: `${label} copied for ${hotspot.name}.` });
-    } catch {
-      setCopyResult({ name: hotspot.name, message: `Copy is unavailable. Select the ${label.toLowerCase()} below and copy it.`, manualValue: value });
-    }
-  }
-
-  useEffect(() => {
-    if (copyResult?.manualValue) {
-      manualCopy.current?.focus();
-      manualCopy.current?.select();
-    }
-  }, [copyResult]);
 
   useEffect(() => {
     if (!container.current) return;
-
     const hotspotMap = map(container.current, { maxZoom: 19, scrollWheelZoom: false });
     activeMap.current = hotspotMap;
     hotspotMap.attributionControl.setPrefix(false);
@@ -49,58 +25,99 @@ export default function HotspotMap() {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
       referrerPolicy: 'strict-origin',
     });
-    let hasLoadedTile = false;
-    tiles.on('tileload', () => {
-      hasLoadedTile = true;
-      setTilesUnavailable(false);
-    });
+    let hasLoadedTile = false, opening = 0;
+    tiles.on('tileload', () => { hasLoadedTile = true; setTilesUnavailable(false); });
     tiles.on('load', () => setTilesUnavailable(!hasLoadedTile));
     tiles.addTo(hotspotMap);
 
-    const pin = divIcon({ className: 'pasofi-map-marker', iconSize: [40, 40], iconAnchor: [20, 37], popupAnchor: [0, -34] });
-    for (const hotspot of hotspots) {
-      const popup = document.createElement('div');
-      popup.className = 'pasofi-map-popup';
-      const name = document.createElement('strong');
-      name.textContent = hotspot.name;
-      const description = document.createElement('p');
-      description.textContent = hotspot.address ?? hotspot.description ?? '';
-      const link = document.createElement('a');
-      link.href = hotspot.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'Open in Google Maps';
-      popup.append(name, description, link);
-      const location = marker(hotspot.position, { icon: pin, title: hotspot.name });
-      location.addTo(hotspotMap).bindPopup(popup);
-      location.getElement()?.setAttribute('aria-label', hotspot.name);
-      pins.current[hotspot.name] = location;
-    }
+    const icon = divIcon({ className: 'pasofi-map-marker', iconSize: [40, 40], iconAnchor: [20, 37], popupAnchor: [0, -34] });
+    const pins = hotspots.map(hotspot => {
+      const content = document.createElement('div');
+      content.className = 'pasofi-map-popup';
+      const pin = marker(hotspot.position, { icon, title: hotspot.name }).addTo(hotspotMap).bindPopup(content, {
+        minWidth: 180, maxWidth: 240, autoPanPadding: [12, 12],
+      });
+      const element = pin.getElement()!;
+      element.setAttribute('aria-label', hotspot.name);
+      element.addEventListener('keydown', event => {
+        if (event.key === ' ') { event.preventDefault(); event.stopPropagation(); pin.openPopup(); }
+      });
+      pin.on('popupopen', () => {
+        const popup = pin.getPopup()!;
+        const popupElement = popup.getElement()!;
+        popupElement.inert = false;
+        popupElement.removeAttribute('aria-hidden');
+        popupElement.querySelector('.leaflet-popup-close-button')?.setAttribute('tabindex', '0');
+        popupElement.onkeydown = event => {
+          const closesPopup = event.key === 'Escape' || (event.key === ' ' && (event.target as Element).closest('.leaflet-popup-close-button'));
+          if (closesPopup) { event.preventDefault(); event.stopPropagation(); pin.closePopup(); }
+        };
+        const opened: OpenLocation = {
+          id: ++opening, hotspot, content, popup,
+          isActive: () => currentPopup.current === opened && popup.isOpen(),
+          updateLayout: () => {
+            if (currentPopup.current !== opened) return;
+            const focused = content.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+            const selection = focused instanceof HTMLInputElement ? [focused.selectionStart, focused.selectionEnd] : null;
+            const scroller = popupElement.querySelector('.leaflet-popup-content');
+            const scrollTop = scroller?.scrollTop ?? 0;
+            popup.options.maxWidth = Math.max(180, Math.min(240, hotspotMap.getSize().x - 64));
+            popup.options.maxHeight = Math.max(100, hotspotMap.getSize().y - 100);
+            // Leaflet detaches/reinserts its content during update(), which loses DOM focus.
+            popup.update();
+            if (scroller) scroller.scrollTop = scrollTop;
+            if (currentPopup.current === opened && focused?.isConnected) {
+              focused.focus({ preventScroll: true });
+              if (focused instanceof HTMLInputElement && selection) focused.setSelectionRange(selection[0], selection[1]);
+              focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+          },
+        };
+        currentPopup.current = opened;
+        setOpenLocation(opened);
+      });
+      pin.on('popupclose', () => {
+        const popupElement = pin.getPopup()?.getElement();
+        const restoreFocus = popupElement?.contains(document.activeElement);
+        // Leaflet keeps a closing popup in the DOM for its fade animation.
+        if (popupElement) {
+          popupElement.inert = true;
+          popupElement.setAttribute('aria-hidden', 'true');
+          popupElement.querySelector('.leaflet-popup-close-button')?.setAttribute('tabindex', '-1');
+        }
+        if (currentPopup.current?.content === content) {
+          currentPopup.current = null;
+          setOpenLocation(null);
+        }
+        if (restoreFocus) element.focus({ preventScroll: true });
+      });
+      return pin;
+    });
+    hotspotMap.on('resize', () => currentPopup.current?.updateLayout());
     hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [40, 40], maxZoom: 16 });
 
     return () => {
+      currentPopup.current = null;
+      pins.forEach(pin => pin.off());
       tiles.off();
       hotspotMap.remove();
       activeMap.current = null;
-      pins.current = {};
     };
   }, []);
 
+  function showAll() {
+    const hotspotMap = activeMap.current;
+    if (!hotspotMap) return;
+    hotspotMap.closePopup();
+    hotspotMap.fitBounds(latLngBounds(hotspots.map(hotspot => hotspot.position)), { padding: [40, 40], maxZoom: 16, animate: false });
+    container.current?.focus({ preventScroll: true });
+  }
+
   return <>
-    <p className="pasofi-locations-intro">Choose a location to view its map pin. Ask the local agent about opening hours and current Wi-Fi availability.</p>
-    <div id="pasofi-hotspot-map" ref={container} className="pasofi-map-canvas" role="region" aria-label="Hotspot map"/>
-    {tilesUnavailable && <p className="pasofi-map-tile-status" role="status">Map background is unavailable. The location details and Google Maps directions below are still available.</p>}
-    <ul className="pasofi-location-list" aria-label="PasoFi locations">{hotspots.map(hotspot => <li key={hotspot.name}>
-      <h3><button type="button" aria-label={`Show ${hotspot.name} on map`} aria-controls="pasofi-hotspot-map" onClick={() => showLocation(hotspot.name)}><Icon name="location"/><span>{hotspot.name}</span><Icon name="arrow"/></button></h3>
-      <p>{hotspot.address ?? hotspot.description}</p>
-      <div className="pasofi-location-actions">
-        <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${hotspot.name} in Google Maps`}>Google Maps directions</a>
-        <button type="button" aria-label={`Copy ${hotspot.address ? 'address' : 'map link'} for ${hotspot.name}`} onClick={() => void copyLocation(hotspot)}>Copy {hotspot.address ? 'address' : 'map link'}</button>
-      </div>
-      {copyResult?.name === hotspot.name && <div className="pasofi-location-copy-result">
-        <p role="status">{copyResult.message}</p>
-        {copyResult.manualValue && <input ref={manualCopy} readOnly aria-label={`${hotspot.name} ${hotspot.address ? 'address' : 'map link'}`} value={copyResult.manualValue} onFocus={event => event.currentTarget.select()}/>}
-      </div>}
-    </li>)}</ul>
+    <p className="pasofi-locations-intro">Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.</p>
+    <div ref={container} className="pasofi-map-canvas" role="region" aria-label="Hotspot map"/>
+    {openLocation && createPortal(<HotspotDetails hotspot={openLocation.hotspot} isActive={openLocation.isActive} updateLayout={openLocation.updateLayout} focusHeading/>, openLocation.content, String(openLocation.id))}
+    {tilesUnavailable && <p className="pasofi-map-tile-status" role="status">Map background is unavailable. Select a pin for its location details and directions.</p>}
+    <button type="button" className="pf-text-link pasofi-map-overview" onClick={showAll}>Show all locations</button>
   </>;
 }

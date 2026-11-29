@@ -439,14 +439,28 @@ final class ConfiguredAccessTests: XCTestCase {
         }
         for (name, action, confirmation) in [("Kuwadzana", "Copy address", "Address copied."), ("Lawfield Farm", "Copy map link", "Map link copied.")] {
             let directions = app.links.matching(NSPredicate(format: "label ==[c] %@", "Directions to " + name)).firstMatch
-            guard show(directions, in: app) else { XCTFail("The public location lacks its directions link: " + name); return }
             let copy = button(app, action + " for " + name)
-            guard show(copy, in: app) else { XCTFail("The public location lacks its labelled copy action: " + name); return }
+            guard !directions.exists, !copy.exists else { XCTFail("Location actions must stay inside a selected map pin popup: " + name); return }
+            let pin = button(app, name)
+            guard show(pin, in: app) else { XCTFail("The hotspot pin is not selectable: " + name); return }
+            pin.tap()
+            let title = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", name)).firstMatch
+            guard title.waitForExistence(timeout: 5), directions.waitForExistence(timeout: 5), show(directions, in: app) else {
+                XCTFail("The selected pin did not open its location heading and directions: " + name); return
+            }
+            guard copy.waitForExistence(timeout: 5), show(copy, in: app) else { XCTFail("The selected pin lacks its labelled copy action: " + name); return }
             copy.tap()
             guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
-            capture(app, "PasoFi public location - " + name)
+            capture(app, "PasoFi selected map pin - " + name)
+            let overview = button(app, "Show all locations")
+            guard show(overview, in: app) else { XCTFail("The hotspot map cannot restore its overview"); return }
+            overview.tap()
+            guard copy.waitForNonExistence(timeout: 5), directions.waitForNonExistence(timeout: 5) else {
+                XCTFail("Show all locations did not close the selected popup: " + name); return
+            }
         }
-        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; dedicated map pins, location cards, directions controls and public address/map-link copy observed; no direction, geolocation or online-status check performed")
+        capture(app, "PasoFi map overview - no location selected")
+        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; named map pins, selected popup directions and public address/map-link copy observed; no direction, geolocation or online-status check performed")
         guard returnHome(app) else { return }
         button(app, "Help").tap()
         let helpLocations = button(app, "Find Wi-Fi locations")
@@ -455,7 +469,7 @@ final class ConfiguredAccessTests: XCTestCase {
         let locationHeading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Hotspot locations")).firstMatch
         guard locationHeading.waitForExistence(timeout: 10),
               header(app, screen: "help-locations", baseline: baseline) != nil else {
-            XCTFail("Help did not return to the public location cards"); return
+            XCTFail("Help did not return to the public hotspot map"); return
         }
         print("PASOFI_NATIVE_HELP_LOCATIONS_NAVIGATION_CONFIRMED")
         guard returnHome(app), observeHomeStory(app, baseline: baseline) else { return }
