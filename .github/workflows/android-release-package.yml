@@ -29,6 +29,8 @@ jobs:
     env:
       VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
       PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection && 'true' || 'false' }}
+      # Diagnostic branch only: the manual run explicitly enables the guarded tag.
+      PASOFI_DIAGNOSE_PUBLIC_READS: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -57,7 +59,7 @@ jobs:
           # CI-only headroom for D8 release merging; keep concurrent work bounded.
           bash android/gradlew -p android --no-daemon --max-workers=2 --no-parallel \
             -Dorg.gradle.jvmargs=-Xmx4g \
-            :app:assembleRelease :app:bundleRelease
+            :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease
       - name: Install Google bundletool and validate the unsigned Play input
         run: |
           export BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool.jar"
