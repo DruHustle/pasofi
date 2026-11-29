@@ -31,6 +31,7 @@ CAPABILITIES = {
     "validateApp": b"--validate-app",
     "uploadApp": b"--upload-app",
     "uploadPackage": b"--upload-package",
+    "verbose": b"--verbose",
 }
 NO_NETWORK = "(version 1) (allow default) (deny network*)"
 SYNTHETIC_ISSUER = "00000000-0000-4000-8000-000000000001"
@@ -95,7 +96,47 @@ def synthetic_failure_excerpt(result, private, key_id, generated_key_pem):
     text = re.sub(r"[A-Za-z0-9+/=_-]{48,}", "<redacted-data>", text)
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     text = "".join(char if char.isprintable() or char in "\n\t" else " " for char in text)
+    if "Defaults.properties" in text:
+        # Prefer the actual bootstrap error over a verbose startup banner.
+        text = text[text.rfind("\n", 0, text.index("Defaults.properties")) + 1:]
     return {"stream": stream, "excerpt": text[:2048], "truncated": len(text) > 2048}
+
+
+def resource_context(private, sandbox, env):
+    located = release.command("xcrun", "--find", "altool", env=env, timeout=30).decode().strip()
+    tool = Path(located)
+    release.require(tool.is_absolute() and tool.is_file(), "Installed altool path is not a file")
+    resolved = tool.resolve()
+    with resolved.open("rb") as stream:
+        magic = stream.read(4)
+    kind = "script" if magic.startswith(b"#!") else "mach-o" if magic in {
+        b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    } else "other"
+    candidates = [("fixture-cwd", private / "Defaults.properties")]
+    for index, parent in enumerate(list(resolved.parents)[:6]):
+        candidates.extend([(f"tool-parent-{index}", parent / "Defaults.properties"),
+                           (f"tool-resources-{index}", parent / "Resources" / "Defaults.properties")])
+    candidates.extend([
+        ("macos-transporter-cache", Path.home() / "Library/Caches/com.apple.amp.itmstransporter/Defaults.properties"),
+        ("legacy-transporter-cache", Path.home() / ".itmstransporter/Defaults.properties"),
+    ])
+    resources = []
+    for label, path in candidates:
+        exists = path.is_file()
+        sandbox_readable = None
+        if exists:
+            checked = subprocess.run([*sandbox, "/bin/test", "-r", str(path)], cwd=private, env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+            release.require(checked.returncode in {0, 1}, "Resource readability control failed")
+            sandbox_readable = checked.returncode == 0
+        resources.append({"location": label, "exists": exists,
+                          "readable": os.access(path, os.R_OK) if exists else False,
+                          "sandboxReadable": sandbox_readable})
+    system_path = str(resolved).startswith(("/Applications/", "/Library/Developer/"))
+    return {"toolPath": str(resolved)[:400] if system_path else "<non-system-tool-path>",
+            "toolKind": kind, "toolBytes": resolved.stat().st_size,
+            "cwdKind": "owned-generated-fixture", "cwdMode": oct(private.stat().st_mode & 0o777),
+            "resources": resources}
 
 
 def jwt_signature(output, key_id):
@@ -126,7 +167,7 @@ def jwt_signature(output, key_id):
     return encoded_header + b"." + encoded_claims, b"\x30" + bytes([len(payload)]) + payload
 
 
-def prove_key_selection(private):
+def prove_key_selection(private, *, verbose=False):
     key_id = secrets.token_hex(5).upper()
     key = private / ("AuthKey_" + key_id + ".p8")
     public_key, signature_file = private / "public.pem", private / "signature.der"
@@ -143,9 +184,11 @@ def prove_key_selection(private):
         print("ALTOOL_NETWORK_DENIAL_CONTROL " + json.dumps({"exitCode": control.returncode,
                                                              "failureReason": failure_reason(control)}, sort_keys=True), flush=True)
         release.require(control.returncode == 0, "Offline altool network sandbox control failed")
+        print("ALTOOL_RESOURCE_CONTEXT " + json.dumps(resource_context(private, sandbox, env), sort_keys=True), flush=True)
         result = subprocess.run([
             *sandbox, "xcrun", "altool", "--generate-jwt",
             "--apiKey", key_id, "--apiIssuer", SYNTHETIC_ISSUER, "--p8-file-path", str(key),
+            *(["--verbose"] if verbose else []),
         ], cwd=private, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
     except subprocess.TimeoutExpired:
         raise ValueError("Offline synthetic altool JWT command timed out") from None
@@ -153,6 +196,7 @@ def prove_key_selection(private):
         raise ValueError("Offline synthetic altool JWT command could not start") from None
     print("ALTOOL_SYNTHETIC_JWT_COMMAND " + json.dumps({"exitCode": result.returncode,
                                                         "networkDenied": True,
+                                                        "verbose": verbose,
                                                         "failureReason": failure_reason(result)}, sort_keys=True), flush=True)
     if result.returncode != 0:
         print("ALTOOL_SYNTHETIC_FAILURE " + json.dumps(
@@ -190,7 +234,7 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="pasofi-altool-fixture-") as directory:
                 private = Path(directory)
-                prove_key_selection(private)
+                prove_key_selection(private, verbose=combined["verbose"])
             release.require(not private.exists(), "Synthetic altool key cleanup differs")
         finally:
             os.umask(old_umask)

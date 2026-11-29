@@ -93,6 +93,7 @@ class AltoolCapabilityTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, b"", b"")
             self.assertEqual(args[:5], ["/usr/bin/sandbox-exec", "-p", fixture.NO_NETWORK, "xcrun", "altool"])
             self.assertIn("--generate-jwt", args)
+            self.assertIn("--verbose", args)
             self.assertNotIn("API_PRIVATE_KEYS_DIR", kwargs["env"])
             key = Path(args[args.index("--p8-file-path") + 1])
             observed["directory"] = key.parent
@@ -103,9 +104,10 @@ class AltoolCapabilityTests(unittest.TestCase):
             observed["token"] = token
             return subprocess.CompletedProcess(args, 0, b"altool version 1.2.3\n" + token.encode(), b"")
 
-        supported = b"--p8-file-path --apiKey --apiIssuer --generate-jwt"
+        supported = b"--p8-file-path --apiKey --apiIssuer --generate-jwt --verbose"
         with patch.object(fixture.sys, "platform", "darwin"), patch.dict(os.environ, {"CI": "1"}), \
                 patch("upload.altool_help", return_value=(b"", supported)), \
+                patch.object(fixture, "resource_context", return_value={"fixture": "synthetic"}), \
                 patch.object(fixture.Path, "is_file", return_value=True), \
                 patch("subprocess.run", side_effect=run), patch("upload.request") as provider, \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
@@ -115,6 +117,33 @@ class AltoolCapabilityTests(unittest.TestCase):
         self.assertIn('"signatureVerified": true', output.getvalue())
         self.assertIn("ALTOOL_SYNTHETIC_KEY_CLEANUP_CONFIRMED", output.getvalue())
         provider.assert_not_called()
+
+    def test_resource_context_only_inspects_fixed_public_config_locations_under_same_sandbox(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory)
+            tool = private / "tool" / "altool"
+            tool.parent.mkdir()
+            tool.write_bytes(b"#!/bin/sh\n")
+            (tool.parent / "Defaults.properties").write_text("public.fixture=true\n")
+            cache = private / "home/Library/Caches/com.apple.amp.itmstransporter/Defaults.properties"
+            cache.parent.mkdir(parents=True)
+            cache.write_text("public.fixture=true\n")
+            sandbox = ["/usr/bin/sandbox-exec", "-p", fixture.NO_NETWORK]
+            def run(args, **kwargs):
+                self.assertEqual(args[:3], sandbox)
+                self.assertEqual(args[3:5], ["/bin/test", "-r"])
+                self.assertEqual(Path(args[5]).name, "Defaults.properties")
+                return subprocess.CompletedProcess(args, 0, b"", b"")
+            with patch.object(fixture.release, "command", return_value=str(tool).encode()), \
+                    patch.object(fixture.Path, "home", return_value=private / "home"), \
+                    patch("subprocess.run", side_effect=run):
+                result = fixture.resource_context(private, sandbox, {})
+            self.assertEqual(result["toolKind"], "script")
+            self.assertNotIn(str(private), json.dumps(result))
+            self.assertLessEqual(len(result["resources"]), 15)
+            for label in ("tool-parent-0", "macos-transporter-cache"):
+                observed = next(item for item in result["resources"] if item["location"] == label)
+                self.assertTrue(observed["exists"] and observed["readable"] and observed["sandboxReadable"])
 
     def test_synthetic_failure_classification_never_echoes_private_output(self):
         cases = {
