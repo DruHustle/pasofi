@@ -103,6 +103,7 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
     await pin.click();
     await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
     await map.getByRole('button', { name: 'Close popup' }).click();
+    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
   }
 
   for (const { name, url, copyLabel, value } of publishedLocations) {
@@ -124,6 +125,7 @@ for (const width of [320, 390, 1280]) test(`Home opens the location hub without 
     await expect(map.getByRole('button', { name, exact: true })).toBeFocused();
     await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveAttribute('href', url);
     await map.getByRole('button', { name: 'Close popup' }).click();
+    await expect(map.getByRole('link', { name: 'Open in Google Maps' })).toHaveCount(0);
   }
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

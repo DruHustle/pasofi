@@ -509,7 +509,7 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
   await locations.getByRole('button', { name: 'Show Lawfield Farm on map', exact: true }).click();
   await expect(map.getByRole('link', { name: 'Google Maps directions to Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations.getByRole('heading', { name: 'Kuwadzana', exact: true })).toBeVisible();
-  await expect(locations.getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
+  await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true }).getByText('3964, Kuwadzana 5', { exact: true })).toBeVisible();
   await expect(locations.getByRole('heading', { name: 'Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations).not.toContainText(/online|available now|buy here/i);
   let directionCount = 1;
@@ -527,6 +527,7 @@ test('native Hotspot locations opens a dedicated clickable map and copies the pu
   await expect(locations.getByText('Map link copied.', { exact: true })).toBeVisible();
   expect(copied).toEqual(['3964, Kuwadzana 5', 'https://maps.app.goo.gl/zmJ7f3DXCnHj58T86']);
   await locations.getByRole('button', { name: 'Show all locations', exact: true }).click();
+  await expect(map.getByRole('link', { name: /^Google Maps directions to / })).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeInViewport();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
