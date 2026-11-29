@@ -32,11 +32,11 @@ trap cleanup EXIT
 for f in b2_key_id b2_application_key backup_cipher; do [ -s "$creds/$f" ]; done
 expected_id=$(cat "$root/cluster-system-id")
 [[ "$expected_id" =~ ^[0-9]+$ ]]
-docker network inspect $(docker network ls -q) --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | python3 -c 'import ipaddress,sys; n=ipaddress.ip_network("10.245.244.0/24"); assert all(not n.overlaps(ipaddress.ip_network(x.strip())) for x in sys.stdin if x.strip()), "Restore drill subnet overlaps an existing network"'
-ip -j -4 route show table all | python3 -c 'import ipaddress,json,sys; n=ipaddress.ip_network("10.245.244.0/24"); assert all(not n.overlaps(ipaddress.ip_network(r["dst"],strict=False)) for r in json.load(sys.stdin) if r.get("dst","default") != "default"), "Restore drill subnet overlaps a host route"'
+docker network inspect $(docker network ls -q) --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | python3 -c 'import ipaddress,sys; n=ipaddress.ip_network("10.245.246.0/24"); assert all(not n.overlaps(ipaddress.ip_network(x.strip())) for x in sys.stdin if x.strip()), "Restore drill subnet overlaps an existing network"'
+ip -j -4 route show table all | python3 -c 'import ipaddress,json,sys; n=ipaddress.ip_network("10.245.246.0/24"); assert all(not n.overlaps(ipaddress.ip_network(r["dst"],strict=False)) for r in json.load(sys.stdin) if r.get("dst","default") != "default"), "Restore drill subnet overlaps a host route"'
 docker volume create --label eu.onesa.product=pasofi --label pamofi.purpose=monthly-restore-drill "$volume" >/dev/null
 volume_created=true
-docker network create --label eu.onesa.product=pasofi --label pamofi.purpose=monthly-restore-drill --subnet 10.245.244.0/24 "$network" >/dev/null
+docker network create --label eu.onesa.product=pasofi --label pamofi.purpose=monthly-restore-drill --subnet 10.245.246.0/24 "$network" >/dev/null
 network_created=true
 docker run --label eu.onesa.product=pasofi --rm --network none --user root --mount "type=volume,source=$volume,target=/var/lib/postgresql/data" --entrypoint sh "$image" -c 'chown postgres:postgres /var/lib/postgresql/data'
 common=(--network "$network" --cpus 0.35 --memory 512m --pids-limit 150 --tmpfs /run/pgbackrest -e B2_BUCKET=pamofi-b2-blazebucket -e B2_REGION=eu-central-003 -e BACKUP_REPOSITORY_PREFIX=/pamofi-production -e B2_KEY_ID_FILE=/run/secrets/b2_key_id -e B2_APPLICATION_KEY_FILE=/run/secrets/b2_application_key -e BACKUP_CIPHER_FILE=/run/secrets/backup_cipher -e PGDATA=/var/lib/postgresql/data/pgdata --mount "type=bind,source=$creds/b2_key_id,target=/run/secrets/b2_key_id,readonly" --mount "type=bind,source=$creds/b2_application_key,target=/run/secrets/b2_application_key,readonly" --mount "type=bind,source=$creds/backup_cipher,target=/run/secrets/backup_cipher,readonly" --mount "type=volume,source=$volume,target=/var/lib/postgresql/data")
