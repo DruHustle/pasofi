@@ -1,0 +1,19 @@
+[Unit]
+Description=Refresh only PasoFi direct invoice provider egress
+Requisite=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pasofi-invoice-egress refresh --apply
+# This also handles a systemd timeout/signal before Python's exception cleanup.
+ExecStopPost=/usr/local/sbin/pasofi-invoice-egress service-stop --apply
+TimeoutStartSec=180s
+# The ownership check and deny need at most eleven bounded 20-second commands.
+TimeoutStopSec=300s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/lock
+PrivateTmp=yes
