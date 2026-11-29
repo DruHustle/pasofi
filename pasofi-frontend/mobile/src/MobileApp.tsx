@@ -12,7 +12,7 @@ import RegistrationLink, {AccountClosureLink, watchRegistrationReturn} from './R
 import MobileCustomer, { type CustomerShortcut } from './MobileCustomer';
 import { PolicyNotice } from './Policies';
 import { policyHelpArticles } from './PolicyHelp';
-import { onAccountHandoffReturn } from './native-api';
+import { navigationDiagnosticsEnabled, onAccountHandoffReturn, recordNavigationDiagnostic } from './native-api';
 import '@fontsource-variable/plus-jakarta-sans';
 import './mobile.css';
 import './mobile-web.css';
@@ -59,6 +59,7 @@ class AccountRenderBoundary extends Component<{ close: () => void; children: Rea
 
 export default function MobileApp() {
   const [tab, setTab] = useState<Tab>('home');
+  useEffect(() => { recordNavigationDiagnostic('ready'); }, []);
   const [checkoutEntry] = useState(() => { captureAgentCheckoutLocation(); return location.hash.split('?')[0] === '#checkout'; });
   const [checkoutEntryVersion, setCheckoutEntryVersion] = useState(checkoutEntry ? 1 : 0);
   const [pending] = useState(() => Capacitor.isNativePlatform() ? pendingNativeDestination(sessionStorage) : null);
@@ -124,6 +125,7 @@ export default function MobileApp() {
     if (returnedFromAccount) window.scrollTo({ top: 0, behavior: 'auto' });
     if (!accountOpen && (returnedFromAccount || previousTab.current !== tab)) content.current?.querySelector('h1')?.focus({ preventScroll: true });
     previousTab.current = tab; previousAccountOpen.current = accountOpen;
+    recordNavigationDiagnostic(`render_${tab}_${accountOpen ? 'open' : 'closed'}`);
   }, [tab, accountOpen]);
   const choose = (next: Tab) => { setTab(next); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const openAccount = (next: CustomerTab = 'access', entry: typeof accountEntry = {}) => { catalogueRequest.current?.abort(); setCheckoutEntryVersion(0); setAccountTab(next); setAccountEntry(entry); setAccountNavigationVersion(value => value + 1); setAccountOpen(true); window.scrollTo({ top: 0, behavior: 'auto' }); };
@@ -131,13 +133,25 @@ export default function MobileApp() {
   // Like the website, History and Account open the live account when one is configured.
   const go = (next: MainTab) => next === 'history' && mobileApiConfigured ? openAccount('history') : next === 'account' && mobileApiConfigured ? openAccount('recovery') : choose(next);
   const chooseBundle = (bundle: Product) => { clearAgentCheckout(); if (purchasable) openAccount(capabilities!.staffSales && capabilities!.receiptPairing ? 'receipt' : 'purchase', { bundleId: bundle.id }); };
-  const leaveAccount = (next: Tab) => { refreshCatalogue(); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
+  const leaveAccount = (next: Tab) => {
+    recordNavigationDiagnostic('leave_enter');
+    refreshCatalogue(); setCheckoutEntryVersion(0); clearAgentCheckout();
+    recordNavigationDiagnostic('history_before');
+    try { history.replaceState(history.state, '', location.pathname + location.search); }
+    catch (error) { recordNavigationDiagnostic('history_error'); throw error; }
+    recordNavigationDiagnostic('history_after');
+    setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next);
+    recordNavigationDiagnostic('state_requested');
+  };
   const shownQuestions = questions.filter(item => helpQuery.trim().toLowerCase().split(/\s+/).every(word => `${item.q} ${item.a}`.toLowerCase().includes(word)));
 
   return <div className={accountOpen ? 'mobile-app mobile-live-shell' : 'mobile-app'}>
     <a className="mobile-skip" href="#mobile-content">Skip to content</a>
     <header className="mobile-header">
-      <button className="mobile-brand" aria-label="PasoFi home" aria-describedby="pasofi-product-family" onClick={() => accountOpen ? leaveAccount('home') : choose('home')}><span className="mobile-brandmark"><Icon name="wifi" /></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></button>
+      <button className="mobile-brand" aria-label="PasoFi home" aria-describedby="pasofi-product-family"
+        onPointerDown={navigationDiagnosticsEnabled ? () => recordNavigationDiagnostic('brand_pointer_down') : undefined}
+        onPointerUp={navigationDiagnosticsEnabled ? () => recordNavigationDiagnostic('brand_pointer_up') : undefined}
+        onClick={() => { recordNavigationDiagnostic('brand_click'); accountOpen ? leaveAccount('home') : choose('home'); }}><span className="mobile-brandmark"><Icon name="wifi" /></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></button>
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount() : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></main> : <>

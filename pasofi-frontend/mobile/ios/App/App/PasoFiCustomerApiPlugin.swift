@@ -4,6 +4,9 @@ import Foundation
 import Security
 import WebKit
 import UIKit
+#if targetEnvironment(simulator) && PASOFI_NAVIGATION_DIAGNOSTICS
+import OSLog
+#endif
 
 /// Customer-only HTTP. Session authority is never placed in a WebView cookie
 /// store, shared URLSession, bridge result, native preference or diagnostic log.
@@ -11,13 +14,41 @@ import UIKit
 public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendable {
     public let identifier = "PasoFiCustomerApiPlugin"
     public let jsName = "PasoFiCustomerApi"
-    public let pluginMethods: [CAPPluginMethod] = [
-        CAPPluginMethod(name: "availability", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openSignIn", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+    public let pluginMethods: [CAPPluginMethod] = {
+        var methods = [
+            CAPPluginMethod(name: "availability", returnType: CAPPluginReturnPromise),
+            CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise),
+            CAPPluginMethod(name: "openSignIn", returnType: CAPPluginReturnPromise),
+            CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
+            CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        ]
+        #if targetEnvironment(simulator) && PASOFI_NAVIGATION_DIAGNOSTICS
+        methods.append(CAPPluginMethod(name: "navigationDiagnostic", returnType: CAPPluginReturnPromise))
+        #endif
+        return methods
+    }()
+
+    #if targetEnvironment(simulator) && PASOFI_NAVIGATION_DIAGNOSTICS
+    // Temporary CI-only channel. General Capacitor logging remains disabled.
+    private static let navigationLogger = Logger(subsystem: "com.onesa.pasofi", category: "navigation-diagnostic")
+    private static let navigationMarkers: Set<String> = [
+        "ready", "brand_pointer_down", "brand_pointer_up", "brand_click",
+        "leave_enter", "history_before", "history_after", "history_error", "state_requested",
+        "render_home_open", "render_home_closed", "render_bundles_open", "render_bundles_closed",
+        "render_history_open", "render_history_closed", "render_account_open", "render_account_closed",
+        "render_help_open", "render_help_closed", "render_locations_open", "render_locations_closed",
     ]
+
+    @objc public func navigationDiagnostic(_ call: CAPPluginCall) {
+        guard Set(call.jsObjectRepresentation.keys) == ["marker"],
+              let marker = call.getString("marker"), Self.navigationMarkers.contains(marker) else {
+            call.reject("Diagnostic marker rejected.")
+            return
+        }
+        Self.navigationLogger.notice("PASOFI_UI_NAV_DIAG \(marker, privacy: .public)")
+        call.resolve()
+    }
+    #endif
 
     private static let ownerQueue = DispatchQueue(label: "com.onesa.pasofi.customer-api")
     private static weak var owner: PasoFiCustomerApiPlugin?

@@ -76,7 +76,7 @@ jobs:
           fi
           xcodebuild build-for-testing -project "$check/test-host/InstalledClient.xcodeproj" -scheme InstalledClient \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            SWIFT_ACTIVE_COMPILATION_CONDITIONS="$connection_condition" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="$connection_condition PASOFI_NAVIGATION_DIAGNOSTICS" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -derivedDataPath "$check/test-build"
       - name: Boot iPhone simulator and install the exact packaged application
         timeout-minutes: 12
@@ -97,6 +97,64 @@ jobs:
           xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "platform=iOS Simulator,id=$PASOFI_SIMULATOR" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 \
             -resultBundlePath "$check/InstalledClient.xcresult"
+      - name: Retain only fixed simulator navigation markers
+        if: always()
+        timeout-minutes: 2
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          output = Path(os.environ["RUNNER_TEMP"]) / "pasofi-installed-client" / "NAVIGATION_DIAGNOSTICS.txt"
+          prefix = "PASOFI_UI_NAV_DIAG "
+          allowed = {
+              "ready", "brand_pointer_down", "brand_pointer_up", "brand_click",
+              "leave_enter", "history_before", "history_after", "history_error", "state_requested",
+              "render_home_open", "render_home_closed", "render_bundles_open", "render_bundles_closed",
+              "render_history_open", "render_history_closed", "render_account_open", "render_account_closed",
+              "render_help_open", "render_help_closed", "render_locations_open", "render_locations_closed",
+          }
+
+          def retain(status, markers=()):
+              # Only canonical markers and a fixed status leave this process.
+              text = "\n".join(["PASOFI_UI_NAV_DIAG_CAPTURE " + status] + [prefix + marker for marker in markers]) + "\n"
+              output.parent.mkdir(parents=True, exist_ok=True)
+              output.write_text(text, encoding="utf-8")
+              print(text, end="")
+
+          device = os.environ.get("PASOFI_SIMULATOR", "")
+          if not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", device):
+              retain("UNQUALIFIED_SIMULATOR_UNAVAILABLE")
+              raise SystemExit(0)
+          command = ["xcrun", "simctl", "spawn", device, "log"]
+          try:
+              # Inspect the actual runner's help instead of assuming simulator flags.
+              help_result = subprocess.run(command + ["help", "show"], capture_output=True, text=True, timeout=10)
+              help_text = help_result.stdout + help_result.stderr
+              if help_result.returncode or not all(flag in help_text for flag in ("--last", "--style", "--predicate")):
+                  retain("UNQUALIFIED_UNSUPPORTED_LOG_QUERY")
+                  raise SystemExit(0)
+              result = subprocess.run(command + [
+                  "show", "--last", "15m", "--style", "compact",
+                  "--predicate", 'subsystem == "com.onesa.pasofi" AND category == "navigation-diagnostic"',
+              ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60)
+              if result.returncode:
+                  retain("UNQUALIFIED_LOG_QUERY_FAILED")
+                  raise SystemExit(0)
+              markers = []
+              for line in result.stdout.splitlines():
+                  before, found, marker = line.rpartition(prefix)
+                  if found and (not before or before[-1].isspace()) and marker in allowed:
+                      markers.append(marker)
+              if len(markers) > 256:
+                  retain("UNQUALIFIED_MARKER_LIMIT", markers[:256])
+              elif "ready" not in markers:
+                  retain("UNQUALIFIED_NO_READY_MARKER", markers)
+              else:
+                  retain("QUALIFIED", markers)
+          except (OSError, subprocess.TimeoutExpired):
+              retain("UNQUALIFIED_CAPTURE_FAILED")
+          PY
       - name: Export installed UI attachments for visual review
         if: always()
         run: |
@@ -113,5 +171,6 @@ jobs:
             ${{ runner.temp }}/pasofi-installed-client/InstalledClient.xcresult
             ${{ runner.temp }}/pasofi-installed-client/attachments
             ${{ runner.temp }}/pasofi-installed-client/INSTALLED_SOURCE_SHA.txt
+            ${{ runner.temp }}/pasofi-installed-client/NAVIGATION_DIAGNOSTICS.txt
           if-no-files-found: warn
           retention-days: 3

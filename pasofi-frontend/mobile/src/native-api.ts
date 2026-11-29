@@ -1,8 +1,15 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
+// Temporary simulator diagnostics: fixed labels only; never customer or URL data.
+type NavigationDiagnosticTab = 'home' | 'bundles' | 'history' | 'account' | 'help' | 'locations';
+type NavigationDiagnosticMarker = 'ready' | 'brand_pointer_down' | 'brand_pointer_up' | 'brand_click'
+  | 'leave_enter' | 'history_before' | 'history_after' | 'history_error' | 'state_requested'
+  | `render_${NavigationDiagnosticTab}_${'open' | 'closed'}`;
+
 type NativeResponse = { requestId: string; status: number; data: unknown; contentType: string; retryAfterMs?: number };
 type NativeRequest = { requestId: string; path: string; method: 'GET' | 'POST' | 'DELETE'; responseType: 'json' | 'pdf'; data?: string; idempotencyKey?: string };
 interface CustomerApiPlugin {
+  navigationDiagnostic(options: { marker: NavigationDiagnosticMarker }): Promise<void>;
   addListener(name: 'accountHandoffReturn', listener: () => void): Promise<PluginListenerHandle>;
   accountHandoffReturnState(): Promise<{ eventId: string | null }>;
   acknowledgeAccountHandoffReturn(options: { eventId: string }): Promise<void>;
@@ -14,6 +21,13 @@ interface CustomerApiPlugin {
 }
 const bridge = registerPlugin<CustomerApiPlugin>('PasoFiCustomerApi');
 export const usesNativeCustomerApi = Capacitor.isNativePlatform();
+export const navigationDiagnosticsEnabled = import.meta.env.VITE_PASOFI_UI_DIAGNOSTICS === '1'
+  && usesNativeCustomerApi && Capacitor.getPlatform() === 'ios';
+export function recordNavigationDiagnostic(marker: NavigationDiagnosticMarker): void {
+  if (!navigationDiagnosticsEnabled) return;
+  // Neither bridge rejection nor a synchronous failure may change the UI action.
+  try { void bridge.navigationDiagnostic({ marker }).catch(() => {}); } catch { /* Diagnostics only. */ }
+}
 export function onAccountHandoffReturn(listener: () => void): () => void {
   if (!usesNativeCustomerApi || !Capacitor.isPluginAvailable('PasoFiCustomerApi')) return () => {};
   let active = true;

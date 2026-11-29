@@ -351,6 +351,8 @@ jobs:
         id: configured
         env:
           VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+          # Temporary diagnostic branch only; never enabled in store builds.
+          VITE_PASOFI_UI_DIAGNOSTICS: '1'
         run: |
           npm run build
           npx --no-install cap copy ios
@@ -360,6 +362,7 @@ jobs:
             -packageCachePath "$PASOFI_SWIFTPM_DIRECTORY/Cache" -disablePackageRepositoryCache \
             -disableAutomaticPackageResolution -scmProvider system CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO \
+            'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PASOFI_NAVIGATION_DIAGNOSTICS' \
             PASOFI_SIMULATOR_ENTITLEMENTS="$PWD/ios/Tests/SimulatorKeychain.entitlements" build
           app="native-build/ios/Build/Products/Release-iphonesimulator/App.app"
           # Simulator securityd reads Xcode's link-time simulated entitlements.

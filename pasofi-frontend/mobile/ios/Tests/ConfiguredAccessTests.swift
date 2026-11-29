@@ -92,11 +92,48 @@ final class ConfiguredAccessTests: XCTestCase {
         return frames
     }
 
+    #if PASOFI_NAVIGATION_DIAGNOSTICS
+    @MainActor private func captureHomeReturnDiagnostic(_ app: XCUIApplication, phase: String) {
+        // Preserve the original screen before querying any accessibility state.
+        capture(app, "PasoFi Home return - " + phase)
+        var rows = ["PASOFI_UI_NAV_DIAG_TEST phase=" + phase, "app_frame=\(app.frame)"]
+        for (name, label) in [("brand", "PasoFi home"), ("bottom_home", "Home"), ("browse_bundles", "Browse bundles")] {
+            let control = button(app, label)
+            let exists = control.exists
+            let enabled = exists && control.isEnabled, hittable = exists && control.isHittable
+            let frame = exists ? String(describing: control.frame) : "absent"
+            rows.append("\(name) exists=\(exists) enabled=\(enabled) hittable=\(hittable) frame=\(frame)")
+        }
+        // Do not collect arbitrary AX labels, values, URLs or the view hierarchy.
+        let evidence = XCTAttachment(string: rows.joined(separator: "\n"))
+        evidence.name = "PasoFi Home return controls - " + phase
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        print(rows.joined(separator: "\n"))
+    }
+    #endif
+
     @MainActor private func returnHome(_ app: XCUIApplication) -> Bool {
         let brand = button(app, "PasoFi home")
         guard show(brand, in: app, towardTop: true) else { XCTFail("The shared header cannot return to Home"); return false }
         brand.tap()
         guard button(app, "Browse bundles").waitForExistence(timeout: 10) else {
+            #if PASOFI_NAVIGATION_DIAGNOSTICS
+            captureHomeReturnDiagnostic(app, phase: "original_failure")
+            let home = button(app, "Home")
+            // One diagnostic probe, with no scrolling or retry. It cannot pass this test.
+            if home.exists && home.isEnabled && home.isHittable
+                && !home.frame.isEmpty && app.frame.contains(home.frame) {
+                print("PASOFI_UI_NAV_DIAG_TEST bottom_home_probe_started")
+                home.tap()
+                let recovered = button(app, "Browse bundles").waitForExistence(timeout: 10)
+                print(recovered ? "PASOFI_UI_NAV_DIAG_TEST bottom_home_probe_recovered"
+                                : "PASOFI_UI_NAV_DIAG_TEST bottom_home_probe_failed")
+                captureHomeReturnDiagnostic(app, phase: "after_bottom_home_probe")
+            } else {
+                print("PASOFI_UI_NAV_DIAG_TEST bottom_home_probe_skipped")
+            }
+            #endif
             XCTFail("The Home-specific Browse bundles control did not resume"); return false
         }
         return true
