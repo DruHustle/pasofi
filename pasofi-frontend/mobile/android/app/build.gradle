@@ -41,6 +41,7 @@ dependencies {
     // Isolated customer HTTP client; never consults Capacitor's global CookieHandler.
     implementation 'com.squareup.okhttp3:okhttp:4.12.1'
     testImplementation "junit:junit:$junitVersion"
+    testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.1'
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
