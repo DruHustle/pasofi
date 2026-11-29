@@ -163,23 +163,63 @@ for (const width of [320, 390, 1280]) {
   });
 }
 
-test('desktop tagline and navigation title meet normal-text contrast on their actual backgrounds', async ({ page }) => {
+test('visible desktop header and navigation labels meet normal-text contrast on their actual backgrounds', async ({ page }, testInfo) => {
   await fixture(page); await page.setViewportSize({ width: 1280, height: 900 }); await page.goto('/#bundles');
-  for (const selector of ['.pf-header-tagline', '.pf-nav-title']) {
-    const ratio = await page.locator(selector).evaluate(element => {
-      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  const navigation = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(navigation.getByRole('button')).toHaveCount(4);
+  await expect(navigation.getByRole('button', { name: 'Bundles', exact: true })).toHaveAttribute('aria-current', 'page');
+  // These legacy sidebar labels do not paint in the compact header. Measuring
+  // their inherited colors says nothing about the actual visible navigation.
+  await expect(page.locator('.pf-header-tagline')).toBeHidden();
+  await expect(page.locator('.pf-nav-title')).toBeHidden();
+  const readings: { label: string; ratio: number; foreground: number[]; background: number[] }[] = [];
+  const targets = [
+    { label: 'Product family', text: page.locator('.pf-header .pf-brand small') },
+    { label: 'Help', text: page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).getByText('Help', { exact: true }) },
+    ...['Home', 'Bundles', 'History', 'Account'].map(label => ({ label,
+      text: navigation.getByRole('button', { name: label, exact: true }).getByText(label, { exact: true }) })),
+  ];
+  for (const { label, text } of targets) {
+    await expect(text).toBeVisible();
+    const measure = () => text.evaluate(element => {
+      const rgba = (value: string) => {
+        const channels = (value.match(/[\d.]+/g) ?? []).map(Number);
+        if (channels.length === 3) channels.push(1);
+        return channels;
+      };
       const luminance = (color: number[]) => color.map(value => value / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4).reduce((total, value, index) => total + value * [0.2126, 0.7152, 0.0722][index], 0);
-      let parent: Element | null = element, background = 'rgb(255, 255, 255)';
+      let parent: Element | null = element;
+      const layers: number[][] = [];
       while (parent) {
-        const candidate = getComputedStyle(parent).backgroundColor;
-        if (candidate !== 'rgba(0, 0, 0, 0)' && candidate !== 'transparent') { background = candidate; break; }
+        const candidate = rgba(getComputedStyle(parent).backgroundColor);
+        layers.push(candidate);
+        if (candidate[3] === 1) break;
         parent = parent.parentElement;
       }
-      const foreground = luminance(rgb(getComputedStyle(element).color)), surface = luminance(rgb(background));
-      return (Math.max(foreground, surface) + 0.05) / (Math.min(foreground, surface) + 0.05);
+      // The hover surface is translucent. Composite it over the actual opaque
+      // header instead of treating the first rgba background as opaque white.
+      const blend = (surface: number[], color: number[]) => color.slice(0, 3).map((channel, index) => channel * color[3] + surface[index] * (1 - color[3]));
+      const background = layers.reverse().reduce(blend, [255, 255, 255]);
+      const foreground = blend(background, rgba(getComputedStyle(element).color));
+      const a = luminance(foreground), b = luminance(background);
+      return { ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), foreground, background };
     });
-    expect(ratio, `${selector} normal-text contrast`).toBeGreaterThanOrEqual(4.5);
+    readings.push({ label, ...await measure() });
+    expect(readings.at(-1)!.ratio, `${label} normal-text contrast`).toBeGreaterThanOrEqual(4.5);
+    if (['Home', 'Bundles', 'History', 'Account'].includes(label)) {
+      await text.hover();
+      await text.evaluate(async element => {
+        const button = element.closest('button')!;
+        // Flush styles and wait for the real hover transition before measuring.
+        void getComputedStyle(button).backgroundColor;
+        await Promise.all(button.getAnimations().map(animation => animation.finished));
+      });
+      await expect.poll(async () => (await measure()).ratio, { message: `${label} hover normal-text contrast` }).toBeGreaterThanOrEqual(4.5);
+      readings.push({ label: `${label} hover`, ...await measure() });
+      await page.mouse.move(1100, 200);
+    }
   }
+  await testInfo.attach('visible-header-contrast', { body: JSON.stringify(readings, null, 2), contentType: 'application/json' });
 });
 
 test('home actions and heading retain readable contrast', async ({ page }) => {
