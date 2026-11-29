@@ -53,6 +53,7 @@ APPLE_SIGNING_PHASES = frozenset({
     "keychains-read", "profile-decode", "keychain-create", "keychain-settings", "keychain-unlock",
     "pkcs12-import", "key-access-configure", "certificates-read", "identity-read",
     "keychain-search-set", "keychain-search-restore", "keychain-delete",
+    "signature-verify", "entitlements-read", "signer-extract",
 })
 
 
@@ -82,6 +83,12 @@ def import_apple_identity(p12, keychain, password):
     # Autodetection can enter the legacy SecKeychainItemImport decoder instead.
     return command("security", "import", p12, "-f", "pkcs12", "-k", keychain, "-P", password,
                    "-T", "/usr/bin/codesign", "-T", "/usr/bin/security", signing_phase="pkcs12-import")
+
+
+def extract_apple_certificates(app, prefix):
+    # This is an optional long-option argument; a separate prefix is another code path.
+    return command("codesign", "-d", "--extract-certificates=" + str(prefix), app,
+                   signing_phase="signer-extract")
 
 
 def cleanup_apple_signing(installed_profile, keychain, original_keychains, created_keychain):
@@ -591,14 +598,15 @@ p.save
             app = apps[0]
             info = plistlib.loads((app / "Info.plist").read_bytes())
             validate_ios_info(info, config, record)
-            command("codesign", "--verify", "--deep", "--strict", app)
-            entitlements = plistlib.loads(command("codesign", "-d", "--entitlements", ":-", app))
+            command("codesign", "--verify", "--deep", "--strict", app, signing_phase="signature-verify")
+            entitlements = plistlib.loads(command("codesign", "-d", "--entitlements", ":-", app,
+                                                 signing_phase="entitlements-read"))
             require(entitlements.get("application-identifier") == application_id
                     and entitlements.get("com.apple.developer.team-identifier") == team
                     and entitlements.get("get-task-allow") is False, "Exported distribution entitlements differ")
             if selection is not None:
                 validate_pasofi_signed_entitlements(entitlements, selection)
-            command("codesign", "-d", "--extract-certificates", str(private / "signer"), app)
+            extract_apple_certificates(app, private / "signer")
             require(sha256(private / "signer0") == expected, "Exported IPA signer differs from pinned certificate")
             binary = app / info["CFBundleExecutable"]
             command("xcrun", "lipo", binary, "-verify_arch", "arm64")

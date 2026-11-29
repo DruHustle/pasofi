@@ -1,7 +1,8 @@
-"""Exercise Apple's real PKCS12 importer with a generated, untrusted CI identity.
+"""Exercise Apple signing tools with generated and read-only system fixtures.
 
 No release credentials, store APIs, trust changes, or external dependencies are
-used. Autodetection is observed, not assumed to fail on every macOS version.
+used. PKCS12 autodetection is observed, not assumed to fail on every macOS
+version. Certificate extraction reads an existing signed tool without signing it.
 """
 import hashlib
 import json
@@ -18,9 +19,9 @@ sys.dont_write_bytecode = True
 import release
 
 
-def observed_command(*args):
+def observed_command(*args, cwd=None):
     try:
-        return subprocess.run([str(arg) for arg in args], stdout=subprocess.PIPE,
+        return subprocess.run([str(arg) for arg in args], cwd=cwd, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=60)
     except subprocess.TimeoutExpired:
         raise ValueError("Generated PKCS12 fixture command timed out") from None
@@ -83,6 +84,32 @@ def check_import(openssl, private, p12, password, expected_der, original_keychai
             print("Generated PKCS12 fixture cleanup failed; primary error preserved.", file=sys.stderr)
 
 
+def check_certificate_extraction(openssl, private):
+    # Read a certificate-bearing system signature; never modify or sign system files.
+    target = Path("/usr/bin/codesign")
+    release.command("codesign", "--verify", "--deep", "--strict", target, signing_phase="signature-verify")
+    baseline, split, attached = (private / name for name in ("baseline certs", "split certs", "attached certs"))
+    for directory in (baseline, split, attached):
+        directory.mkdir()
+    # Apple's documented no-prefix form is an independent control for the leaf bytes.
+    release.command("codesign", "-d", "--extract-certificates", target, cwd=baseline, signing_phase="signer-extract")
+    control = baseline / "codesign0"
+    release.require(control.is_file(), "System fixture does not have a certificate-bearing signature")
+    release.command(openssl, "x509", "-inform", "DER", "-in", control, "-noout")
+    old_prefix = split / "signer"
+    old = observed_command("codesign", "-d", "--extract-certificates", old_prefix, target, cwd=split)
+    old_created_leaf = (split / "signer0").exists()
+    print("CODESIGN_SPLIT_PREFIX " + json.dumps({"exitCode": old.returncode,
+                                                 "requestedLeafCreated": old_created_leaf}, sort_keys=True), flush=True)
+    release.require(old.returncode != 0 and not old_created_leaf, "Split-prefix fixture did not expose the operand defect")
+    release.extract_apple_certificates(target, attached / "signer")
+    leaf = attached / "signer0"
+    release.require(leaf.is_file(), "Attached-prefix fixture did not create the requested leaf")
+    release.command(openssl, "x509", "-inform", "DER", "-in", leaf, "-noout")
+    release.require(leaf.read_bytes() == control.read_bytes(), "Extracted leaf differs from the no-prefix control")
+    print('CODESIGN_ATTACHED_PREFIX {"exitCode": 0, "leafMatchesControl": true, "validDer": true}', flush=True)
+
+
 def main():
     release.require(sys.platform == "darwin" and os.environ.get("CI", "").lower() in {"1", "true"},
                     "Generated PKCS12 fixture requires macOS CI")
@@ -121,10 +148,12 @@ def main():
             print("PKCS12_AUTODETECT_IMPORT " + json.dumps(autodetect, sort_keys=True), flush=True)
             typed = check_import(openssl, private, p12, password, expected_der, original_keychains, True)
             print("PKCS12_TYPED_IMPORT " + json.dumps(typed, sort_keys=True), flush=True)
+            check_certificate_extraction(openssl, private)
             release.require(keychains() == original_keychains
                             and not list(private.glob("*.keychain*")), "Generated keychain cleanup differs")
         release.require(not private.exists(), "Generated identity cleanup differs")
         print("PKCS12_FIXTURE_CLEANUP_CONFIRMED", flush=True)
+        print("CODESIGN_CERTIFICATE_FIXTURE_CLEANUP_CONFIRMED", flush=True)
     finally:
         os.umask(old_umask)
 

@@ -12,7 +12,7 @@ import verify_macos_pkcs12
 
 
 class AppleSigningFailureTests(unittest.TestCase):
-    def test_security_failures_expose_only_fixed_phase_and_exit(self):
+    def test_signing_tool_failures_expose_only_fixed_phase_and_exit(self):
         secret = "synthetic-password-must-not-appear"
         failures = [
             (subprocess.CompletedProcess([secret], 1, secret.encode(), secret.encode()), None,
@@ -21,13 +21,15 @@ class AppleSigningFailureTests(unittest.TestCase):
              "Apple signing [pkcs12-import] timed out"),
             (None, OSError(secret), "Apple signing [pkcs12-import] could not start"),
         ]
-        for result, error, expected in failures:
-            with self.subTest(expected=expected), patch("release.subprocess.run", return_value=result,
-                                                        side_effect=error), self.assertRaises(ValueError) as caught:
-                release.command("security", "import", "fixture.p12", "-P", secret,
-                                signing_phase="pkcs12-import")
-            self.assertEqual(str(caught.exception), expected)
-            self.assertNotIn(secret, str(caught.exception))
+        for phase in ("pkcs12-import", "signature-verify", "entitlements-read", "signer-extract"):
+            for result, error, expected in failures:
+                expected = expected.replace("pkcs12-import", phase)
+                with self.subTest(phase=phase, expected=expected), patch("release.subprocess.run", return_value=result,
+                                                                       side_effect=error), self.assertRaises(ValueError) as caught:
+                    release.command("security" if phase == "pkcs12-import" else "codesign", secret,
+                                    signing_phase=phase)
+                self.assertEqual(str(caught.exception), expected)
+                self.assertNotIn(secret, str(caught.exception))
 
     def test_unknown_signing_phase_is_refused_without_echoing_it(self):
         with patch("release.subprocess.run") as run, self.assertRaises(ValueError) as caught:
@@ -83,6 +85,32 @@ class AppleSigningFailureTests(unittest.TestCase):
             verify_macos_pkcs12.main()
         self.assertEqual(str(caught.exception), "Generated PKCS12 fixture refuses release credentials")
         run.assert_not_called()
+
+    def test_certificate_fixture_rejects_unexpected_split_success_missing_leaf_and_wrong_leaf(self):
+        cases = [
+            (0, b"control-leaf", "Split-prefix fixture did not expose the operand defect"),
+            (1, None, "Attached-prefix fixture did not create the requested leaf"),
+            (1, b"different-leaf", "Extracted leaf differs from the no-prefix control"),
+        ]
+        for old_exit, attached_bytes, message in cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                def command(*args, **kwargs):
+                    if args[:3] == ("codesign", "-d", "--extract-certificates"):
+                        (kwargs["cwd"] / "codesign0").write_bytes(b"control-leaf")
+                    return b""
+
+                def extract(app, prefix):
+                    self.assertIn("attached certs", str(prefix))
+                    if attached_bytes is not None:
+                        Path(str(prefix) + "0").write_bytes(attached_bytes)
+
+                with patch("verify_macos_pkcs12.release.command", side_effect=command), \
+                        patch("verify_macos_pkcs12.release.extract_apple_certificates", side_effect=extract), \
+                        patch("verify_macos_pkcs12.observed_command",
+                              return_value=subprocess.CompletedProcess([], old_exit, b"", b"")), \
+                        patch("sys.stdout", new_callable=io.StringIO), self.assertRaises(ValueError) as caught:
+                    verify_macos_pkcs12.check_certificate_extraction("openssl", Path(directory))
+                self.assertEqual(str(caught.exception), message)
 
 
 if __name__ == "__main__":
