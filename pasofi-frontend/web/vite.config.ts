@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => {
   const routes: Record<string, { target: string; rewrite: typeof rewrite }> = {
     '^/api/(?:bundles|capabilities|sites|access|usage)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/help(?:\\?|$)': { target: assistant, rewrite },
+    '^/api/help/chat(?:/availability)?(?:\\?|$)': { target: assistant, rewrite },
     '^/api/session(?:\\?|$)': { target: identity, rewrite },
     '^/api/onesa/(?:availability|start|complete|native-session)(?:\\?|$)': { target: identity, rewrite },
     '^/api/orders(?:/[0-9a-fA-F-]+/(?:demo-confirm|checkout|status|mock-payment|expire-unused))?(?:\\?|$)': { target: prepaid, rewrite },

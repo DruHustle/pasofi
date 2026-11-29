@@ -101,6 +101,26 @@ public class CustomerHttpTransportTest {
         } finally { close(client); }
     }
 
+    @Test public void chatOnlyExtendsReadAndCallDeadlineAndSendsNoAccountCookieOnTheWire() throws Exception {
+        OkHttpClient client = CustomerHttpTransport.client();
+        CustomerApiPolicy.Options chat = options("POST", "/api/help/chat", "{\"message\":\"Help\"}");
+        OkHttpClient inference = CustomerHttpTransport.forRequest(client, chat);
+        try (WireServer server = new WireServer(200, "")) {
+            assertEquals(30000, inference.callTimeoutMillis()); assertEquals(30000, inference.readTimeoutMillis());
+            assertEquals(10000, client.callTimeoutMillis()); assertEquals(8000, client.readTimeoutMillis());
+            assertEquals(client.connectTimeoutMillis(), inference.connectTimeoutMillis()); assertEquals(client.writeTimeoutMillis(), inference.writeTimeoutMillis());
+            assertFalse(inference.followRedirects()); assertFalse(inference.followSslRedirects()); assertFalse(inference.retryOnConnectionFailure());
+            assertSame(client, CustomerHttpTransport.forRequest(client, options("GET", "/api/help/chat/availability", null)));
+            assertSame(client, CustomerHttpTransport.forRequest(client, options("POST", "/api/orders", "{}")));
+            Request request = CustomerHttpTransport.request(ORIGIN, chat, TOKEN, null);
+            try (Response response = inference.newCall(request.newBuilder().url(server.url(chat.path)).build()).execute()) { assertEquals(200, response.code()); }
+            WireRequest wire = server.result(); assertNull(wire.headers.get("cookie")); assertNull(wire.headers.get("authorization"));
+            assertEquals(chat.data, new String(wire.body, StandardCharsets.UTF_8)); assertEquals(ORIGIN, wire.headers.get("origin"));
+            Request availability = CustomerHttpTransport.request(ORIGIN, options("GET", "/api/help/chat/availability", null), TOKEN, null);
+            assertNull(availability.header("Cookie"));
+        } finally { close(client); }
+    }
+
     @Test public void jsonMutationKeepsExactBytesAndOnlyItsExplicitPrivateHeaders() throws Exception {
         String body = "{\"bundleId\":\"flex\"}";
         OkHttpClient client = CustomerHttpTransport.client();

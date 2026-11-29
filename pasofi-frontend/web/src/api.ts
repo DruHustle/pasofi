@@ -12,13 +12,17 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
   const forwardAbort = () => controller.abort();
   if (source?.aborted) forwardAbort();
   else source?.addEventListener('abort', forwardAbort, { once: true });
-  const timer = setTimeout(forwardAbort, 10_000);
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const chatPost = path === '/api/help/chat' && method === 'POST';
+  const publicHelpChat = chatPost || (path === '/api/help/chat/availability' && method === 'GET');
+  const timeout = chatPost ? 30_000 : 10_000;
+  const timer = setTimeout(forwardAbort, timeout);
   try {
     // The dedicated hotspot build stays on the gateway's own HTTPS origin.
     // No browser credential or arbitrary upstream is added to this public path.
     const endpoint = hotspotPortal && path.startsWith('/api/')
       ? '/portal-api/' + path.slice(5) : path;
-    const response = await fetch(endpoint, { ...init, credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+    const response = await fetch(endpoint, { ...init, credentials: publicHelpChat ? 'omit' : 'same-origin', cache: 'no-store', signal: controller.signal });
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       if (response.status === 428 && body?.error === 'staff_mfa_required') window.dispatchEvent(new Event('pasofi:staff-mfa-required'));

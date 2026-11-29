@@ -467,6 +467,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
 }
 
 function availableCatalogueReply(request: NativeRequest): NativeReply {
+  if (request.path === '/api/help/chat/availability') return reply({ version: 1, available: false });
   if (request.path === '/api/bundles') return reply({ products: [recoveryBundle] });
   if (request.path === '/api/capabilities') return reply(openCatalogueCapabilities);
   if (request.path === '/api/sites') return reply({ sites: [] });
@@ -677,6 +678,7 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('hotspot-locations.png'), fullPage: true });
   await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
+  await expect(page.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
@@ -684,7 +686,7 @@ for (const width of [320, 390]) test('native Hotspot locations keeps address, co
   await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
   await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
-  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities', '/api/help/chat/availability']));
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -878,7 +880,7 @@ test('guest Help opens the shared WhatsApp chat and handles native failures with
   await expect(chat).toBeVisible();
   await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
   expect(opened).toEqual(Array(3).fill('https://wa.me/263715092221'));
-  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities']));
+  expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities', '/api/help/chat/availability']));
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });

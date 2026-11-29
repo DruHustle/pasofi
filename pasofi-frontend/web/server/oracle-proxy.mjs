@@ -6,6 +6,8 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';
 const rules = [
+  [/^\/api\/help\/chat\/availability$/, ['GET']],
+  [/^\/api\/help\/chat$/, ['POST']],
   [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
   [/^\/api\/orders$/, ['GET', 'POST']],
   [/^\/api\/agent-checkouts\/preview$/, ['POST']],
@@ -60,6 +62,8 @@ const rules = [
 // The native marker selects a narrower public customer protocol. It is not an
 // authentication credential and cannot grant staff or service authority.
 const nativeCustomerRules = [
+  [/^\/api\/help\/chat\/availability$/, ['GET']],
+  [/^\/api\/help\/chat$/, ['POST']],
   [/^\/api\/onesa\/availability$/, ['GET']],
   [/^\/api\/onesa\/native-session$/, ['POST']],
   [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
@@ -171,6 +175,7 @@ export function publicRoute(rawUrl, method) {
   if (!rule) throw new ProxyError(404, 'not_found');
   const methods = rule[1].includes('GET') ? [...rule[1], 'HEAD'] : rule[1];
   if (!methods.includes(method)) throw new ProxyError(405, 'method_not_allowed');
+  if (['/api/help/chat', '/api/help/chat/availability'].includes(path) && remaining.length) throw new ProxyError(400, 'invalid_request');
   return { path, target: `${path}${remaining.length ? `?${remaining.join('&')}` : ''}` };
 }
 
@@ -339,19 +344,25 @@ function oracleRequest(request, url, options, body, signal, allowPdf = false, na
   });
 }
 
-export function createProxyHandler({ env = process.env, request = httpsRequest, timeoutMs = 8000 } = {}) {
+export function createProxyHandler({ env = process.env, request = httpsRequest, timeoutMs = 8000, chatTimeoutMs = 25000 } = {}) {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 9000) throw new Error('Invalid proxy deadline');
+  if (!Number.isInteger(chatTimeoutMs) || chatTimeoutMs < 1 || chatTimeoutMs > 25000) throw new Error('Invalid chat proxy deadline');
   return async function proxy(req, res) {
     privateHeaders(res);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new ProxyError(504, 'upstream_timeout')), timeoutMs);
-    timer.unref?.();
+    let timer;
     const disconnected = () => { if (!res.writableEnded) controller.abort(new ProxyError(499, 'request_cancelled')); };
     res.once('close', disconnected);
     try {
       const config = configuration(env);
       const method = req.method || '';
       const route = publicRoute(req.url, method);
+      const publicChat = ['/api/help/chat', '/api/help/chat/availability'].includes(route.path);
+      // Only the exact chat POST gets time for real inference. Account, payment,
+      // FAQ and availability requests keep their existing eight-second deadline.
+      timer = setTimeout(() => controller.abort(new ProxyError(504, 'upstream_timeout')),
+        method === 'POST' && route.path === '/api/help/chat' ? chatTimeoutMs : timeoutMs);
+      timer.unref?.();
       const nativeMarker = header(req, 'x-pasofi-native-customer', 16);
       if (nativeMarker !== undefined && nativeMarker !== '1') throw new ProxyError(400, 'invalid_request');
       const nativeCustomer = nativeMarker === '1';
@@ -384,11 +395,12 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       if (!nativeCustomer && method === 'DELETE' && sourceOrigin === config.frontends[0].origin &&
           ['/api/session', '/api/staff/session'].includes(route.path) &&
           header(req, 'x-pasofi-end-session', 16) === 'onesa') headers['x-pasofi-end-session'] = 'onesa';
-      const cookies = nativeCatalogue ? undefined : publicCookies(header(req, 'cookie'), nativeCustomer ? nativeCookieNames : cookieNames);
+      const cookies = nativeCatalogue || publicChat ? undefined : publicCookies(header(req, 'cookie'), nativeCustomer ? nativeCookieNames : cookieNames);
       if (cookies !== undefined) headers.cookie = cookies;
       if (sourceOrigin !== undefined) headers.origin = sourceOrigin;
       if (body.length || ['POST', 'PATCH', 'DELETE'].includes(method)) headers['content-length'] = String(body.length);
       const response = await oracleRequest(request, new URL(route.target, config.upstream), { method, headers }, body, controller.signal, allowPdf, nativeCustomer);
+      if (publicChat && response.cookies.length) throw new ProxyError(502, 'upstream_unavailable');
       if (response.body.includes(Buffer.from(config.token)) || response.cookies.some(cookie => cookie.includes(config.token)) ||
           (typeof response.retryAfter === 'string' && response.retryAfter.includes(config.token))) throw new ProxyError(502, 'upstream_unavailable');
       if (nativeCustomer) validateNativeCookieTransition(route.path, method, response);

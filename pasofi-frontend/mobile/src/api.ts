@@ -23,7 +23,11 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
   const controller = new AbortController(), source = init?.signal;
   const abort = () => controller.abort();
   if (source?.aborted) abort(); else source?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(abort, 10_000);
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const chatPost = path === '/api/help/chat' && method === 'POST';
+  const publicHelpChat = chatPost || (path === '/api/help/chat/availability' && method === 'GET');
+  const timeout = chatPost ? 30_000 : 10_000;
+  const timer = setTimeout(abort, timeout);
   try {
     if (usesNativeCustomerApi) {
       const response = await nativeApiResponse(mobileApiOrigin, path, init, responseType, controller.signal);
@@ -39,7 +43,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
       if (decoded.length > 2 * 1024 * 1024 || !decoded.startsWith('%PDF-')) throw new ApiError(502, 'invalid_invoice_pdf');
       return new Blob([Uint8Array.from(decoded, value => value.charCodeAt(0))], { type: 'application/pdf' }) as T;
     }
-    const response = await fetch(new URL(path, mobileApiOrigin), { ...init, mode: 'cors', credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal });
+    const response = await fetch(new URL(path, mobileApiOrigin), { ...init, mode: 'cors', credentials: publicHelpChat ? 'omit' : 'include', cache: 'no-store', redirect: 'error', signal: controller.signal });
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       const retryAfter = response.headers.get('Retry-After');

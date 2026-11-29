@@ -7,6 +7,7 @@ import type { Capabilities, Product } from './business';
 import MobileCatalogue from './MobileCatalogue';
 import MobileLocations from './MobileLocations';
 import WhatsAppHelp from './WhatsAppHelp';
+import HelpChat from './HelpChat';
 import Icon, { type IconName } from './Icon';
 import type { CustomerTab } from './CustomerAccess';
 import RegistrationLink, {AccountClosureLink, watchRegistrationReturn} from './RegistrationLink';
@@ -195,7 +196,7 @@ export default function MobileApp() {
 
       {tab === 'help' && <section aria-labelledby="mobile-help">
         <div className="mobile-page-heading"><span className="mobile-eyebrow">A LITTLE GUIDANCE</span><h1 tabIndex={-1} id="mobile-help">Here to help.</h1><p>Quick answers. More time for your day.</p></div>
-        <WhatsAppHelp/>
+        <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
         <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a private voucher, password or recovery key.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p></details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>

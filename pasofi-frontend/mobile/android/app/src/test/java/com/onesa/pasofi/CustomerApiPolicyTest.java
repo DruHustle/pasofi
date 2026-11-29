@@ -33,6 +33,20 @@ public class CustomerApiPolicyTest {
         }) assertFalse(CustomerApiPolicy.isAccountHandoffReturn(invalid[0], invalid[1]));
     }
 
+    @Test public void aiHelpUsesExactGuestRoutesWithoutChangingOrdinaryDeadlinesOrCookieAuthority() {
+        CustomerApiPolicy.Options chat = request("POST", "/api/help/chat");
+        assertNotNull(chat); assertTrue(chat.publicRead()); assertFalse(chat.changesIdentity()); assertEquals(30, chat.timeoutSeconds());
+        CustomerApiPolicy.Options availability = request("GET", "/api/help/chat/availability");
+        assertNotNull(availability); assertTrue(availability.publicRead()); assertEquals(10, availability.timeoutSeconds());
+        for (CustomerApiPolicy.Options ordinary : new CustomerApiPolicy.Options[]{request("GET", "/api/help"), request("GET", "/api/session"), request("POST", "/api/orders"), request("POST", "/api/agent-checkouts/preview")}) {
+            assertEquals(10, ordinary.timeoutSeconds()); assertFalse(ordinary.helpChat());
+        }
+        for (String[] invalid : new String[][]{{"GET", "/api/help/chat"}, {"DELETE", "/api/help/chat"}, {"POST", "/api/help/chat/availability"},
+            {"POST", "/api/help/chat/tools"}, {"POST", "/api/help/chat?model_id=other"}, {"GET", "/api/help/chat/availability?token=private"}}) assertNull(request(invalid[0], invalid[1]));
+        assertNull(CustomerApiPolicy.parse(ID, "/api/help/chat", "POST", "{}", null, "pdf"));
+        rejectsCookie(COOKIE, chat, 200); rejectsCookie(COOKIE, availability, 200);
+    }
+
     @Test public void pinsOneCanonicalHttpsDnsOriginWithoutPathsOrCredentials() {
         assertTrue(CustomerApiPolicy.validOrigin("https://api.pasofi.test"));
         for (String value : new String[]{null, "", "http://api.pasofi.test", "https://api.pasofi.test/", "https://API.pasofi.test",

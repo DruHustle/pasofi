@@ -35,6 +35,13 @@ final class CustomerHttpTransport {
             .readTimeout(8, TimeUnit.SECONDS).writeTimeout(8, TimeUnit.SECONDS).build();
     }
 
+    static OkHttpClient forRequest(OkHttpClient client, CustomerApiPolicy.Options options) {
+        // Keep every ordinary operation's existing deadlines, TLS, cookie and
+        // retry policy. Only inference may spend longer waiting for a response.
+        return options.helpChat() ? client.newBuilder().callTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS).build() : client;
+    }
+
     static Request request(String origin, CustomerApiPolicy.Options options, String cookie, String key) {
         if (!CustomerApiPolicy.validOrigin(origin) || (cookie != null && !CustomerApiPolicy.validToken(cookie)) ||
             (key != null && (!options.method.equals("POST") || !key.matches("^[A-Za-z0-9_-]{16,128}$")))) throw new IllegalArgumentException("invalid_request");

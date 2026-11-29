@@ -75,13 +75,14 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         final CustomerApiPolicy.Options original, options;
         final CustomerRequestFence.Ticket ticket;
         final boolean logoutRecovery;
-        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        final long deadline;
         final AtomicBoolean finished = new AtomicBoolean();
         Call http;
         ScheduledFuture<?> timeout;
         Pending(PluginCall bridgeCall, CustomerApiPolicy.Options original, CustomerApiPolicy.Options options, CustomerRequestFence.Ticket ticket, boolean logoutRecovery) {
             this.bridgeCall = bridgeCall; this.original = original; this.options = options;
             this.ticket = ticket; this.logoutRecovery = logoutRecovery;
+            this.deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(options.timeoutSeconds());
         }
     }
 
@@ -238,7 +239,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
             tasks.put(options.requestId, pending);
             pending.timeout = deadlines.schedule(() -> {
                 synchronized (gate) { cancelLocked(pending, pending.logoutRecovery ? "logout_pending" : "request_timeout"); }
-            }, 10, TimeUnit.SECONDS);
+            }, outgoing.timeoutSeconds(), TimeUnit.SECONDS);
             worker.execute(() -> perform(pending));
         }
     }
@@ -267,7 +268,8 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
                 cookie = pending.options.publicRead() ? null : state.usableCookie(System.currentTimeMillis());
                 key = pending.options.creation() ? state.creationRetry : pending.options.idempotencyKey;
             }
-            Call outgoing = client.newCall(CustomerHttpTransport.request(origin, pending.options, cookie, key));
+            Call outgoing = CustomerHttpTransport.forRequest(client, pending.options)
+                .newCall(CustomerHttpTransport.request(origin, pending.options, cookie, key));
             synchronized (gate) {
                 requireCurrent(pending); pending.http = outgoing;
                 outgoing.timeout().timeout(Math.max(1, pending.deadline - System.nanoTime()), TimeUnit.NANOSECONDS);

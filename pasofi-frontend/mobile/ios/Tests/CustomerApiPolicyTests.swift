@@ -28,6 +28,17 @@ struct CustomerApiPolicyTests {
         check(!accountReturnQueue.takePending(), "Cold-start account return is delivered only once")
 
         check(CustomerApiPolicy.origin(origin) == origin, "Public HTTPS origin accepted")
+        let helpChat = try request("/api/help/chat", "POST", data: "{\"message\":\"Help with a pending payment\"}")
+        let helpAvailability = try request("/api/help/chat/availability")
+        check(helpChat.isPublicRead && !helpChat.changesIdentity && helpChat.timeout == 30, "AI Help is a public guest operation with a chat-only deadline")
+        check(helpAvailability.isPublicRead && helpAvailability.timeout == 10, "AI availability retains the ordinary public-read deadline")
+        for ordinary in [try request("/api/help"), try request(), try request("/api/orders", "POST", data: "{}"), try request("/api/agent-checkouts/preview", "POST", data: "{}" )] {
+            check(ordinary.timeout == 10 && !ordinary.isHelpChat, "Account, payment, FAQ and quote deadlines remain unchanged")
+        }
+        for (path, method) in [("/api/help/chat", "GET"), ("/api/help/chat", "DELETE"), ("/api/help/chat/availability", "POST"), ("/api/help/chat/tools", "POST"), ("/api/help/chat?model_id=other", "POST"), ("/api/help/chat/availability?token=private", "GET")] {
+            rejects("AI Help cannot widen methods, authority or query scope") { _ = try request(path, method) }
+        }
+        rejects("AI Help cannot request a PDF") { _ = try request("/api/help/chat", "POST", type: "pdf", data: "{}") }
         check(CustomerApiPolicy.browserSignInURL(origin)?.absoluteString == origin + "/#account", "Only fixed public sign-in destination")
         _ = try request("/api/onesa/availability"); checks += 1
         rejects("Availability cannot mutate") { _ = try request("/api/onesa/availability", "POST") }
@@ -145,6 +156,10 @@ struct CustomerApiPolicyTests {
 
         var logout = pending
         logout.logoutPending = true
+        let beforePublicHelp = logout
+        try logout.accept(helpChat, status: 200, body: ["version": 1, "mode": "ai", "answer": "Reviewed guidance"], cookie: nil, now: now)
+        check(logout == beforePublicHelp && helpChat.isPublicRead, "Public chat preserves private pending-logout authority")
+        rejects("AI Help cannot establish or rotate an account cookie") { try logout.accept(helpChat, status: 200, body: [:], cookie: cookie, now: now) }
         let restart = try JSONDecoder().decode(CustomerSessionState.self, from: JSONEncoder().encode(logout))
         check(restart.shouldResumeLogout(try request()), "Restarted session read resumes prior logout")
         check(!restart.shouldResumeLogout(try request("/api/orders", "POST", data: "{}")), "Queued mutation cannot resume or bypass logout")

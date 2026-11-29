@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 
 const suffixes = { identity: 'identity', 'prepaid-access': 'prepaid_access', network: 'network', notification: 'notification', assistant: 'assistant' };
 const ecoCashSecrets = ['ECOCASH_API_PASSWORD', 'ECOCASH_MERCHANT_PIN'];
-const secrets = ['INTERNAL_IDENTITY_SECRET', 'SESSION_CREATION_SECRET', 'STAFF_MFA_ENCRYPTION_KEY', 'STAFF_RESET_SMTP_PASSWORD', 'PASOFI_ONESA_CLIENT_SECRET', 'INTERNAL_EVENTS_SECRET', 'INTERNAL_NETWORK_SECRET', 'INTERNAL_DELIVERY_SECRET', 'VOUCHER_DELIVERY_KEYS_JSON', 'RADIUS_CREDENTIAL_KEYS', 'SENDAI_API_KEY', 'RESEND_API_KEY', 'INVOICE_EMAIL_RELAY_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', ...ecoCashSecrets];
+const assistantSecrets = ['PASOFI_ASSISTANT_ONESA_SESSION', 'PASOFI_ASSISTANT_ONESA_CSRF'];
+const secrets = ['INTERNAL_IDENTITY_SECRET', 'SESSION_CREATION_SECRET', 'STAFF_MFA_ENCRYPTION_KEY', 'STAFF_RESET_SMTP_PASSWORD', 'PASOFI_ONESA_CLIENT_SECRET', 'INTERNAL_EVENTS_SECRET', 'INTERNAL_NETWORK_SECRET', 'INTERNAL_DELIVERY_SECRET', 'VOUCHER_DELIVERY_KEYS_JSON', 'RADIUS_CREDENTIAL_KEYS', 'SENDAI_API_KEY', 'RESEND_API_KEY', 'INVOICE_EMAIL_RELAY_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', ...ecoCashSecrets, ...assistantSecrets];
 async function secretFile(name) {
   const path = process.env[`${name}_FILE`];
   if (!path || process.env[name]) throw Error('Each credential requires only its explicit secret file.');
@@ -21,6 +22,16 @@ async function main() {
   const action = process.argv[2] || 'serve';
   if (!['serve', 'migrate', 'bootstrap-staff'].includes(action) || (action === 'bootstrap-staff' && service !== 'identity')) throw Error('Invalid service action.');
   const migration = action !== 'serve', owner = `${prefix}_${suffix}_owner`, runtime = `${prefix}_${suffix}_runtime`;
+  if (service === 'assistant' && !migration) {
+    const chatRequested = process.env.PASOFI_ASSISTANT_CHAT_ENABLED === 'true';
+    const invalidSecret = assistantSecrets.find(name => Object.hasOwn(process.env, name) ||
+      (chatRequested && !process.env[`${name}_FILE`]));
+    if (invalidSecret) {
+      console.error(`Production AI Help requires a protected ${invalidSecret}_FILE.`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   if (service === 'prepaid-access' && !migration) {
     const checkoutRequested = process.env.PAMOFI_ECOCASH_CHECKOUT_ENABLED === 'true';
     const invalidSecret = ecoCashSecrets.find(name => Object.hasOwn(process.env, name) ||
