@@ -109,6 +109,23 @@ Both bridges reject a mismatched test/live key, malformed input and concurrent p
 
 Wallet checks fall back to card checkout when the device is unavailable or readiness takes more than five seconds. The iOS PassKit check runs on a background queue: the [pinned Stripe API](https://github.com/stripe/stripe-ios/blob/26.15.1/StripeCore/StripeCore/Source/API%20Bindings/StripeAPI.swift) explicitly warns that a synchronous readiness check can stall. No wallet eligibility result qualifies a merchant account, signed build or real payment by itself.
 
+### iOS export-compliance declaration
+
+PasoFi's `Info.plist` declares `ITSAppUsesNonExemptEncryption` as Boolean `false`.
+The 2026-11-29 review traced the native transport and private persistence to
+URLSession/Security, sign-in primitives to host WebCrypto, and pinned Stripe
+26.15.1 payment/3DS2 primitives to Apple CommonCrypto, Security and CryptoKit.
+This is the reviewed operating-system encryption exemption; encryption is
+present. The same declaration was verified on processed internal build 1.0.3 (5).
+Reassess it when cryptographic implementation or linked dependencies change.
+
+Apple documents the [Info.plist declaration](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption)
+and its [operating-system encryption category](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption).
+The release helper checks the actual exported PasoFi IPA for Boolean `false`
+before upload. A missing, string-valued or changed answer fails that artifact
+check; the helper does not write provider compliance metadata or change API-key
+permissions.
+
 ### Apple Pay provisioning and return handling
 
 The default build has no Apple merchant identifier and no Apple Pay entitlement. Do not substitute an invented identifier. For an Apple Pay device release, the operator must register their actual Apple Merchant ID, create the Apple Pay payment-processing certificate through Stripe's CSR flow, and provision the app's Apple Pay capability for that same identifier. See [Stripe's Apple Pay setup](https://docs.stripe.com/payments/accept-a-payment?payment-ui=mobile&platform=ios#enable-apple-pay).
@@ -265,6 +282,22 @@ code, presents a payment sheet or authorizes a wallet. The provider's method nam
 alone does not qualify wallet payments. Use the actual positive markers when
 reporting purchase entry readiness; a successful workflow that observed a paused
 gate supplies no such evidence.
+
+The installed iOS observer also compares the real header control frames with Home
+on account, history, voucher, usage, Wi-Fi and Flex cash/online entry. It checks the
+restored Home study image/copy and Compare bundles destination, plus Home/Help
+discovery of the owner-published locations without opening directions. Its cash
+inspection records the pairing action and opens the native bundle picker once,
+without selecting an option or creating a pairing. Flex must remain selected
+after dismissal. A visible Three Week row and the retained picker screenshot are
+required evidence; a collapsed label, hidden picker-wheel row or AX row height
+alone does not establish one-line native rendering.
+
+The installed workflow retains the exact source SHA and XCTest result bundle for
+three days and exports its attachments for direct screenshot review without Xcode.
+Review the actual positive destination,
+header, Home, location and purchase markers together with the native screenshots;
+an unqualified service state supplies no positive account-content evidence.
 
 This verifies the deployed public protocol and native guest entry. It creates no
 account or payment, changes no deployment flag, and does not establish signed

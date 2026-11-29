@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test as base, expect, type Page, type Route } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -25,16 +26,23 @@ const test = base.extend<{}, { configuredBaseURL: string }>({
   }, { scope: 'worker' }],
 });
 async function mock(page: Page, handle?: (route: Route, path: string, method: string, reply: (body: unknown, status?: number) => Promise<void>) => Promise<boolean>) {
+  let publishedSites: { id: string; name: string }[] = [];
+  let sitesReady!: () => void; const sitesRead = new Promise<void>(done => { sitesReady = done; });
   await page.route(`${apiOrigin}/api/**`, async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     const headers = { 'Access-Control-Allow-Origin': request.headers().origin || '*', 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key', 'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS' };
-    const reply = (body: unknown, status = 200) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body && typeof body === 'object' && 'entitlements' in body ? { customerId, ...body } : body) });
+    const reply = (body: unknown, status = 200) => {
+      if (path === '/api/sites' && status === 200 && body && typeof body === 'object' && 'sites' in body && Array.isArray(body.sites)) { publishedSites = body.sites; body = { purchaseContext: purchaseContext(publishedSites), ...body }; sitesReady(); }
+      return route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(body && typeof body === 'object' && 'entitlements' in body ? { customerId, ...body } : body) });
+    };
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (await handle?.(route, path, request.method(), reply)) return;
     if (path === '/api/capabilities') return reply(capabilities);
     if (path === '/api/sites') return reply({ sites: [] });
     if (path === '/api/bundles') return reply({ products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
     if (path === '/api/session') return reply({ customerId });
+    if (path === '/api/network/session') { await sitesRead; return reply({ customerId, session: null, purchaseContext: purchaseContext(publishedSites) }); }
+    if (path === '/api/usage' && new URL(request.url()).searchParams.get('view') === 'activity') return reply(accountActivity(customerId));
     if (path === '/api/usage') return reply(usageSnapshot('0', { allowanceBytes: '0' }));
     if (path === '/api/access') return reply({ entitlements: [], hasMore: false, nextOffset: null });
     return reply({ error: 'unexpected_request' }, 500);
@@ -381,7 +389,7 @@ test('mobile refuses to discard a saved quote when a provider payment attempt ex
     if (path === `/api/orders/${orderId}/expire-unused`) { closures++; expect(method).toBe('POST'); expect(route.request().postDataJSON()).toEqual({}); await reply({ error: 'payment_attempt_exists' }, 409); return true; }
     return false;
   });
-  await openCheckout(page, configuredBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toBeDisabled(); await expect(page.getByRole('button', { name: 'Review a fresh quote' })).toHaveCount(0);
+  await openCheckout(page, configuredBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByRole('button', { name: 'Review a fresh quote' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Retry this checkout safely' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(orderKeys).toHaveLength(2); expect(new Set(orderKeys).size).toBe(1);
 });
 
@@ -418,8 +426,8 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveValue(siteId);
-  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toBeDisabled();
+  await expect(page.locator('.purchase-location')).toContainText('Configured test site');
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
   expect(orderKeys).toHaveLength(1);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
   // Returning from the app's screens remounts checkout, so the price is confirmed again.

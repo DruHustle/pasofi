@@ -1,6 +1,10 @@
 import XCTest
 
 final class ConfiguredAccessTests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
     @MainActor private func button(_ app: XCUIApplication, _ label: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
     }
@@ -19,12 +23,218 @@ final class ConfiguredAccessTests: XCTestCase {
         step += 1
     }
 
-    @MainActor private func observePurchaseChoices(_ app: XCUIApplication) {
+    @MainActor private func capture(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
+                                    allowNavigation: Bool = false) -> Bool {
+        guard target.exists && target.isHittable else { return false }
+        let frame = target.frame
+        let home = button(app, "Home")
+        let bottom = !allowNavigation && home.exists && home.isHittable ? home.frame.minY - 8 : app.frame.maxY
+        return frame.width > 0 && frame.height > 0 && frame.minX >= app.frame.minX - 1
+            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= app.frame.minY
+            && frame.maxY <= bottom
+    }
+
+    @MainActor private func show(_ target: XCUIElement, in app: XCUIApplication,
+                                 towardTop: Bool = false, allowNavigation: Bool = false,
+                                 attempts: Int = 12) -> Bool {
+        // Short, screen-relative drags avoid skipping a compact section entirely.
+        for _ in 0..<attempts {
+            if visible(target, in: app, allowNavigation: allowNavigation) { return true }
+            let moveTowardTop = towardTop || (target.exists && target.frame.minY < app.frame.minY)
+            let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+            if moveTowardTop { upper.press(forDuration: 0.05, thenDragTo: lower) }
+            else { lower.press(forDuration: 0.05, thenDragTo: upper) }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return visible(target, in: app, allowNavigation: allowNavigation)
+    }
+
+    @MainActor private func header(_ app: XCUIApplication, screen: String,
+                                   baseline: [String: CGRect]? = nil) -> [String: CGRect]? {
+        var frames: [String: CGRect] = [:]
+        for label in ["PasoFi home", "Help", "My PasoFi"] {
+            let control = button(app, label)
+            guard control.waitForExistence(timeout: 3), visible(control, in: app), control.isEnabled else {
+                capture(app, "Missing or clipped header - " + screen)
+                XCTFail("The installed " + screen + " header lost an enabled, visible " + label + " control")
+                return nil
+            }
+            frames[label] = control.frame
+            if let expected = baseline?[label] {
+                let actual = control.frame
+                guard abs(actual.minX - expected.minX) <= 3,
+                      abs(actual.minY - expected.minY) <= 3,
+                      abs(actual.width - expected.width) <= 3,
+                      abs(actual.height - expected.height) <= 3 else {
+                    capture(app, "Changed header geometry - " + screen)
+                    XCTFail("The installed " + screen + " header differs from the same device's Home geometry")
+                    return nil
+                }
+            }
+        }
+        guard let brand = frames["PasoFi home"], let help = frames["Help"], let account = frames["My PasoFi"],
+              brand.maxX <= help.minX + 1, help.maxX <= account.minX + 1,
+              brand.minY < app.frame.minY + app.frame.height / 3 else {
+            capture(app, "Overlapping header - " + screen)
+            XCTFail("The installed header controls overlap or are outside the top of the screen")
+            return nil
+        }
+        capture(app, "PasoFi header - " + screen)
+        print("PASOFI_NATIVE_HEADER_GEOMETRY_CONFIRMED screen=" + screen)
+        return frames
+    }
+
+    @MainActor private func returnHome(_ app: XCUIApplication) -> Bool {
+        let brand = button(app, "PasoFi home")
+        guard show(brand, in: app, towardTop: true) else { XCTFail("The shared header cannot return to Home"); return false }
+        brand.tap()
+        guard button(app, "Browse bundles").waitForExistence(timeout: 10) else {
+            XCTFail("The Home-specific Browse bundles control did not resume"); return false
+        }
+        return true
+    }
+
+    @MainActor private func observeHomeStory(_ app: XCUIApplication, baseline: [String: CGRect]) -> Bool {
+        let photo = app.images.matching(NSPredicate(format: "label == %@",
+            "Two adults working together on a laptop at a shared table")).firstMatch
+        guard show(photo, in: app) else {
+            capture(app, "Missing Home study image"); XCTFail("Home did not display the restored study image"); return false
+        }
+        capture(app, "PasoFi Home study image")
+        let compare = button(app, "Compare bundles")
+        guard show(compare, in: app) else { XCTFail("Home did not expose Compare bundles"); return false }
+        let copy = app.staticTexts.matching(NSPredicate(format: "label == %@",
+            "Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.")).firstMatch
+        let headings = app.staticTexts.matching(NSPredicate(format: "label == %@", "More from every connection."))
+        guard visible(copy, in: app), headings.allElementsBoundByIndex.contains(where: { visible($0, in: app) }) else {
+            capture(app, "Missing Home study copy"); XCTFail("The restored Home study heading and copy were not visible"); return false
+        }
+        capture(app, "PasoFi Home study copy and Compare bundles")
+        print("PASOFI_NATIVE_HOME_STUDY_SECTION_CONFIRMED; image, heading, full copy and Compare bundles were observed")
+        compare.tap()
+        guard button(app, "Help & FAQs").waitForExistence(timeout: 10),
+              header(app, screen: "compare-bundles", baseline: baseline) != nil else {
+            XCTFail("Compare bundles did not reach the full catalogue with the shared header"); return false
+        }
+        print("PASOFI_NATIVE_COMPARE_BUNDLES_NAVIGATION_CONFIRMED")
+        return true
+    }
+
+    @MainActor private func cashBundleControl(_ app: XCUIApplication) -> XCUIElement? {
+        let candidates = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@", "Cash bundle")).allElementsBoundByIndex
+        return candidates.filter {
+            [.button, .popUpButton, .other].contains($0.elementType)
+                && $0.exists && $0.isEnabled && $0.isHittable && $0.frame.height >= 30 && $0.frame.width >= 80
+        }.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    }
+
+    @MainActor private func observeCashPicker(_ app: XCUIApplication) -> Bool {
+        guard let control = cashBundleControl(app) else {
+            capture(app, "Cash bundle control accessibility")
+            XCTFail("No enabled native Cash bundle control was exposed for read-only picker inspection"); return false
+        }
+        let selected = (control.value as? String ?? "") + "|" + control.label
+        guard selected.lowercased().contains("flex") else {
+            capture(app, "Cash bundle selection before picker")
+            XCTFail("The native Cash bundle control did not expose the selected Flex value"); return false
+        }
+        control.tap()
+        Thread.sleep(forTimeInterval: 0.5)
+        capture(app, "PasoFi native bundle picker - no option selected")
+        let options = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "THREE", "WEEK")).allElementsBoundByIndex
+            .filter { [.staticText, .button, .cell].contains($0.elementType) && $0.isHittable && !$0.frame.isEmpty }
+        let threeWeek = options.first
+        if let row = threeWeek {
+            print("PASOFI_NATIVE_THREE_WEEK_PICKER_ROW_OBSERVED width=\(row.frame.width) height=\(row.frame.height); screenshot requires visual review for one-line rendering")
+        } else {
+            print("PASOFI_NATIVE_BUNDLE_PICKER_UNQUALIFIED; Three Week was not visible in the opened picker")
+        }
+        var dismissed = false
+        for label in ["Done", "Cancel"] {
+            let close = button(app, label)
+            if close.exists && close.isHittable { close.tap(); dismissed = true; break }
+        }
+        if !dismissed, let row = threeWeek {
+            // iOS 26 exposes this select as a context menu. The retained device
+            // screenshot showed that a status-bar corner tap does not dismiss it.
+            // Use only the observed empty gap within the app's shared header,
+            // outside the complete visible option list and all header controls.
+            let brand = button(app, "PasoFi home"), help = button(app, "Help")
+            let prefixes = ["Choose a bundle", "MINI", "FLEX", "WEEK", "FORTNIGHT", "THREE", "MONTH"]
+            let menu = app.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
+                prefixes.map { NSPredicate(format: "label BEGINSWITH[c] %@", $0) }))
+                .allElementsBoundByIndex.filter { $0.exists && $0.isHittable && !$0.frame.isEmpty }
+            let menuFrame = menu.reduce(CGRect.null) { $0.union($1.frame) }
+            let left = brand.frame.maxX + 4, right = help.frame.minX - 4
+            let top = max(brand.frame.minY, help.frame.minY) + 4
+            let bottom = min(brand.frame.maxY, help.frame.maxY) - 4
+            let gap = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            if visible(brand, in: app), visible(help, in: app), menu.count >= 2,
+                right - left >= 8, bottom - top >= 8, app.frame.contains(gap),
+                !menuFrame.insetBy(dx: -12, dy: -12).intersects(gap),
+                !row.frame.insetBy(dx: -12, dy: -12).intersects(gap) {
+                app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+                    dx: gap.midX - app.frame.minX, dy: gap.midY - app.frame.minY)).tap()
+                dismissed = true
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        guard dismissed, let restored = cashBundleControl(app),
+              (restored.value as? String ?? "") + "|" + restored.label == selected,
+              !options.contains(where: { $0.exists && $0.isHittable }) else {
+            capture(app, "Cash picker dismissal or selection changed")
+            XCTFail("The opened bundle picker did not close with the original Flex selection intact"); return false
+        }
+        guard threeWeek != nil else {
+            XCTFail("The native picker requires a retained visible Three Week row; a collapsed field or hidden wheel row is not acceptance")
+            return false
+        }
+        print("PASOFI_NATIVE_BUNDLE_PICKER_SELECTION_UNCHANGED; no option, pairing or payment action was selected")
+        return true
+    }
+
+    @MainActor private func observeCashLayout(_ app: XCUIApplication) -> Bool {
+        let create = button(app, "Create private pairing code")
+        guard show(create, in: app) else {
+            capture(app, "Cash pairing action not visible")
+            XCTFail("The cash pairing action could not be brought fully into view"); return false
+        }
+        let readyDeadline = Date().addingTimeInterval(12)
+        while create.exists && !create.isEnabled && Date() < readyDeadline {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        guard create.isEnabled, create.frame.height >= 44,
+              create.frame.minX > app.frame.minX, create.frame.maxX < app.frame.maxX else {
+            capture(app, "Cash pairing action geometry")
+            XCTFail("The cash pairing action is clipped, unavailable or smaller than a 44-point touch target"); return false
+        }
+        let label = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Cash bundle")).firstMatch
+        guard label.exists, label.isHittable, abs(create.frame.minX - label.frame.minX) <= 3 else {
+            capture(app, "Cash field and action alignment")
+            XCTFail("The pairing action does not align with the cash bundle field"); return false
+        }
+        capture(app, "PasoFi cash pairing action spacing - untouched")
+        print("PASOFI_NATIVE_PAIRING_ACTION_LAYOUT_OBSERVED height=\(create.frame.height) labelGap=\(create.frame.minY - label.frame.maxY); no pairing action was tapped")
+        return observeCashPicker(app)
+    }
+
+    @MainActor private func observePurchaseChoices(_ app: XCUIApplication, baseline: [String: CGRect]) {
         let bundles = button(app, "Bundles")
         guard bundles.waitForExistence(timeout: 15) else { XCTFail("Home did not offer Bundles"); return }
         bundles.tap()
         var deadline = Date().addingTimeInterval(55)
         var retried = false, opened = false, selectedOnline = false
+        var checkedPurchaseHeader = false, inspectedCash = false
         var scrollStep = 0
         observation: while Date() < deadline {
             if !opened {
@@ -50,6 +260,22 @@ final class ConfiguredAccessTests: XCTestCase {
                 }
                 reveal(buy, in: app, step: &scrollStep)
             } else {
+                if !checkedPurchaseHeader {
+                    guard button(app, "Back to bundles").exists else {
+                        Thread.sleep(forTimeInterval: 0.5); continue
+                    }
+                    guard header(app, screen: "flex-entry", baseline: baseline) != nil else { return }
+                    checkedPurchaseHeader = true
+                }
+                if !inspectedCash && button(app, "Create private pairing code").exists {
+                    guard observeCashLayout(app), show(button(app, "PasoFi home"), in: app, towardTop: true) else { return }
+                    app.swipeDown() // A visible non-sticky header may still be partly scrolled.
+                    Thread.sleep(forTimeInterval: 0.25)
+                    guard header(app, screen: "flex-cash", baseline: baseline) != nil else { return }
+                    inspectedCash = true; scrollStep = 0
+                    deadline = Date().addingTimeInterval(55)
+                    continue
+                }
                 let online = button(app, "Online payment")
                 if !selectedOnline && online.exists {
                     if online.isEnabled && online.isHittable {
@@ -57,6 +283,7 @@ final class ConfiguredAccessTests: XCTestCase {
                             print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED")
                         }
                         online.tap(); selectedOnline = true; scrollStep = 0
+                        guard header(app, screen: "flex-online", baseline: baseline) != nil else { return }
                     } else {
                         reveal(online, in: app, step: &scrollStep)
                         Thread.sleep(forTimeInterval: 0.5)
@@ -67,7 +294,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     print("PASOFI_NATIVE_ONLINE_CHECKOUT_DISABLED; no card eligibility was established")
                     return
                 }
-                if !selectedOnline && !online.exists && text(app, "Cash location").exists {
+                if !selectedOnline && !online.exists && text(app, "Cash bundle").exists {
                     print("PASOFI_NATIVE_CASH_CHOICES_ONLY; no card eligibility was established")
                     return
                 }
@@ -103,6 +330,7 @@ final class ConfiguredAccessTests: XCTestCase {
             XCTFail("The configured home did not offer My PasoFi")
             return
         }
+        guard let baseline = header(app, screen: "home") else { return }
         // Target the actual actionable button, not a similarly labelled static text
         // descendant of the WebView. An apparent tap must not count as account entry.
         openAccount.tap()
@@ -143,6 +371,7 @@ final class ConfiguredAccessTests: XCTestCase {
             print("PASOFI_EXPECTED_GATE_MISSING foreground=" + String(app.state == .runningForeground) + " webview=" + String(app.webViews.firstMatch.exists))
             XCTFail("The installed account view did not display a disabled or unavailable account state")
         }
+        guard header(app, screen: "my-pasofi", baseline: baseline) != nil else { return }
         #if PASOFI_REQUIRE_NATIVE_CONNECTION
         guard signIn.exists else {
             XCTFail("Strict native connection check requires the real in-app Sign in control; a disabled, unavailable or web fallback gate cannot qualify the connection")
@@ -154,8 +383,62 @@ final class ConfiguredAccessTests: XCTestCase {
         let back = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Back to PasoFi")).firstMatch
         guard back.exists else { XCTFail("Missing Back to PasoFi return control"); return }
         back.tap()
-        guard openAccount.waitForExistence(timeout: 15) else { XCTFail("Home did not resume"); return }
+        guard button(app, "Browse bundles").waitForExistence(timeout: 15) else { XCTFail("Home did not resume"); return }
         print("PASOFI_RETURNED_HOME")
-        if connected { observePurchaseChoices(app) }
+        if connected { observePurchaseChoices(app, baseline: baseline) }
+    }
+
+    @MainActor func testHomeAndAccountNavigationLayout() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
+        if app.state != .runningForeground { app.activate() }
+        guard returnHome(app), let baseline = header(app, screen: "navigation-home") else { return }
+        let destinations = [
+            ("History", "Your activity", "history"),
+            ("Account", "Your account", "account"),
+            ("Redeem voucher", "Redeem a voucher", "voucher"),
+            ("Check usage", "Your internet", "usage"),
+            ("My WiFi", "My WiFi", "wifi")
+        ]
+        for (label, heading, screen) in destinations {
+            let entry = button(app, label)
+            guard show(entry, in: app, allowNavigation: label == "History" || label == "Account") else {
+                XCTFail("Home did not expose " + label); return
+            }
+            entry.tap()
+            let title = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", heading)).firstMatch
+            let contentReady = title.waitForExistence(timeout: 22)
+            guard header(app, screen: screen, baseline: baseline) != nil else { return }
+            if contentReady {
+                print("PASOFI_NATIVE_ACCOUNT_DESTINATION_CONFIRMED screen=" + screen + "; navigation only")
+            } else {
+                print("PASOFI_NATIVE_ACCOUNT_DESTINATION_UNQUALIFIED screen=" + screen + "; requested content was not observed")
+                #if PASOFI_REQUIRE_NATIVE_CONNECTION
+                XCTFail("The requested account destination did not load on the required native connection")
+                return
+                #endif
+            }
+            guard returnHome(app) else { return }
+        }
+        let find = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Find Wi-Fi")).firstMatch
+        guard show(find, in: app) else { XCTFail("Home did not expose its inline Find Wi-Fi section"); return }
+        capture(app, "PasoFi Home Find Wi-Fi section")
+        for name in ["Kuwadzana", "Lawfield Farm"] {
+            let directions = app.links.matching(NSPredicate(format: "label ==[c] %@", "Directions to " + name)).firstMatch
+            guard show(directions, in: app) else { XCTFail("The public location lacks its directions link: " + name); return }
+            capture(app, "PasoFi public location - " + name)
+        }
+        print("PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED; both inline Home location cards and directions controls observed; no direction, geolocation or online-status check performed")
+        guard returnHome(app) else { return }
+        button(app, "Help").tap()
+        let helpLocations = button(app, "Find Wi-Fi locations")
+        guard show(helpLocations, in: app) else { XCTFail("Help did not expose Find Wi-Fi locations"); return }
+        helpLocations.tap()
+        let locationHeading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Hotspot locations")).firstMatch
+        guard locationHeading.waitForExistence(timeout: 10),
+              header(app, screen: "help-locations", baseline: baseline) != nil else {
+            XCTFail("Help did not return to the public location cards"); return
+        }
+        print("PASOFI_NATIVE_HELP_LOCATIONS_NAVIGATION_CONFIRMED")
+        guard returnHome(app), observeHomeStory(app, baseline: baseline) else { return }
     }
 }

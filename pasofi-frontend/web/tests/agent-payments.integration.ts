@@ -76,7 +76,10 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
      await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeDisabled();
     }else{
      await page.goto(new URL('/#checkout?bundle=flex',baseURL).href);
-     await page.getByLabel('Purchase site').selectOption(site);
+     const contextResponse=await page.request.get(new URL('/api/sites',baseURL).href);expect(contextResponse.status()).toBe(200);
+     const purchaseContext=(await contextResponse.json()).purchaseContext;expect(purchaseContext.online).toMatchObject({status:'ready',site:{id:site}});
+     await expect(page.locator('.purchase-location')).toContainText(purchaseContext.online.site.name);
+     await expect(page.getByRole('combobox',{name:'Purchase site',exact:true})).toHaveCount(0);
     }
     await page.getByRole('checkbox',{name:/reviewed the price/}).check();
     const prepared=page.waitForResponse(r=>/^\/api\/orders\/[0-9a-f-]+\/checkout$/.test(new URL(r.url()).pathname)&&r.request().method()==='POST');

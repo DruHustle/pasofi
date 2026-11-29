@@ -23,6 +23,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     PASOFI_ONESA_IOS_CLIENT_ID:'pasofi_synthetic_ios',PASOFI_ONESA_ANDROID_CLIENT_ID:'pasofi_synthetic_android',
     PASOFI_ONESA_REDIRECT_URI:origin+'/onesa-callback.html',PASOFI_ONESA_AUDIENCE:audience,PASOFI_ONESA_PUBLIC_JWKS:JSON.stringify(jwks),
     PASOFI_ONESA_SESSION_RENEWAL:'true',
+    INTERNAL_IDENTITY_SECRET:'test_only_managed_internal_identity_secret_123456789',
   });
   const db = new pg.Pool({ connectionString:process.env.PAMOFI_TEST_DATABASE_URL });
   t.after(()=>db.end());
@@ -133,6 +134,10 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal(signedUp.statusCode,200,signedUp.body);
   assert.equal(signedUp.json().returnTo,'/#history');
   assert.equal(signedUp.json().customerId,customer);
+  const internalToken=await new SignJWT({scope:'identity:resolve'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('identity').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(process.env.INTERNAL_IDENTITY_SECRET));
+  const internalSession=await app.inject({url:'/internal/v1/session',headers:{cookie:cookie(signedUp,'demo_session'),authorization:`Bearer ${internalToken}`}});
+  assert.equal(internalSession.statusCode,200,internalSession.body);
+  assert.deepEqual(internalSession.json(),{customerId:customer,guest:false});
   delete process.env.PASOFI_ONESA_DIRECT_SIGNUP;
 
   process.env.PASOFI_ONESA_NATIVE_CLIENT_ID = 'pasofi_shared_native';

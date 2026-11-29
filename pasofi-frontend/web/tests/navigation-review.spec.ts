@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import type { Capabilities, Product } from '../src/business';
 
@@ -15,7 +16,7 @@ async function guest(page: Page, overrides: Partial<Capabilities> = {}, catalogu
     if (request.method() !== 'GET') { mutations.push(`${request.method()} ${path}`); return json(route, { error: 'unexpected_mutation' }, 405); }
     if (path === '/api/capabilities') return json(route, { ...capabilities, ...overrides });
     if (path === '/api/bundles') return json(route, { products: catalogue, candidate: false });
-    if (path === '/api/sites') return json(route, { sites: [{ id: 'test-site', name: 'Isolated test site' }] });
+    if (path === '/api/sites') return json(route, { sites: [{ id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Isolated test site' }], purchaseContext: purchaseContext([{ id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Isolated test site' }]) });
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/payments/methods') return json(route, { enabled: false, methods: [] });
     return json(route, { error: 'not_authenticated' }, 401);

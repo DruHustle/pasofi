@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
 
@@ -22,12 +23,14 @@ async function mock(page: Page, handle?: (route: Route, path: string, method: st
     if (await handle?.(route, path, method)) return;
     if (path === '/api/capabilities') return json(route, capabilities);
     if (path === '/api/bundles') return json(route, { products: [product], candidate: true });
-    if (path === '/api/sites' || path === '/api/staff/sites') return json(route, { sites: [site] });
+    if (path === '/api/sites' || path === '/api/staff/sites') return json(route, { sites: [site], purchaseContext: purchaseContext([site]) });
+    if (path === '/api/network/session') return json(route, { customerId: customerId, session: null, purchaseContext: purchaseContext([site]) });
     if (path === '/api/staff/cash-refunds') return json(route, { refunds: [] });
     if (path === '/api/staff/cash-shifts') return json(route, { shifts: [], currencies: ['USD'] });
     if (path === '/api/staff/cash-references/lookup') return json(route, { status: 'pending', expiresAt: future(), quote: { bundleId: product.id, siteId, siteName: site.name, priceMinor: product.price_minor, currency: product.currency, byteLimit: product.byte_limit, validitySeconds: product.validity_seconds } });
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/session') return json(route, { customerId });
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') return json(route, usageSnapshot('0', { allowanceBytes: '0' }));
     if (path === '/api/access') return json(route, { entitlements: [], hasMore: false, nextOffset: null });
     if (path === '/api/recovery/status') return json(route, { configured: false });
@@ -102,6 +105,78 @@ test('a lost agent sale response restores the exact intent and cannot debit stoc
   await expect(page.locator('.agent-print-receipt')).toContainText('PRIVATEVOUCHER234567'); await expect(page.locator('#root')).toBeHidden();
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint'))); await page.emulateMedia({ media: 'screen' }); await expect(page.locator('.agent-print-receipt')).toHaveCount(0);
   await page.getByRole('button', { name: 'Hide receipt' }).click(); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
+});
+
+test('paper cash receipt is deliberate, needs no customer app, and recovers the exact sale before authorized printing', async ({ page }) => {
+  const keys: string[] = [], payloads: unknown[] = [];
+  let sold = false, paperEnabled = true, receiptReads = 0, deliveryReads = 0;
+  await mock(page, async (route, path, method) => {
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, paperCashReceipts: paperEnabled, invoices: true, invoiceEmail: true }); return true; }
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
+    if (path === '/api/staff/sales') {
+      if (method === 'POST') {
+        keys.push(route.request().headers()['idempotency-key']); payloads.push(route.request().postDataJSON());
+        expect(route.request().postDataJSON()).toEqual({ siteId, bundleId: 'flex', delivery: 'paper', invoiceDelivery: { channel: 'download' }, payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } });
+        if (!sold) { sold = true; await route.abort('failed'); } else await json(route, { sale: { ...sale(), delivery: 'paper' }, replayed: true });
+      } else await json(route, { sales: sold ? [{ ...sale(), delivery: 'paper' }] : [], hasMore: false, nextOffset: null });
+      return true;
+    }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { receiptReads++; await json(route, { receipt: { sale: { ...sale(), delivery: 'paper' }, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'issued' } } }); return true; }
+    if (path === `/api/staff/sales/${saleId}/delivery`) { deliveryReads++; await json(route, { error: 'no_sms' }, 404); return true; }
+    return false;
+  });
+  await page.setViewportSize({ width: 320, height: 844 }); await openStaff(page);
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
+  await page.getByLabel('Customer delivery').selectOption('paper');
+  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('download');
+  await expect(page.getByLabel('Invoice email', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('No customer app, pairing code or phone is needed.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Customer pairing code')).toHaveCount(0);
+  await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Confirm demo sale', exact: true })).toBeDisabled();
+  await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale', exact: true }).click();
+  await expect(page.getByText('Retry the saved request', { exact: false })).toBeVisible();
+  paperEnabled = false; await page.reload(); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('paper'); await expect(page.getByLabel('Customer delivery')).toBeDisabled();
+  await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Retry saved sale safely', exact: true }).click();
+  await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('download');
+  await expect(page.getByLabel('Invoice email', { exact: true })).toHaveCount(0);
+  expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); expect(payloads[0]).toEqual(payloads[1]);
+  expect(receiptReads).toBe(0); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Delivery status', exact: true }).click();
+  await expect(page.getByText('This sale uses a paper receipt.', { exact: false })).toBeVisible();
+  expect(deliveryReads).toBe(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close delivery status', exact: true }).click();
+  await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.getByRole('button', { name: 'Print receipt', exact: true }).click(); await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('.agent-print-receipt')).toContainText('PAPERONLYVOUCHER2345');
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint'))); await page.emulateMedia({ media: 'screen' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('combobox', { name: 'Invoice copy', exact: true }).selectOption('email');
+  await page.getByLabel('Invoice email', { exact: true }).fill('paper.customer@example.invalid');
+  await page.getByRole('button', { name: 'Refresh inventory and sales', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('email');
+  await expect(page.getByLabel('Invoice email', { exact: true })).toHaveValue('paper.customer@example.invalid');
+});
+
+test('unqualified paper delivery stays unavailable and never replaces the paired default', async ({ page }) => {
+  const mutations: string[] = [];
+  await mock(page, async (route, path, method) => {
+    if (method === 'POST') mutations.push(path);
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+    if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
+    return false;
+  });
+  await openStaff(page);
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
+  await expect(page.getByRole('option', { name: 'Paper receipt · no customer app needed · not enabled', exact: true })).toHaveJSProperty('disabled', true);
+  await expect(page.getByLabel('Customer pairing code')).toBeVisible();
+  expect(mutations).toEqual([]);
 });
 
 test('support sees scoped delivery evidence but cannot expose vouchers or resend SMS', async ({ page }) => {
@@ -218,6 +293,7 @@ test('network credentials are private and prepared access stays unconnected unti
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { ...capabilities, networkAccess: true }); return true; }
     if (path === '/api/network/sites') { await json(route, { accessPoints: [{ siteId, nasId, siteName: site.name, name: 'Test router', loginUrl: 'https://hotspot.example.test/login' }] }); return true; }
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') { const snapshot = usageSnapshot('0', { queuedBytes: connected ? '0' : '5000000000' }); snapshot.session = prepared ? { grantId: saleId, entitlementId: saleId, siteId, nasId, state: connected ? 'active' : 'pending', connected: connected && !disconnect, issuedAt: new Date().toISOString(), lastAccountingAt: connected ? new Date().toISOString() : null, deadline: future(), reservedBytes: '5000000000', chargedBytes: '0', reservationOutstandingBytes: '5000000000', disconnectRequested: disconnect, accountingAnomaly: false, accountingStale: false } : null; snapshot.connectivity = prepared ? connected ? 'recent_accounting' : 'pending' : 'none'; await json(route, snapshot); return true; }
     if (path === '/api/network/credentials') { prepared = true; await json(route, { siteId, nasId, username: 'short-lived-user', password: 'short-lived-password', expiresAt: future(), loginUrl: 'https://hotspot.example.test/login' }); return true; }
     if (path === '/api/network/disconnect') { disconnect = true; await json(route, { state: 'disconnect_pending' }, 202); return true; }
@@ -354,8 +430,8 @@ test('an expired unused quote clears retry state only after verified idempotent 
     return false;
   });
   await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('This order cannot begin payment.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('verified that no payment attempt exists', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
+  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('verified that no payment attempt exists', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]); await expect(page.locator('.purchase-location')).toContainText('Assigned for this purchase.');
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(keys[0]);
 });
 
@@ -688,6 +764,7 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
   const loginUrl = `https://${hostname}/login`;
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { ...capabilities, networkAccess: true }); return true; }
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') { await json(route, usageSnapshot('0', { queuedBytes: '5000000000' })); return true; }
     if (path === '/api/network/sites') { await json(route, { accessPoints: [{ siteId, nasId, siteName: site.name, name: 'Test router', loginUrl }] }); return true; }
     if (path === '/api/network/credentials') { await json(route, { siteId, nasId, username: 'private-connection-user', password: 'private-connection-password', expiresAt: future(), loginUrl }); return true; }

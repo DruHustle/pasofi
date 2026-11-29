@@ -186,7 +186,7 @@ function validateNativeQuery(route, method) {
   const pagination = [['limit', limit], ['offset', offset]];
   const allowed = new Map([
     ['/api/access', pagination],
-    ['/api/usage', [['entitlementIds', new RegExp(`^${UUID}(,${UUID}){0,99}$`)]]],
+    ['/api/usage', query.get('view') === 'activity' ? [['view', /^activity$/], ...pagination] : [['entitlementIds', new RegExp(`^${UUID}(,${UUID}){0,99}$`)]]],
     ['/api/orders', [['requestKey', /^[A-Za-z0-9_-]{16,128}$/]]],
     ['/api/payments/methods', [['siteId', uuid], ['bundleId', /^[a-z][a-z0-9-]{0,39}$/]]],
     ['/api/customer/invoices', [...pagination, ['saleId', uuid], ['orderId', uuid]]],

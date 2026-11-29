@@ -45,7 +45,7 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
    const cookie=req.headers.cookie??'';let result;
    if(req.url==='/internal/v1/session'&&payload.scope==='identity:resolve'){
     if(!cookie.startsWith('customer=')){res.writeHead(401);res.end('{}');return;}
-    result={customerId:cookie==='customer=other'?otherCustomer:customer};
+    result={customerId:cookie==='customer=other'?otherCustomer:customer,guest:false};
    }else if(req.url==='/internal/v1/staff/session'&&payload.scope==='staff:resolve'){
     result=staff[cookie.replace('staff=','')];
     if(!result){res.writeHead(401);res.end('{}');return;}
@@ -129,6 +129,11 @@ test('merchant USD minimum excludes Mini from customer and agent digital checkou
  const f=await fixture({stock:1,priceMinor:50,minimumUsdMinor:100});try{
   const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
   assert.deepEqual(methods.methods,[]);
+  assert.equal(methods.unavailableReason,'amount_below_minimum');assert.equal(methods.minimumMinor,100);assert.equal(methods.currency,'USD');
+  process.env.STRIPE_QUALIFIED_SITE_IDS_JSON=JSON.stringify([f.site]);
+  const restricted=buildApp(f.stripe.client);f.extraApps.push(restricted);
+  const unqualified=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.otherSite}&bundleId=${f.bundle}`,undefined,'customer',randomUUID(),restricted),200);
+  assert.deepEqual(unqualified.methods,[]);assert.equal(unqualified.unavailableReason,'site_not_qualified');assert.equal(unqualified.minimumMinor,undefined);
   const order=f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
   assert.equal(order.price_minor,50);
   assert.equal(f.expectCode(await f.start(order),409).error,'method_not_qualified');
@@ -147,6 +152,7 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
  const f=await fixture({stock:1,minimumUsdMinor:100});try{
   const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
   assert.equal(methods.methods.length,1);assert.equal(methods.methods[0].minMinor,100);
+  assert.equal(methods.unavailableReason,null);assert.equal(methods.minimumMinor,undefined);
   const offer=await f.offer(),order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
   f.stripe.succeed(ref);await f.deliver(ref);
   assert.equal((await f.reconcile(ref)).state,'fulfilled');assert.equal((await f.reconcile(ref)).state,'fulfilled');
@@ -274,6 +280,13 @@ test('signed Stripe settlement consumes one reservation and one commission witho
  // roles. A separate explicit cluster-owner run qualifies the runtime grants.
  const restricted=process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1';
  const f=await fixture({runtimeGrants:restricted});try{
+  const publicSites=f.expectCode(await f.call('GET','/v1/sites',undefined,'anonymous'),200);
+  assert.equal(publicSites.purchaseContext.online.reason,'ambiguous_sites');
+  const privateSites=f.expectCode(await f.call('GET','/v1/network/session',undefined,'customer'),200);
+  assert.equal(privateSites.customerId,f.customer);assert.equal(privateSites.purchaseContext.online.reason,'ambiguous_sites');
+  assert.equal((await f.call('GET','/v1/network/session',undefined,'anonymous')).statusCode,401);
+  const activity=f.expectCode(await f.call('GET','/v1/usage?view=activity',undefined,'customer'),200);
+  assert.equal(activity.scope,'account');assert.deepEqual(activity.sessions,[]);assert.equal(activity.lifetimeAccountedBytes,'0');
   const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();
   const starts=await Promise.all(Array.from({length:5},()=>f.start(order,'customer',key)));
   for(const response of starts)f.expectCode(response,200);

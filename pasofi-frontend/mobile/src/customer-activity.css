@@ -1,0 +1,15 @@
+.customer-activity { margin: 16px 0; min-width: 0; }
+.customer-activity-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.customer-activity-heading h3 { margin: 0; }
+.customer-activity-heading button { min-height: 44px; }
+.customer-activity-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+.customer-activity-total strong { font-size: 25px; }
+.customer-activity-total span, .customer-activity-checked { color: #55697a; }
+.customer-activity-list { display: grid; gap: 12px; list-style: none; padding: 0; margin: 16px 0; }
+.customer-activity-list li { min-width: 0; padding: 14px; border: 1px solid #dfe6ee; border-radius: 12px; background: #f7fafc; }
+.customer-activity-list li > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; }
+.customer-activity-list li p { margin: 8px 0; }
+.customer-activity-list li small { display: block; margin-top: 5px; }
+.customer-activity-list li span, .customer-activity-list li small { color: #55697a; }
+.customer-activity-checked { display: block; margin: 12px 0; }
+.customer-activity-empty { padding: 12px 0; }

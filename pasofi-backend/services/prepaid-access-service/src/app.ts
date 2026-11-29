@@ -11,6 +11,7 @@ import {registerCheckout,paymentConfiguration} from './checkout.js';
 import {registerCustomerNetwork} from './network-lifecycle.js';
 import {trustedProxyCidrs} from './proxy.js';
 import {registerUsage} from './usage.js';
+import type {UsageIdentity} from './usage-activity.js';
 import {InvoiceError,invoiceDeliverySchema,normalizeInvoiceDelivery,saveOrderInvoiceIntent,assertOrderInvoiceIntent} from './invoices.js';
 import {AgentCheckoutError,agentCheckoutSourceSchema,parseAgentCheckoutSource,agentCheckoutConfiguration,prepareAgentOrder,claimAgentOrder,assertAgentOrderReplay,withAgentCheckoutSources} from './agent-checkouts.js';
 const { Pool } = pg;
@@ -34,9 +35,9 @@ export function buildApp(demoStripeClient?: Stripe) {
   });
   const checkout=paymentConfiguration(demo);
   const stopCheckout=registerCheckout(app,pool,demo,customer,originAllowed,demoStripeClient);
-  registerCommerce(app,pool,demo,customer,originAllowed);
-  registerCustomerNetwork(app,pool,demo,customer,originAllowed);
-  registerUsage(app,pool,customer);
+  const customerSites=registerCommerce(app,pool,demo,customer,originAllowed);
+  registerCustomerNetwork(app,pool,demo,customer,originAllowed,customerSites);
+  registerUsage(app,pool,customer,activityIdentity);
   app.addHook('onClose', async () => { await stopCheckout(); if (pool) await pool.end(); });
   registerRadiusInternal(app,pool,demo);
   app.get('/health/live', async () => ({ status: 'ok', service: 'prepaid-access' }));
@@ -50,7 +51,7 @@ export function buildApp(demoStripeClient?: Stripe) {
     try { const result = await pool.query('SELECT id, price_minor, currency, byte_limit::text, validity_seconds FROM bundle_versions WHERE published = true ORDER BY price_minor'); return { products: result.rows, candidate: demo }; }
     catch { return reply.code(503).send({ error: 'catalogue_unavailable' }); }
   });
-  async function customer(request: FastifyRequest): Promise<string | null> {
+  async function resolvedCustomer(request: FastifyRequest): Promise<{customerId:string;guest?:boolean} | null> {
     const secret = process.env.INTERNAL_IDENTITY_SECRET;
     const base = process.env.IDENTITY_URL;
     if (!secret || Buffer.byteLength(secret) < 32 || !base || (!demo && secret.startsWith('DEMO_ONLY_'))) throw new Error('identity unavailable');
@@ -62,7 +63,15 @@ export function buildApp(demoStripeClient?: Stripe) {
     if (!response.ok) throw new Error('identity unavailable');
     const data: unknown = await response.json();
     if (typeof data !== 'object' || data === null || !('customerId' in data) || typeof data.customerId !== 'string' || !uuid.test(data.customerId)) throw new Error('invalid identity response');
-    return data.customerId;
+    return {customerId:data.customerId,...('guest' in data&&typeof data.guest==='boolean'?{guest:data.guest}:{})};
+  }
+  async function customer(request:FastifyRequest):Promise<string|null>{return (await resolvedCustomer(request))?.customerId??null;}
+  async function activityIdentity(request:FastifyRequest):Promise<UsageIdentity|null>{
+    const identity=await resolvedCustomer(request);if(!identity)return null;
+    // An older or malformed identity response cannot silently grant account
+    // history. Roll out identity first; allowance/recovery stays compatible.
+    if(typeof identity.guest!=='boolean')throw Error('identity classification unavailable');
+    return {customerId:identity.customerId,guest:identity.guest};
   }
   function originAllowed(request: FastifyRequest) { const origins = publicOrigins(process.env.PUBLIC_ORIGIN, process.env.PUBLIC_ORIGIN_ALIASES, demo); return typeof request.headers.origin === 'string' && origins?.has(request.headers.origin) === true; }
   app.get<{Querystring:{requestKey?:string}}>('/v1/orders', {

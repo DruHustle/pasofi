@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
 
@@ -16,9 +17,11 @@ async function fixture(page: Page, handle: (route: Route, path: string) => Promi
     if (await handle(route, path)) return;
     if (path === '/api/capabilities') return json(route, capabilities);
     if (path === '/api/session') return json(route, { customerId });
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') return json(route, usageSnapshot('0'));
     if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
-    if (path === '/api/sites') return json(route, { sites: [site] });
+    if (path === '/api/sites') return json(route, { sites: [site], purchaseContext: purchaseContext([site]) });
+    if (path === '/api/network/session') return json(route, { customerId: customerId, session: null, purchaseContext: purchaseContext([site]) });
     if (path === '/api/network/sites') return json(route, { accessPoints: [accessPoint] });
     if (path === '/api/bundles') return json(route, { products: [product], candidate: false });
     if (path === '/api/help') return json(route, { articles: [] });
@@ -58,7 +61,7 @@ for (const endpoint of ['/api/sites', '/api/bundles']) {
     await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeDisabled();
     recover = true; await page.getByRole('button', { name: 'Retry purchase options', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
-    await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveValue(siteId);
+    await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText(site.name);
     await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeEnabled();
     await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
     expect(mutations).toEqual([]);
@@ -89,6 +92,7 @@ test('paused issuance keeps the current session visible and allows disconnect wi
       expect(route.request().postDataJSON()).toEqual({ grantId }); disconnect = true;
       await json(route, { state: 'disconnect_pending' }, 202); return true;
     }
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
     if (path === '/api/usage') {
       const snapshot = usageSnapshot('1000000000');
       snapshot.session = { grantId, entitlementId, siteId, state: 'active', connected: !disconnect, issuedAt: new Date().toISOString(), lastAccountingAt: new Date().toISOString(), deadline: new Date(Date.now() + 60_000).toISOString(), reservedBytes: '5000000000', chargedBytes: '1000000000', reservationOutstandingBytes: '4000000000', disconnectRequested: disconnect, accountingAnomaly: false, accountingStale: false };

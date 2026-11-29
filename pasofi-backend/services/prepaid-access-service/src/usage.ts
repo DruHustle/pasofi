@@ -1,5 +1,6 @@
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
+import {readUsageActivity,type UsageIdentity} from './usage-activity.js';
 
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
 const uuidPattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}';
@@ -98,26 +99,46 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
  finally{client.release(discard);}
 }
 
-export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Customer){
- type Resolution={id:string|null;unavailable:boolean};
+export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Customer,activityIdentity:(request:FastifyRequest)=>Promise<UsageIdentity|null>){
+ type Resolution={id:string|null;unavailable:boolean;identity?:UsageIdentity|null};
  const resolved=new WeakMap<FastifyRequest,Resolution>();
- app.get<{Querystring:{entitlementIds?:string}}>('/v1/usage',{
+ app.get<{Querystring:{entitlementIds?:string;view?:'activity';limit?:number;offset?:number}}>('/v1/usage',{
+  // Fastify can remove unknown query fields during validation. Reject them
+  // before that step so a malformed activity request never falls back to the
+  // older allowance response with its different data scope.
+  preValidation:async(request,reply)=>{
+   const query=request.query;
+   if(Object.keys(query).some(key=>!['entitlementIds','view','limit','offset'].includes(key))
+    ||(query.view!==undefined&&(query.view!=='activity'||query.entitlementIds!==undefined))
+    ||(query.view===undefined&&(query.limit!==undefined||query.offset!==undefined)))return reply.code(400).send({error:'invalid_usage_query'});
+  },
   config:{rateLimit:{max:60,timeWindow:'1 minute',keyGenerator:async(request:FastifyRequest)=>{
    let resolution:Resolution;
-   try{resolution={id:await customer(request),unavailable:false};}
+   try{
+    if((request.query as {view?:unknown}).view==='activity'){
+     const identity=await activityIdentity(request);resolution={id:identity?.customerId??null,identity,unavailable:false};
+    }else resolution={id:await customer(request),unavailable:false};
+   }
    catch{resolution={id:null,unavailable:true};}
    resolved.set(request,resolution);
    return resolution.id?`usage:customer:${resolution.id}`:`usage:ip:${request.ip}`;
   }}},
   schema:{querystring:{type:'object',additionalProperties:false,properties:{
-   entitlementIds:{type:'string',maxLength:3699,pattern:`^${uuidPattern}(,${uuidPattern}){0,99}$`}
+   entitlementIds:{type:'string',maxLength:3699,pattern:`^${uuidPattern}(,${uuidPattern}){0,99}$`},
+   view:{type:'string',enum:['activity']},limit:{type:'integer',minimum:1,maximum:100},offset:{type:'integer',minimum:0,maximum:1000000}
   }}}
  },async(request,reply)=>{
   const owner=resolved.get(request);
   if(!owner||owner.unavailable)return reply.code(503).send({error:'identity_unavailable'});
   if(!owner.id)return reply.code(401).send({error:'not_authenticated'});
   if(!pool)return reply.code(503).send({error:'usage_unavailable'});
-  try{return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[]);}
+  try{
+   if(request.query.view==='activity'){
+    if(!owner.identity)return reply.code(503).send({error:'identity_unavailable'});
+    return await readUsageActivity(pool,owner.identity,request.query.limit??25,request.query.offset??0);
+   }
+   return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[]);
+  }
   catch{return reply.code(503).send({error:'usage_unavailable'});}
  });
 }

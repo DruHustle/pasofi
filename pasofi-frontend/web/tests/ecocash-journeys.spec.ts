@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Route } from '@playwright/test';
 
 // The provider has not yet issued a verified merchant identity or incoming-credit
@@ -23,7 +24,7 @@ for (const mode of ['paused', 'card_available'] as const) {
       if (path === '/api/capabilities') return json(route, { ...base,
         paymentCheckout: mode === 'card_available', paymentMode: mode === 'card_available' ? 'sandbox' : 'disabled' });
       if (path === '/api/bundles') return json(route, { products: [product], candidate: false });
-      if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Kuwadzana' }] });
+      if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Kuwadzana' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Kuwadzana' }]) });
       if (path === '/api/payments/methods') return json(route, { methods: [{code: 'STRIPE_CARD', name: 'Card',currency: 'USD', minMinor: 50,maxMinor: 50000}] });
       if (path === '/api/help') return json(route, { articles: [] });
       if (['/api/session', '/api/access', '/api/usage', '/api/orders'].includes(path))

@@ -130,7 +130,7 @@ class PasoFiApplePayTests(unittest.TestCase):
     def test_exported_info_must_match_frozen_merchant_and_entitlement_path(self):
         base = {"CFBundleIdentifier": self.config["appId"], "CFBundleVersion": "17",
                 "CFBundleShortVersionString": "1.0.3", "CFBundleSupportedPlatforms": ["iPhoneOS"],
-                "DTPlatformName": "iphoneos", "DTXcode": "2600"}
+                "DTPlatformName": "iphoneos", "DTXcode": "2600", "ITSAppUsesNonExemptEncryption": False}
         for selection in (self.selected, self.disabled):
             record = {**self.record, "pasofiApplePay": selection}
             info = {**base, "PasoFiApplePayMerchantIdentifier": selection["merchantId"],
@@ -140,6 +140,21 @@ class PasoFiApplePayTests(unittest.TestCase):
                 for value in (None, "other", "$(UNRESOLVED)"):
                     with self.subTest(selection=selection, key=key, value=value), self.assertRaisesRegex(ValueError, "Info.plist"):
                         release.validate_ios_info({**info, key: value}, self.config, record)
+
+    def test_reviewed_encryption_declaration_is_committed_and_required_in_exported_ipa(self):
+        source = plistlib.loads((release.ROOT / self.config["mobilePath"] / "ios/App/App/Info.plist").read_bytes())
+        self.assertIs(source.get("ITSAppUsesNonExemptEncryption"), False)
+        info = {"CFBundleIdentifier": self.config["appId"], "CFBundleVersion": "17",
+                "CFBundleShortVersionString": "1.0.3", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "DTPlatformName": "iphoneos", "DTXcode": "2600", "ITSAppUsesNonExemptEncryption": False}
+        record = {key: value for key, value in self.record.items() if key != "pasofiApplePay"}
+        release.validate_ios_info(info, self.config, record)
+        for value in (None, True, "false", 0):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "encryption declaration"):
+                release.validate_ios_info({**info, "ITSAppUsesNonExemptEncryption": value}, self.config, record)
+        del info["ITSAppUsesNonExemptEncryption"]
+        with self.assertRaisesRegex(ValueError, "encryption declaration"):
+            release.validate_ios_info(info, self.config, record)
 
     def test_signed_entitlements_allow_only_selected_merchant_and_existing_domains(self):
         for selection in (self.selected, self.disabled):

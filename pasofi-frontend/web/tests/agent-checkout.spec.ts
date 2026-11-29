@@ -1,3 +1,4 @@
+import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test as base, expect, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -66,7 +67,9 @@ async function fixture(page: Page, baseURL: string) {
     if (path === '/api/onesa/availability') return json({ origin: baseURL, signup: true });
     if (path === '/api/onesa/start') { calls.signIns.push(request.postDataJSON()); return json({ authorizationUrl: 'https://auth.onesa.eu/authorize?state=' + 'S'.repeat(43), expiresIn: 900 }); }
     if (path === '/api/bundles') return json({ products: [{ id: 'flex', price_minor: 500, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }, { id: 'week', price_minor: 900, currency: 'USD', byte_limit: '20000000000', validity_seconds: 604800 }], candidate: false });
-    if (path === '/api/sites') return json({ sites: [{ id: siteId, name: source.siteName }, { id: otherCustomer, name: 'Another synthetic location' }] });
+    if (path === '/api/sites') return json({ sites: [{ id: siteId, name: source.siteName }, { id: otherCustomer, name: 'Another synthetic location' }], purchaseContext: purchaseContext([{ id: siteId, name: source.siteName }]) });
+    if (path === '/api/network/session') return json({ customerId: state.owner, session: null, purchaseContext: purchaseContext([{ id: siteId, name: source.siteName }]) });
+    if (path === '/api/usage' && url.searchParams.get('view') === 'activity') return json(accountActivity(state.owner ?? customerId));
     if (path === '/api/help') return json({ articles: [] });
     if (path === '/api/recovery/status') return json({ configured: false });
     if (path === '/api/usage') return json(usageSnapshot('0', { allowanceBytes: '0' }));
@@ -107,7 +110,7 @@ async function openOffer(page: Page, origin: string) {
   await page.goto(origin + '/' + link());
   await expect(page.getByRole('heading', { name: 'Agent checkout', exact: true })).toBeVisible();
   await expect(page.locator('.customer-agent-offer').getByText(source.siteName, { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Purchase site')).toHaveValue(siteId);
+  await expect(page.locator('.purchase-location')).toContainText(source.siteName);
 }
 async function prepare(page: Page) {
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
@@ -119,7 +122,7 @@ test('agent offer is read-only on entry, private in the address, and fixes the S
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 });
   await openOffer(page, checkoutBaseURL);
   expect(page.url()).not.toContain(code); expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
-  await expect(page.getByLabel('Purchase site')).toBeDisabled(); await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
   await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
   await expect(page.getByLabel('Payment method').locator('option[value="ECOCASH"]')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(code);
@@ -230,7 +233,7 @@ test('an approved pasted link opens the same locked offer without navigating to 
   await page.getByText('Have an agent checkout link?', { exact: true }).click();
   await page.getByLabel('Paste agent checkout link').fill('https://pasofi.mobile.onesa.eu/' + link());
   await page.getByRole('button', { name: 'Review agent checkout', exact: true }).click();
-  await expect(page.getByLabel('Purchase site')).toBeDisabled(); await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
   expect(new URL(page.url()).origin).toBe(checkoutBaseURL);
   await prepare(page); await expect.poll(() => f.calls.orders.length).toBe(1);
   expect(f.calls.orders[0].body.agentCheckout).toEqual({ id: offerId, code });
