@@ -223,3 +223,37 @@ service exposes direct customer registration with
 for the exact callback. Set `PASOFI_ONESA_SESSION_DAYS` only with managed
 session renewal and provider rotation enabled. The value is the absolute
 PasoFi session lifetime in whole days, at most 30.
+
+### Deployed native guest connection checks
+
+The Android release-packaging workflow additionally installs an API-configured
+Release APK on an emulator using an ephemeral QA signing key. The native preview
+workflow builds a separate API-configured, ad-hoc-signed iPhone simulator package
+with the simulator keychain entitlement, then verifies its exact artifact hash in
+the installed-iOS workflow. These are distinct from the API-unconfigured previews
+and the production-signed store releases.
+
+Ordinary PR checks observe the deployment's published gate and may pass when it
+is explicitly disabled or unreachable. To require a working connection, manually
+run **Android release packaging** and **Build PasoFi native previews** on the exact
+reviewed source with `require_native_connection=true`. A direct dispatch of
+**Qualify an installed iPhone simulator release** uses `require_connection=true`
+alongside the configured build's run ID and archive SHA-256. Disabled, unavailable
+or browser-only fallback states cannot pass this strict mode.
+
+Strict mode first makes three read-only requests with the native protocol header:
+capabilities must advertise version 1 and `mobileCookies: true`, the fresh guest
+session must receive `401 not_authenticated` without a cookie, and sites must be
+readable. It then requires the installed app's real native Sign in entry. The same
+server probe can be run from this directory with:
+
+```sh
+python3 scripts/check-native-connection.py --origin https://pasofi.mobile.onesa.eu
+```
+
+This verifies the deployed public protocol and native guest entry. It creates no
+account or payment, changes no deployment flag, and does not establish signed
+physical-device authentication, session persistence, browser-return associations,
+wallet authorization or hotspot acceptance. Keep those results separate in the
+release record; the complete acceptance procedure remains in
+[the native connection contract](../../NATIVE_CUSTOMER_CONNECTION.md).

@@ -9,7 +9,7 @@ export function createAgentStripeFixture(){
  const secret='sk_test_'+ 'SYNTHETIC'.repeat(4),publishable='pk_test_'+ 'SYNTHETIC'.repeat(4);
  const webhookSecret='whsec_'+ 'SYNTHETIC'.repeat(4),accountId='acct_SyntheticAgentMerchant123',country='GB';
  const intents=new Map(),byKey=new Map(),disputes=new Map(),createCalls=[];
- let loseResponse=false;
+ let loseResponse=false,beforeCreate=null;
  const response=body=>new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json','request-id':'req_SYNTHETIC'}});
  const client=new Stripe(secret,{apiVersion:'2026-10-28.endive',maxNetworkRetries:0,httpClient:Stripe.createFetchHttpClient(async(url,options)=>{
   const target=new URL(url);assert.equal(target.origin,'https://api.stripe.com','the synthetic SDK transport never forwards a request');
@@ -19,6 +19,7 @@ export function createAgentStripeFixture(){
    assert.ok(key?.startsWith('pasofi-payment-'));createCalls.push(key);
    assert.equal(body.get('allowed_payment_method_types[0]'),'card');assert.equal(body.get('capture_method'),'automatic');
    assert.equal(body.has('confirm'),false,'only the customer confirms payment');
+   const intercepted=await beforeCreate?.({key,body,call:createCalls.length});if(intercepted)return intercepted;
    if(!byKey.has(key)){
     const id='pi_'+randomUUID().replaceAll('-',''),metadata={};
     for(const [name,value]of body)if(name.startsWith('metadata[')&&name.endsWith(']'))metadata[name.slice(9,-1)]=value;
@@ -61,10 +62,10 @@ export function createAgentStripeFixture(){
    data:{object:type.startsWith('payment_intent.')?{id:value.id,object:'payment_intent'}:{id:value.latest_charge?.id??'ch_SYNTHETIC',object:'charge',payment_intent:value.id}}};
  }
  function webhook(reference,type){const value=event(reference,type),raw=JSON.stringify(value);return {event:value,raw,signature:client.webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret})};}
- return {client,intents,createCalls,get,succeed,cancel,refund,dispute,event,webhook,loseResponse:value=>{loseResponse=value;},
+ return {client,intents,createCalls,get,succeed,cancel,refund,dispute,event,webhook,loseResponse:value=>{loseResponse=value;},beforeCreate:handler=>{beforeCreate=handler;},
   environment:siteIds=>({PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_PROVIDER:'stripe',PAMOFI_PAYMENT_MODE:'sandbox',
    STRIPE_SECRET_KEY:secret,STRIPE_PUBLISHABLE_KEY:publishable,STRIPE_WEBHOOK_SECRET:webhookSecret,STRIPE_ACCOUNT_ID:accountId,
-   STRIPE_MERCHANT_COUNTRY:country,STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify(siteIds),STRIPE_PRODUCTION_QUALIFIED:'false',
+   STRIPE_MERCHANT_COUNTRY:country,STRIPE_MINIMUM_USD_MINOR:'50',STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify(siteIds),STRIPE_PRODUCTION_QUALIFIED:'false',
    STRIPE_APPLE_PAY_ENABLED:'false',STRIPE_GOOGLE_PAY_ENABLED:'false',STRIPE_APPLE_PAY_MERCHANT_ID:''}),
  };
 }

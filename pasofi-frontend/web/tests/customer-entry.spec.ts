@@ -25,7 +25,7 @@ for (const width of [320, 390, 1280]) test(`customer sign-in opens directly and 
   await page.screenshot({ path: info.outputPath(`customer-entry-${width}.png`), fullPage: true });
 });
 
-test('one Sign in entry goes straight to the provider and back without Onesa Account', async ({ page }) => {
+test('Sign in goes directly to the provider while Sign up uses the approved enrollment entry', async ({ page }) => {
   let starts = 0;
   let releaseAvailability!: () => void;
   const waiting = new Promise<void>(resolve => {releaseAvailability = resolve;});
@@ -50,14 +50,14 @@ test('one Sign in entry goes straight to the provider and back without Onesa Acc
   const signIn = page.getByRole('button', {name:'Sign in',exact:true});
   await expect(signIn).toBeVisible();
   await expect(page.getByText('New to PasoFi. Sign up.', { exact: true })).toBeVisible();
-  await expect(page.locator('a[href*="account.onesa.eu"]')).toHaveCount(0);
-  await expect(page.getByRole('link', {name:'Sign up'})).toHaveCount(0);
+  await expect(page.getByRole('link', {name:'Sign up',exact:true})).toHaveAttribute('href',
+    'https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
   await signIn.click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize');
   expect(starts).toBe(1);
 });
 
-test('one Sign in stays the only customer entry even when the service offers direct sign-up', async ({ page }) => {
+test('Sign up preserves the selected screen through central enrollment even when direct signup is advertised', async ({ page }) => {
   const starts: unknown[] = [];
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
@@ -71,12 +71,19 @@ test('one Sign in stays the only customer entry even when the service offers dir
     return route.fulfill({ json: url.pathname === '/api/help' ? { articles: [] } : { products: [], candidate: false } });
   });
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Sign in or sign up' }));
+  await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
+    route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
   await page.goto('/#account');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('link', { name: 'Sign up', exact: true }).click();
+  await expect(page).toHaveURL('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
+  expect(starts).toEqual([]);
+  await page.goto('/?registration=complete');
   await expect(page).toHaveURL('https://auth.example.invalid/authorize');
   expect(starts).toEqual([{ returnTo: '/#account' }]);
+  await page.goto('/#account');
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.registration'))).toBeNull();
 });
 
 test('normal sign-in and keeping guest purchases send distinct requests', async ({ page }) => {

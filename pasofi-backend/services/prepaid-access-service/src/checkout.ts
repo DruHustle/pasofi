@@ -5,7 +5,7 @@ import type Stripe from 'stripe';
 import {eligibleMethod,type PaymentAdapter,type PaymentInput,type PaymentTerms} from './payment-provider.js';
 import {beginProviderPayment,reconcileProviderPayment,expireUnusedOrder,PaymentError} from './payments.js';
 import {processPaymentReconciliation} from './payment-reconciliation.js';
-import {StripeAdapter,STRIPE_METHOD,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
+import {StripeAdapter,stripeMethod,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
 import {AgentCheckoutError,assertCurrentCheckoutAgent,withAgentCheckoutSources} from './agent-checkouts.js';
 import {ECOCASH_METHOD,EcoCashCheckoutAdapter,EcoCashCheckoutError,ecocashCheckoutConfiguration,ecocashPresentation,payerNumber,persistEcoCashContext} from './ecocash-checkout.js';
 import {SIMULATED_PROVIDERS} from './payment-provider.js';
@@ -48,7 +48,7 @@ type Offered={adapter:PaymentAdapter;item:MethodItem;siteQualified:(siteId:strin
 function offered(adapters:PaymentAdapter[],ecocashOpen:boolean):Offered[]{
  const list:Offered[]=[];
  for(const adapter of adapters){
-  if(adapter instanceof StripeAdapter)list.push({adapter,item:STRIPE_METHOD,siteQualified:siteId=>adapter.config.siteIds.has(siteId)});
+  if(adapter instanceof StripeAdapter)list.push({adapter,item:stripeMethod(adapter.config),siteQualified:siteId=>adapter.config.siteIds.has(siteId)});
   else if(adapter instanceof EcoCashCheckoutAdapter){if(ecocashOpen)list.push({adapter,item:ECOCASH_METHOD,siteQualified:siteId=>adapter.config.siteIds.has(siteId.toLowerCase())});}
   else if(adapter.provider==='mock')list.push({adapter,item:{active:true,code:'MOCKPAY',name:'Simulated payment',currencies:['USD'],minimumAmount:'0.01',maximumAmount:'10000000.00'},siteQualified:()=>true});
  }
@@ -95,12 +95,12 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const list=methods(offers,b.siteId),offer=offers.find(o=>o.item.code===b.methodCode),method=offer?.item;
    const chosen=(previous?adapters.find(a=>a.provider===previous.provider):undefined)??offer?.adapter??adapter;
    if(previous&&chosen.provider!==previous.provider)throw new PaymentError('provider_unavailable');
-   let result:{attemptId:string;state:string;redirectUrl:string|null};
+   let result:{attemptId:string;state:string;redirectUrl:string|null;failureCode?:string};
    if(!config.enabled||!location.rowCount){
     if(!previous)return reply.code(!config.enabled?404:409).send({error:!config.enabled?'payments_disabled':'site_unavailable'});
     // Exact read-only recovery precedes new-sale gates. In particular an
     // unknown attempt cannot re-initiate while checkout or its site is paused.
-    result={attemptId:previous.id,state:previous.state,redirectUrl:previous.redirect_url};
+    result={attemptId:previous.id,state:previous.state,redirectUrl:previous.redirect_url,...(previous.initiation_failure_code?{failureCode:previous.initiation_failure_code}:{})};
    }else{
     let persist:((client:import('pg').PoolClient,attemptId:string)=>Promise<void>)|undefined;
     if(chosen instanceof EcoCashCheckoutAdapter&&!previous){const msisdn=payerNumber(b.payerMsisdn);persist=(client,attemptId)=>persistEcoCashContext(client,chosen.config,attemptId,msisdn);}
@@ -122,7 +122,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
   try {
    const order=(await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,status,created_at,quote_expires_at,purchase_mode,expired_unused_at FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
    if(!order)return reply.code(404).send({error:'order_not_found'});
-   const attempts=(await pool.query('SELECT id,provider,state,created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
+   const attempts=(await pool.query('SELECT id,provider,state,initiation_failure_code AS "failureCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
    const provenance=(await pool.query("SELECT COALESCE(bool_and(provider=ANY($3::text[])),false) AS simulated FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2",[order.id,id,SIMULATED_PROVIDERS])).rows[0];
    const e=(await pool.query('SELECT id,revoked_at FROM purchase_entitlements WHERE order_id=$1 AND customer_id=$2',[order.id,id])).rows[0];
    const review=(await pool.query('SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL LIMIT 1',[order.id])).rowCount;

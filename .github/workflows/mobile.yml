@@ -14,6 +14,11 @@ on:
       - '.github/mobile-release.json'
       - 'scripts/mobile_release/**'
   workflow_dispatch:
+    inputs:
+      require_native_connection:
+        description: Require the installed iPhone simulator to reach the enabled native account entry
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -383,3 +388,4 @@ jobs:
     with:
       build_run: ${{ format('{0}', github.run_id) }}
       archive_sha256: ${{ needs.ios.outputs.configured_sha256 }}
+      require_connection: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection == true }}

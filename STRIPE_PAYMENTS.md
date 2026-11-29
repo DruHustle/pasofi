@@ -40,9 +40,25 @@ production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
    access can be withdrawn, while already consumed access requires review.
 
 Only card PaymentIntents are allowed; Apple Pay and Google Pay tokenize cards
-through Stripe's browser or native SDKs. The current merchant/site eligibility is USD 0.50 through
-USD 999,999.99. Stripe's account-specific limits still apply. Adding currencies or
+through Stripe's browser or native SDKs. The merchant/site eligibility defaults to USD 0.50 through
+USD 999,999.99. `STRIPE_MINIMUM_USD_MINOR` can raise the minimum for the actual
+merchant's settlement currency. Use `100` for the DE/EUR merchant assessed in QA:
+this excludes the USD 0.50 Mini bundle from digital checkout while retaining its
+published USD 0.50 cash price; USD 1.00 Flex and larger bundles remain eligible.
+This conservative floor is an eligibility guard, not an exchange-rate promise.
+Stripe's account-specific limits still apply. Adding currencies or
 other payment methods requires their own reviewed amount and settlement rules.
+
+An authenticated Stripe SDK `amount_too_small` validation response to the first
+creation is retained with its provider request ID. If no concurrent or previous
+ambiguous initiation exists, the attempt becomes `failed` with
+`failureCode: "amount_too_small"`; an agent's reserved unit is restored once and
+that handoff is closed. The customer may choose a larger bundle or cash. Stripe
+does not retain validation failures in its idempotency cache, so a rejection of
+an unknown or overlapping retry cannot prove that the original request created
+nothing: it remains `unknown`, keeps stock reserved, and recovers only through
+the original attempt. Timeouts, 5xx, unexpected error shapes, and errors carrying
+an intent never become a definitive rejection.
 
 ## Configuration
 
@@ -60,6 +76,7 @@ country, not a sample test fixture's country or the hotspot's location.
 | `STRIPE_PRODUCTION_QUALIFIED=true` | Operator attestation after recorded test/device acceptance; credentials alone do not enable live checkout |
 | `STRIPE_ACCOUNT_ID` | Exact `acct_…` merchant ID |
 | `STRIPE_MERCHANT_COUNTRY` | Actual two-letter uppercase merchant country |
+| `STRIPE_MINIMUM_USD_MINOR` | Integer USD cents, 50–99,999,999; default 50. Use 100 for the DE/EUR merchant assessed in QA. Filters customer and agent digital eligibility without changing cash prices. |
 | `STRIPE_PUBLISHABLE_KEY` | Matching `pk_test_…` or `pk_live_…`; returned to the owning checkout |
 | `STRIPE_SECRET_KEY` | Matching server-only key. Demo accepts restricted and temporary claimable Stripe test keys. Production accepts `sk_live_` or a restricted `rk_live_` key (preferred; see below) and loads it through `STRIPE_SECRET_KEY_FILE`. |
 | `STRIPE_WEBHOOK_SECRET` | Endpoint-specific signing secret; production loads it through `STRIPE_WEBHOOK_SECRET_FILE` |
@@ -84,7 +101,7 @@ The optional production overlay is
 secret files through the existing production entrypoint. Store their values using
 the installation's existing protected secret custody process; never place them in
 the repository, a frontend environment file, command arguments, shell history or
-an artifact. Apply migration `032_stripe_payments.sql` and its reviewed runtime
+an artifact. Apply all migrations through `040_provider_initiation_rejection.sql` and the reviewed runtime
 grants through the existing dedicated migrator before enabling the new version.
 
 The base application and database bridges are internal. The optional overlay adds
@@ -282,6 +299,8 @@ live charge. No live transaction is part of implementation or CI.
 - [Docker Compose default-gateway priority](https://docs.docker.com/reference/compose-file/services/#gw_priority)
 - [Stripe PaymentIntents](https://docs.stripe.com/payments/payment-intents)
 - [Stripe API idempotency retention](https://docs.stripe.com/api/idempotent_requests)
+- [Stripe settlement-currency minimum charge amounts](https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts)
+- [Stripe amount validation error codes](https://docs.stripe.com/error-codes)
 - [Stripe webhook signatures, retries and ordering](https://docs.stripe.com/webhooks)
 - [Stripe.js Content Security Policy](https://docs.stripe.com/security/guide)
 - [Stripe native PaymentSheet](https://docs.stripe.com/payments/mobile/accept-payment)

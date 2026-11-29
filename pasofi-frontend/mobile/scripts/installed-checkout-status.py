@@ -7,6 +7,14 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.onesa.pasofi"
+REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"
+
+
+def unavailable(message):
+    if REQUIRE_CONNECTION:
+        raise RuntimeError("Strict native connection check failed: " + message)
+    print(message + " No payment was attempted.", flush=True)
+    raise SystemExit(0)
 
 
 def adb(*args):
@@ -136,18 +144,15 @@ if __name__ == "__main__":
             if labels:
                 last_labels = list(dict.fromkeys(labels))
             if locate("Mobile account access is not enabled by this deployment yet", nodes=nodes):
-                print("Installed configured app reports mobile account access disabled before checkout. No payment was attempted.", flush=True)
-                raise SystemExit(0)
+                unavailable("Installed configured app reports mobile account access disabled before checkout.")
             if locate("Account access is paused for this app", nodes=nodes):
-                print("Installed configured app reports account access paused before checkout. No payment was attempted.", flush=True)
-                raise SystemExit(0)
+                unavailable("Installed configured app reports account access paused before checkout.")
             for gate in (
                 "The configured PasoFi service could not be reached.",
                 "The configured PasoFi service did not respond in time.",
             ):
                 if locate(gate, nodes=nodes):
-                    print("Installed configured app reports the service unavailable and keeps account access and checkout closed. No payment was attempted.", flush=True)
-                    raise SystemExit(0)
+                    unavailable("Installed configured app reports the service unavailable and keeps account access and checkout closed.")
             if locate("No account is active in this app", nodes=nodes):
                 break
             time.sleep(1)
@@ -156,6 +161,9 @@ if __name__ == "__main__":
             print("Observed public first-run accessibility labels:", last_labels[:36], flush=True)
             raise RuntimeError("The installed app did not show a recognized hosted access state")
         print("Installed app reached the configured customer service as a guest", flush=True)
+        if REQUIRE_CONNECTION:
+            visible("Sign in", exact=True)
+            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.", flush=True)
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
         tap("Bundles")

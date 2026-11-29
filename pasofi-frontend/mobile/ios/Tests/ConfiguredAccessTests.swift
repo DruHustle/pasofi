@@ -25,12 +25,17 @@ final class ConfiguredAccessTests: XCTestCase {
             "configured PasoFi service could not be reached", "configured PasoFi service could not be reached"
         )).firstMatch
         let matched = expectedGate.waitForExistence(timeout: 22)
+        let signIn = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "Sign in")).firstMatch
         if matched {
             let status = expectedGate.label.lowercased() + " " + String(describing: expectedGate.value).lowercased()
-            if status.contains("mobile account access is not enabled") {
+            if signIn.exists {
+                print("PASOFI_NATIVE_SIGN_IN_AVAILABLE")
+            } else if status.contains("mobile account access is not enabled") {
                 print("PASOFI_PUBLISHED_ACCOUNT_GATE_CONFIRMED")
             } else if status.contains("did not respond in time") {
                 print("PASOFI_GATEWAY_TIMED_OUT")
+            } else if status.contains("continue to pasofi account on the web") {
+                print("PASOFI_WEB_ACCOUNT_FALLBACK")
             } else {
                 print("PASOFI_GATEWAY_UNREACHABLE")
             }
@@ -45,6 +50,13 @@ final class ConfiguredAccessTests: XCTestCase {
             print("PASOFI_EXPECTED_GATE_MISSING foreground=" + String(app.state == .runningForeground) + " webview=" + String(app.webViews.firstMatch.exists))
             XCTFail("The installed account view did not display a disabled or unavailable account state")
         }
+        #if PASOFI_REQUIRE_NATIVE_CONNECTION
+        guard signIn.exists else {
+            XCTFail("Strict native connection check requires the real in-app Sign in control; a disabled, unavailable or web fallback gate cannot qualify the connection")
+            return
+        }
+        print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.")
+        #endif
         let back = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Back to PasoFi")).firstMatch
         guard back.exists else { XCTFail("Missing Back to PasoFi return control"); return }
         back.tap()
