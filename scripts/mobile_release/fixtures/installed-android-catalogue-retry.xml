@@ -1,0 +1,5 @@
+<hierarchy rotation="0">
+  <!--Exact public catalogue error nodes retained from Actions run 46219022704, artifact 15293059179. No account or payment input was used.-->
+  <node index="1" text="Bundle information is temporarily unavailable." resource-id="" class="android.widget.TextView" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[37,175][283,217]" />
+  <node index="2" text="Retry bundles" resource-id="" class="android.widget.Button" package="com.onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[89,229][231,273]" />
+</hierarchy>

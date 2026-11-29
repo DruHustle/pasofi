@@ -316,6 +316,168 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
 }
 
 
+const recoveryBundle = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
+const openCatalogueCapabilities = { ...capabilities, paymentMode: 'production', paymentCheckout: true };
+function availableCatalogueReply(request: NativeRequest): NativeReply {
+  if (request.path === '/api/bundles') return reply({ products: [recoveryBundle] });
+  if (request.path === '/api/capabilities') return reply(openCatalogueCapabilities);
+  if (request.path === '/api/sites') return reply({ sites: [] });
+  if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, handoff: true });
+  return reply({ error: 'not_authenticated' }, 401);
+}
+function delayedCatalogueReply() {
+  let resolve!: (response: NativeReply) => void;
+  const promise = new Promise<NativeReply>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+for (const failedPath of ['/api/capabilities', '/api/bundles']) {
+  test(`mobile catalogue recovers initial ${failedPath} failure after account return`, async ({ page, configuredBaseURL }) => {
+    let phase: 'launch' | 'account' | 'return' = 'launch';
+    const requests: { phase: string; request: NativeRequest }[] = [];
+    await nativeBridge(page, request => {
+      requests.push({ phase, request });
+      return phase === 'launch' && request.path === failedPath
+        ? reply({ error: 'temporarily_unavailable' }, 503) : availableCatalogueReply(request);
+    }, { platform: 'android' });
+    await page.goto(configuredBaseURL);
+    if (failedPath === '/api/bundles') await expect(page.getByRole('button', { name: 'Retry bundles', exact: true })).toBeVisible();
+    else {
+      await expect(page.locator('.pf-card-button')).not.toHaveText('Checking…');
+      await expect(page.locator('.pf-card-button')).toBeDisabled();
+    }
+
+    // StrictMode may replay launch effects. The explicit phase keeps every
+    // launch read failed until a separate account connection has recovered.
+    phase = 'account';
+    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
+    await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+    phase = 'return';
+    await page.getByRole('button', { name: failedPath === '/api/bundles' ? 'Bundles' : '← Back to PasoFi', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    expect(requests.filter(record => record.phase === 'return').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+    expect(requests.every(record => record.request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
+test('mobile catalogue offers a deliberate availability retry and stays disabled until both fresh reads settle', async ({ page, configuredBaseURL }) => {
+  let phase: 'failed' | 'failed-retry' | 'recovered' = 'failed';
+  const requests: { phase: string; request: NativeRequest }[] = [];
+  const freshCapabilities = delayedCatalogueReply(), freshBundles = delayedCatalogueReply();
+  await nativeBridge(page, request => {
+    requests.push({ phase, request });
+    if (phase === 'recovered' && request.path === '/api/capabilities') return freshCapabilities.promise;
+    if (phase === 'recovered' && request.path === '/api/bundles') return freshBundles.promise;
+    return request.path === '/api/capabilities' ? reply({ error: 'temporarily_unavailable' }, 503) : availableCatalogueReply(request);
+  }, { platform: 'android' });
+  await page.goto(configuredBaseURL);
+  await expect(page.getByText('Purchase status unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByText('Purchases paused', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.pf-card-button')).toHaveText('Unavailable');
+  await expect(page.locator('.pf-card-button')).toHaveAccessibleName('flex purchase status unavailable');
+  await expect(page.locator('.pf-card-button')).toBeDisabled();
+
+  phase = 'failed-retry';
+  await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
+  await expect(page.locator('.pf-card-button')).toBeDisabled();
+  expect(requests.filter(record => record.phase === 'failed-retry').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+
+  phase = 'recovered';
+  await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
+  await expect.poll(() => requests.filter(record => record.phase === 'recovered').length).toBe(2);
+  await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+  await expect(page.locator('.pf-card-button')).toBeDisabled();
+  freshCapabilities.resolve(reply(openCatalogueCapabilities));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+  await expect(page.locator('.pf-card-button')).toBeDisabled();
+  freshBundles.resolve(reply({ products: [recoveryBundle] }));
+  await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+  expect(requests.filter(record => record.phase === 'recovered').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+  expect(requests.every(record => record.request.method === 'GET')).toBe(true);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+for (const patch of [{ paymentCheckout: false }, { mobileCookies: false }, { nativeCustomerApiVersion: 2 }, { nativeCustomerApiVersion: undefined }]) {
+  test(`mobile catalogue recovery keeps authoritative paused or unqualified service disabled ${JSON.stringify(patch)}`, async ({ page, configuredBaseURL }) => {
+    let retry = false;
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      return request.path === '/api/capabilities'
+        ? retry ? reply({ ...openCatalogueCapabilities, ...patch }) : reply({ error: 'temporarily_unavailable' }, 503)
+        : availableCatalogueReply(request);
+    }, { platform: 'android' });
+    await page.goto(configuredBaseURL);
+    await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
+    retry = true;
+    await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
+    await expect(page.getByText('Purchases paused', { exact: true })).toBeVisible();
+    await expect(page.getByText('Purchase status unavailable', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toHaveCount(0);
+    await expect(page.locator('.pf-card-button')).toHaveText('Paused');
+    await expect(page.locator('.pf-card-button')).toBeDisabled();
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
+for (const initialStatus of ['pending', 'ready'] as const) {
+  test(`mobile catalogue cancels account-entry reads and rejects stale ${initialStatus} availability on return`, async ({ page, configuredBaseURL }) => {
+    let phase: 'launch' | 'account' | 'return' = 'launch';
+    const requests: { phase: string; request: NativeRequest }[] = [], cancelled: string[] = [];
+    const oldCapabilities = delayedCatalogueReply(), accountCapabilities = delayedCatalogueReply(), freshCapabilities = delayedCatalogueReply(), freshBundles = delayedCatalogueReply();
+    await nativeBridge(page, request => {
+      requests.push({ phase, request });
+      if (phase === 'launch' && initialStatus === 'pending' && request.path === '/api/capabilities') return oldCapabilities.promise;
+      if (phase === 'account' && request.path === '/api/capabilities') return accountCapabilities.promise;
+      if (phase === 'return' && request.path === '/api/capabilities') return freshCapabilities.promise;
+      if (phase === 'return' && request.path === '/api/bundles') return freshBundles.promise;
+      return availableCatalogueReply(request);
+    }, { platform: 'android', cancel: requestId => { cancelled.push(requestId); } });
+    await page.goto(configuredBaseURL);
+    await expect.poll(() => requests.some(record => record.phase === 'launch' && record.request.path === '/api/capabilities')).toBe(true);
+    await expect(page.locator('.pf-card-button')).toHaveText(initialStatus === 'ready' ? 'Buy' : 'Checking…');
+    phase = 'account';
+    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
+    if (initialStatus === 'pending') {
+      const oldIds = requests.filter(record => record.phase === 'launch' && record.request.path === '/api/capabilities').map(record => record.request.requestId);
+      await expect.poll(() => oldIds.every(id => cancelled.includes(id))).toBe(true);
+    }
+    // Until the account capability check settles, it has no catalogue reads of
+    // its own. A new bundle request here would belong to the hidden parent.
+    expect(requests.filter(record => record.phase === 'account' && record.request.path === '/api/bundles')).toHaveLength(0);
+    accountCapabilities.resolve(reply(openCatalogueCapabilities));
+    await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
+    await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+    await page.evaluate(() => {
+      (window as any).staleCatalogueBuy = false;
+      new MutationObserver(() => {
+        if (document.querySelector('.pf-card-button:not(:disabled)')) (window as any).staleCatalogueBuy = true;
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    phase = 'return';
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
+    await expect.poll(() => requests.filter(record => record.phase === 'return').length).toBe(2);
+    oldCapabilities.resolve(reply(openCatalogueCapabilities));
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+    await expect(page.locator('.pf-card-button')).toBeDisabled();
+    freshCapabilities.resolve(reply({ ...openCatalogueCapabilities, paymentCheckout: false }));
+    freshBundles.resolve(reply({ products: [recoveryBundle] }));
+    await expect(page.getByText('Purchases paused', { exact: true })).toBeVisible();
+    await expect(page.locator('.pf-card-button')).toBeDisabled();
+    expect(await page.evaluate(() => (window as any).staleCatalogueBuy)).toBe(false);
+    expect(requests.filter(record => record.phase === 'return').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+    expect(requests.every(record => record.request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
 for (const platform of ['ios', 'android'] as const) {
   test(`${platform} disabled shortcuts link to their matching web screens`, async ({ page, configuredBaseURL }) => {
     const calls = await nativeBridge(page, request => request.path === '/api/bundles'
@@ -335,11 +497,13 @@ for (const platform of ['ios', 'android'] as const) {
       await expect(page.getByRole('link', { name: action, exact: true })).toHaveAttribute('href', `https://pasofi.mobile.onesa.eu/${path}`);
       await expect(page.getByRole('button', { name: 'Retry service connection' })).toHaveCount(0);
       await page.getByRole('button', { name: '← Back to PasoFi' }).click();
+      await expect.poll(() => calls.filter(call => call.method === 'request' && call.options.path === '/api/bundles').length).toBe(['Redeem voucher', 'Check usage', 'My WiFi'].indexOf(title) + 1);
     }
 
-    expect(calls.filter(call => call.method === 'request').map(call => call.options.path)).toEqual([
-      '/api/capabilities', '/api/capabilities', '/api/capabilities',
-    ]);
+    const reads = calls.filter(call => call.method === 'request');
+    expect(reads.every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
+    expect(reads.filter(call => call.options.path === '/api/capabilities')).toHaveLength(6);
+    expect(reads.filter(call => call.options.path === '/api/bundles')).toHaveLength(3);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
 }

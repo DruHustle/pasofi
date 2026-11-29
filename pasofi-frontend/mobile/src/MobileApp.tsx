@@ -63,9 +63,11 @@ export default function MobileApp() {
   const [pending] = useState(() => Capacitor.isNativePlatform() ? pendingNativeDestination(sessionStorage) : null);
   const [accountOpen, setAccountOpen] = useState(Boolean(pending) || checkoutEntry), [accountTab, setAccountTab] = useState<CustomerTab>(checkoutEntry ? 'purchase' : pending ?? 'access');
   const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut }>({});
+  const catalogueRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     const incoming = () => {
       if (location.hash.split('?')[0] !== '#checkout') return;
+      catalogueRequest.current?.abort();
       captureAgentCheckoutLocation(); setAccountTab('purchase'); setAccountEntry({}); setAccountOpen(true); setCheckoutEntryVersion(value => value + 1);
     };
     addEventListener('hashchange', incoming); addEventListener('popstate', incoming);
@@ -75,8 +77,10 @@ export default function MobileApp() {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null), [checking, setChecking] = useState(mobileApiConfigured), [catalogueAttempt, setCatalogueAttempt] = useState(0);
   useEffect(() => {
     // Configured builds read the same public catalogue and sales status as the website.
-    if (!mobileApiConfigured) return;
-    const controller = new AbortController(); setCatalogueError(false); setChecking(true);
+    // The account owns its own check; do not keep catalogue reads queued behind it.
+    if (!mobileApiConfigured || accountOpen) return;
+    const controller = new AbortController(); catalogueRequest.current = controller;
+    setCatalogueError(false); setCapabilities(null); setChecking(true);
     Promise.all([
       api<{ products: Product[] }>('/api/bundles', { signal: controller.signal }).then(data => {
         if (!Array.isArray(data?.products) || !data.products.every(validBundle)) throw Error('invalid_catalogue');
@@ -84,16 +88,22 @@ export default function MobileApp() {
       }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); }),
       api<Capabilities>('/api/capabilities', { signal: controller.signal }).then(value => { if (!controller.signal.aborted) setCapabilities(value); }).catch(() => { if (!controller.signal.aborted) setCapabilities(null); }),
     ]).finally(() => { if (!controller.signal.aborted) setChecking(false); });
-    return () => controller.abort();
-  }, [catalogueAttempt]);
+    return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
+  }, [catalogueAttempt, accountOpen]);
+  const refreshCatalogue = () => {
+    if (!mobileApiConfigured) return;
+    // Invalidate before the next render/effect so a cached Buy action is never offered.
+    catalogueRequest.current?.abort(); setCapabilities(null); setCatalogueError(false); setChecking(true);
+    setCatalogueAttempt(value => value + 1);
+  };
   // The app can sell only when its account connection is qualified, as My PasoFi checks.
   const accountQualified = !!capabilities && capabilities.mobileCookies === true && (!usesNativeCustomerApi || capabilities.nativeCustomerApiVersion === 1);
-  const purchasable = accountQualified && (capabilities!.staffSales && capabilities!.receiptPairing || capabilities!.paymentCheckout);
+  const purchasable = !checking && !catalogueError && accountQualified && (capabilities!.staffSales && capabilities!.receiptPairing || capabilities!.paymentCheckout);
   const [registrationTab,setRegistrationTab]=useState<CustomerTab|null>(null);
   useEffect(()=>{
     let active=true;
     const watching=watchRegistrationReturn(destination=>{
-      if(active){setAccountTab(destination);setRegistrationTab(destination);setHandoffReturn(0);setAccountOpen(true);}
+      if(active){catalogueRequest.current?.abort();setAccountTab(destination);setRegistrationTab(destination);setHandoffReturn(0);setAccountOpen(true);}
     }).catch(()=>()=>{});
     return ()=>{active=false;void watching.then(stop=>stop());};
   },[]);
@@ -101,6 +111,7 @@ export default function MobileApp() {
   useEffect(() => onAccountHandoffReturn(() => {
     // The OS return must open a safe account surface even in an unconfigured
     // build. MobileCustomer enforces the service gate before any handoff.
+    catalogueRequest.current?.abort();
     setHandoffReturn(previous => previous + 1);
     setAccountOpen(true);
   }), []);
@@ -113,12 +124,12 @@ export default function MobileApp() {
     previousTab.current = tab; previousAccountOpen.current = accountOpen;
   }, [tab, accountOpen]);
   const choose = (next: Tab) => { setTab(next); window.scrollTo({ top: 0, behavior: 'auto' }); };
-  const openAccount = (next: CustomerTab = 'access', entry: typeof accountEntry = {}) => { setCheckoutEntryVersion(0); setAccountTab(next); setAccountEntry(entry); setAccountOpen(true); window.scrollTo({ top: 0, behavior: 'auto' }); };
+  const openAccount = (next: CustomerTab = 'access', entry: typeof accountEntry = {}) => { catalogueRequest.current?.abort(); setCheckoutEntryVersion(0); setAccountTab(next); setAccountEntry(entry); setAccountOpen(true); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const accountFeature = (shortcut: CustomerShortcut) => openAccount(shortcut, { shortcut });
   // Like the website, History and Account open the live account when one is configured.
   const go = (next: Exclude<Tab, 'help'>) => next === 'history' && mobileApiConfigured ? openAccount('history') : next === 'account' && mobileApiConfigured ? openAccount('recovery') : choose(next);
   const chooseBundle = (bundle: Product) => { clearAgentCheckout(); if (purchasable) openAccount(capabilities!.staffSales && capabilities!.receiptPairing ? 'receipt' : 'purchase', { bundleId: bundle.id }); };
-  const leaveAccount = (next: Tab) => { setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
+  const leaveAccount = (next: Tab) => { refreshCatalogue(); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
   const shownQuestions = questions.filter(item => helpQuery.trim().toLowerCase().split(/\s+/).every(word => `${item.q} ${item.a}`.toLowerCase().includes(word)));
 
   if (accountOpen) return <div className="mobile-app mobile-live-shell"><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></div>;
@@ -144,7 +155,7 @@ export default function MobileApp() {
           <button onClick={() => accountFeature('wifi')}><span><Icon name="wifi" /></span>My WiFi</button>
           <button onClick={() => choose('help')}><span><Icon name="help" /></span>Get help</button>
         </section>
-        <MobileCatalogue bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} purchasable={purchasable} retry={() => setCatalogueAttempt(value => value + 1)} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
+        <MobileCatalogue bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
         <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
           <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
           <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p></div></li>
@@ -152,7 +163,7 @@ export default function MobileApp() {
         </ol></details>
       </>}
 
-      {tab === 'bundles' && <MobileCatalogue headingLevel={1} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} purchasable={purchasable} retry={() => setCatalogueAttempt(value => value + 1)} choose={chooseBundle} help={() => choose('help')} />}
+      {tab === 'bundles' && <MobileCatalogue headingLevel={1} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} />}
 
       {tab === 'history' && <section aria-labelledby="mobile-history">
         <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">Your activity</h1><p>Keep track of your bundles and recent receipts.</p></div>

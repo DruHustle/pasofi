@@ -1,12 +1,14 @@
 package com.onesa.pasofi;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Authenticator;
 import okhttp3.CookieJar;
 import okhttp3.ConnectionPool;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 
@@ -18,6 +20,10 @@ final class CustomerHttpTransport {
         // No platform CookieHandler, shared WebView store, redirects, automatic
         // mutation retries, cache, logging interceptors or ambient authenticators.
         return new OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES)
+            // A zero-idle pool can release an HTTP/2 socket at Content-Length
+            // before a later END_STREAM. Keep HTTP/1.1 framing so the bounded
+            // body reader reaches EOF without a premature socket close.
+            .protocols(Collections.singletonList(Protocol.HTTP_1_1))
             // A server can close an idle socket before OkHttp's pooled-socket
             // health check. Open a fresh connection instead of retrying an
             // unconfirmed account mutation; the extra TLS handshake is bounded

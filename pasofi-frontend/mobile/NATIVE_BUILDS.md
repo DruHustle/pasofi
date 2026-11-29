@@ -224,7 +224,7 @@ for the exact callback. Set `PASOFI_ONESA_SESSION_DAYS` only with managed
 session renewal and provider rotation enabled. The value is the absolute
 PasoFi session lifetime in whole days, at most 30.
 
-### Deployed native guest connection checks
+### Deployed native connection and purchase entry checks
 
 The Android release-packaging workflow additionally installs an API-configured
 Release APK on an emulator using an ephemeral QA signing key. The native preview
@@ -250,6 +250,21 @@ server probe can be run from this directory with:
 ```sh
 python3 scripts/check-native-connection.py --origin https://pasofi.mobile.onesa.eu
 ```
+
+After a connected guest entry, both installed observers open the published Flex
+bundle and inspect the payment choices. They may use one explicitly offered
+`Retry availability` or `Retry bundles` control, preserving that recovery in the
+log. Unknown availability remains unqualified. An observed service pause or
+disabled checkout never emits a positive purchase marker.
+
+`PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED` records the actual two payment
+tabs. `PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED` requires the offered mobile
+method label `Card or mobile wallet` and its provider limits to be visible. The
+observer leaves consent unchecked and never submits an order, creates a pairing
+code, presents a payment sheet or authorizes a wallet. The provider's method name
+alone does not qualify wallet payments. Use the actual positive markers when
+reporting purchase entry readiness; a successful workflow that observed a paused
+gate supplies no such evidence.
 
 This verifies the deployed public protocol and native guest entry. It creates no
 account or payment, changes no deployment flag, and does not establish signed
