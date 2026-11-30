@@ -83,11 +83,13 @@
 }
 .pasofi-map-tile-status { margin: 0; padding: 6px 16px; font-size: 13px; }
 .pasofi-locations-intro { margin: 0; padding: 12px 16px; color: var(--home-muted); font-size: 14px; line-height: 1.55; }
-.pasofi-location-details h3 { margin: 0 22px 6px 0; color: var(--home-navy); font-size: 16px; line-height: 1.4; }
-.pasofi-location-details p { margin: 6px 0; color: var(--home-muted); font-size: 13px; line-height: 1.5; }
-.pasofi-location-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.pasofi-location-actions :is(a, button) { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: #084ac0; font: inherit; font-size: 13px; font-weight: 650; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.pasofi-location-contact { gap: 8px; }
+/* Reserve the Close target above the first full-width action. */
+.pasofi-location-details h3 { min-height: 32px; margin: 0 22px 2px 0; color: var(--home-navy); font-size: 15px; line-height: 1.4; }
+.pasofi-location-details .pasofi-location-copy-result p { margin: 6px 0; color: var(--home-muted); font-size: 13px; line-height: 1.5; }
+.pasofi-location-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+/* Keep links and buttons identical even when Leaflet's link styles load later. */
+.pasofi-location-details .pasofi-location-actions > :is(a, button) { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 0; border: 0; background: transparent; color: #084ac0; font: 600 12px/1.4 var(--pf-font); text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.pasofi-location-details .pasofi-location-actions > :is(a, button) > :is(svg, img) { display: block; width: 16px; height: 16px; flex: 0 0 16px; object-fit: contain; }
 .pasofi-whatsapp-link .pf-icon { width: 20px; height: 20px; flex-shrink: 0; color: #128c7e; }
 .pasofi-location-details :is(a, button, input):focus-visible, .pasofi-map-fallback select:focus-visible, .pasofi-map-marker:focus-visible { outline: 3px solid #0070f2; outline-offset: 2px; }
 .pasofi-location-copy-result input { width: 100%; min-width: 0; min-height: 44px; padding: 10px; border: 1px solid #8c9fa2; border-radius: 6px; font: inherit; font-size: 16px; }
@@ -99,7 +101,7 @@
 .pasofi-map-canvas .leaflet-control-zoom.leaflet-bar a { width: 44px; height: 44px; line-height: 44px; }
 .pasofi-map-canvas .leaflet-popup a.leaflet-popup-close-button { width: 44px; height: 44px; line-height: 44px; }
 /* Keep the final control visible when the scroll height rounds down to a whole pixel. */
-.pasofi-map-canvas .leaflet-popup-content { margin: 16px 20px; padding-bottom: 1px; }
+.pasofi-map-canvas .leaflet-popup-content { margin: 10px 20px; padding-bottom: 1px; }
 .pasofi-map-canvas .leaflet-popup-scrolled { overscroll-behavior: contain; }
 .pasofi-map-marker::before {
   content: '';

@@ -212,9 +212,18 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
     const details = map.locator('.pasofi-location-details');
     await expect(details).toHaveCount(1);
     await expect(details.getByRole('heading', { name, exact: true })).toBeFocused();
-    await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toBeVisible();
+    await expect(details.getByText(copyLabel === 'address' ? value : 'Use the published map pin to find this location.', { exact: true })).toHaveCount(0);
     const directions = details.getByRole('link', { name: 'Get Directions to ' + name + ' in Google Maps', exact: true });
     await expect(directions).toHaveText('Get Directions');
+    await expect.poll(() => directions.locator('img').evaluate(element => {
+      const image = element as HTMLImageElement;
+      const source = new URL(image.currentSrc || image.src);
+      return {
+        loaded: image.complete && image.naturalWidth > 0 && image.naturalHeight > 0,
+        sameOrigin: source.origin === location.origin && source.protocol === location.protocol,
+        inline: source.protocol === 'data:',
+      };
+    })).toEqual({ loaded: true, sameOrigin: true, inline: false });
     await expect(directions).toHaveAttribute('href', url);
     await expect(directions).toHaveAttribute('target', '_blank');
     await expect(directions).toHaveAttribute('rel', 'noopener noreferrer');
@@ -233,15 +242,26 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
     await page.keyboard.press('Tab'); await expect(directions).toBeFocused();
     const rowGeometry = await rows.evaluate(element => ({
       width: element.getBoundingClientRect().width,
+      closeBottom: element.closest('.leaflet-popup')!.querySelector('.leaflet-popup-close-button')!.getBoundingClientRect().bottom,
       boxes: Array.from(element.querySelectorAll('a,button'), action => {
         const box = action.getBoundingClientRect();
-        return { width: box.width, height: box.height, top: box.top, bottom: box.bottom };
+        const typography = getComputedStyle(action.querySelector('span')!);
+        const icon = action.querySelector(':scope > svg, :scope > img');
+        const iconBox = icon?.getBoundingClientRect();
+        return {
+          width: box.width, height: box.height, top: box.top, bottom: box.bottom,
+          typography: { family: typography.fontFamily, size: typography.fontSize, weight: typography.fontWeight, lineHeight: typography.lineHeight, color: typography.color },
+          icon: { width: Number(iconBox?.width.toFixed(2)), height: Number(iconBox?.height.toFixed(2)), hidden: icon?.getAttribute('aria-hidden') },
+        };
       }),
     }));
+    expect(rowGeometry.boxes[0].top).toBeGreaterThanOrEqual(rowGeometry.closeBottom);
     let previousBottom = Number.NEGATIVE_INFINITY;
     for (const box of rowGeometry.boxes) {
-      // Leaflet transforms can represent a 44 CSSpx target as 43.999969px.
-      expect(Number(box.height.toFixed(2))).toBeGreaterThanOrEqual(44); expect(Number(box.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      // Normalize transform precision while retaining the compact popup target size.
+      expect(Number(box.height.toFixed(2))).toBeGreaterThanOrEqual(36); expect(Number(box.width.toFixed(2))).toBeGreaterThanOrEqual(44);
+      expect(box.typography).toEqual(rowGeometry.boxes[0].typography);
+      expect(box.icon).toEqual({ width: 16, height: 16, hidden: 'true' });
       expect(Number(box.width.toFixed(2))).toBe(Number(rowGeometry.width.toFixed(2)));
       expect(box.top).toBeGreaterThanOrEqual(previousBottom); previousBottom = box.bottom;
     }
