@@ -107,8 +107,8 @@ export default function HotspotMap() {
   }, []);
 
   return <>
-    <p className="pasofi-locations-intro">Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.</p>
     <div ref={container} className="pasofi-map-canvas" role="region" aria-label="Hotspot map"/>
+    <p className="pasofi-locations-intro">Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.</p>
     {openLocation && createPortal(<HotspotDetails hotspot={openLocation.hotspot} isActive={openLocation.isActive} updateLayout={openLocation.updateLayout} focusHeading/>, openLocation.content, String(openLocation.id))}
     {tilesUnavailable && <p className="pasofi-map-tile-status" role="status">Map background is unavailable. Select a pin for its location details and directions.</p>}
   </>;
