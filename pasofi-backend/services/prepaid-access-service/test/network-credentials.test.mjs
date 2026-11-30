@@ -6,13 +6,13 @@ import {jwtVerify} from 'jose';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
 
 async function fixture(t,work){
- const env={PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:'test_network_secret_at_least_32_bytes',NETWORK_URL:'http://network.example.test'};
+ const env={PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:'test_network_secret_at_least_32_bytes',NETWORK_URL:'http://network.example.test',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
  Object.assign(process.env,env);
  const customerId=randomUUID(),siteId=randomUUID(),nasId=randomUUID(),requestKey=randomUUID(),entitlementId=randomUUID(),origin='https://pasofi.example.test';
- const pendingGrant={id:randomUUID(),site_id:siteId,nas_id:nasId,request_key:randomUUID(),entitlement_id:entitlementId,state:'pending'};
+ const pendingGrant={id:randomUUID(),site_id:siteId,nas_id:nasId,request_key:randomUUID(),entitlement_id:entitlementId,state:'pending',allowance_type:'metered',access_contract_version:1};
  const credential={siteId,nasId,loginUrl:'https://selected.example.test/login',username:'synthetic_saved_username',password:'synthetic_saved_password',expiresAt:new Date(Date.now()+120000).toISOString()};
- const state={hold:false,grant:false,eligible:true,entitlement:true,upstreamCalls:0,status:409,body:JSON.stringify({error:'credential_expired'}),nasId:undefined,authCustomerId:customerId,log:[],eligibilityChecks:[],privateCalls:[],onUpstream:null};
+ const state={hold:false,grant:false,eligible:true,entitlement:true,allowanceType:'metered',requestedVersion:1,upstreamCalls:0,status:409,body:JSON.stringify({error:'credential_expired'}),nasId:undefined,authCustomerId:customerId,log:[],eligibilityChecks:[],privateCalls:[],onUpstream:null};
  const grant=()=>state.grant===true?{...pendingGrant,state:'active'}:state.grant||null;
  const pool={connect:async()=>{
   state.log.push('connect');
@@ -22,21 +22,22 @@ async function fixture(t,work){
    // Match the dedicated eligibility query before its nested hold/grant reads.
    if(sql.startsWith('SELECT 1 FROM purchase_entitlements e')){
     assert.ok(sql.includes('clock_timestamp()'));assert.deepEqual(values.slice(0,3),[entitlementId,customerId,grant()?.id??null]);
+    assert.equal(values[4],grant()?.access_contract_version??state.requestedVersion);
     state.log.push('eligibility');state.eligibilityChecks.push(values[3]);
     return {rowCount:state.eligible?1:0,rows:state.eligible?[{}]:[]};
    }
    if(sql==='SELECT 1 FROM network_account_holds WHERE customer_id=$1'){
     assert.deepEqual(values,[customerId]);state.log.push('hold');return {rowCount:state.hold?1:0,rows:state.hold?[{}]:[]};
    }
-   if(sql.startsWith('SELECT id,site_id,nas_id,request_key,entitlement_id,state FROM access_grants')){
+   if(sql.startsWith('SELECT id,site_id,nas_id,request_key,entitlement_id,state,allowance_type,access_contract_version FROM access_grants')){
     assert.ok(sql.endsWith('FOR UPDATE'));assert.deepEqual(values,[customerId]);state.log.push('grant-lock');
     const row=grant();return {rowCount:row?1:0,rows:row?[row]:[]};
    }
-   if(sql.startsWith('SELECT id FROM purchase_entitlements')){
+   if(sql.startsWith('SELECT id,allowance_type FROM purchase_entitlements')){
     assert.ok(sql.endsWith('FOR SHARE'));
     assert.deepEqual(values,grant()?[grant().entitlement_id,customerId]:[customerId]);
     state.log.push(grant()?'bound-entitlement-lock':'entitlement-lock');
-    return {rowCount:state.entitlement?1:0,rows:state.entitlement?[{id:entitlementId}]:[]};
+    return {rowCount:state.entitlement?1:0,rows:state.entitlement?[{id:entitlementId,allowance_type:state.allowanceType}]:[]};
    }
    throw Error('unexpected query');
   }};
@@ -44,17 +45,18 @@ async function fixture(t,work){
  t.mock.method(globalThis,'fetch',async(url,init)=>{
   state.upstreamCalls++;
   state.log.push('upstream');
-  assert.equal(new URL(url).pathname,'/internal/v1/network/credentials');
+  const version=grant()?.access_contract_version??state.requestedVersion;
+  assert.equal(new URL(url).pathname,`/internal/v${version}/network/credentials`);
   const body=JSON.parse(init.body);state.privateCalls.push(body);
   const {payload}=await jwtVerify(init.headers.authorization.slice(7),new TextEncoder().encode(env.INTERNAL_NETWORK_SECRET),{algorithms:['HS256'],issuer:'prepaid-access',subject:'prepaid-access',audience:'network'});
-  assert.equal(payload.scope,grant()?'network:credentials:replay':'network:credentials');
+  assert.equal(payload.scope,(grant()?'network:credentials:replay':'network:credentials')+(version===2?':v2':''));
   assert.deepEqual(body,{customerId,siteId,...(state.nasId?{nasId:state.nasId}:{}),requestKey,...(grant()?{nasId:grant().nas_id,replayCredentialId:grant().request_key}:{})});
   if(state.onUpstream)await state.onUpstream();
   return new Response(state.body,{status:state.status,headers:{'content-type':'application/json'}});
  });
  const app=Fastify();
  registerCustomerNetwork(app,pool,true,async request=>request.headers.authorization==='owner'?state.authCustomerId:null,request=>request.headers.origin===origin);
- const send=(headers={},selection={})=>app.inject({method:'POST',url:'/v1/network/credentials',headers:{authorization:'owner',origin,...headers},payload:{siteId,requestKey,...selection}});
+ const send=(headers={},selection={},version=1)=>{state.requestedVersion=version;return app.inject({method:'POST',url:`/v${version}/network/credentials`,headers:{authorization:'owner',origin,...headers},payload:{siteId,requestKey,...selection}});};
  const pending=()=>{state.grant={...pendingGrant};state.nasId=nasId;state.status=200;state.body=JSON.stringify(credential);};
  try{await work({send,state,pending,credential,customerId,siteId,nasId,requestKey,pendingGrant});}
  finally{
@@ -155,4 +157,36 @@ test('wrong or unknown pending context and eligibility loss withhold credentials
  assert.equal(expired.statusCode,409);assert.deepEqual(expired.json(),{error:'session_pending_or_active'});
  state.body=JSON.stringify({error:'credential_not_replayable',detail:'not returned'});
  const unknown=await send({},{nasId});assert.equal(unknown.statusCode,503);assert.deepEqual(unknown.json(),{error:'network_unavailable'});
+}));
+
+test('v2 credentials preserve a pending v1 grant and reject client-supplied contract or replay authority',async t=>fixture(t,async({send,state,pending,credential,nasId})=>{
+ pending();
+ const recovered=await send({},{nasId},2);
+ assert.equal(recovered.statusCode,200);
+ assert.deepEqual(recovered.json(),{...credential,accessContractVersion:1});
+ assert.equal(state.upstreamCalls,1);
+ for(const extra of [{accessContractVersion:2},{replayCredentialId:randomUUID()},{customerId:randomUUID()}]){
+  assert.equal((await send({},{nasId,...extra},2)).statusCode,400);
+ }
+ assert.equal(state.upstreamCalls,1);
+ state.grant.access_contract_version=2;
+ const legacy=await send({},{nasId},1);
+ assert.equal(legacy.statusCode,426);assert.deepEqual(legacy.json(),{error:'upgrade_required'});
+ assert.equal(state.upstreamCalls,1,'legacy requests cannot deliver a version2 credential');
+}));
+
+test('time-only issuance requires v2 plus exact site qualification before contacting the credential service',async t=>fixture(t,async({send,state,credential,siteId,nasId})=>{
+ state.allowanceType='time_only';state.nasId=nasId;state.status=200;state.body=JSON.stringify({...credential,accessContractVersion:2});
+ const legacy=await send({},{nasId});assert.equal(legacy.statusCode,426);assert.equal(legacy.json().error,'upgrade_required');
+ const paused=await send({},{nasId},2);assert.equal(paused.statusCode,409);assert.equal(paused.json().error,'time_only_unavailable');
+ process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([randomUUID()]);
+ assert.equal((await send({},{nasId},2)).json().error,'time_only_unavailable');
+ assert.equal(state.upstreamCalls,0);
+ process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([siteId]);
+ const allowed=await send({},{nasId},2);assert.equal(allowed.statusCode,200);assert.deepEqual(allowed.json(),{...credential,accessContractVersion:2});
+ assert.equal(state.upstreamCalls,1);
+ state.body=JSON.stringify(credential);
+ assert.equal((await send({},{nasId},2)).statusCode,503,'an older or malformed upstream cannot masquerade as a v2 credential');
+ state.status=409;state.body=JSON.stringify({error:'credential_contract_conflict',detail:'not returned'});
+ const conflict=await send({},{nasId},2);assert.equal(conflict.statusCode,409);assert.deepEqual(conflict.json(),{error:'credential_contract_conflict'});
 }));

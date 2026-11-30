@@ -19,6 +19,7 @@ server {
   add_header Referrer-Policy no-referrer always;
   add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
   location /internal/ { default_type application/json; return 404 '{"error":"not_found"}'; }
+  location /v2/ { default_type application/json; return 404 '{"error":"not_found"}'; }
   location /v1/ { default_type application/json; return 404 '{"error":"not_found"}'; }
   location = /health/live { default_type application/json; return 200 '{"status":"ok","service":"gateway"}'; }
   location = /callbacks/stripe {

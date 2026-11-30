@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { RecoverySetup } from './Recovery';
 import { api, ApiError } from './api';
-import { bundleDuration } from './business';
+import { bundleDuration, allowanceDataLabel, isTimeOnly, messageFor, type Product, type AllowanceTerms } from './business';
 import { announceSessionChange, clearOrderIntent, clearSessionSecrets, currentSession, ensureSession, orderIntent, saveOrderIntent } from './session';
 
-type Bundle = { id: string; price_minor: number; currency: string; byte_limit: string; validity_seconds: number };
+type Bundle = Product;
 type Order = { id: string; bundle_id: string; price_minor: number; currency: string; status: string; quote_expires_at: string };
-type Entitlement = { id: string; bundle_id: string; byte_limit: string; consumed_bytes: string; validity_seconds: number; activated_at: string | null; revoked_at: string | null; start_by: string };
+type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; activated_at: string | null; revoked_at: string | null; start_by: string } & AllowanceTerms;
 type Phase = 'loading' | 'review' | 'pending' | 'confirmed' | 'access' | 'error';
 const date = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const money = (value: number, currency: string) => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value / 100);
@@ -17,7 +17,7 @@ function orderLabel(order: Order, now: number) {
 }
 function accessLabel(entitlement: Entitlement, now: number) {
   if (entitlement.revoked_at) return 'Unavailable after reversal';
-  if (BigInt(entitlement.consumed_bytes) >= BigInt(entitlement.byte_limit)) return 'Data used up';
+  if (!isTimeOnly(entitlement) && BigInt(entitlement.consumed_bytes) >= BigInt(entitlement.byte_limit)) return 'Data used up';
   if (!entitlement.activated_at) return Date.parse(entitlement.start_by) <= now ? 'Start deadline passed' : 'Queued · not connected';
   return Date.parse(entitlement.activated_at) + entitlement.validity_seconds * 1_000 <= now ? 'Validity ended' : 'Activated · connection not verified';
 }
@@ -58,7 +58,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     if (error instanceof ApiError && error.status === 401) {
       setOrders([]); setAccess([]); setOrder(null); setPhase('error'); setSessionChanged(true);
       setMessage('Your session has changed or expired. Close this view and use Recover with your saved account details.');
-    } else setMessage(fallback);
+    } else setMessage(messageFor(error, fallback));
   }
   useEffect(() => {
     let live = true;
@@ -170,7 +170,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     {phase === 'loading' && <p role="status">Loading your demo session…</p>}
     {phase === 'error' && <><p role="alert">{message}</p>{!sessionChanged && <button className="secondary" onClick={() => setReload(value => value + 1)}>Try again</button>}</>}
     {phase === 'review' && bundle && <>
-      <div className="purchase-summary"><div><span>{bundle.id.toUpperCase()}</span><strong>{Number(bundle.byte_limit) / 1e9} GB</strong><small>{bundleDuration(bundle.validity_seconds)}</small></div><strong>{money(bundle.price_minor, bundle.currency)}</strong></div>
+      <div className="purchase-summary"><div><span>{bundle.id.toUpperCase()}</span><strong>{allowanceDataLabel(bundle)}</strong><small>{bundleDuration(bundle.validity_seconds)}</small></div><strong>{money(bundle.price_minor, bundle.currency)}</strong></div>
       <p>Includes uploads and downloads. One device at a time. Time begins with the first successful connection and ends when time or data runs out. Start within 30 days; quotes expire in 15 minutes.</p>
       <RecoverySetup />
       {orders.some(item => item.status === 'awaiting_payment' && Date.parse(item.quote_expires_at) > now) && <p className="notice">You already have a pending demo order. Check My demo access before creating another one.</p>}
@@ -186,7 +186,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     </>}
     {phase === 'confirmed' && <><h3>Simulated payment confirmed</h3><p>Your demo bundle is queued. Payment confirmation does not mean you are connected. Real payments and connection are not available yet.</p><button className="secondary" disabled={busy} onClick={() => { setOrder(null); setPhase('access'); }}>View demo access <span aria-hidden="true">→</span></button></>}
     {phase === 'access' && <>
-      <h3>Bundles</h3>{access.length === 0 ? <p>No demo bundles yet. Explore the candidate bundles to try a simulation.</p> : <ul className="access-list">{access.map(item => <li key={item.id}><strong>{item.bundle_id.toUpperCase()} · {Number(item.byte_limit) / 1e9} GB</strong><span>{accessLabel(item, now)}</span><small>{item.activated_at ? `Activated ${date(item.activated_at)}` : `Start by ${date(item.start_by)}`} (your local time)</small></li>)}</ul>}
+      <h3>Bundles</h3>{access.length === 0 ? <p>No demo bundles yet. Explore the candidate bundles to try a simulation.</p> : <ul className="access-list">{access.map(item => <li key={item.id}><strong>{item.bundle_id.toUpperCase()} · {allowanceDataLabel(item)}</strong><span>{accessLabel(item, now)}</span><small>{item.activated_at ? `Activated ${date(item.activated_at)}` : `Start by ${date(item.start_by)}`} (your local time)</small></li>)}</ul>}
       {nextOffset !== null && <button className="secondary" disabled={busy} onClick={loadMore}>Show more bundles</button>}
       <h3>Recent demo orders</h3><p>Showing up to 100 of your most recent orders.</p>{orders.length === 0 ? <p>No demo orders yet.</p> : <ul className="access-list">{orders.map(item => <li key={item.id}><strong>{item.bundle_id.toUpperCase()} · {money(item.price_minor, item.currency)}</strong><span>{orderLabel(item, now)}</span>{item.status === 'awaiting_payment' && <button className="secondary" disabled={busy} onClick={() => { setOrder(item); setMessage(''); setPhase('pending'); }}>Check this order</button>}</li>)}</ul>}
       <button className="secondary" disabled={busy} onClick={check}>Refresh status</button>

@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
+
+export type AccessContractVersion=1|2;
+export type AllowanceType='metered'|'time_only';
 
 // Only the authenticated network boundary may invoke these domain functions.
 const maxSessionSeconds = 86400;
@@ -9,15 +13,26 @@ const networkSource = `NOT EXISTS (SELECT 1 FROM issued_vouchers v
   WHERE v.id=e.source_voucher_id AND v.ecocash_credit_id IS NOT NULL)`;
 // The RADIUS authority subtracts 30 seconds before sending Session-Timeout.
 // A new reservation needs at least one whole usable second after this margin.
-const canStartSession = `e.revoked_at IS NULL AND e.consumed_bytes<e.byte_limit AND
+const allowanceAvailable = `(e.allowance_type='time_only' OR e.consumed_bytes<e.byte_limit)`;
+const canStartSession = `e.revoked_at IS NULL AND ${allowanceAvailable} AND
   ((e.activated_at IS NULL AND e.start_by>=statement_timestamp() AND e.validity_seconds>=31)
     OR e.activated_at+make_interval(secs=>e.validity_seconds)>=statement_timestamp()+interval '31 seconds')`;
 
 export function selectNetworkEntitlement(client:PoolClient, customerId:string) {
-  return client.query(`SELECT id FROM purchase_entitlements e WHERE e.customer_id=$1 AND ${networkSource} AND ${canStartSession}
+  return client.query(`SELECT id,allowance_type FROM purchase_entitlements e WHERE e.customer_id=$1 AND ${networkSource} AND ${canStartSession}
     ORDER BY (e.activated_at IS NULL),e.purchased_at,e.id LIMIT 1 FOR SHARE`,[customerId]);
 }
 export class GrantError extends Error { constructor(public readonly code: string) { super(code); } }
+// Check the next entitlement after normal FIFO selection. Legacy requests must
+// never skip an unsupported bundle and activate a different purchase instead.
+export function requireNetworkAllowance(allowanceType:unknown,version:AccessContractVersion,siteId:string) {
+  if(version!==1&&version!==2)throw new GrantError('invalid_access_contract');
+  if(allowanceType!=='metered'&&allowanceType!=='time_only')throw new GrantError('invalid_allowance');
+  if(allowanceType==='time_only') {
+    if(version!==2)throw new GrantError('upgrade_required');
+    if(!timeOnlyNetworkSiteEnabled(siteId))throw new GrantError('time_only_unavailable');
+  }
+}
 async function transaction<T>(pool:Pool, work:(client:PoolClient)=>Promise<T>):Promise<T> {
   const client = await pool.connect();
   try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
@@ -26,9 +41,10 @@ async function transaction<T>(pool:Pool, work:(client:PoolClient)=>Promise<T>):P
 }
 // Callers lock the customer, entitlement and any pending grant before checking.
 // Use the current clock so waiting on a lock cannot extend an expiring bundle.
-export async function networkAccessEligible(client:PoolClient, customerId:string, entitlementId:string, grantId:string|null, credentialExpiresAt:string|null = null) {
+export async function networkAccessEligible(client:PoolClient, customerId:string, entitlementId:string, grantId:string|null, credentialExpiresAt:string|null = null,version:AccessContractVersion=1) {
   const result = await client.query(`SELECT 1 FROM purchase_entitlements e
-    WHERE e.id=$1 AND e.customer_id=$2 AND ${networkSource} AND e.revoked_at IS NULL AND e.consumed_bytes<e.byte_limit
+    WHERE e.id=$1 AND e.customer_id=$2 AND ${networkSource} AND e.revoked_at IS NULL AND ${allowanceAvailable}
+      AND (e.allowance_type='metered' OR $5::integer=2)
       AND ((e.activated_at IS NULL AND e.start_by>=clock_timestamp())
         OR e.activated_at+make_interval(secs=>e.validity_seconds)>clock_timestamp())
       AND ($3::uuid IS NOT NULL OR (${canStartSession}))
@@ -39,43 +55,49 @@ export async function networkAccessEligible(client:PoolClient, customerId:string
           AND g.disconnect_requested_at IS NULL AND g.stop_received_at IS NULL
           AND g.credential_fenced_at IS NULL AND g.absent_verified_at IS NULL
           AND g.accounting_started_at IS NULL AND g.last_accounting_at IS NULL AND NOT g.accounting_anomaly
-          AND g.charged_bytes=0 AND g.reserved_bytes<=e.byte_limit-e.consumed_bytes))
+          AND g.access_contract_version=$5 AND g.allowance_type=e.allowance_type
+          AND g.charged_bytes=0 AND ((g.allowance_type='time_only' AND g.reserved_bytes IS NULL)
+            OR (g.allowance_type='metered' AND g.reserved_bytes<=e.byte_limit-e.consumed_bytes))))
       AND ($4::timestamptz IS NULL OR $4::timestamptz>clock_timestamp())`,
-    [entitlementId,customerId,grantId,credentialExpiresAt]);
+    [entitlementId,customerId,grantId,credentialExpiresAt,version]);
   return result.rowCount===1;
 }
-export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string) {
+export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1) {
   if(typeof sessionId!=='string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(sessionId)) throw new GrantError('invalid_session');
+  if(version!==1&&version!==2)throw new GrantError('invalid_access_contract');
   try { return await transaction(pool, async client => {
     // Serialize even when there is no entitlement row yet; row locks alone cannot
     // protect against two first grants for the same customer.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[customerId]);
     if((await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[customerId])).rowCount) throw new GrantError('accounting_review_required');
-    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,g.reserved_bytes::text,g.issued_at,g.deadline,g.entitlement_id
+    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,g.reserved_bytes::text,g.issued_at,g.deadline,g.entitlement_id,g.allowance_type,g.access_contract_version
       FROM access_grants g JOIN purchase_entitlements e ON e.id=g.entitlement_id
       WHERE g.customer_id=$1 AND g.request_key=$2 FOR UPDATE OF g FOR SHARE OF e`,[customerId,requestKey]);
     if(replay.rowCount) {
       const grant=replay.rows[0];
       if(grant.site_id!==siteId || grant.nas_id!==nasId || grant.accounting_session_id!==sessionId) throw new GrantError('idempotency_conflict');
+      if(grant.access_contract_version!==version)throw new GrantError('idempotency_conflict');
+      requireNetworkAllowance(grant.allowance_type,version,siteId);
       // An Access-Request retry can recover a lost initial reply. Once accounting
       // starts, sending the original byte limit again could reset the NAS quota.
-      if(!await networkAccessEligible(client,customerId,grant.entitlement_id,grant.id)) throw new GrantError('grant_not_replayable');
-      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline};
+      if(!await networkAccessEligible(client,customerId,grant.entitlement_id,grant.id,null,version)) throw new GrantError('grant_not_replayable');
+      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version};
     }
     const existing=await client.query("SELECT id FROM access_grants WHERE customer_id=$1 AND state <> 'closed'",[customerId]);
     if(existing.rowCount) throw new GrantError('session_pending_or_active');
     const chosen=await selectNetworkEntitlement(client,customerId);
     if(!chosen.rowCount) throw new GrantError('no_usable_entitlement');
+    requireNetworkAllowance(chosen.rows[0].allowance_type,version,siteId);
     // Recheck on a fresh statement clock after acquiring the entitlement lock.
     // An expiring bundle must not leave a reservation the router cannot accept.
     const result=await client.query(`INSERT INTO access_grants
-      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id)
-      SELECT $1,e.customer_id,e.id,$3,$4,$5,$6,'pending',e.byte_limit-e.consumed_bytes,statement_timestamp(),
+      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version)
+      SELECT $1,e.customer_id,e.id,$3,$4,$5,$6,'pending',CASE WHEN e.allowance_type='time_only' THEN NULL ELSE e.byte_limit-e.consumed_bytes END,statement_timestamp(),
         LEAST(COALESCE(e.activated_at,statement_timestamp())+make_interval(secs=>e.validity_seconds),
-          statement_timestamp()+make_interval(secs=>$8)), $7
+          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9
       FROM purchase_entitlements e WHERE e.id=$2 AND ${networkSource} AND ${canStartSession}
-      RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline`,
-      [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds]);
+      RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version`,
+      [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version]);
     if(!result.rowCount) throw new GrantError('no_usable_entitlement');
     return result.rows[0];
   }); } catch(error) {
@@ -125,9 +147,9 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       return {state:'closed',chargedBytes:grant.charged};
     }
     const up=event.upload>oldUp?event.upload:oldUp, down=event.download>oldDown?event.download:oldDown;
-    const delta=(up-oldUp)+(down-oldDown), available=BigInt(grant.reserved)-BigInt(grant.charged);
-    const toCharge=delta>available?available:delta;
-    const anomaly=event.upload<oldUp || event.download<oldDown || delta>available || (grant.stop_received_at && (event.upload>BigInt(grant.stop_upload) || event.download>BigInt(grant.stop_download)));
+    const delta=(up-oldUp)+(down-oldDown),available=grant.allowance_type==='time_only'?null:BigInt(grant.reserved)-BigInt(grant.charged);
+    const toCharge=available!==null&&delta>available?available:delta;
+    const anomaly=event.upload<oldUp || event.download<oldDown || (available!==null&&delta>available) || (grant.stop_received_at && (event.upload>BigInt(grant.stop_upload) || event.download>BigInt(grant.stop_download)));
     const uncertain=grant.state==='uncertain' || anomaly;
     if(event.kind==='start') {
       if(!grant.accounting_started_at) await client.query('UPDATE access_grants SET accounting_started_at=now() WHERE id=$1',[grant.id]);

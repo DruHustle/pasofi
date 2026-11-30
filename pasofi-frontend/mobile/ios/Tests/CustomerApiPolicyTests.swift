@@ -75,6 +75,34 @@ struct CustomerApiPolicyTests {
         rejects("PDF requested on JSON route rejected") { _ = try request("/api/session", type: "pdf") }
         rejects("Invoice PDF cannot be read as JSON") { _ = try request("/api/customer/invoices/" + id + "/pdf") }
 
+        for path in ["/api/v2/bundles", "/api/v2/access?limit=25&offset=0", "/api/v2/usage?view=activity&offset=0",
+                     "/api/v2/usage?entitlementIds=" + id, "/api/v2/payments/methods?siteId=" + id + "&bundleId=unlimited-day-v1",
+                     "/api/v2/orders?requestKey=" + retry, "/api/v2/orders/" + id + "/status", "/api/v2/receipt-pairings/" + id] {
+            let value = try request(path)
+            check(!value.changesIdentity, "Versioned reads cannot change identity")
+        }
+        for path in ["/api/v2/orders", "/api/v2/agent-checkouts/preview", "/api/v2/receipt-pairings",
+                     "/api/v2/receipt-pairings/" + id + "/cancel", "/api/v2/vouchers/redeem", "/api/v2/network/credentials",
+                     "/api/v2/orders/" + id + "/checkout", "/api/v2/orders/" + id + "/mock-payment", "/api/v2/orders/" + id + "/expire-unused"] {
+            _ = try request(path, "POST"); checks += 1
+            rejects("No versioned mutation queries") { _ = try request(path + "?customerId=" + id, "POST") }
+        }
+        check(try request("/api/v2/bundles").isPublicRead, "Versioned catalogue remains public")
+        check(try request("/api/v2/agent-checkouts/preview", "POST").isPublicRead, "Versioned agent preview remains public")
+        for path in ["/api/v2/access", "/api/v2/usage", "/api/v2/orders", "/api/v2/payments/methods"] {
+            let value = try request(path)
+            check(!value.isPublicRead, "Versioned private read retains cookie/owner fences")
+        }
+        for path in ["/api/v2/session", "/api/v2/recovery", "/api/v2/network/disconnect", "/api/v2/network/sites",
+                     "/api/v2/staff/sales", "/api/v2/admin/bundles", "/api/v2/internal/radius/grants", "/api/v2/orders/" + id + "/demo-confirm",
+                     "/api/v2/access?limit=1&limit=2", "/api/v2/usage?view=activity&entitlementIds=" + id,
+                     "/api/v2/usage?offset=1", "/api/v2/usage?customerId=" + id, "/api/v2/orders?requestKey=short"] {
+            rejects("Versioned path cannot broaden authority") { _ = try request(path) }
+            rejects("Versioned path cannot broaden mutation authority") { _ = try request(path, "POST") }
+        }
+        _ = try request("/api/recovery", "POST"); checks += 1
+        _ = try request("/api/network/disconnect", "POST"); checks += 1
+
         let parsed = try CustomerSessionCookie.parse(cookie, clearing: false, now: now)
         check(parsed.token == token && parsed.expiresAt == now.timeIntervalSince1970 + 2_592_000, "Cookie attributes and lifetime preserved")
         for invalid in [cookie + "; Domain=pasofi.example.test", cookie + "; Path=/", cookie.replacingOccurrences(of: "; HttpOnly", with: ""), cookie.replacingOccurrences(of: "Secure", with: "Secure=true"), cookie.replacingOccurrences(of: "Lax", with: "None"), cookie.replacingOccurrences(of: "2592000", with: "2592001"), cookie + ", __Host-pamofi_session=" + token] {

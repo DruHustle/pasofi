@@ -19,8 +19,8 @@ const formOrigins = (() => {
     return values as string[];
   } catch { return [] as string[]; }
 })();
-type Credential = { username: string; password: string; expiresAt: string; loginUrl: string; siteId: string; nasId: string };
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, refreshing, refresh }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; refreshing: boolean; refresh: () => Promise<void> }) {
+type Credential = { username: string; password: string; expiresAt: string; loginUrl: string; siteId: string; nasId: string; accessContractVersion?: 1 | 2 };
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, refreshing, refresh, onUpgradeRequired }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void }) {
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState('');
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
   const [credentials, setCredentials] = useState<Credential | null>(null);
@@ -28,7 +28,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const request = useRef<NetworkRequest | null>(null), live = useRef(false), generation = useRef(0);
   const session = usage?.customerId === customerId ? usage.session : null;
-  const noDataRemaining = usage?.customerId === customerId && usage.totals.remainingBytes === '0';
+  const noDataRemaining = usage?.customerId === customerId && (usage.contractVersion === 2 ? usage.hasUsableAllowance !== true : usage.totals.remainingBytes === '0');
   const signInBlocked = noDataRemaining || !!usage?.hold.active || !!session && (
     session.state !== 'pending' || session.disconnectRequested || session.accountingAnomaly || !!session.lastAccountingAt ||
     (request.current !== null && (session.siteId !== request.current.siteId || session.nasId !== request.current.nasId))
@@ -97,7 +97,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       if (!isCurrent(revision)) return;
       if (!validity.current.allowed || validity.current.revision !== verifiedRevision) { setMessage('Account status changed while preparing sign-in. Check the connection, then retry the prepared request safely.'); return; }
       const url = new URL(result.loginUrl);
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || (capabilities.allowanceContractVersion === 2 && result.accessContractVersion !== 1 && result.accessContractVersion !== 2) || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
       if (request.current) {
         request.current = { ...request.current, expiresAt: Math.min(request.current.expiresAt, Date.parse(result.expiresAt)) };
         saveNetworkRequest(request.current);
@@ -109,6 +109,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         // A lost response must retry the same preparation. Rotate only after
         // the credential authority confirms it is no longer usable.
         if (expired) clearRequest();
+        if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) { setMessage(messageFor(error)); onUpgradeRequired?.(); return; }
         setMessage(expired ? 'Your prepared hotspot sign-in expired. Choose Connect to Wi-Fi again to get fresh details.' : messageFor(error, 'Connection details could not be verified. Check status before retrying.'));
         await refresh();
       }
@@ -130,7 +131,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Connection status not verified' : usage?.hold.active ? 'Connection needs review' : !session ? 'No active hotspot session' : session.disconnectRequested ? 'Disconnect awaiting confirmation' : connected ? 'Connected · recent router report' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Router report delayed · connection not verified' : 'Sign-in pending · not confirmed connected'}</p>
     {!session && capabilities.networkAccess && <ol className="customer-connection-guide" aria-label="How to connect"><li>Join the Wi-Fi network named by your local agent.</li><li>Prepare your sign-in below, then finish on the registered hotspot page.</li><li>Return to My WiFi to check the connection status.</li></ol>}
     {session && <p>Usage recorded for this connection: {dataAmount(session.chargedBytes)} · This connection is scheduled to end by {localDate(session.deadline)}. Check the balance above for your remaining data.</p>}
-    {capabilities.networkAccess && fresh && noDataRemaining && !session && !usage?.hold.active && <p className="notice" role="status">Your account has no remaining data for a new hotspot connection. Check your bundles and their validity.</p>}
+    {capabilities.networkAccess && fresh && noDataRemaining && !session && !usage?.hold.active && <p className="notice" role="status">{usage?.contractVersion === 2 ? 'Your account has no usable bundle for a new hotspot connection.' : 'Your account has no remaining data for a new hotspot connection.'} Check your bundles and their validity.</p>}
     {message && <p className="feedback" role="status">{message}</p>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}

@@ -11,6 +11,15 @@ catalogue: create a new immutable bundle version, publish it with a recorded
 reason, then withdraw the version it replaces. Existing versions, receipts,
 orders, vouchers and allowances stay intact.
 
+## Timed Unlimited offers — 30 November 2026
+
+The owner requested assigned Zimbabwe-market prices that preserve the value of
+Fixed bundles. New unpublished time-only versions are $0.50/30 minutes,
+$0.75/1 hour, $1.50/5 hours, $2/day, $6/week and $15/month (30 days), all USD.
+See [dated comparison and rationale](UNLIMITED_PRICING_2026-11-30.md). No existing
+Fixed price changes. These are retail choices, not verified margins; production
+publication and qualified-site issuance remain disabled until acceptance.
+
 ## Operating assumptions
 
 The reported US$30/month Home/Residential Lite cost is unverified and cannot be

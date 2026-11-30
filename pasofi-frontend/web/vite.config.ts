@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
 
 // Server-only targets. Only explicit public customer/staff routes can reach the services.
-const rewrite = (path: string) => path.replace(/^\/api\//, '/v1/');
+const rewrite = (path: string) => path.startsWith('/api/v2/') ? path.replace(/^\/api\//, '/') : path.replace(/^\/api\//, '/v1/');
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'PAMOFI_');
   const portal = { ...loadEnv(mode, '.', 'VITE_'), ...process.env }.VITE_PASOFI_HOTSPOT_PORTAL;
@@ -12,6 +12,12 @@ export default defineConfig(({ mode }) => {
   const prepaid = env.PAMOFI_PREPAID_URL || 'http://localhost:18082';
   const assistant = env.PAMOFI_ASSISTANT_URL || 'http://localhost:18085';
   const routes: Record<string, { target: string; rewrite: typeof rewrite }> = {
+    '^/api/v2/(bundles|access|usage|payments/methods|orders)(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/v2/(orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(status|checkout|mock-payment|expire-unused|demo-confirm))(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/v2/(agent-checkouts/preview|receipt-pairings(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?)?|vouchers/redeem|network/credentials)(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/v2/(staff/(inventory|sales(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/receipt)?|agent-checkouts(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|cash-references/lookup))(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/v2/(admin/(inventory/allocations|bundles(/[a-z][a-z0-9-]{0,39})?))(?:\\?|$)': { target: prepaid, rewrite },
+
     '^/api/(?:bundles|capabilities|sites|access|usage)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/help(?:\\?|$)': { target: assistant, rewrite },
     '^/api/session(?:\\?|$)': { target: identity, rewrite },

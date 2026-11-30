@@ -1211,6 +1211,42 @@ test('native empty card offer explains the authoritative minimum without creatin
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
+for (const platform of ['ios', 'android'] as const) {
+  test(`${platform} Unlimited keeps published pricing and selected identity separate from planned cards`, async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    const unlimited = { id: 'unlimited-30m-v1', allowance_type: 'time_only', byte_limit: null, validity_seconds: 1800, price_minor: 125, currency: 'USD' };
+    await nativeBridge(page, request => {
+      requests.push(request);
+      const path = request.path.replace(/^\/api\/v2\//, '/api/');
+      if (path === '/api/capabilities') return reply({ ...openCatalogueCapabilities, allowanceContractVersion: 2 });
+      if (path === '/api/bundles') return reply({ products: request.path.startsWith('/api/v2/')
+        ? [{ ...recoveryBundle, allowance_type: 'metered' }, unlimited] : [recoveryBundle] });
+      if (path === '/api/session') return reply({ error: 'not_authenticated' }, 401);
+      return headerJourneyReply({ ...request, path });
+    }, { platform });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('navigation', { name: 'Main navigation', exact: true }).getByRole('button', { name: 'Bundles', exact: true }).click();
+    await expect(page.getByText('Showing 1 of 1 bundle', { exact: true })).toBeVisible();
+    await expect(page.locator('.pf-plan-name')).toHaveText(['flex']);
+    await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
+    const panel = page.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
+    const live = panel.getByRole('listitem', { name: '30 min', exact: true });
+    await expect(live.locator('.pf-bundle-price strong')).toHaveText('$1.25');
+    await expect(panel.getByText('Coming soon', { exact: true })).toHaveCount(5);
+    await expect(panel.getByRole('listitem', { name: 'Week', exact: true }).getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
+    await live.getByRole('button', { name: 'Buy 30 min unlimited bundle', exact: true }).click();
+    const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
+    await expect(bundle).toHaveValue(unlimited.id);
+    await expect(bundle.locator('option:checked')).toContainText('Unlimited data');
+    await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+    expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
+    expect(requests.some(request => request.path.startsWith('/api/v2/payments/methods?'))).toBe(true);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}
+
 for (const failedPath of ['/api/capabilities', '/api/bundles']) {
   test(`mobile catalogue recovers initial ${failedPath} failure after account return`, async ({ page, configuredBaseURL }) => {
     let phase: 'launch' | 'account' | 'return' = 'launch';
@@ -1722,3 +1758,60 @@ test('unavailable native capabilities keep the read-only fallback and do not imp
   await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
 });
+
+for (const platform of ['ios', 'android'] as const) {
+  test(`${platform} preserves timed usage, guest recovery and disconnect across an explicit allowance upgrade refusal`, async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    const grantId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', entitlementId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId = '11111111-1111-4111-8111-111111111111';
+    const product = { id: 'unlimited-1h-v1', allowance_type: 'time_only', byte_limit: null, price_minor: 75, currency: 'USD', validity_seconds: 3600 };
+    let refuse = false;
+    await page.clock.install();
+    await nativeBridge(page, request => {
+      requests.push(request);
+      const path = new URL(request.path, apiOrigin).pathname;
+      const asOf = new Date().toISOString(), activatedAt = new Date(Date.now() - 60_000).toISOString(), expiresAt = new Date(Date.now() + 3540_000).toISOString();
+      if (path === '/api/capabilities') return reply({ ...capabilities, allowanceContractVersion: 2, networkAccess: true, invoices: true });
+      if (path === '/api/v2/bundles') return reply({ products: [{ ...recoveryBundle, allowance_type: 'metered' }, product] });
+      if (path === '/api/session') return reply({ customerId, guest: true });
+      if (path === '/api/v2/access') return reply({ customerId, entitlements: [{ ...product, id: entitlementId, bundle_id: product.id, consumed_bytes: '250000000', activated_at: activatedAt, revoked_at: null, start_by: expiresAt }], hasMore: false, nextOffset: null });
+      if (path === '/api/v2/usage') {
+        if (refuse) return reply({ error: 'upgrade_required' }, 426);
+        return reply({ ...usageSnapshot('0', { allowanceBytes: '0' }), contractVersion: 2, hasUsableAllowance: true,
+          lifetimeAccountedBytes: '250000000', lastAccountingAt: asOf, connectivity: 'recent_accounting',
+          timeOnly: { active: [{ id: entitlementId, bundleId: product.id, validitySeconds: 3600, purchasedAt: activatedAt, startBy: expiresAt, activatedAt, expiresAt, consumedBytes: '250000000' }], queued: [] },
+          session: { grantId, entitlementId, siteId, nasId, state: 'active', issuedAt: activatedAt, deadline: expiresAt, lastAccountingAt: asOf, allowanceType: 'time_only', reservedBytes: null, reservationOutstandingBytes: null, chargedBytes: '250000000', disconnectRequested: false, accountingAnomaly: false, accountingStale: false, connected: true },
+          entitlementUpdates: [{ id: entitlementId, allowance_type: 'time_only', consumed_bytes: '250000000', activated_at: activatedAt, revoked_at: null, start_by: expiresAt, expires_at: expiresAt }] });
+      }
+      if (path === '/api/network/sites') return reply({ accessPoints: [] });
+      if (path === '/api/network/session') return reply({ customerId, session: { id: grantId, state: 'active', disconnectRequested: false } });
+      if (path === '/api/network/disconnect') return reply({ requested: true });
+      if (path === '/api/recovery/status') return reply({ configured: false });
+      return headerJourneyReply(request);
+    }, { platform });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+    await expect(page.getByTestId('usage-remaining')).toHaveText('Unlimited data');
+    await expect(page.getByTestId('usage-connection-status')).toHaveText('Connected');
+    await expect(page.getByText('0.250 GB recorded usage · no data cap', { exact: true })).toBeVisible();
+    await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
+    refuse = true; await page.clock.runFor(5_000);
+    await expect(page.getByRole('heading', { name: 'Update PasoFi to continue' })).toBeVisible();
+    const stoppedAt = requests.filter(request => request.path.startsWith('/api/v2/usage')).length;
+    await page.clock.runFor(20_000); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.clock.runFor(5_000);
+    expect(requests.filter(request => request.path.startsWith('/api/v2/usage'))).toHaveLength(stoppedAt);
+    await expect(page.getByRole('button', { name: 'Refresh data balance' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Disconnect current session', exact: true }).click();
+    await expect(page.getByText('Disconnect requested. Check again for confirmed final status.')).toBeVisible();
+    const disconnect = requests.filter(request => request.path === '/api/network/disconnect');
+    expect(disconnect).toHaveLength(1); expect(JSON.parse(disconnect[0].data!)).toEqual({ grantId });
+    await expect(page.getByText('Paid invoices', { exact: false })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Account and recovery', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Create recovery key', exact: true })).toBeEnabled();
+    expect(requests.some(request => request.path.startsWith('/api/customer/invoices'))).toBe(false);
+    expect(requests.some(request => /^\/api\/(access|usage|network\/credentials)(\?|$)/.test(request.path))).toBe(false);
+    expect(requests.some(request => request.path.endsWith('/network/credentials'))).toBe(false);
+    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+  });
+}

@@ -24,16 +24,16 @@ async function fixture(t,{http=false}={}){
   });
   app=buildApp();
  }
- async function bundles(count,byteLimit,{owner=customer,consumed=0n,activated=false,expired=false,revoked=false}={}){
-  const created=Array.from({length:count},()=>randomUUID());ids.push(...created);
-  await pool.query(`INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at)
-   SELECT id,$2,id::text,'flex',100,'USD',$3,3600,'payment_confirmed',now()+interval '15 minutes' FROM unnest($1::uuid[]) AS id`,[created,owner,byteLimit.toString()]);
-  await pool.query(`INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,consumed_bytes,validity_seconds,start_by,activated_at,revoked_at)
+ async function bundles(count,byteLimit,{owner=customer,consumed=0n,activated=false,expired=false,revoked=false,mode='metered'}={}){
+  const created=Array.from({length:count},()=>randomUUID()),limit=mode==='time_only'?null:byteLimit.toString();ids.push(...created);
+  await pool.query(`INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,allowance_type)
+   SELECT id,$2,id::text,'flex',100,'USD',$3,3600,'payment_confirmed',now()+interval '15 minutes',$4 FROM unnest($1::uuid[]) AS id`,[created,owner,limit,mode]);
+  await pool.query(`INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,consumed_bytes,validity_seconds,start_by,activated_at,revoked_at,allowance_type)
    SELECT id,id,$2,'flex',$3,$4,3600,
     CASE WHEN $6 THEN now()-interval '1 day' ELSE now()+interval '30 days' END,
     CASE WHEN $5 THEN CASE WHEN $6 THEN now()-interval '2 hours' ELSE now()-interval '1 minute' END ELSE NULL END,
-    CASE WHEN $7 THEN now() ELSE NULL END
-   FROM unnest($1::uuid[]) AS id`,[created,owner,byteLimit.toString(),consumed.toString(),activated,expired,revoked]);
+    CASE WHEN $7 THEN now() ELSE NULL END,$8
+   FROM unnest($1::uuid[]) AS id`,[created,owner,limit,consumed.toString(),activated,expired,revoked,mode]);
   return created;
  }
  return {pool,customer,other,app,bundles,snapshot:(selected=[])=>readUsageSnapshot(pool,customer,selected),cleanup:async()=>{
@@ -321,4 +321,34 @@ test('automatic sales attribution prefers a healthy owned session and never gues
    VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,sites[0],nas,randomUUID()]);
   assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_session');
  }finally{await f.cleanup();await (async()=>{const pool=new pg.Pool({connectionString:url});try{await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[sites]);}finally{await pool.end();}})();}
+});
+
+
+test('mixed usage keeps finite totals separate from timed access and never exposes null quotas to legacy readers',{skip:!url},async t=>{
+ const f=await fixture(t,{http:true}),measured=2n*((1n<<64n)-1n);
+ try{
+  const [fixed]=await f.bundles(1,1000n,{consumed:250n,activated:true});
+  const [active]=await f.bundles(1,null,{mode:'time_only',consumed:measured,activated:true});
+  const [queued]=await f.bundles(1,null,{mode:'time_only'});
+  const [expired]=await f.bundles(1,null,{mode:'time_only',consumed:42n,activated:true,expired:true});
+  const [revoked]=await f.bundles(1,null,{mode:'time_only',revoked:true});
+  const [foreign]=await f.bundles(1,null,{mode:'time_only',owner:f.other});
+  await assert.rejects(f.snapshot(),{code:'upgrade_required',status:426});
+  const snapshot=await readUsageSnapshot(f.pool,f.customer,[fixed,active,queued,expired,revoked,foreign],2);
+  assert.equal(snapshot.contractVersion,2);assert.equal(snapshot.hasUsableAllowance,true);
+  assert.deepEqual(snapshot.totals,{bundleCount:1,allowanceBytes:'1000',usedBytes:'250',remainingBytes:'750'});
+  assert.equal(snapshot.lifetimeAccountedBytes,(measured+292n).toString());
+  assert.equal(snapshot.timeOnly.active.length,1);assert.equal(snapshot.timeOnly.active[0].id,active);assert.equal(snapshot.timeOnly.active[0].consumedBytes,measured.toString());
+  assert.equal(Date.parse(snapshot.timeOnly.active[0].expiresAt)-Date.parse(snapshot.timeOnly.active[0].activatedAt),3600000);
+  assert.equal(snapshot.timeOnly.queued.length,1);assert.equal(snapshot.timeOnly.queued[0].id,queued);assert.equal(snapshot.timeOnly.queued[0].expiresAt,null);
+  assert.equal(snapshot.entitlementUpdates.length,5);assert.ok(!snapshot.entitlementUpdates.some(e=>e.id===foreign));
+  assert.equal((await f.app.inject({url:'/v1/usage',headers:{cookie:'customer=main'}})).statusCode,426);
+  const response=await f.app.inject({url:'/v2/usage',headers:{cookie:'customer=main'}});assert.equal(response.statusCode,200,response.body);
+  for(const value of ['-1','0.1','NaN','Infinity','-Infinity'])for(const id of [fixed,active])await assert.rejects(f.pool.query('UPDATE purchase_entitlements SET consumed_bytes=$2 WHERE id=$1',[id,value]),{code:'23514'});
+  await assert.rejects(f.pool.query("UPDATE purchase_entitlements SET allowance_type='metered',byte_limit=1000 WHERE id=$1",[active]),{code:'23514'});
+  await assert.rejects(f.pool.query('UPDATE purchase_entitlements SET byte_limit=1000 WHERE id=$1',[active]),{code:'23514'});
+  await assert.rejects(f.pool.query('UPDATE purchase_entitlements SET byte_limit=NULL WHERE id=$1',[fixed]),{code:'23514'});
+  await f.pool.query('UPDATE purchase_entitlements SET revoked_at=now() WHERE id=ANY($1::uuid[])',[[fixed,active,queued]]);
+  const exhausted=await readUsageSnapshot(f.pool,f.customer,[],2);assert.equal(exhausted.hasUsableAllowance,false);assert.deepEqual(exhausted.timeOnly,{active:[],queued:[]});
+ }finally{await f.cleanup();}
 });

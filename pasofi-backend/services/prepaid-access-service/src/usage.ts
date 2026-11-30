@@ -1,3 +1,4 @@
+import {AllowanceError,allowanceFailure,type AllowanceContractVersion} from './allowances.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import {readUsageActivity,type UsageIdentity} from './usage-activity.js';
@@ -8,7 +9,7 @@ const uuidPattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-
 // Every number and timestamp below comes from one PostgreSQL statement snapshot.
 // In particular, a committed accounting debit and its grant counters cannot be
 // read from different moments. Summing bigint as numeric preserves exact totals.
-export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementIds:string[]=[]){
+export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementIds:string[]=[],version:AllowanceContractVersion=1){
  const client=await pool.connect();let discard=false;
  try{
  await client.query('BEGIN READ ONLY');
@@ -18,7 +19,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
  const result=await client.query(`WITH
   snapshot_clock AS MATERIALIZED (SELECT statement_timestamp() AS as_of),
   owned AS MATERIALIZED (
-   SELECT e.id,e.byte_limit,e.consumed_bytes,e.validity_seconds,e.purchased_at,e.start_by,e.activated_at,e.revoked_at,
+   SELECT e.id,e.bundle_id,e.allowance_type,e.byte_limit,e.consumed_bytes,e.validity_seconds,e.purchased_at,e.start_by,e.activated_at,e.revoked_at,
     e.revoked_at IS NULL AND
      ((e.activated_at IS NULL AND e.start_by>=c.as_of) OR
       (e.activated_at IS NOT NULL AND e.activated_at+make_interval(secs=>e.validity_seconds)>c.as_of)) AS is_current
@@ -27,7 +28,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
   account_hold AS MATERIALIZED (SELECT reason,created_at FROM network_account_holds WHERE customer_id=$1),
   live AS MATERIALIZED (
    SELECT g.id,g.entitlement_id,g.site_id,g.nas_id,g.state,g.issued_at,g.deadline,g.last_accounting_at,
-    g.reserved_bytes,g.charged_bytes,g.accounting_anomaly,g.disconnect_requested_at,
+    g.allowance_type,g.reserved_bytes,g.charged_bytes,g.accounting_anomaly,g.disconnect_requested_at,
     COALESCE(g.last_accounting_at,g.issued_at)<=c.as_of-interval '90 seconds' AS accounting_stale,
     g.state='active' AND g.last_accounting_at>c.as_of-interval '90 seconds' AND g.deadline>c.as_of
      AND NOT g.accounting_anomaly AND g.disconnect_requested_at IS NULL
@@ -38,7 +39,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
    SELECT g.issued_at,g.id,jsonb_build_object(
     'grantId',g.id,'entitlementId',g.entitlement_id,'siteId',g.site_id,'nasId',g.nas_id,'state',g.state,
     'issuedAt',g.issued_at,'deadline',g.deadline,'lastAccountingAt',g.last_accounting_at,
-    'reservedBytes',g.reserved_bytes::text,'chargedBytes',g.charged_bytes::text,
+    'allowanceType',g.allowance_type,'reservedBytes',g.reserved_bytes::text,'chargedBytes',g.charged_bytes::text,
     'reservationOutstandingBytes',(g.reserved_bytes-g.charged_bytes)::text,
     'disconnectRequested',g.disconnect_requested_at IS NOT NULL,'accountingAnomaly',g.accounting_anomaly,
     'accountingStale',g.accounting_stale,'connected',COALESCE(g.recently_connected,false)
@@ -47,22 +48,22 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
   ),
   totals AS (
    SELECT jsonb_build_object(
-    'bundleCount',(count(*) FILTER(WHERE is_current))::integer,
-    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current),0)::text,
-    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current),0)::text,
-    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current),0)::text
+    'bundleCount',(count(*) FILTER(WHERE is_current AND allowance_type='metered'))::integer,
+    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current AND allowance_type='metered'),0)::text,
+    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered'),0)::text,
+    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered'),0)::text
    ) AS all_current,
    jsonb_build_object(
-    'bundleCount',(count(*) FILTER(WHERE is_current AND activated_at IS NOT NULL))::integer,
-    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current AND activated_at IS NOT NULL),0)::text,
-    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current AND activated_at IS NOT NULL),0)::text,
-    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current AND activated_at IS NOT NULL),0)::text
+    'bundleCount',(count(*) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NOT NULL))::integer,
+    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NOT NULL),0)::text,
+    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NOT NULL),0)::text,
+    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NOT NULL),0)::text
    ) AS active,
    jsonb_build_object(
-    'bundleCount',(count(*) FILTER(WHERE is_current AND activated_at IS NULL))::integer,
-    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current AND activated_at IS NULL),0)::text,
-    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current AND activated_at IS NULL),0)::text,
-    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current AND activated_at IS NULL),0)::text
+    'bundleCount',(count(*) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NULL))::integer,
+    'allowanceBytes',COALESCE(sum(byte_limit) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NULL),0)::text,
+    'usedBytes',COALESCE(sum(consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NULL),0)::text,
+    'remainingBytes',COALESCE(sum(byte_limit-consumed_bytes) FILTER(WHERE is_current AND allowance_type='metered' AND activated_at IS NULL),0)::text
    ) AS queued,
    COALESCE(sum(consumed_bytes),0)::text AS lifetime_accounted
    FROM owned
@@ -70,6 +71,18 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
   SELECT jsonb_build_object(
    'customerId',$1::text,'asOf',c.as_of,
    'totals',t.all_current,'active',t.active,'queued',t.queued,
+   'hasTimeOnly',EXISTS(SELECT 1 FROM owned WHERE allowance_type='time_only'),
+   'hasUsableAllowance',NOT EXISTS(SELECT 1 FROM account_hold) AND EXISTS(SELECT 1 FROM owned WHERE is_current AND (allowance_type='time_only' OR consumed_bytes<byte_limit)),
+   'timeOnly',jsonb_build_object(
+    'active',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+     'id',id,'bundleId',bundle_id,'validitySeconds',validity_seconds,'purchasedAt',purchased_at,'startBy',start_by,
+     'activatedAt',activated_at,'expiresAt',activated_at+make_interval(secs=>validity_seconds),'consumedBytes',consumed_bytes::text
+    ) ORDER BY purchased_at,id) FROM owned WHERE is_current AND allowance_type='time_only' AND activated_at IS NOT NULL),'[]'::jsonb),
+    'queued',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+     'id',id,'bundleId',bundle_id,'validitySeconds',validity_seconds,'purchasedAt',purchased_at,'startBy',start_by,
+     'activatedAt',activated_at,'expiresAt',NULL,'consumedBytes',consumed_bytes::text
+    ) ORDER BY purchased_at,id) FROM owned WHERE is_current AND allowance_type='time_only' AND activated_at IS NULL),'[]'::jsonb)
+   ),
    'lifetimeAccountedBytes',t.lifetime_accounted,
    'reservationOutstandingBytes',(SELECT COALESCE(sum(reserved_bytes-charged_bytes),0)::text FROM live),
    'lastAccountingAt',(SELECT last_accounting_at FROM access_grants WHERE customer_id=$1 ORDER BY last_accounting_at DESC NULLS LAST LIMIT 1),
@@ -88,13 +101,22 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
     ELSE 'pending' END,
    'accounting',jsonb_build_object('expectedIntervalSeconds',60,'staleAfterSeconds',90,'pollAfterSeconds',5),
    'entitlementUpdates',COALESCE((SELECT jsonb_agg(jsonb_build_object(
-    'id',e.id,'consumed_bytes',e.consumed_bytes::text,'activated_at',e.activated_at,
+    'id',e.id,'allowance_type',e.allowance_type,'consumed_bytes',e.consumed_bytes::text,'activated_at',e.activated_at,
     'revoked_at',e.revoked_at,'start_by',e.start_by,
     'expires_at',CASE WHEN e.activated_at IS NULL THEN NULL ELSE e.activated_at+make_interval(secs=>e.validity_seconds) END
    ) ORDER BY e.purchased_at,e.id) FROM owned e WHERE e.id=ANY($2::uuid[]) OR e.id IN(SELECT entitlement_id FROM live)),'[]'::jsonb)
   ) AS snapshot FROM snapshot_clock c CROSS JOIN totals t`,[customerId,entitlementIds]);
+ const snapshot=result.rows[0].snapshot;
+ if(version===1&&snapshot.hasTimeOnly)throw new AllowanceError('upgrade_required',426);
+ delete snapshot.hasTimeOnly;
+ if(version===1){
+  delete snapshot.hasUsableAllowance;delete snapshot.timeOnly;
+  if(snapshot.session)delete snapshot.session.allowanceType;
+  for(const session of snapshot.sessions)delete session.allowanceType;
+  for(const entitlement of snapshot.entitlementUpdates)delete entitlement.allowance_type;
+ }else snapshot.contractVersion=2;
  await client.query('COMMIT');
- return result.rows[0].snapshot;
+ return snapshot;
  }catch(error){try{await client.query('ROLLBACK');}catch{discard=true;}throw error;}
  finally{client.release(discard);}
 }
@@ -102,7 +124,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
 export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Customer,activityIdentity:(request:FastifyRequest)=>Promise<UsageIdentity|null>){
  type Resolution={id:string|null;unavailable:boolean;identity?:UsageIdentity|null};
  const resolved=new WeakMap<FastifyRequest,Resolution>();
- app.get<{Querystring:{entitlementIds?:string;view?:'activity';limit?:number;offset?:number}}>('/v1/usage',{
+ for(const version of [1,2] as const) app.get<{Querystring:{entitlementIds?:string;view?:'activity';limit?:number;offset?:number}}>(`/v${version}/usage`,{
   // Fastify can remove unknown query fields during validation. Reject them
   // before that step so a malformed activity request never falls back to the
   // older allowance response with its different data scope.
@@ -137,8 +159,8 @@ export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Custom
     if(!owner.identity)return reply.code(503).send({error:'identity_unavailable'});
     return await readUsageActivity(pool,owner.identity,request.query.limit??25,request.query.offset??0);
    }
-   return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[]);
+   return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[],version);
   }
-  catch{return reply.code(503).send({error:'usage_unavailable'});}
+  catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'usage_unavailable'});}
  });
 }

@@ -3,12 +3,17 @@
 services:
   prepaid-access:
     environment:
+      PAMOFI_TIME_ONLY_SALES_ENABLED: ${PAMOFI_TIME_ONLY_SALES_ENABLED:-false}
       PAMOFI_RADIUS_QUALIFIED: ${PAMOFI_RADIUS_QUALIFIED:?Set explicit RADIUS qualification}
       PAMOFI_CUSTOMER_NETWORK_ENABLED: ${PAMOFI_CUSTOMER_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: ${PAMOFI_TIME_ONLY_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '${PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:-[]}'
   network:
     environment:
       PAMOFI_RADIUS_QUALIFIED: ${PAMOFI_RADIUS_QUALIFIED:?Set explicit RADIUS qualification}
       PAMOFI_CUSTOMER_NETWORK_ENABLED: ${PAMOFI_CUSTOMER_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: ${PAMOFI_TIME_ONLY_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '${PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:-[]}'
     # A normal bridge supplies the route/SNAT to the host WireGuard interface.
     # The site-link post-SNAT guard permits only the exact router /32 + HTTPS.
     # The worker remains disabled in the base until independently qualified.
@@ -35,6 +40,8 @@ services:
       PAMOFI_ROLE_PREFIX: ${PAMOFI_ROLE_PREFIX:-pamofi}
       PAMOFI_RADIUS_QUALIFIED: ${PAMOFI_RADIUS_QUALIFIED:?Set explicit RADIUS qualification}
       PAMOFI_CUSTOMER_NETWORK_ENABLED: ${PAMOFI_CUSTOMER_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: ${PAMOFI_TIME_ONLY_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '${PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:-[]}'
       DATABASE_URL_FILE: /run/secrets/network_runtime_url
       INTERNAL_NETWORK_SECRET_FILE: /run/secrets/internal_network_secret
       PREPAID_URL: https://prepaid.internal

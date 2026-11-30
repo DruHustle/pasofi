@@ -1,6 +1,6 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { bindAgentCheckout, captureAgentCheckoutLocation, clearAgentCheckout, matchingAgentSource, parseAgentCheckout, readAgentCheckout, rememberAgentCheckout, validAgentPreview } from '../src/agent-checkout.ts';
+import { bindAgentCheckout, captureAgentCheckoutLocation, clearAgentCheckout, matchingAgentSource, parseAgentCheckout, readAgentCheckout, rememberAgentCheckout, validAgentPreview, validAgentQuote } from '../src/agent-checkout.ts';
 const id = '11111111-1111-4111-8111-111111111111', owner = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', code = 'A'.repeat(43);
 const intent = { id, code };
 class Storage {
@@ -53,4 +53,13 @@ test('preview and order attribution require exact identifiers and valid server t
   assert.equal(matchingAgentSource({ id: owner, siteId, siteName: 'Synthetic site' }, intent, siteId), false);
   assert.equal(matchingAgentSource({ id, siteId, siteName: 'Synthetic site' }, undefined), false);
   assert.equal(matchingAgentSource(undefined, undefined), true);
+});
+
+test('time-only quotes require an explicit mode and cannot be disguised as finite or absent quota', () => {
+  const quote = { bundleId: 'unlimited-1h-v1', siteId, siteName: 'Synthetic site', priceMinor: 75, currency: 'USD', allowanceType: 'time_only', byteLimit: null, validitySeconds: 3600 };
+  assert.equal(validAgentQuote(quote), true);
+  for (const change of [{ allowanceType: undefined }, { allowanceType: 'metered' }, { allowanceType: 'unknown' }, { byteLimit: '5000000000' }, { byteLimit: undefined }, { validitySeconds: 0 }]) {
+    assert.equal(validAgentQuote({ ...quote, ...change }), false);
+  }
+  assert.equal(validAgentQuote({ ...quote, allowanceType: 'metered', byteLimit: '5000000000' }), true);
 });

@@ -25,13 +25,13 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
   } catch { await reply.code(401).send({error:'unauthorized'});return false; }
   return true;
  }
- app.post<{Body:GrantBody}>('/internal/v1/radius/grants',{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','nasId','requestKey','sessionId'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session}}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post<{Body:GrantBody}>(`/internal/v${version}/radius/grants`,{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','nasId','requestKey','sessionId'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session}}}},async(request,reply)=>{
   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')return reply.code(404).send({error:'not_found'});
-  if(!await authorize(request,reply,'radius:grant'))return;
+  if(!await authorize(request,reply,version===2?'radius:grant:v2':'radius:grant'))return;
   const b=request.body;
   try {
-   const g=await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId);
-   return {grantId:g.id,generation:g.generation,reservedBytes:g.reserved_bytes,issuedAt:g.issued_at.toISOString(),deadline:g.deadline.toISOString()};
+   const g=await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId,version);
+   return {grantId:g.id,generation:g.generation,reservedBytes:g.reserved_bytes,issuedAt:g.issued_at.toISOString(),deadline:g.deadline.toISOString(),...(version===2?{contractVersion:2,allowanceType:g.allowance_type}:{})};
   } catch(error) {
    if(error instanceof GrantError) return reply.code(409).send({error:error.code});
    return reply.code(503).send({error:'unavailable'});

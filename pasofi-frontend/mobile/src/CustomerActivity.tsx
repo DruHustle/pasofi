@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api';
-import { localDate } from './business';
+import { localDate, messageFor } from './business';
 import { dataAmount } from './LiveUsage';
 import './customer-activity.css';
 
 type ActivitySession = {
-  grantId: string; siteId: string; siteName: string | null;
+  allowanceType?: 'metered' | 'time_only'; grantId: string; siteId: string; siteName: string | null;
   state: 'pending' | 'active' | 'uncertain' | 'closed';
   issuedAt: string; closedAt: string | null; lastAccountingAt: string | null;
   chargedBytes: string; connected: boolean;
@@ -25,6 +25,7 @@ function validSession(value: unknown): value is ActivitySession {
     && (value.siteName === null || typeof value.siteName === 'string')
     && ['pending', 'active', 'uncertain', 'closed'].includes(String(value.state))
     && date(value.issuedAt) && nullableDate(value.closedAt) && nullableDate(value.lastAccountingAt)
+    && (value.allowanceType === undefined || ['metered', 'time_only'].includes(String(value.allowanceType)))
     && bytes(value.chargedBytes) && typeof value.connected === 'boolean';
 }
 function validActivity(value: unknown, offset: number): value is Activity {
@@ -42,10 +43,11 @@ function validActivity(value: unknown, offset: number): value is Activity {
       : value.nextOffset === null);
 }
 
-export default function CustomerActivity({ owner, verify, invalid, children }: { owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode }) {
+export default function CustomerActivity({ owner, verify, invalid, children, onUpgradeRequired }: { owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
+  const [upgradeRequired, setUpgradeRequired] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null), [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
-  const current = useRef({ owner, verify, invalid }); current.current = { owner, verify, invalid };
+  const current = useRef({ owner, verify, invalid, onUpgradeRequired }); current.current = { owner, verify, invalid, onUpgradeRequired };
   async function load(offset = 0) {
     const expectedOwner = current.current.owner;
     if (!expectedOwner) return;
@@ -70,11 +72,12 @@ export default function CustomerActivity({ owner, verify, invalid, children }: {
     } catch (error) {
       if (!accepts()) return;
       setActivity(null); setFailed(true);
+      if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) { setUpgradeRequired(true); current.current.onUpgradeRequired?.(); }
       if (error instanceof ApiError && error.status === 401) current.current.invalid(expectedOwner);
     } finally { if (accepts()) setLoading(false); }
   }
   useEffect(() => {
-    setActivity(null); setFailed(false); setLoading(false);
+    setActivity(null); setFailed(false); setLoading(false); setUpgradeRequired(false);
     if (owner) void load();
     return () => { ++sequence.current; controller.current?.abort(); };
   }, [owner]);
@@ -83,14 +86,15 @@ export default function CustomerActivity({ owner, verify, invalid, children }: {
   return <>
     <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
       <div className="customer-activity-heading"><h3 id="activity-heading">{visible?.scope === 'account' ? 'Account usage and connections' : 'Current session usage'}</h3>
-        {owner && <button className="text-button" type="button" disabled={loading} onClick={() => void load()}>Refresh activity</button>}
+        {owner && <button className="text-button" type="button" disabled={loading || upgradeRequired} onClick={() => void load()}>Refresh activity</button>}
       </div>
-      {loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Activity could not be loaded. Your history has not been shown.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
+      {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Activity could not be loaded. Your history has not been shown.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
         {visible.scope === 'account' ? <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Total recorded account usage</span></p>
           : <p>Guest activity shows only the current authorized hotspot session.</p>}
         {sessions.length ? <ul className="customer-activity-list">{sessions.map(session => <li key={session.grantId}>
           <div><strong>{session.siteName || 'PasoFi hotspot'}</strong><span>{session.connected ? 'Connected at last check' : session.state === 'closed' ? 'Ended' : session.state === 'pending' ? 'Connection pending' : session.state === 'uncertain' ? 'Needs review' : 'Recorded session'}</span></div>
           <p><strong>{dataAmount(session.chargedBytes)}</strong> used {visible.scope === 'session' ? 'this session' : 'in this session'}</p>
+          {session.allowanceType === 'time_only' && <small>Unlimited data · measured usage shown above</small>}
           <small>Started {localDate(session.issuedAt)}{session.closedAt ? ` · Ended ${localDate(session.closedAt)}` : ''}</small>
           {session.lastAccountingAt && <small>Last router report {localDate(session.lastAccountingAt)}</small>}
         </li>)}</ul> : <p className="customer-activity-empty">{visible.scope === 'account' ? 'No connection activity yet.' : visible.availability === 'none' ? 'No current hotspot session.' : 'Current session usage could not be verified.'}</p>}

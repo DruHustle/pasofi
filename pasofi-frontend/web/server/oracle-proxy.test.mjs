@@ -435,3 +435,49 @@ test('Vercel source captures are removed without altering application pagination
     }
   });
 });
+
+test('v2 routes preserve exact customer/staff separation, native query bounds and original transport fences', async () => {
+  await withProxy({ env: { ...env, PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true', PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' } }, async call => {
+    const headers = { origin: env.PAMOFI_PUBLIC_ORIGIN, 'x-pasofi-native-customer': '1', cookie: '__Host-pamofi_session=customer; __Host-pamofi_staff_session=do-not-forward' };
+    for (const path of ['/api/v2/access?limit=100&offset=0', '/api/v2/usage?view=activity&offset=0',
+      '/api/v2/orders?requestKey=abcdefghijklmnop', `/api/v2/orders/${id}/status`,
+      `/api/v2/payments/methods?siteId=${id}&bundleId=unlimited-day-v1`, `/api/v2/receipt-pairings/${id}`]) {
+      const response = await call(path, { headers });
+      assert.equal(response.status, 200, path); privateResponse(response);
+      assert.equal(events.at(-1).url, path); assert.equal(events.at(-1).headers.cookie, '__Host-pamofi_session=customer');
+    }
+    for (const path of ['/api/v2/agent-checkouts/preview', '/api/v2/orders', '/api/v2/receipt-pairings',
+      `/api/v2/receipt-pairings/${id}/cancel`, '/api/v2/vouchers/redeem', '/api/v2/network/credentials', `/api/v2/orders/${id}/checkout`]) {
+      const response = await call(path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'idempotency-key': id }, body: '{}' });
+      assert.equal(response.status, 200, path); assert.equal(events.at(-1).url, path); privateResponse(response);
+    }
+    for (const [path, method, status] of [
+      ['/api/v2/staff/inventory', 'GET', 404], ['/api/v2/staff/sales', 'POST', 404], ['/api/v2/admin/bundles', 'GET', 404],
+      ['/api/v2/session', 'POST', 404], ['/api/v2/recovery', 'POST', 404], ['/api/v2/network/disconnect', 'POST', 404],
+      [`/api/v2/orders/${id}/demo-confirm`, 'POST', 404], ['/api/v2/usage?view=activity&customerId=' + id, 'GET', 400],
+      ['/api/v2/usage?entitlementIds=' + id + '&view=activity', 'GET', 400], ['/api/v2/access?limit=1&limit=2', 'GET', 400],
+      ['/api/v2/orders?requestKey=abcdefghijklmnop', 'POST', 400], ['/api/v2/orders', 'DELETE', 405],
+    ]) {
+      const before = events.length;
+      assert.equal((await call(path, { method, headers })).status, status, path);
+      assert.equal(events.length, before, path + ' must not reach the upstream');
+    }
+    for (const [path, method] of [['/api/v2/staff/inventory', 'GET'], ['/api/v2/staff/sales', 'POST'],
+      ['/api/v2/admin/bundles', 'POST'], ['/api/v2/admin/bundles/unlimited-day-v1', 'PATCH'],
+      ['/api/v2/admin/inventory/allocations', 'POST'], [`/api/v2/orders/${id}/demo-confirm`, 'POST']]) {
+      const response = await call(path, { method, headers: { origin: env.PAMOFI_PUBLIC_ORIGIN, cookie: '__Host-pamofi_staff_session=staff' } });
+      assert.equal(response.status, 200, path); assert.equal(events.at(-1).headers.cookie, '__Host-pamofi_staff_session=staff');
+    }
+  });
+});
+
+test('unqualified native v2 catalogue remains public and strips account cookies without enabling private routes', async () => {
+  await withProxy({}, async call => {
+    const headers = { origin: env.PAMOFI_PUBLIC_ORIGIN, 'x-pasofi-native-customer': '1', cookie: '__Host-pamofi_session=do-not-forward' };
+    assert.equal((await call('/api/v2/bundles', { headers })).status, 200);
+    assert.equal(events.at(-1).headers.cookie, undefined);
+    const before = events.length;
+    assert.equal((await call('/api/v2/usage', { headers })).status, 503);
+    assert.equal(events.length, before);
+  });
+});
