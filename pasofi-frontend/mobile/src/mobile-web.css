@@ -188,3 +188,9 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-map-fallback>label{display:grid;gap:6px}
 .mobile-map-fallback select{width:100%;min-height:44px;padding:8px;font:inherit}
 .mobile-map-fallback .mobile-location-details{margin-top:16px}
+
+/* Duration and Buy share a column and the same pill geometry. Time is a label. */
+.mobile-app .pf-catalogue:not(.pf-catalogue--preview) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price validity" "data price action"}
+.mobile-app .pf-catalogue .pf-bundle-card>.pf-duration-pill{align-self:center;justify-self:stretch;justify-content:center;min-width:0;width:100%;min-height:44px;margin:0;padding:9px 6px;border:0;border-radius:999px;background:var(--pf-blue);color:#fff;font-size:13px;font-weight:700;line-height:1.35;text-align:center}
+.mobile-app .pf-duration-pill>.mobile-icon{display:none}
+.mobile-app .pf-catalogue--preview{--pf-bundle-card-height:196px}
