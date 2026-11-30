@@ -303,9 +303,9 @@ if __name__ == "__main__":
             "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
             "-d", "com.onesa.pasofi://account/handoff")
         account_return_state()
-        tap("Back to PasoFi")
-        visible("My PasoFi", exact=True)
-        print("The system return opened the installed account surface; its Back to PasoFi control returned home.", flush=True)
+        tap("PasoFi home", exact=True)
+        visible("Browse bundles", exact=True)
+        print("The system return opened the installed account surface; the shared header returned to the Home-specific bundle entry.", flush=True)
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
         tap("My PasoFi", exact=True)
         print("Entered My PasoFi from the installed application", flush=True)
