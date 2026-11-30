@@ -97,9 +97,14 @@ export default function MobileHotspotMap() {
     });
     // A pin can open before an animated zoom finishes; recheck its auto-pan afterward.
     hotspotMap.on('resize zoomend', () => currentPopup.current?.updateLayout());
+    // The flex layout can resize without a window resize (font loading, safe
+    // areas or tile feedback). Keep Leaflet's bounds and open popup in sync.
+    const resizeObserver = new ResizeObserver(() => hotspotMap.invalidateSize({ pan: false, debounceMoveend: true }));
+    resizeObserver.observe(container.current);
 
     return () => {
       currentPopup.current = null;
+      resizeObserver.disconnect();
       pins.forEach(pin => pin.off());
       tiles.off();
       hotspotMap.remove();

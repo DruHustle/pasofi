@@ -1,4 +1,28 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function expectTimedBundles(page: Page) {
+  const section = page.getByRole('region', { name: 'Unlimited Data', exact: true });
+  const row = section.getByRole('list', { name: 'Upcoming timed bundles', exact: true });
+  await expect(section.getByRole('heading', { level: 3 })).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
+  await expect(section.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(section.getByText('Coming soon', { exact: true })).toHaveCount(6);
+  await expect(section.getByText('Timed bundles. Prices to be confirmed.', { exact: true })).toBeVisible();
+  await expect(section.getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('link')).toHaveCount(0);
+  await row.focus(); await expect(row).toBeFocused();
+  expect(await row.evaluate(element => ({
+    rows: new Set([...element.children].map(card => Math.round(card.getBoundingClientRect().top))).size,
+    scrollable: element.scrollWidth > element.clientWidth,
+  }))).toEqual({ rows: 1, scrollable: true });
+  const catalogueBox = (await page.locator('.pf-catalogue').boundingBox())!, sectionBox = (await section.boundingBox())!;
+  expect(sectionBox.y).toBeGreaterThanOrEqual(catalogueBox.y + catalogueBox.height);
+  await row.getByRole('listitem').last().scrollIntoViewIfNeeded();
+  await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(row.getByRole('listitem').last()).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await row.evaluate(element => { element.scrollLeft = 0; });
+  return section;
+}
 
 for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
   test(`${platform} preview mirrors the website, works offline and cannot start a purchase`, async ({ page }, testInfo) => {
@@ -26,6 +50,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
     await expect(page.locator('.pf-catalogue--preview .pf-bundle-card')).toHaveCount(5);
+    await expectTimedBundles(page);
     await page.context().setOffline(true);
     await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-home.png`),fullPage:true});
 
@@ -34,6 +59,8 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.getByText('Example bundles. Prices and terms are illustrative', { exact: false })).toBeVisible();
     const cards = page.locator('.pf-bundle-card');
     await expect(cards).toHaveCount(5);
+    const timedBundles = await expectTimedBundles(page);
+    await timedBundles.screenshot({ path: testInfo.outputPath(`timed-bundles-${platform}.png`) });
     const filters = page.getByRole('group', { name: 'Bundle duration' });
     expect(await filters.evaluate(row => row.scrollWidth <= row.clientWidth && new Set([...row.children].map(chip => Math.round(chip.getBoundingClientRect().top))).size === 1), 'filters stay on one line').toBe(true);
     // One brand colour across all bundles, as on the website.
@@ -45,6 +72,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.locator('.pf-plan-name')).toHaveText(['fortnight']);
     await filters.getByRole('button', { name: 'Monthly', exact: true }).click();
     await expect(page.locator('.pf-plan-name')).toHaveText(['month']);
+    await expect(timedBundles.getByRole('listitem')).toHaveCount(6);
     await expect(filters.getByRole('button', { name: 'Daily', exact: true })).toHaveCount(0);
     await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
     // Same Buy button as the website, but disabled: the preview cannot start a purchase.

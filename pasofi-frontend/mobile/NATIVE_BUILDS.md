@@ -313,7 +313,12 @@ reporting purchase entry readiness; a successful workflow that observed a paused
 gate supplies no such evidence.
 
 The installed iOS observer also compares the real header control frames with Home
-on account, history, voucher, usage, Wi-Fi and Flex cash/online entry. It checks the
+on account, history, voucher, usage and Flex cash/online entry. History and Account
+must omit the old top tools row; any signed-out authentication controls must follow
+the destination heading. Wi-Fi remains in the signed-in Account sections and is
+covered by the connected browser journey; the guest observer does not require a
+removed My WiFi pill. The shared Home header replaces the old Back to PasoFi
+return control in both installed observers. The iOS observer checks the
 restored Home study image/copy and Compare bundles destination, plus Home/Help
 discovery of the owner-published locations without opening directions. Its cash
 inspection records the pairing action and opens the native bundle picker once,

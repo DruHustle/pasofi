@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const registrationComponent = readFileSync(new URL('../src/RegistrationLink.tsx',import.meta.url),'utf8');
 const apiSource = readFileSync(new URL('../src/api.ts', import.meta.url), 'utf8');
+const serviceSource = readFileSync(new URL('../src/mobile-service.ts', import.meta.url), 'utf8');
 
 const signInComponent = readFileSync(new URL('../src/OnesaSignIn.tsx', import.meta.url), 'utf8');
 const homeComponent = readFileSync(new URL('../src/MobileApp.tsx', import.meta.url), 'utf8');
@@ -21,15 +22,14 @@ test('unconfigured native customers are not sent to Portal administration', () =
 });
 
 test('unreachable account gateway has a bounded offline fallback', () => {
-  assert.match(component, /setTimeout\(\(\) => \{/);
-  assert.match(component, /12000\)/);
-  assert.match(component, /did not respond in time/);
-  assert.match(component, /clearTimeout\(timeout\)/);
+  assert.match(serviceSource, /setTimeout\(\(\) => \{/);
+  assert.match(serviceSource, /12000\)/);
+  assert.match(serviceSource, /did not respond in time/);
+  assert.match(serviceSource, /clearTimeout\(timeout\)/);
+  assert.match(serviceSource, /onSessionChange\(refresh\)/);
+  assert.match(serviceSource, /request\.current\?\.abort\(\)/);
+  assert.match(serviceSource, /publish\(\{ capabilities: null, loading: true/);
   const sessionChange = component.match(/onSessionChange\(\(\) => \{([^}]*)\}\)/)?.[1] ?? "";
-  assert.match(sessionChange, /clearTimeout\(timeout\)/);
-  assert.match(sessionChange, /controller\.abort\(\)/);
-  assert.match(sessionChange, /setCapabilities\(null\)/);
-  assert.match(sessionChange, /setLoading\(true\)/);
   assert.match(sessionChange, /setAttempt\(value => value \+ 1\)/);
 });
 
