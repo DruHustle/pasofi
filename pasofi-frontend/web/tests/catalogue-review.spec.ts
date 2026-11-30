@@ -41,6 +41,32 @@ const sort = (page: Page) => page.getByRole('combobox', { name: 'Sort bundles', 
 const filters = (page: Page) => page.getByRole('group', { name: 'Bundle duration' });
 const refresh = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
 
+async function expectTimedBundles(page: Page) {
+  const section = page.getByRole('region', { name: 'Unlimited Data', exact: true });
+  const row = section.getByRole('list', { name: 'Upcoming timed bundles', exact: true });
+  await expect(section.getByRole('heading', { level: 3 })).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
+  await expect(section.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(section.getByText('Coming soon', { exact: true })).toHaveCount(6);
+  await expect(section.getByText('Timed bundles. Prices to be confirmed.', { exact: true })).toBeVisible();
+  await expect(section.getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('link')).toHaveCount(0);
+  await row.focus(); await expect(row).toBeFocused();
+  const layout = await row.evaluate(element => ({
+    rows: new Set([...element.children].map(card => Math.round(card.getBoundingClientRect().top))).size,
+    scrollable: element.scrollWidth > element.clientWidth,
+  }));
+  expect(layout).toEqual({ rows: 1, scrollable: true });
+  const catalogueBox = (await page.locator('.pf-catalogue').boundingBox())!, sectionBox = (await section.boundingBox())!;
+  expect(sectionBox.y).toBeGreaterThanOrEqual(catalogueBox.y + catalogueBox.height);
+  // The last offer is reachable inside this row; it must not widen the page.
+  await row.getByRole('listitem').last().scrollIntoViewIfNeeded();
+  await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await expect(row.getByRole('listitem').last()).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await row.evaluate(element => { element.scrollLeft = 0; });
+  return section;
+}
+
 test('customers can compare exact published prices, byte allowances and validity without a fabricated recommendation', async ({ page }) => {
   const state = await fixture(page); await page.goto('/#bundles');
   await expect(count(page)).toHaveText('Showing 5 of 5 bundles');
@@ -67,6 +93,8 @@ test('customers can compare exact published prices, byte allowances and validity
   await expect(count(page)).toHaveText('Showing 1 of 5 bundles');
   await expect(page.getByRole('button', { name: 'Buy week from an agent', exact: true })).toBeEnabled();
   await expect(page.locator('.pf-bundle-card .pf-bundle-price')).toHaveText('$1.00');
+  // Upcoming timed drafts stay outside the published filters, count and checkout.
+  await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true }).getByRole('heading', { level: 3 })).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
 });
 
@@ -152,11 +180,14 @@ for (const width of [320, 390, 1280]) {
     for (const selector of ['.pf-validity', '.pf-bundle-price strong', '.pf-bundle-terms p', '.pf-catalogue-caption']) {
       expect(await page.locator(selector).first().evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(12);
     }
+    const timedBundles = await expectTimedBundles(page);
+    await timedBundles.screenshot({ path: testInfo.outputPath(`timed-bundles-${width}.png`) });
     await page.screenshot({ path: testInfo.outputPath(`catalogue-${width}.png`), fullPage: true });
     if (width !== 320) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
       await expect(names(page)).toHaveCount(3);
+      await expectTimedBundles(page);
       await page.screenshot({ path: testInfo.outputPath(`home-${width}.png`), fullPage: true });
     }
     expect(errors).toEqual([]);

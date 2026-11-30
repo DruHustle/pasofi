@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { bundleDuration, type Product } from './business';
 import Icon from './Icon';
+import TimedBundles from './TimedBundles';
 
 // Mirrors the web catalogue (pasofi-frontend/web/src/BundleCatalogue.tsx) so the
 // app shows the same filters, sorting and bundle cards. Example mode is the
@@ -70,7 +71,7 @@ export default function MobileCatalogue({ bundles, example, error, checking, ava
   const visible = (bundles?.filter(selected.matches) ?? []).sort((left, right) => compare(left, right, sort));
   const best = bestValueIds(bundles ?? []);
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
-  return <section className={preview ? 'pf-catalogue pf-catalogue--preview' : 'pf-catalogue'} aria-labelledby="catalogue-heading">
+  return <><section className={preview ? 'pf-catalogue pf-catalogue--preview' : 'pf-catalogue'} aria-labelledby="catalogue-heading">
     <div className="pf-section-heading"><Heading id="catalogue-heading" tabIndex={-1}>Find your fit.</Heading>{seeAll
       ? <button className="pf-text-link" onClick={seeAll}>See all bundles <Icon name="arrow" /></button>
       : <button className="pf-text-link" onClick={help}>Help & FAQs <Icon name="arrow" /></button>}</div>
@@ -103,5 +104,5 @@ export default function MobileCatalogue({ bundles, example, error, checking, ava
         </article>;
       })}</div>}
     {!preview && <div className="pf-bundle-terms"><Icon name="shield" /><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. Uploads and downloads count. One active connection per customer.</p></div>}
-  </section>;
+  </section><TimedBundles /></>;
 }

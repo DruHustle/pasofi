@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { bundleDuration, type Capabilities, type Product } from './business';
 import Icon from './Icon';
+import TimedBundles from './TimedBundles';
 
 const hotspotBuild = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
 const narrowViewport = '(max-width: 599px)';
@@ -112,7 +113,7 @@ export default function BundleCatalogue({ bundles, demo, capabilities, checkingA
       <label className="pf-sort" htmlFor="bundle-sort"><span>Sort bundles</span><select id="bundle-sort" value={sort} disabled={!bundles?.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
     </div>
   </>;
-  return <section className={narrowHotspotCatalogue ? 'pf-catalogue pf-catalogue--hotspot' : preview ? 'pf-catalogue pf-catalogue--preview' : compact ? 'pf-catalogue pf-catalogue--compact' : 'pf-catalogue'} id="explore" aria-labelledby="catalogue-heading" tabIndex={-1}>
+  return <><section className={narrowHotspotCatalogue ? 'pf-catalogue pf-catalogue--hotspot' : preview ? 'pf-catalogue pf-catalogue--preview' : compact ? 'pf-catalogue pf-catalogue--compact' : 'pf-catalogue'} id="explore" aria-labelledby="catalogue-heading" tabIndex={-1}>
     <div className="pf-section-heading"><div><Heading id="catalogue-heading" tabIndex={-1}>Find your fit.</Heading></div>{seeAll
       ? <button className="pf-text-link" onClick={event => seeAll(event.currentTarget)}>See all bundles <Icon name="arrow"/></button>
       : <button className="pf-text-link" onClick={help}>Help & FAQs <Icon name="arrow"/></button>}</div>
@@ -146,5 +147,5 @@ export default function BundleCatalogue({ bundles, demo, capabilities, checkingA
         </article>;
       })}</div>}
     {!preview && <div className="pf-bundle-terms"><Icon name="shield"/><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. Uploads and downloads count. One active connection per customer. Start within 30 days; your bundle ends when its time or data runs out.</p></div>}
-  </section>;
+  </section>{(preview || headingLevel === 1) && <TimedBundles />}</>;
 }
