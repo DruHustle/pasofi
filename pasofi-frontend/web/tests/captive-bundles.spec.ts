@@ -86,6 +86,11 @@ test.describe('narrow hotspot catalogue', () => {
       await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeFocused();
 
       const catalogue = page.getByRole('region', { name: 'Find your fit.', exact: true });
+      const tabBoxes = await catalogue.getByRole('tablist', { name: 'Bundle type' }).getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+        const box = tab.getBoundingClientRect(); return { width: box.width, height: box.height };
+      }));
+      expect(Math.abs(tabBoxes[0].width - tabBoxes[1].width)).toBeLessThanOrEqual(1);
+      expect(tabBoxes[0].height).toBe(tabBoxes[1].height);
       const rows = catalogue.getByRole('article');
       const pause = catalogue.getByRole('button', { name: 'Refresh availability' });
       await expect(catalogue.getByText('Purchases paused', { exact: true })).toBeVisible();

@@ -58,7 +58,7 @@ export default function TimedBundles({ published = [], checking = false, canBuy 
           : purchasable ? `Buy ${offer.label} unlimited bundle` : `${offer.label} unlimited bundle purchasing is not available`;
         return <li className="pf-bundle-card pf-timed-card" key={offer.id} aria-labelledby={`${id}-${offer.id}`}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={`${id}-${offer.id}`}>{offer.label}</span></div>
-          <h3 aria-label="Unlimited data">∞<span>data</span></h3>
+          <h3 aria-label="Unlimited data">Unlimited <span>data</span></h3>
           <p className="pf-validity pf-timed-duration"><Icon name="clock" />{durationDetail(offer.durationSeconds)}</p>
           <div className="pf-bundle-price"><BundlePrice minor={offer.price.minor} currency={offer.price.currency} /><span className="pf-timed-currency">{offer.price.currency}</span></div>
           {entry.kind === 'published' ? <button type="button" className="pf-card-button" disabled={!purchasable} aria-label={actionLabel}

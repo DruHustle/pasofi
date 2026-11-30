@@ -26,7 +26,7 @@ async function expectTimedBundles(page: Page) {
   await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(0);
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
   await expect(row.locator('.pf-plan-name')).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
-  await expect(row.getByRole('heading', { name: 'Unlimited data', exact: true })).toHaveCount(6);
+  await expect(row.getByRole('heading', { name: 'Unlimited data', exact: true })).toHaveText(Array(6).fill('Unlimited data'));
   await expect(row.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
   await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
@@ -34,10 +34,12 @@ async function expectTimedBundles(page: Page) {
   await expect(section.getByRole('button')).toHaveCount(0);
   await expect(section.getByRole('link')).toHaveCount(0);
   const sizes = await row.getByRole('listitem').evaluateAll(cards => cards.map(card => {
-    const box = card.getBoundingClientRect(); return { width: box.width, height: box.height };
+    const box = card.getBoundingClientRect(), label = card.querySelector('h3')!;
+    return { width: box.width, height: box.height, labelOverflow: label.scrollWidth - label.clientWidth };
   }));
   expect(sizes.every(box => Math.abs(box.width - fixedCard.width) <= 1)).toBe(true);
   expect(sizes.every(box => Math.abs(box.height - fixedCard.height) <= 1)).toBe(true);
+  expect(sizes.every(box => box.labelOverflow <= 1)).toBe(true);
   await row.focus(); await expect(row).toBeFocused();
   const preview = await page.locator('.pf-catalogue--preview').count() > 0;
   if (preview && (await page.locator('.mobile-app').count() > 0 || (page.viewportSize()?.width ?? 0) < 700)) {
