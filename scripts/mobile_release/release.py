@@ -490,6 +490,10 @@ def validate_ios_info(info, config, record):
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"] and info.get("DTPlatformName") == "iphoneos"
             and int(str(info.get("DTXcode", "0"))) >= 2600, "Expected an iPhoneOS build made with Xcode 26 or later")
     if config.get("repository") == "DruHustle/pasofi":
+        require(info.get("DTXcode") == "2720" and info.get("DTXcodeBuild") == "27B52"
+                and info.get("DTSDKName") == "iphoneos27.2" and info.get("DTPlatformVersion") == "27.2"
+                and info.get("MinimumOSVersion") == "15.0",
+                "Exported PasoFi IPA requires Xcode 27.2 (27B52), iPhoneOS 27.2 and the iOS 15 minimum target")
         require(info.get("ITSAppUsesNonExemptEncryption") is False,
                 "Exported PasoFi encryption declaration differs from the reviewed platform-cryptography assessment")
     if "pasofiApplePay" in record:
@@ -620,6 +624,9 @@ p.save
             receipt = {**record, "platform": "ios", "artifactSha256": sha256(artifacts / "upload.ipa"),
                        "preparedSourceSha256": source_guard.verify(config, work, ROOT),
                        "signerSha256": expected, "teamId": team, "distribution": "signed-not-uploaded"}
+            if config.get("repository") == "DruHustle/pasofi":
+                receipt["iosToolchain"] = {key: info[key] for key in
+                                           ("DTXcode", "DTXcodeBuild", "DTSDKName", "DTPlatformVersion", "MinimumOSVersion")}
             (artifacts / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
         finally:
             primary_failure = sys.exc_info()[0] is not None
