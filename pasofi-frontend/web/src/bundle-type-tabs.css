@@ -9,8 +9,9 @@
 .pf-catalogue{--pf-bundle-card-height:112px}
 .pf-catalogue--preview{--pf-bundle-card-height:184px}
 .pf-catalogue:has(.pf-bundle-tabs):not(.pf-catalogue--hotspot) .pf-bundle-card{min-height:var(--pf-bundle-card-height)}
-:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-bundle-card{grid-template-areas:"name name" "data data" "validity validity" "price action"}
-:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-validity{justify-self:start;width:max-content}
+/* Keep the data label full width while the validity pill shares the Buy column. */
+:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-bundle-card{grid-template-areas:"name name" "data data" ". validity" "price action"}
+:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-validity{justify-self:stretch;width:auto;justify-content:center}
 @media(min-width:700px){.pf-catalogue:not(.pf-catalogue--preview){--pf-bundle-card-height:148px}}
 /* The compact hotspot filter remains within its Fixed Bundles panel. */
 .pf-catalogue--hotspot .pf-bundle-tabs{margin:0}

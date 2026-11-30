@@ -103,7 +103,7 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
   await page.getByRole('button', { name: 'Disconnect current session' }).click();
   await expect(page.getByText('Disconnect requested. Check again for confirmed final status.')).toBeVisible();
   expect(disconnects).toEqual([{ grantId: timedId }]);
-  await page.getByText('Paid invoices', { exact: false }).click();
+  await page.locator('summary').filter({ hasText: /^Paid invoices PDF copies$/ }).click();
   await expect(page.getByText('No paid invoices are available for this account yet.')).toBeVisible(); expect(invoiceReads).toBe(1);
   await page.getByRole('button', { name: 'Account and recovery' }).click();
   await expect(page.locator('#customer-heading')).toHaveText('Your account');

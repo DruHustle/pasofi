@@ -170,7 +170,10 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     expect(f.calls.checkouts).toHaveLength(0);
   } else if (kind === 'lookup') {
     await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible(); await page.reload();
-    await expect(page.getByText('Your checkout is still saved. Its order could not be loaded.', { exact: false })).toBeVisible();
+    await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
     expect(f.calls.checkouts).toHaveLength(0); expect(f.calls.orders).toHaveLength(1);
   } else {
     await expect(page.getByRole('button', { name: 'Check verified payment status' })).toBeVisible();

@@ -87,14 +87,16 @@ export default function MobileApp() {
     // cancel catalogue work, but must not restart that in-flight service check.
     if (!mobileApiConfigured || accountOpen || service.loading) return;
     const controller = new AbortController(); catalogueRequest.current = controller;
-    setCatalogueError(false); setCatalogueChecking(true); service.ensureFresh();
+    // Service freshness belongs to mount, navigation and explicit retry. A
+    // failed check must still allow browsing, without restarting itself here.
+    setCatalogueError(false); setCatalogueChecking(true);
     api<{ products: Product[] }>('/api/bundles', { signal: controller.signal }).then(data => {
         if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
         if (!controller.signal.aborted) setBundles(data.products);
       }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
       .finally(() => { if (!controller.signal.aborted) setCatalogueChecking(false); });
     return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
-  }, [catalogueAttempt, accountOpen, service.ensureFresh, service.loading, capabilities?.allowanceContractVersion]);
+  }, [catalogueAttempt, accountOpen, service.loading, capabilities?.allowanceContractVersion]);
   const refreshCatalogue = (refreshService = true) => {
     if (!mobileApiConfigured) return;
     // Buy remains disabled until the new catalogue and a current service check

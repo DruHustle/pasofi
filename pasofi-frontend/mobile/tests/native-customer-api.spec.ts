@@ -1314,6 +1314,7 @@ for (const failedPath of ['/api/capabilities', '/api/bundles']) {
 }
 
 test('mobile catalogue offers a deliberate availability retry and stays disabled until both fresh reads settle', async ({ page, configuredBaseURL }) => {
+  await page.clock.install();
   let phase: 'failed' | 'failed-retry' | 'recovered' = 'failed';
   const requests: { phase: string; request: NativeRequest }[] = [];
   const freshCapabilities = delayedCatalogueReply(), freshBundles = delayedCatalogueReply();
@@ -1329,6 +1330,10 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
   await expect(page.locator('.pf-card-button')).toHaveText('Unavailable');
   await expect(page.locator('.pf-card-button')).toHaveAccessibleName('flex purchase status unavailable');
   await expect(page.locator('.pf-card-button')).toBeDisabled();
+  const failedReads = requests.filter(record => record.phase === 'failed');
+  await page.clock.runFor(20_000);
+  expect(requests.filter(record => record.phase === 'failed')).toEqual(failedReads);
+  await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
 
   phase = 'failed-retry';
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
@@ -1338,16 +1343,18 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
 
   phase = 'recovered';
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
-  await expect.poll(() => requests.filter(record => record.phase === 'recovered').length).toBe(2);
+  // The fresh capability response chooses the catalogue contract; a bundle
+  // request cannot run while that negotiation is still pending.
+  await expect.poll(() => requests.filter(record => record.phase === 'recovered').map(record => record.request.path)).toEqual(['/api/capabilities']);
   await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
   await expect(page.locator('.pf-card-button')).toBeDisabled();
   freshCapabilities.resolve(reply(openCatalogueCapabilities));
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect.poll(() => requests.filter(record => record.phase === 'recovered').map(record => record.request.path)).toEqual(['/api/capabilities', '/api/bundles']);
   await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
   await expect(page.locator('.pf-card-button')).toBeDisabled();
   freshBundles.resolve(reply({ products: [recoveryBundle] }));
   await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
-  expect(requests.filter(record => record.phase === 'recovered').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+  expect(requests.filter(record => record.phase === 'recovered').map(record => record.request.path)).toEqual(['/api/capabilities', '/api/bundles']);
   expect(requests.every(record => record.request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -1387,7 +1394,12 @@ for (const platform of ['ios', 'android'] as const) {
         return availableCatalogueReply(request);
       }, { platform, cancel: requestId => { cancelled.push(requestId); } });
       await page.goto(configuredBaseURL);
-      await expect(page.locator('.pf-card-button')).toHaveText(initialStatus === 'ready' ? 'Buy' : 'Checking…');
+      if (initialStatus === 'ready') await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+      else {
+        await expect(page.getByRole('status', { name: 'Loading bundle information' })).toBeVisible();
+        await expect(page.locator('.pf-card-button')).toHaveCount(0);
+        expect(requests.some(request => request.path === '/api/bundles')).toBe(false);
+      }
       await expect.poll(() => requests.some(request => request.path === '/api/capabilities')).toBe(true);
       const publicReads = requests.filter(request => request.path === '/api/capabilities');
       const activeRequest = publicReads.at(-1)!.requestId;
@@ -1462,7 +1474,9 @@ test('a superseded public check cannot restore availability after a foreground r
     return availableCatalogueReply(request);
   });
   await page.goto(configuredBaseURL);
-  await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+  await expect(page.getByRole('status', { name: 'Loading bundle information' })).toBeVisible();
+  await expect(page.locator('.pf-card-button')).toHaveCount(0);
+  expect(requests.some(request => request.path === '/api/bundles')).toBe(false);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   phase = 'foreground';
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -1752,7 +1766,9 @@ test('native invoice decoding rejects disguised or excessive PDF data', async ({
 
 test('aborting an active native request cancels its exact request ID and cannot return a late private response', async ({ page, configuredBaseURL }) => {
   let pending: { requestId: string; resolve: (value: NativeReply) => void } | undefined;
-  const calls = await nativeBridge(page, request => new Promise<NativeReply>(resolve => { pending = { requestId: request.requestId, resolve }; }));
+  const calls = await nativeBridge(page, request => request.path === '/api/session'
+    ? new Promise<NativeReply>(resolve => { pending = { requestId: request.requestId, resolve }; })
+    : availableCatalogueReply(request));
   await page.goto(configuredBaseURL); await afterLaunchReads(calls, callPath); pending = undefined;
   await page.evaluate(async () => {
     const path = '/src/api.ts', { api } = await import(path), runtime = window as any;
