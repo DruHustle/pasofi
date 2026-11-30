@@ -1,3 +1,4 @@
+import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { resumeRegistration, staffEntry } from './registration';
@@ -55,7 +56,6 @@ function locationBundleId() {
   const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('bundle');
   return id && /^[a-z][a-z0-9-]{0,39}$/.test(id) ? id : null;
 }
-const validBundle = (value: Product) => value && typeof value.id === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(value.id) && Number.isInteger(value.price_minor) && value.price_minor > 0 && typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency) && typeof value.byte_limit === 'string' && /^[1-9][0-9]{0,29}$/.test(value.byte_limit) && Number.isInteger(value.validity_seconds) && value.validity_seconds > 0;
 
 function App() {
   const [view, setView] = useState<View>(locationView);
@@ -77,16 +77,18 @@ function App() {
   const catalogueGeneration = useRef(0), capabilityGeneration = useRef(0);
 
   useEffect(() => {
+    if (capabilitiesChecking) return;
+    setCatalogueChecking(true);
     const revision = ++catalogueGeneration.current, controller = new AbortController();
     const current = () => !controller.signal.aborted && catalogueGeneration.current === revision;
     setCatalogueError(false);
     api<{ products: Product[]; candidate: boolean }>('/api/bundles', { signal: controller.signal }).then(data => {
-      if (!Array.isArray(data.products) || !data.products.every(validBundle)) throw Error('invalid_catalogue');
+      if (!Array.isArray(data.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
       if (current()) { setBundles(data.products); setDemoEnabled(data.candidate === true); }
     }).catch(() => { if (current()) setCatalogueError(true); })
       .finally(() => { if (current()) setCatalogueChecking(false); });
     return () => controller.abort();
-  }, [catalogueAttempt]);
+  }, [catalogueAttempt, capabilitiesChecking, capabilities?.allowanceContractVersion]);
   useEffect(() => {
     const controller = new AbortController(); setHelpError(false); setArticles(null);
     api<{ articles: Article[] }>('/api/help', { signal: controller.signal }).then(data => {

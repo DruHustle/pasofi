@@ -5,7 +5,30 @@ import { isIP } from 'node:net';
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';
+const v2CustomerRules = [
+  [/^\/api\/v2\/(bundles|access|usage|payments\/methods)$/, ['GET']],
+  [/^\/api\/v2\/orders$/, ['GET', 'POST']],
+  [/^\/api\/v2\/agent-checkouts\/preview$/, ['POST']],
+  [new RegExp(`^/api/v2/orders/${UUID}/status$`), ['GET']],
+  [new RegExp(`^/api/v2/orders/${UUID}/(checkout|mock-payment|expire-unused)$`), ['POST']],
+  [/^\/api\/v2\/receipt-pairings$/, ['POST']],
+  [new RegExp(`^/api/v2/receipt-pairings/${UUID}$`), ['GET']],
+  [new RegExp(`^/api/v2/receipt-pairings/${UUID}/cancel$`), ['POST']],
+  [/^\/api\/v2\/(vouchers\/redeem|network\/credentials)$/, ['POST']],
+];
+const v2StaffRules = [
+  [new RegExp(`^/api/v2/orders/${UUID}/demo-confirm$`), ['POST']],
+  [/^\/api\/v2\/staff\/inventory$/, ['GET']],
+  [/^\/api\/v2\/staff\/(sales|agent-checkouts)$/, ['GET', 'POST']],
+  [new RegExp(`^/api/v2/staff/sales/${UUID}/receipt$`), ['GET']],
+  [new RegExp(`^/api/v2/staff/agent-checkouts/${UUID}$`), ['GET']],
+  [/^\/api\/v2\/staff\/cash-references\/lookup$/, ['POST']],
+  [/^\/api\/v2\/admin\/inventory\/allocations$/, ['POST']],
+  [/^\/api\/v2\/admin\/bundles$/, ['GET', 'POST']],
+  [/^\/api\/v2\/admin\/bundles\/[a-z][a-z0-9-]{0,39}$/, ['PATCH']],
+];
 const rules = [
+  ...v2CustomerRules, ...v2StaffRules,
   [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
   [/^\/api\/orders$/, ['GET', 'POST']],
   [/^\/api\/agent-checkouts\/preview$/, ['POST']],
@@ -60,6 +83,7 @@ const rules = [
 // The native marker selects a narrower public customer protocol. It is not an
 // authentication credential and cannot grant staff or service authority.
 const nativeCustomerRules = [
+  ...v2CustomerRules,
   [/^\/api\/onesa\/availability$/, ['GET']],
   [/^\/api\/onesa\/native-session$/, ['POST']],
   [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
@@ -192,7 +216,7 @@ function validateNativeQuery(route, method) {
     ['/api/customer/invoices', [...pagination, ['saleId', uuid], ['orderId', uuid]]],
     ['/api/help', [['q', /^[^\x00-\x1f\x7f]{0,200}$/]]],
   ]);
-  const fields = new Map(allowed.get(route.path) || []), seen = new Set();
+  const fields = new Map(allowed.get(route.path.replace(/^\/api\/v2\//, '/api/')) || []), seen = new Set();
   for (const [name, value] of query) {
     const pattern = fields.get(name);
     if (seen.has(name) || !pattern?.test(value)) throw new ProxyError(400, 'invalid_request');
@@ -370,7 +394,7 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
         return;
       }
       if (nativeCustomer) validateNativeQuery(route, method);
-      const nativeCatalogue = nativeCustomer && method === 'GET' && route.path === '/api/bundles';
+      const nativeCatalogue = nativeCustomer && method === 'GET' && ['/api/bundles', '/api/v2/bundles'].includes(route.path);
       if (nativeCustomer && !config.nativeCustomerEnabled && !nativeCatalogue && route.path !== '/api/capabilities') throw new ProxyError(503, 'native_customer_disabled');
       const clientIp = canonicalClientIp(header(req, 'x-vercel-forwarded-for', 45));
       const body = await readBody(req, controller.signal, method);

@@ -1,3 +1,4 @@
+import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
@@ -25,11 +26,10 @@ type MainTab = Exclude<Tab, 'help' | 'locations'>;
 // the live published catalogue, exactly like the website.
 const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 300, 20, 7], ['fortnight', 500, 35, 14], ['month', 1000, 75, 30]] as const)
   .map(([id, price, gb, days]) => ({ id, price_minor: price, currency: 'USD', byte_limit: String(gb * 1_000_000_000), validity_seconds: days * 86400 }));
-const validBundle = (value: Product) => value && typeof value.id === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(value.id) && Number.isInteger(value.price_minor) && value.price_minor > 0 && typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency) && typeof value.byte_limit === 'string' && /^[1-9][0-9]{0,29}$/.test(value.byte_limit) && Number.isInteger(value.validity_seconds) && value.validity_seconds > 0;
 const questions = [
   ...policyHelpArticles.map(article => ({ q: article.question, a: article.answer })),
   { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle and My PasoFi shows the ways to pay that the service currently offers.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
-  { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward the published allowance, including background updates.' },
+  { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; recorded usage is still shown.' },
   { q: 'How will I use a voucher?', a: 'When the service is available, you can enter your private voucher in your account. Redeeming adds a bundle; a hotspot must confirm your connection before you have internet access.' },
   { q: 'Can I use more than one device?', a: 'The service is designed for one active device per customer. Supported device access depends on the configured service.' },
 ];
@@ -85,16 +85,18 @@ export default function MobileApp() {
   useEffect(() => {
     // The public service check is shared with Account. Switching screens may
     // cancel catalogue work, but must not restart that in-flight service check.
-    if (!mobileApiConfigured || accountOpen) return;
+    if (!mobileApiConfigured || accountOpen || service.loading) return;
     const controller = new AbortController(); catalogueRequest.current = controller;
-    setCatalogueError(false); setCatalogueChecking(true); service.ensureFresh();
+    // Service freshness belongs to mount, navigation and explicit retry. A
+    // failed check must still allow browsing, without restarting itself here.
+    setCatalogueError(false); setCatalogueChecking(true);
     api<{ products: Product[] }>('/api/bundles', { signal: controller.signal }).then(data => {
-        if (!Array.isArray(data?.products) || !data.products.every(validBundle)) throw Error('invalid_catalogue');
+        if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
         if (!controller.signal.aborted) setBundles(data.products);
       }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
       .finally(() => { if (!controller.signal.aborted) setCatalogueChecking(false); });
     return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
-  }, [catalogueAttempt, accountOpen, service.ensureFresh]);
+  }, [catalogueAttempt, accountOpen, service.loading, capabilities?.allowanceContractVersion]);
   const refreshCatalogue = (refreshService = true) => {
     if (!mobileApiConfigured) return;
     // Buy remains disabled until the new catalogue and a current service check
@@ -162,7 +164,7 @@ export default function MobileApp() {
           <button onClick={() => accountFeature('access')}><span><Icon name="history" /></span>Check usage</button>
           <button onClick={() => choose('help')}><span><Icon name="help" /></span>Get help</button>
         </section>
-        <MobileCatalogue bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
+        <MobileCatalogue allowanceContractVersion={capabilities?.allowanceContractVersion} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
         <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
           <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
           <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p></div></li>
@@ -177,7 +179,7 @@ export default function MobileApp() {
         </section>
       </>}
 
-      {tab === 'bundles' && <MobileCatalogue headingLevel={1} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} />}
+      {tab === 'bundles' && <MobileCatalogue allowanceContractVersion={capabilities?.allowanceContractVersion} headingLevel={1} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} />}
       {tab === 'locations' && <MobileLocations />}
 
       {tab === 'history' && <section aria-labelledby="mobile-history">

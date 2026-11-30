@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import https from 'node:https';
 import pg from 'pg';
+import Fastify from 'fastify';
 import { buildRadiusApp } from '../dist/radius-app.js';
 import { issueRadiusCredential } from '../dist/credentials.js';
 const networkUrl=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL,prepaidDb=process.env.PAMOFI_TEST_DATABASE_URL,prepaidUrl=process.env.PAMOFI_TEST_PREPAID_URL;
@@ -71,5 +72,58 @@ test('mutual TLS and two registered NASes share one authoritative reservation', 
   await app.close();await network.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customer]);await network.query('DELETE FROM radius_nas WHERE id=ANY($1::uuid[])',[nases]);
   await prepaid.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await prepaid.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await prepaid.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await network.end();await prepaid.end();rmSync(dir,{recursive:true,force:true});
   for(const k of ['APP_ENV','NODE_ENV','INTERNAL_RADIUS_ENABLED','PAMOFI_CUSTOMER_NETWORK_ENABLED']){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}
+ }
+});
+
+test('stored v2 capability authorizes a time-only TLS session without byte caps and preserves accounting during a pause',{skip:!networkUrl||!prepaidDb,timeout:60000},async()=>{
+ const {registerRadiusInternal}=await import('../../prepaid-access-service/dist/radius-internal.js');
+ const site=randomUUID(),nas=randomUUID(),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),clientName=`timed_${randomUUID().replaceAll('-','')}`;
+ const env={APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site]),PASOFI_PAID_RADIUS_RATE_LIMIT:'5M/15M'};
+ const old=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+ const dir=mkdtempSync(join(tmpdir(),'pamofi-radius-time-only-')),c=certs(dir),network=new pg.Pool({connectionString:networkUrl}),prepaid=new pg.Pool({connectionString:prepaidDb});
+ const radius={cert:c['radius.crt'],key:c['radius.key']},deliveryKey={version:1,key:randomBytes(32)},ledgerApp=Fastify();
+ let app;
+ try{
+  registerRadiusInternal(ledgerApp,prepaid,true);
+  const ledgerUrl=await ledgerApp.listen({host:'127.0.0.1',port:0});
+  app=buildRadiusApp({pool:network,tls:{ca:c['ca.crt'],cert:c['server.crt'],key:c['server.key']},clientFingerprint:new X509Certificate(c['radius.crt']).fingerprint256,prepaidUrl:ledgerUrl,networkSecret:secret});
+  await prepaid.query(`INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,allowance_type)
+   VALUES($1,$2,$3,'time-only-radius-fixture',50,'USD',NULL,1800,'payment_confirmed',now()+interval '15 minutes','time_only')`,[order,customer,randomUUID()]);
+  await prepaid.query(`INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by,allowance_type)
+   VALUES($1,$2,$3,'time-only-radius-fixture',NULL,1800,now()+interval '30 days','time_only')`,[entitlement,order,customer]);
+  await network.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nas,site,clientName]);
+  const legacy=await issueRadiusCredential(network,{customerId:customer,nasId:nas,requestKey:randomUUID()},deliveryKey);
+  const current=await issueRadiusCredential(network,{customerId:customer,nasId:nas,requestKey:randomUUID(),accessContractVersion:2},deliveryKey);
+  const base=await app.listen({host:'127.0.0.1',port:0});
+  const access=(credential,sessionId)=>({'User-Name':attr(credential.username),'User-Password':attr(credential.password),'Acct-Session-Id':attr(sessionId)});
+  const rejected=await post(`${base}/radius/authorize`,c['ca.crt'],radius,{...access(legacy,'legacy-time-only'),'Access-Contract-Version':attr(2)},clientName);
+  assert.equal(rejected.status,401,'a browser or NAS attribute cannot upgrade the stored legacy credential');
+  assert.equal((await prepaid.query('SELECT count(*)::int AS n FROM access_grants WHERE customer_id=$1',[customer])).rows[0].n,0);
+  const first=await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),clientName);
+  assert.equal(first.status,200);
+  assert.equal(Object.hasOwn(first.body,'reply:Mikrotik-Total-Limit'),false);
+  assert.equal(Object.hasOwn(first.body,'reply:Mikrotik-Total-Limit-Gigawords'),false);
+  assert.ok(first.body['reply:Session-Timeout']>1700&&first.body['reply:Session-Timeout']<=1770);
+  assert.equal(first.body['reply:Acct-Interim-Interval'],60);assert.equal(first.body['reply:Mikrotik-Rate-Limit'],'5M/15M');
+  const replay=await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),clientName);
+  assert.equal(replay.status,200);assert.deepEqual(replay.body['reply:Class'],first.body['reply:Class']);
+  process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+  assert.equal((await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),clientName)).status,401);
+  const context={'Class':attr(first.body['reply:Class'].value[0]),'Acct-Session-Id':attr('timed-current')};
+  assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,{...context,'Acct-Status-Type':attr('Start')},clientName)).status,204);
+  const counters={'Acct-Input-Octets':attr(0xffffffff),'Acct-Input-Gigawords':attr(0xffffffff),'Acct-Output-Octets':attr(0xffffffff),'Acct-Output-Gigawords':attr(0xffffffff)};
+  const interim={...context,...counters,'Acct-Status-Type':attr('Interim-Update')};
+  for(let i=0;i<2;i++)assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,interim,clientName)).status,204);
+  const total=(((1n<<64n)-1n)*2n).toString();
+  assert.equal((await prepaid.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0].consumed_bytes,total);
+  const saved=(await prepaid.query('SELECT allowance_type,access_contract_version,reserved_bytes,charged_bytes::text,accounting_anomaly FROM access_grants WHERE customer_id=$1',[customer])).rows[0];
+  assert.deepEqual(saved,{allowance_type:'time_only',access_contract_version:2,reserved_bytes:null,charged_bytes:total,accounting_anomaly:false});
+  assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,{...context,...counters,'Acct-Status-Type':attr('Stop')},clientName)).status,204);
+ }finally{
+  if(app)await app.close();await ledgerApp.close();
+  await network.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customer]);await network.query('DELETE FROM radius_nas WHERE id=$1',[nas]);
+  await prepaid.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await prepaid.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await prepaid.query('DELETE FROM purchase_orders WHERE id=$1',[order]);
+  await Promise.all([network.end(),prepaid.end()]);rmSync(dir,{recursive:true,force:true});
+  for(const[key,value]of Object.entries(old)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
  }
 });

@@ -1,10 +1,11 @@
+import { allowanceDataLabel, validCamelAllowanceTerms, type CamelAllowanceTerms } from '../business';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleDuration, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
 
 type Stock = { siteId: string; bundleId: string; quantity: number };
-type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; byteLimit: string; validitySeconds: number };
+type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
 type Checkout = {
   id: string; orderId: string | null; quote: Quote; createdAt: string; expiresAt: string; paidAt: string | null;
   simulation: boolean; stockState: 'none' | 'reserved' | 'consumed' | 'released';
@@ -27,7 +28,7 @@ function checked(value: Checkout): Checkout {
   const q = value?.quote, c = value?.commission;
   if (!value || !uuid.test(value.id) || !q || !uuid.test(q.siteId) || !/^[a-z][a-z0-9-]{0,39}$/.test(q.bundleId)
     || typeof q.siteName !== 'string' || !Number.isSafeInteger(q.priceMinor) || q.priceMinor < 1 || !/^[A-Z]{3}$/.test(q.currency)
-    || !/^[1-9][0-9]{0,29}$/.test(q.byteLimit) || !Number.isSafeInteger(q.validitySeconds) || q.validitySeconds < 1
+    || !validCamelAllowanceTerms(q) || !Number.isSafeInteger(q.validitySeconds) || q.validitySeconds < 1
     || !Number.isFinite(Date.parse(value.createdAt)) || !Number.isFinite(Date.parse(value.expiresAt))
     || !Object.prototype.hasOwnProperty.call(statusLabels, value.status) || !['none', 'reserved', 'consumed', 'released'].includes(value.stockState)
     || typeof value.simulation !== 'boolean' || !c || !Object.prototype.hasOwnProperty.call(commissionLabels, c.state)
@@ -168,7 +169,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <fieldset disabled={busy || pending || !selling}>
         <label>Digital sale site<select required value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">Choose a site</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
         <label>Digital bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{item.id.toUpperCase()} · {money(item.price_minor, item.currency)}</option>)}</select></label>
-        {product && <div className="summary-tile"><small>Customer’s bundle</small><strong>{money(product.price_minor, product.currency)}</strong><span>{Number(product.byte_limit) / 1e9} GB · {bundleDuration(product.validity_seconds)} · {available} available</span></div>}
+        {product && <div className="summary-tile"><small>Customer’s bundle</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} available</span></div>}
       </fieldset>
       {pending && <p className="notice">The original link request is saved. Retrying recovers the same link.</p>}
       <button className="primary" disabled={busy || (!pending && (!selling || !product || !siteId || available < 1))}>{pending ? 'Retry saved payment link' : 'Create customer payment link'}</button>

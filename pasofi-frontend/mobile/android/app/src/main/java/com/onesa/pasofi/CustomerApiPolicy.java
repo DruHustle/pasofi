@@ -37,7 +37,7 @@ final class CustomerApiPolicy {
         boolean sessionRead() { return method.equals("GET") && basePath.equals("/api/session"); }
         boolean recovery() { return method.equals("POST") && (basePath.equals("/api/recovery") || basePath.equals("/api/handoff/redeem") || basePath.equals("/api/onesa/native-session")); }
         boolean changesIdentity() { return creation() || logout() || recovery(); }
-        boolean publicRead() { return (method.equals("GET") && basePath.matches("^/api/(capabilities|bundles|sites|help|payments/methods)$")) || (method.equals("POST") && basePath.equals("/api/agent-checkouts/preview")); }
+        boolean publicRead() { return (method.equals("GET") && basePath.matches("^/api/(capabilities|bundles|sites|help|payments/methods|v2/bundles|v2/payments/methods)$")) || (method.equals("POST") && (basePath.equals("/api/agent-checkouts/preview") || basePath.equals("/api/v2/agent-checkouts/preview"))); }
     }
 
     static boolean isAccountHandoffReturn(String action, String dataString) {
@@ -87,6 +87,15 @@ final class CustomerApiPolicy {
     }
 
     private static boolean allowedRoute(String path, String method) {
+        if (path.startsWith("/api/v2/")) {
+            if (method.equals("GET")) return path.matches("^/api/v2/(bundles|access|usage|orders|payments/methods)$") ||
+                path.matches("^/api/v2/orders/" + UUID + "/status$") || path.matches("^/api/v2/receipt-pairings/" + UUID + "$");
+            if (!method.equals("POST")) return false;
+            return path.matches("^/api/v2/(orders|agent-checkouts/preview|receipt-pairings|vouchers/redeem|network/credentials)$") ||
+                path.matches("^/api/v2/orders/" + UUID + "/(checkout|mock-payment|expire-unused)$") ||
+                path.matches("^/api/v2/receipt-pairings/" + UUID + "/cancel$");
+        }
+
         if (path.equals("/api/session")) return true;
         if (method.equals("GET")) return path.equals("/api/onesa/availability") || path.matches("^/api/(bundles|capabilities|sites|access|usage|help|payments/methods|orders|recovery/status|network/sites|network/session)$") ||
             path.matches("^/api/orders/" + UUID + "/status$") || path.matches("^/api/customer/invoices(?:/" + UUID + "(?:/pdf)?)?$") ||
@@ -99,6 +108,7 @@ final class CustomerApiPolicy {
     }
 
     private static boolean allowedQuery(String path, String method, String raw) throws Exception {
+        if (path.startsWith("/api/v2/")) path = "/api/" + path.substring(8);
         if (raw == null) return true;
         if (raw.isEmpty()) return false;
         if (!method.equals("GET")) return false;

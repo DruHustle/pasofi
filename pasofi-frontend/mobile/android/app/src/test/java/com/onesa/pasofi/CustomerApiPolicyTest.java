@@ -68,6 +68,34 @@ public class CustomerApiPolicyTest {
         assertNull(request("POST", "/api/agent-checkouts/" + ID));
     }
 
+    @Test public void versionTwoPreservesPrivateRoutesPublicReadsAndExactQueryBounds() {
+        for (String path : new String[]{"/api/v2/bundles", "/api/v2/access?limit=25&offset=0", "/api/v2/usage?view=activity&offset=0",
+            "/api/v2/usage?entitlementIds=" + ID, "/api/v2/payments/methods?siteId=" + ID + "&bundleId=unlimited-day-v1",
+            "/api/v2/orders?requestKey=" + repeat('R', 43), "/api/v2/orders/" + ID + "/status", "/api/v2/receipt-pairings/" + ID}) {
+            CustomerApiPolicy.Options value = request("GET", path);
+            assertNotNull(path, value); assertFalse(path, value.changesIdentity());
+        }
+        for (String path : new String[]{"/api/v2/orders", "/api/v2/agent-checkouts/preview", "/api/v2/receipt-pairings",
+            "/api/v2/receipt-pairings/" + ID + "/cancel", "/api/v2/vouchers/redeem", "/api/v2/network/credentials",
+            "/api/v2/orders/" + ID + "/checkout", "/api/v2/orders/" + ID + "/mock-payment", "/api/v2/orders/" + ID + "/expire-unused"}) {
+            assertNotNull(path, request("POST", path)); assertNull(path, request("POST", path + "?customerId=" + ID));
+        }
+        assertTrue(request("GET", "/api/v2/bundles").publicRead());
+        assertTrue(request("GET", "/api/v2/payments/methods").publicRead());
+        assertTrue(request("POST", "/api/v2/agent-checkouts/preview").publicRead());
+        assertFalse(request("GET", "/api/v2/access").publicRead());
+        assertFalse(request("GET", "/api/v2/usage").publicRead());
+        assertFalse(request("POST", "/api/v2/network/credentials").publicRead());
+        for (String path : new String[]{"/api/v2/session", "/api/v2/recovery", "/api/v2/network/disconnect", "/api/v2/network/sites",
+            "/api/v2/staff/sales", "/api/v2/admin/bundles", "/api/v2/internal/radius/grants", "/api/v2/orders/" + ID + "/demo-confirm",
+            "/api/v2/access?limit=1&limit=2", "/api/v2/usage?view=activity&entitlementIds=" + ID,
+            "/api/v2/usage?offset=1", "/api/v2/usage?customerId=" + ID, "/api/v2/orders?requestKey=short"}) {
+            assertNull(path, request("GET", path)); assertNull(path, request("POST", path));
+        }
+        assertNotNull(request("POST", "/api/recovery"));
+        assertNotNull(request("POST", "/api/network/disconnect"));
+    }
+
     @Test public void acceptsOnlyTheCustomerWorkflowMethodsIncludingInvoices() {
         String[][] routes = {{"GET", "/api/capabilities"}, {"GET", "/api/bundles"}, {"GET", "/api/sites"}, {"GET", "/api/session"},
             {"POST", "/api/session"}, {"DELETE", "/api/session"}, {"GET", "/api/recovery/status"}, {"POST", "/api/recovery"},

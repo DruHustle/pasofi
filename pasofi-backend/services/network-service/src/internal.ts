@@ -43,10 +43,10 @@ export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
    return {sites,accessPoints};
   }catch{return reply.code(503).send({error:'unavailable'});}
  });
- app.post<{Body:{customerId:string;siteId:string;nasId?:string;requestKey:string;replayCredentialId?:string}}>('/internal/v1/network/credentials',{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','requestKey'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,replayCredentialId:id}}}},async(request,reply)=>{
+ for(const accessContractVersion of [1,2] as const)app.post<{Body:{customerId:string;siteId:string;nasId?:string;requestKey:string;replayCredentialId?:string}}>(`/internal/v${accessContractVersion}/network/credentials`,{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','requestKey'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,replayCredentialId:id}}}},async(request,reply)=>{
   // A distinct scope is also a version gate: older network servers reject it
   // before issuance even if their validator strips the new replay-only field.
-  const scope=request.body.replayCredentialId===undefined?'network:credentials':'network:credentials:replay';
+  const scope=(request.body.replayCredentialId===undefined?'network:credentials':'network:credentials:replay')+(accessContractVersion===2?':v2':'');
   if(!await authorize(request,reply,scope))return;
   try {
    const {customerId,siteId,requestKey}=request.body;
@@ -65,7 +65,7 @@ export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
     nasId=candidates.rows[0].id;
    }
    const ring=deliveryKeys(),version=prior.rows[0]?.secret_key_version??ring.version,key=ring.keys.get(version);if(!key)throw new Error('credential_key_unavailable');
-   return await issueRadiusCredential(pool!,{customerId,siteId,nasId:nasId!,requestKey,replayCredentialId:request.body.replayCredentialId},{version,key});
+   return await issueRadiusCredential(pool!,{customerId,siteId,nasId:nasId!,requestKey,replayCredentialId:request.body.replayCredentialId,accessContractVersion},{version,key});
   }catch(error){return reply.code(error instanceof CredentialError?409:503).send({error:error instanceof CredentialError?error.code:'unavailable'});}
  });
 }

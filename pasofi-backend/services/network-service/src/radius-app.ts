@@ -4,6 +4,8 @@ import { TLSSocket } from 'node:tls';
 import { SignJWT } from 'jose';
 import type { Pool } from 'pg';
 import type { SecureContextOptions } from 'node:tls';
+import type {AccessContractVersion} from './credentials.js';
+import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
 
 type Attr={value?:unknown};
 type RadiusInput=Record<string,Attr>;
@@ -38,6 +40,29 @@ export function paidRateReply(policy='5M/15M'):Record<string,string> {
  if(policy==='router-profile')return {};
  if(!/^[1-9][0-9]{0,8}[kM]?\/[1-9][0-9]{0,8}[kM]?$/.test(policy))throw new Error('invalid_paid_radius_rate_limit');
  return {'reply:Mikrotik-Rate-Limit':policy};
+}
+// The stored credential selects the contract. Missing quota fields can never
+// imply unlimited access: only a qualified, explicit v2 time-only grant does.
+export function grantRadiusReply(grant:Record<string,unknown>,version:AccessContractVersion,siteId:string,now=Date.now()):Record<string,unknown> {
+ if(version!==1&&version!==2)throw new Error('invalid_grant_contract');
+ if(typeof grant.grantId!=='string'||!uuid.test(grant.grantId)||typeof grant.generation!=='string'||!uuid.test(grant.generation)||typeof grant.deadline!=='string')throw new Error('invalid_grant');
+ const mode=version===2?grant.allowanceType:'metered';
+ if(version===2&&(grant.contractVersion!==2||(mode!=='metered'&&mode!=='time_only')))throw new Error('invalid_grant_contract');
+ if(version===1&&(grant.allowanceType!==undefined||grant.contractVersion!==undefined))throw new Error('invalid_grant_contract');
+ let bytes:bigint|null=null;
+ if(mode==='time_only') {
+  if(grant.reservedBytes!==null)throw new Error('invalid_grant');
+  if(!timeOnlyNetworkSiteEnabled(siteId))throw new RadiusInvalid();
+ } else {
+  if(typeof grant.reservedBytes!=='string'||!/^[1-9][0-9]{0,19}$/.test(grant.reservedBytes))throw new Error('invalid_grant');
+  bytes=BigInt(grant.reservedBytes);
+  if(bytes>maximum)throw new RadiusInvalid();
+ }
+ const deadline=Date.parse(grant.deadline),remaining=Math.floor((deadline-now)/1000)-30;
+ if(!Number.isFinite(deadline)||!Number.isSafeInteger(remaining)||remaining<=0||remaining>86400)throw new RadiusInvalid();
+ const correlation=Buffer.from(`pamofi:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
+ return {'reply:Class':{value:[`0x${correlation}`],do_xlat:false},'reply:Session-Timeout':remaining,'reply:Acct-Interim-Interval':60,
+   ...(bytes===null?{}:{'reply:Mikrotik-Total-Limit':Number(bytes&0xffffffffn),'reply:Mikrotik-Total-Limit-Gigawords':Number(bytes>>32n)})};
 }
 export function buildRadiusApp(options:Options) {
  const demo=process.env.APP_ENV==='demo'&&process.env.NODE_ENV==='development';
@@ -76,26 +101,24 @@ export function buildRadiusApp(options:Options) {
    const nas=await registeredNas(request),body=request.body;
    const name=value(body,'User-Name'),password=value(body,'User-Password'),sessionId=value(body,'Acct-Session-Id');
    if(!/^[A-Za-z0-9_-]{16,128}$/.test(name) || !/^[A-Za-z0-9_-]{32,128}$/.test(password) || !session.test(sessionId)) throw new RadiusInvalid();
-   const rows=await options.pool.query('SELECT id,customer_id,secret_hash FROM radius_credentials WHERE username=$1 AND nas_id=$2 AND revoked_at IS NULL AND expires_at>now()',[name,nas.id]);
+   const rows=await options.pool.query('SELECT id,customer_id,secret_hash,access_contract_version FROM radius_credentials WHERE username=$1 AND nas_id=$2 AND revoked_at IS NULL AND expires_at>now()',[name,nas.id]);
    const actual=createHash('sha256').update(password,'utf8').digest();
    const stored=rows.rowCount===1?rows.rows[0].secret_hash:Buffer.alloc(32);
    if(!Buffer.isBuffer(stored) || stored.length!==32 || !timingSafeEqual(actual,stored) || rows.rowCount!==1) throw new RadiusInvalid();
    const credential=rows.rows[0];
-   const grant=await ledger('/internal/v1/radius/grants','radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId});
+   const version:AccessContractVersion=credential.access_contract_version;
+   if(version!==1&&version!==2)throw new RadiusInvalid();
+   const grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId});
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    // Revocation, expiry or a NAS registry change can occur while the ledger
    // request is in flight. Recheck the live local authority before emitting
    // Access-Accept; a stale successful grant response is not sufficient.
    const live=await options.pool.query(`SELECT 1 FROM radius_credentials c JOIN radius_nas n ON n.id=c.nas_id
      WHERE c.id=$1 AND c.customer_id=$2 AND c.nas_id=$3 AND c.username=$4 AND c.secret_hash=$5
-       AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp() AND n.enabled=true AND n.site_id=$6 AND n.client_name=$7`,
-     [credential.id,credential.customer_id,nas.id,name,actual,nas.site_id,nas.client_name]);
+       AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp() AND n.enabled=true AND n.site_id=$6 AND n.client_name=$7 AND c.access_contract_version=$8`,
+     [credential.id,credential.customer_id,nas.id,name,actual,nas.site_id,nas.client_name,version]);
    if(live.rowCount!==1)throw new RadiusInvalid();
-   if(typeof grant.grantId!=='string' || !uuid.test(grant.grantId) || typeof grant.generation!=='string' || !uuid.test(grant.generation) || typeof grant.reservedBytes!=='string' || !/^[1-9][0-9]{0,19}$/.test(grant.reservedBytes) || typeof grant.deadline!=='string') throw new Error('invalid_grant');
-   const bytes=BigInt(grant.reservedBytes),deadline=Date.parse(grant.deadline),remaining=Math.floor((deadline-Date.now())/1000)-30;
-   if(bytes>maximum || !Number.isFinite(deadline) || !Number.isSafeInteger(remaining) || remaining<=0 || remaining>86400) throw new RadiusInvalid();
-   const correlation=Buffer.from(`pamofi:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
-   return {'reply:Class':{value:[`0x${correlation}`],do_xlat:false},'reply:Session-Timeout':remaining,'reply:Acct-Interim-Interval':60,'reply:Mikrotik-Total-Limit':Number(bytes&0xffffffffn),'reply:Mikrotik-Total-Limit-Gigawords':Number(bytes>>32n),...rateReply};
+   return {...grantRadiusReply(grant,version,nas.site_id),...rateReply};
   } catch(error){return reply.code(error instanceof RadiusInvalid?401:503).send({error:error instanceof RadiusInvalid?'rejected':'unavailable'});}
  });
  app.post<{Body:RadiusInput}>('/radius/accounting',async(request,reply)=>{

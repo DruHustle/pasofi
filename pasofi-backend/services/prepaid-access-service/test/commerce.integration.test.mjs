@@ -1054,3 +1054,81 @@ test('explicit paper cash receipt needs no customer app, keeps cash/stock guards
   assert.equal(refused.statusCode,409);assert.equal(refused.json().error,'sale_not_recorded');
  }finally{if(paused)await paused.close();await f.cleanup();}
 });
+
+
+test('time-only commercial terms require v2 and exact qualification, while paid cash recovery remains available',{skip:!url},async()=>{
+ const f=await setup({env:{PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'false',PAMOFI_TIME_ONLY_SALES_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'}});
+ const bundleId='timed-'+randomUUID().slice(0,8),reason='Qualify explicit time-only commercial terms',key=randomUUID();
+ try{
+  const planned=(await f.pool.query("SELECT id,price_minor,currency,byte_limit,validity_seconds,published,allowance_type FROM bundle_versions WHERE id LIKE 'unlimited-%-v1' ORDER BY validity_seconds")).rows;
+  assert.deepEqual(planned.map(r=>[r.price_minor,r.validity_seconds]),[[50,1800],[75,3600],[150,18000],[200,86400],[600,604800],[1500,2592000]]);
+  assert.ok(planned.every(r=>r.allowance_type==='time_only'&&r.byte_limit===null&&!r.published&&r.currency==='USD'));
+  assert.equal((await f.call('GET','/v1/capabilities')).json().allowanceContractVersion,1);
+  const body={id:bundleId,priceMinor:75,currency:'USD',allowanceType:'time_only',byteLimit:null,validitySeconds:3600,published:false,reason};
+  assert.equal((await f.call('POST','/v1/admin/bundles',body)).statusCode,426);
+  const draft=await f.call('POST','/v2/admin/bundles',body);assert.equal(draft.statusCode,201,draft.body);
+  assert.equal(draft.json().product.allowance_type,'time_only');assert.equal(draft.json().product.byte_limit,null);
+  assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).json().error,'time_only_unavailable');
+  process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([f.site]);
+  assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).json().error,'time_only_unavailable');
+  assert.equal((await f.pool.query('SELECT published FROM bundle_versions WHERE id=$1',[bundleId])).rows[0].published,false);
+  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
+  assert.equal((await f.call('GET','/v1/capabilities')).json().allowanceContractVersion,2);
+  assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).statusCode,200);
+  const modern=(await f.call('GET','/v2/bundles')).json(),legacy=(await f.call('GET','/v1/bundles')).json();
+  assert.equal(modern.contractVersion,2);assert.equal(modern.products.find(p=>p.id===bundleId).byte_limit,null);
+  assert.ok(!legacy.products.some(p=>p.id===bundleId));assert.ok(legacy.products.every(p=>typeof p.byte_limit==='string'&&!('allowance_type' in p)));
+  assert.equal((await f.call('POST','/v1/orders',{bundleId,mode:'checkout'},'customer',key)).statusCode,426);
+  assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,0);
+  const order=await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer',key);assert.equal(order.statusCode,201,order.body);
+  assert.equal(order.json().order.allowance_type,'time_only');assert.equal(order.json().order.byte_limit,null);
+  const allocate={agentId:f.agent,siteId:f.site,bundleId,quantity:2,reason};
+  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',allocate)).statusCode,426);
+  const stock=await f.call('POST','/v2/admin/inventory/allocations',allocate);assert.equal(stock.statusCode,201,stock.body);
+  // An explicit v2 URL cannot bypass a paused rollout, even for an existing
+  // published offer with allocated stock. No order, pairing or sale may start.
+  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
+  assert.equal((await f.call('GET','/v1/capabilities')).json().allowanceContractVersion,1);
+  assert.ok(!(await f.call('GET','/v2/bundles')).json().products.some(p=>p.id===bundleId));
+  assert.equal((await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer')).json().error,'time_only_unavailable');
+  assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer')).json().error,'time_only_unavailable');
+  assert.equal((await f.call('POST','/v2/staff/sales',{siteId:f.site,bundleId,delivery:'paper',payment:{method:'cash',confirmed:true,amountMinor:75,currency:'USD'}},'agent')).json().error,'time_only_unavailable');
+  assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,1);
+  assert.equal((await f.pool.query('SELECT id FROM receipt_pairings WHERE customer_id=$1',[f.customer])).rowCount,0);
+  assert.equal((await f.pool.query('SELECT id FROM agent_sales WHERE agent_id=$1',[f.agent])).rowCount,0);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);
+  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
+  assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.otherSite},'customer')).json().error,'time_only_site_unavailable');
+  const cancellable=(await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer')).json().pairing;
+  assert.equal((await f.call('POST',`/v1/receipt-pairings/${cancellable.id}/cancel`,{},'customer')).statusCode,426);
+  assert.equal((await f.pool.query('SELECT cancelled_at FROM receipt_pairings WHERE id=$1',[cancellable.id])).rows[0].cancelled_at,null);
+  assert.equal((await f.call('POST',`/v2/receipt-pairings/${cancellable.id}/cancel`,{},'customer')).statusCode,200);
+  const paired=await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer');assert.equal(paired.statusCode,201,paired.body);
+  const pairing=paired.json().pairing;assert.equal(pairing.quote.allowanceType,'time_only');assert.equal(pairing.quote.byteLimit,null);
+  const saleKey=randomUUID(),payload={siteId:f.site,bundleId,pairingCode:pairing.code,delivery:'receipt',payment:{method:'cash',confirmed:true,amountMinor:75,currency:'USD'}};
+  assert.equal((await f.call('POST','/v1/staff/sales',payload,'agent',saleKey)).statusCode,426);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);
+  const sold=await f.call('POST','/v2/staff/sales',payload,'agent',saleKey);assert.equal(sold.statusCode,201,sold.body);
+  const sale=sold.json().sale;assert.equal(sale.allowanceType,'time_only');assert.equal(sale.byteLimit,null);
+  const receipt=(await f.call('GET',`/v2/receipt-pairings/${pairing.id}`,undefined,'customer')).json().receipt;
+  assert.equal((await f.call('GET',`/v1/staff/sales/${sale.id}/receipt`,undefined,'agent')).statusCode,426);
+  assert.equal((await f.call('GET',`/v2/receipt-pairings/${pairing.id}`,undefined,'customer2')).statusCode,404);
+  assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer')).statusCode,426);
+  assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE customer_id=$1',[f.customer])).rowCount,0);
+  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='false';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+  assert.ok(!(await f.call('GET','/v2/bundles')).json().products.some(p=>p.id===bundleId));
+  const orderReplay=await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer',key);assert.equal(orderReplay.statusCode,200);assert.equal(orderReplay.json().order.id,order.json().order.id);
+  assert.equal((await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer')).json().error,'time_only_unavailable');
+  const paidReplay=await f.call('POST','/v2/staff/sales',payload,'agent',saleKey);assert.equal(paidReplay.statusCode,200);assert.equal(paidReplay.json().sale.id,sale.id);
+  assert.equal((await f.call('POST','/v2/vouchers/redeem',{code:receipt.voucher.code},'customer2')).json().error,'invalid_or_used');
+  const redeemed=await f.call('POST','/v2/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.equal(redeemed.statusCode,200,redeemed.body);
+  const access=await f.call('GET','/v2/access',undefined,'customer');assert.equal(access.statusCode,200,access.body);
+  const entitlement=access.json().entitlements[0];assert.equal(entitlement.allowance_type,'time_only');assert.equal(entitlement.byte_limit,null);assert.equal(entitlement.validity_seconds,3600);
+  for(const path of ['/v1/access','/v1/orders','/v1/usage'])assert.equal((await f.call('GET',path,undefined,'customer')).statusCode,426,path);
+  const usage=await f.call('GET','/v2/usage',undefined,'customer');assert.equal(usage.statusCode,200,usage.body);assert.equal(usage.json().timeOnly.queued[0].id,entitlement.id);
+  assert.equal(usage.json().totals.allowanceBytes,'0');assert.equal(usage.json().hasUsableAllowance,true);
+  const replay=await f.call('POST','/v2/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.deepEqual(replay.json(),{entitlementId:entitlement.id,replayed:true});
+  const invoice=(await f.pool.query('SELECT snapshot FROM paid_invoices WHERE sale_id=$1',[sale.id])).rows[0].snapshot;
+  assert.equal(invoice.schemaVersion,2);assert.equal(invoice.line.allowanceType,'time_only');assert.equal(invoice.line.byteLimit,null);
+ }finally{await f.cleanup();const clean=new pg.Pool({connectionString:url});try{await clean.query('DELETE FROM bundle_versions WHERE id=$1',[bundleId]);}finally{await clean.end();}}
+});

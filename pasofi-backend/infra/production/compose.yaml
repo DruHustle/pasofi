@@ -160,8 +160,12 @@ services:
       VOUCHER_DELIVERY_ACTIVE_KEY_ID: ${VOUCHER_DELIVERY_ACTIVE_KEY_ID:?Set the current voucher encryption key ID}
       PAMOFI_PAYMENTS_ENABLED: 'false'
       PAMOFI_PAYMENT_MODE: disabled
+      PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED: 'false'
+      PAMOFI_TIME_ONLY_SALES_ENABLED: 'false'
       PAMOFI_SMS_DELIVERY_ENABLED: 'false'
       PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false'
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
       PAMOFI_RADIUS_QUALIFIED: 'false'
     secrets:
       - prepaid_runtime_url
@@ -196,6 +200,8 @@ services:
       PREPAID_URL: https://prepaid.internal
       RADIUS_CREDENTIAL_KEY_VERSION: ${RADIUS_CREDENTIAL_KEY_VERSION:?Set the current RADIUS credential encryption key version}
       PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false'
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
       PAMOFI_RADIUS_QUALIFIED: 'false'
       NETWORK_RECONCILER_ENABLED: 'false'
     secrets:

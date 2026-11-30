@@ -16,7 +16,7 @@ async function guestAvailability(page: Page) {
   const state = {
     capabilities: { ...disabledCapabilities }, products: [] as Product[],
     reads: { capabilities: 0, bundles: 0 }, mutations: [] as string[], unexpected: [] as string[],
-    holdNext: new Set<string>(), held: [] as { route: Route; body: unknown }[],
+    holdNext: new Set<string>(), held: [] as { path: string; route: Route; body: unknown }[],
   };
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
@@ -32,7 +32,7 @@ async function guestAvailability(page: Page) {
       const body = path === '/api/capabilities'
         ? { ...state.capabilities }
         : { products: state.products.map(product => ({ ...product })), candidate: false };
-      if (state.holdNext.delete(path)) { state.held.push({ route, body }); return; }
+      if (state.holdNext.delete(path)) { state.held.push({ path, route, body }); return; }
       return json(route, body);
     }
     if (path === '/api/help') return json(route, { articles: [{ question: 'How can I check availability?', answer: 'Browse the currently published bundles.' }] });
@@ -160,8 +160,18 @@ test('refresh availability and returning to Bundles fetch both published offers 
   state.products = []; state.capabilities = { ...disabledCapabilities };
   state.holdNext.add('/api/bundles'); state.holdNext.add('/api/capabilities');
   await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
-  await expect.poll(() => state.held.length).toBe(2);
+  // Negotiate the allowance contract before requesting its catalogue. The old
+  // cards remain visible but cannot be purchased during either pending read.
+  await expect.poll(() => state.held.map(request => request.path)).toEqual(['/api/capabilities']);
   await expect(catalogueHeading(page)).toBeVisible();
+  await expect(page.getByRole('article', { name: 'flex', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Checking flex purchase availability' })).toBeDisabled();
+  await expect(page.getByRole('status', { name: 'Loading bundle information' })).toHaveCount(0);
+  await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
+  expect(state.reads).toEqual({ capabilities: publishedReads.capabilities + 1, bundles: publishedReads.bundles });
+  const capability = state.held.shift()!;
+  await json(capability.route, capability.body);
+  await expect.poll(() => state.held.map(request => request.path)).toEqual(['/api/bundles']);
   await expect(page.getByRole('article', { name: 'flex', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Checking flex purchase availability' })).toBeDisabled();
   await expect(page.getByRole('status', { name: 'Loading bundle information' })).toHaveCount(0);
@@ -228,45 +238,54 @@ test('returning Home shows the hero without a session or usage lookup', async ({
   expect(state.mutations).toEqual([]);
 });
 
-test('late older availability responses cannot replace a newer published catalogue and sales state', async ({ page }) => {
-  // Deliver old responses even after transport cancellation. This makes the
-  // visible stale-response regression deterministic instead of relying on timing.
-  await page.addInitScript(() => {
-    const originalFetch = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
-      return originalFetch(input, url.origin === location.origin && ['/api/bundles', '/api/capabilities'].includes(url.pathname)
-        ? { ...init, signal: undefined } : init);
-    };
-  });
-  const state = await guestAvailability(page); await page.goto('/#bundles');
-  await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
-  await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
-  state.holdNext.add('/api/bundles'); state.holdNext.add('/api/capabilities');
-  await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
-  await expect.poll(() => state.held.length).toBe(2);
-  state.products = [flex]; state.capabilities = { ...cashCapabilities };
-  try {
+for (const delayedPath of ['/api/capabilities', '/api/bundles']) {
+  test(`late older ${delayedPath} response cannot replace a newer published catalogue and sales state`, async ({ page }) => {
+    // Deliver old responses even after transport cancellation. This makes the
+    // visible stale-response regression deterministic instead of relying on timing.
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+        return originalFetch(input, url.origin === location.origin && ['/api/bundles', '/api/capabilities'].includes(url.pathname)
+          ? { ...init, signal: undefined } : init);
+      };
+    });
+    const state = await guestAvailability(page); await page.goto('/#bundles');
+    await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
+    await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
+    const initialReads = { ...state.reads };
+    // Exercise each stage independently: a held capability response must not
+    // start a catalogue read, while a held catalogue already has a known contract.
+    state.holdNext.add(delayedPath);
     await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
-    await expect(page.locator('.pf-service-status')).toHaveCount(0);
-    const released = state.held.splice(0);
-    await Promise.all(released.map(async ({ route, body }) => {
-      await json(route, body);
-      const response = await route.request().response(); expect(response).not.toBeNull();
-      await response!.finished();
-    }));
-    // Two rendering opportunities let all delivered response microtasks commit.
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
-    await expect(page.locator('.pf-service-status')).toHaveCount(0);
-    await expect(page.getByText(emptyMessage, { exact: true })).toHaveCount(0);
-    await expect(catalogueHeading(page)).toBeFocused();
-    expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
-  } finally {
-    await Promise.all(state.held.splice(0).map(({ route, body }) => json(route, body)));
-  }
-});
+    await expect.poll(() => state.held.map(request => request.path)).toEqual([delayedPath]);
+    expect(state.reads).toEqual({ capabilities: initialReads.capabilities + 1,
+      bundles: initialReads.bundles + (delayedPath === '/api/bundles' ? 1 : 0) });
+    state.products = [flex]; state.capabilities = { ...cashCapabilities };
+    try {
+      await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+      await expect(page.locator('.pf-service-status')).toHaveCount(0);
+      const latestReads = { ...state.reads };
+      const released = state.held.splice(0);
+      await Promise.all(released.map(async ({ route, body }) => {
+        await json(route, body);
+        const response = await route.request().response(); expect(response).not.toBeNull();
+        await response!.finished();
+      }));
+      // Two rendering opportunities let all delivered response microtasks commit.
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+      await expect(page.locator('.pf-service-status')).toHaveCount(0);
+      await expect(page.getByText(emptyMessage, { exact: true })).toHaveCount(0);
+      await expect(catalogueHeading(page)).toBeFocused();
+      expect(state.reads).toEqual(latestReads);
+      expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
+    } finally {
+      await Promise.all(state.held.splice(0).map(({ route, body }) => json(route, body)));
+    }
+  });
+}
 
 test('customers can redeem an issued voucher while new sales are paused', async ({ page }) => {
   const state = await guestAvailability(page);

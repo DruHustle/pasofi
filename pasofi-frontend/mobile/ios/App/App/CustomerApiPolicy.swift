@@ -23,8 +23,8 @@ struct CustomerApiRequest {
             (method == "POST" && ["/api/recovery", "/api/handoff/redeem", "/api/onesa/native-session"].contains(path))
     }
     var isPublicRead: Bool {
-        (method == "GET" && ["/api/capabilities", "/api/bundles", "/api/sites", "/api/help"].contains(pathname)) ||
-            (method == "POST" && pathname == "/api/agent-checkouts/preview")
+        (method == "GET" && ["/api/capabilities", "/api/bundles", "/api/v2/bundles", "/api/sites", "/api/help"].contains(pathname)) ||
+            (method == "POST" && ["/api/agent-checkouts/preview", "/api/v2/agent-checkouts/preview"].contains(pathname))
     }
     func resumingLogout() -> CustomerApiRequest {
         CustomerApiRequest(id: id, path: "/api/session", method: "DELETE", responseType: "json", body: nil, idempotencyKey: nil)
@@ -59,8 +59,8 @@ enum CustomerApiPolicy {
               ["GET", "POST", "DELETE"].contains(method), ["json", "pdf"].contains(responseType) else { throw CustomerApiFailure.request }
         let pieces = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         let route = String(pieces[0])
-        let getPatterns = ["/api/onesa/availability", "/api/(bundles|capabilities|sites|access|usage|help|payments/methods)", "/api/orders", "/api/orders/" + uuid + "/status", "/api/session", "/api/recovery/status", "/api/customer/invoices(?:/" + uuid + "(?:/pdf)?)?", "/api/receipt-pairings/" + uuid, "/api/network/(sites|session)"]
-        let postPatterns = ["/api/agent-checkouts/preview", "/api/onesa/native-session", "/api/orders", "/api/orders/" + uuid + "/(checkout|mock-payment|expire-unused)", "/api/session", "/api/(recovery(?:/(setup|rotate))?|handoff(?:/redeem)?)", "/api/invoice-downloads", "/api/customer/invoices/" + uuid + "/resend", "/api/receipt-pairings", "/api/receipt-pairings/" + uuid + "/cancel", "/api/vouchers/redeem", "/api/network/(credentials|disconnect)"]
+        let getPatterns = ["/api/v2/(bundles|access|usage|orders|payments/methods)", "/api/v2/orders/" + uuid + "/status", "/api/v2/receipt-pairings/" + uuid, "/api/onesa/availability", "/api/(bundles|capabilities|sites|access|usage|help|payments/methods)", "/api/orders", "/api/orders/" + uuid + "/status", "/api/session", "/api/recovery/status", "/api/customer/invoices(?:/" + uuid + "(?:/pdf)?)?", "/api/receipt-pairings/" + uuid, "/api/network/(sites|session)"]
+        let postPatterns = ["/api/v2/(orders|agent-checkouts/preview|receipt-pairings|vouchers/redeem|network/credentials)", "/api/v2/orders/" + uuid + "/(checkout|mock-payment|expire-unused)", "/api/v2/receipt-pairings/" + uuid + "/cancel", "/api/agent-checkouts/preview", "/api/onesa/native-session", "/api/orders", "/api/orders/" + uuid + "/(checkout|mock-payment|expire-unused)", "/api/session", "/api/(recovery(?:/(setup|rotate))?|handoff(?:/redeem)?)", "/api/invoice-downloads", "/api/customer/invoices/" + uuid + "/resend", "/api/receipt-pairings", "/api/receipt-pairings/" + uuid + "/cancel", "/api/vouchers/redeem", "/api/network/(credentials|disconnect)"]
         let allowed = method == "GET" ? getPatterns.contains(where: { matches(route, $0) }) : method == "POST" ? postPatterns.contains(where: { matches(route, $0) }) : route == "/api/session"
         guard allowed else { throw CustomerApiFailure.request }
         let pdf = (method == "GET" && matches(route, "/api/customer/invoices/" + uuid + "/pdf")) || (method == "POST" && route == "/api/invoice-downloads")
@@ -78,7 +78,7 @@ enum CustomerApiPolicy {
                       let value = String(parts[1]).replacingOccurrences(of: "+", with: " ").removingPercentEncoding,
                       seen.insert(name).inserted, validQuery(route: route, name: name, value: value) else { throw CustomerApiFailure.request }
             }
-            if route == "/api/usage" {
+            if ["/api/usage", "/api/v2/usage"].contains(route) {
                 guard !seen.contains("entitlementIds") || seen.count == 1,
                       seen.isDisjoint(with: ["limit", "offset"]) || seen.contains("view") else { throw CustomerApiFailure.request }
             }
@@ -93,6 +93,7 @@ enum CustomerApiPolicy {
     }
 
     private static func validQuery(route: String, name: String, value: String) -> Bool {
+        let route = route.hasPrefix("/api/v2/") ? "/api/" + String(route.dropFirst(8)) : route
         if ["/api/access", "/api/customer/invoices", "/api/usage"].contains(route), ["limit", "offset"].contains(name) {
             guard matches(value, "0|[1-9][0-9]{0,6}"), let number = Int(value) else { return false }
             return name == "limit" ? (1...100).contains(number) : (0...1_000_000).contains(number)

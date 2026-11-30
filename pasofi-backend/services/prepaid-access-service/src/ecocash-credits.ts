@@ -16,6 +16,7 @@ export type SimulatedEcoCashObservation = {
 };
 export type EcoCashOffer = {
   bundleId: string;
+  allowanceType?: 'metered';
   amountMinor: number;
   byteLimit: string;
   validitySeconds: number;
@@ -66,7 +67,10 @@ function validateConfig(config: EcoCashCreditConfig) {
   if (!config || typeof config.merchantCode !== 'string' || !merchant.test(config.merchantCode) ||
       config.currency !== 'USD' || !Array.isArray(config.offers) || config.offers.length > 1000) throw Error('invalid_ecocash_credit_config');
   for (const offer of config.offers) {
+    const mode = offer as {allowanceType?: unknown; allowance_type?: unknown} | null;
+    if (mode?.allowanceType === 'time_only' || mode?.allowance_type === 'time_only') throw Error('time_only_ecocash_unsupported');
     if (!offer || typeof offer.bundleId !== 'string' || !offer.bundleId.length || offer.bundleId.length > 128 ||
+        (mode?.allowanceType !== undefined && mode.allowanceType !== 'metered') || mode?.allowance_type !== undefined ||
         !positiveInt(offer.amountMinor) || !positiveInt(offer.validitySeconds) ||
         typeof offer.byteLimit !== 'string' || !/^[1-9]\d{0,18}$/.test(offer.byteLimit) ||
         BigInt(offer.byteLimit) > 9223372036854775807n || utc(offer.validFrom) >= utc(offer.validUntil)) {
@@ -99,7 +103,7 @@ async function findOffer(client: PoolClient, config: EcoCashCreditConfig, input:
   // A delayed transfer is valued under the offer active at payment time. If
   // the corresponding catalogue version was withdrawn or edited, hold it.
   const bundle = await client.query(`SELECT id FROM bundle_versions
-    WHERE id=$1 AND published AND price_minor=$2 AND currency=$3 AND byte_limit=$4 AND validity_seconds=$5 FOR SHARE`,
+    WHERE id=$1 AND published AND allowance_type='metered' AND price_minor=$2 AND currency=$3 AND byte_limit=$4 AND validity_seconds=$5 FOR SHARE`,
     [offer.bundleId, offer.amountMinor, input.currency, offer.byteLimit, offer.validitySeconds]);
   return bundle.rowCount ? {offer, reason: null} : {offer: null, reason: 'bundle_terms_unavailable'};
 }
@@ -200,8 +204,8 @@ export async function applySimulatedEcoCashCredit(pool: Pool, keys: DeliveryKeys
       const state = reversed ? 'reversed' : offer ? 'issued' : 'review';
       const encrypted = phone ? seal(phone, keys, `ecocash:phone:${creditId}`) : null;
       await client.query(`INSERT INTO ecocash_credits(id,environment,transaction_id,merchant_code,currency,amount_minor,
-        paid_at,phone_key_id,phone_iv,phone_cipher,phone_tag,bundle_id,byte_limit,validity_seconds,start_by,state,reason,reversed_at)
-        VALUES($1,'simulation',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $17 THEN now() END)`,
+        paid_at,phone_key_id,phone_iv,phone_cipher,phone_tag,bundle_id,byte_limit,validity_seconds,start_by,state,reason,reversed_at,allowance_type)
+        VALUES($1,'simulation',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $17 THEN now() END,'metered')`,
       [creditId, input.transactionId, input.merchantCode, input.currency, input.amountMinor, new Date(paidAt),
         encrypted?.keyId, encrypted?.iv, encrypted?.cipher, encrypted?.tag, offer?.bundleId, offer?.byteLimit,
         offer?.validitySeconds, offer ? new Date(paidAt + startWindowMs) : null, state, reason, reversed]);

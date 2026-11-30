@@ -1,27 +1,64 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function expectTimedBundles(page: Page) {
-  const section = page.getByRole('region', { name: 'Unlimited Data', exact: true });
-  const row = section.getByRole('list', { name: 'Upcoming timed bundles', exact: true });
-  await expect(section.getByRole('heading', { level: 3 })).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
-  await expect(section.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
-  await expect(section.getByText('Coming soon', { exact: true })).toHaveCount(6);
-  await expect(section.getByText('Timed bundles. Prices to be confirmed.', { exact: true })).toBeVisible();
+  const catalogue = page.getByRole('region', { name: 'Find your fit.', exact: true });
+  const tabs = catalogue.getByRole('tablist', { name: 'Bundle type', exact: true });
+  const fixed = tabs.getByRole('tab', { name: 'Fixed Bundles', exact: true });
+  const unlimited = tabs.getByRole('tab', { name: 'Unlimited Bundles', exact: true });
+  await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true })).toHaveCount(0);
+  await expect(fixed).toHaveAttribute('aria-selected', 'true');
+  const fixedCard = (await catalogue.locator('.pf-bundle-card').first().boundingBox())!;
+  const tabBoxes = await tabs.getByRole('tab').evaluateAll(elements => elements.map(element => {
+    const box = element.getBoundingClientRect(); return { width: box.width, height: box.height };
+  }));
+  expect(Math.abs(tabBoxes[0].width - tabBoxes[1].width)).toBeLessThanOrEqual(1);
+  expect(tabBoxes[0].height).toBe(tabBoxes[1].height);
+  expect(tabBoxes.every(box => box.width >= 44 && box.height >= 44)).toBe(true);
+  // Keyboard selection and roving focus work without adding another tab stop.
+  await fixed.focus(); await fixed.press('ArrowRight');
+  await expect(unlimited).toBeFocused(); await expect(unlimited).toHaveAttribute('aria-selected', 'true');
+  await expect(fixed).toHaveAttribute('tabindex', '-1');
+  const section = catalogue.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
+  await expect(section).toHaveAttribute('id', (await unlimited.getAttribute('aria-controls'))!);
+  await expect(catalogue.getByRole('tabpanel', { name: 'Fixed Bundles', exact: true })).toBeHidden();
+  await expect(catalogue.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
+  await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(0);
+  const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
+  await expect(row.locator('.pf-plan-name')).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
+  await expect(row.getByRole('heading', { name: 'Unlimited data', exact: true })).toHaveText(Array(6).fill('Unlimited data'));
+  await expect(row.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
+  await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
+  await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
   await expect(section.getByRole('button')).toHaveCount(0);
   await expect(section.getByRole('link')).toHaveCount(0);
+  const sizes = await row.getByRole('listitem').evaluateAll(cards => cards.map(card => {
+    const box = card.getBoundingClientRect(), label = card.querySelector('h3')!;
+    return { width: box.width, height: box.height, labelOverflow: label.scrollWidth - label.clientWidth };
+  }));
+  expect(sizes.every(box => Math.abs(box.width - fixedCard.width) <= 1)).toBe(true);
+  expect(sizes.every(box => Math.abs(box.height - fixedCard.height) <= 1)).toBe(true);
+  expect(sizes.every(box => box.labelOverflow <= 1)).toBe(true);
   await row.focus(); await expect(row).toBeFocused();
-  expect(await row.evaluate(element => ({
-    rows: new Set([...element.children].map(card => Math.round(card.getBoundingClientRect().top))).size,
-    scrollable: element.scrollWidth > element.clientWidth,
-  }))).toEqual({ rows: 1, scrollable: true });
-  const catalogueBox = (await page.locator('.pf-catalogue').boundingBox())!, sectionBox = (await section.boundingBox())!;
-  expect(sectionBox.y).toBeGreaterThanOrEqual(catalogueBox.y + catalogueBox.height);
-  await row.getByRole('listitem').last().scrollIntoViewIfNeeded();
-  await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-  await expect(row.getByRole('listitem').last()).toBeInViewport();
+  const preview = await page.locator('.pf-catalogue--preview').count() > 0;
+  if (preview && (await page.locator('.mobile-app').count() > 0 || (page.viewportSize()?.width ?? 0) < 700)) {
+    expect(await row.evaluate(element => ({
+      rows: new Set([...element.children].map(card => Math.round(card.getBoundingClientRect().top))).size,
+      scrollable: element.scrollWidth > element.clientWidth,
+    }))).toEqual({ rows: 1, scrollable: true });
+    await row.getByRole('listitem').last().scrollIntoViewIfNeeded();
+    await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    await expect(row.getByRole('listitem').last()).toBeInViewport();
+    await row.evaluate(element => { element.scrollLeft = 0; });
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await row.evaluate(element => { element.scrollLeft = 0; });
-  return section;
+  // Home/End select the endpoints, including when the same endpoint is selected.
+  await unlimited.focus(); await unlimited.press('Home');
+  await expect(fixed).toBeFocused(); await expect(fixed).toHaveAttribute('aria-selected', 'true');
+  await fixed.press('End');
+  await expect(unlimited).toBeFocused(); await expect(unlimited).toHaveAttribute('aria-selected', 'true');
+  return catalogue;
 }
 
 for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
@@ -61,6 +98,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(cards).toHaveCount(5);
     const timedBundles = await expectTimedBundles(page);
     await timedBundles.screenshot({ path: testInfo.outputPath(`timed-bundles-${platform}.png`) });
+    await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
     const filters = page.getByRole('group', { name: 'Bundle duration' });
     expect(await filters.evaluate(row => row.scrollWidth <= row.clientWidth && new Set([...row.children].map(chip => Math.round(chip.getBoundingClientRect().top))).size === 1), 'filters stay on one line').toBe(true);
     // One brand colour across all bundles, as on the website.
@@ -72,7 +110,10 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.locator('.pf-plan-name')).toHaveText(['fortnight']);
     await filters.getByRole('button', { name: 'Monthly', exact: true }).click();
     await expect(page.locator('.pf-plan-name')).toHaveText(['month']);
+    await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
     await expect(timedBundles.getByRole('listitem')).toHaveCount(6);
+    await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
+    await expect(page.locator('.pf-plan-name')).toHaveText(['month']);
     await expect(filters.getByRole('button', { name: 'Daily', exact: true })).toHaveCount(0);
     await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
     // Same Buy button as the website, but disabled: the preview cannot start a purchase.

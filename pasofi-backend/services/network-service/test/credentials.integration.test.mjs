@@ -47,3 +47,27 @@ test('the issuance lock binds a selected site to its registered NAS and safe log
   assert.equal((await pool.query('SELECT count(*)::int AS total FROM radius_credentials WHERE customer_id=$1',[customerId])).rows[0].total,1);
  } finally {await pool.query('DELETE FROM radius_credentials WHERE customer_id=ANY($1::uuid[])',[[customerId,otherCustomer]]);await pool.query('DELETE FROM radius_nas WHERE id=$1',[nasId]);await pool.end();}
 });
+
+test('credential capability is immutable, version-bound and cannot silently upgrade an existing retry key',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url,max:5}),customerId=randomUUID(),nasId=randomUUID(),siteId=randomUUID(),requestKey=randomUUID();
+ const key={version:1,key:randomBytes(32)},legacy={customerId,nasId,requestKey};
+ try{
+  await pool.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nasId,siteId,`contract_${nasId.replaceAll('-','')}`]);
+  const first=await issueRadiusCredential(pool,legacy,key);
+  assert.equal(Object.hasOwn(first,'accessContractVersion'),false,'the v1 response remains unchanged');
+  await assert.rejects(issueRadiusCredential(pool,{...legacy,accessContractVersion:2},key),{code:'credential_contract_conflict'});
+  assert.deepEqual(await issueRadiusCredential(pool,legacy,key),first);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM radius_credentials WHERE customer_id=$1',[customerId])).rows[0].n,1);
+  const upgraded={customerId,nasId,requestKey:randomUUID(),accessContractVersion:2};
+  const delivered=await issueRadiusCredential(pool,upgraded,key);
+  assert.equal(delivered.accessContractVersion,2);
+  const stored=(await pool.query('SELECT id,access_contract_version FROM radius_credentials WHERE customer_id=$1 AND request_key=$2',[customerId,upgraded.requestKey])).rows[0];
+  assert.equal(stored.access_contract_version,2);
+  const replays=await Promise.all(Array.from({length:4},()=>issueRadiusCredential(pool,{...upgraded,replayCredentialId:stored.id},key)));
+  assert.ok(replays.every(item=>item.username===delivered.username&&item.password===delivered.password&&item.expiresAt.getTime()===delivered.expiresAt.getTime()&&item.accessContractVersion===2));
+  await assert.rejects(issueRadiusCredential(pool,{...upgraded,accessContractVersion:1},key),{code:'credential_contract_conflict'});
+  await assert.rejects(pool.query('UPDATE radius_credentials SET access_contract_version=1 WHERE id=$1',[stored.id]),{code:'23514',constraint:'radius_credential_contract_immutable'});
+  await pool.query("UPDATE radius_credentials SET expires_at=clock_timestamp()-interval '1 second' WHERE customer_id=$1 AND request_key=$2",[customerId,requestKey]);
+  await assert.rejects(issueRadiusCredential(pool,{...legacy,accessContractVersion:2},key),{code:'credential_expired'},'a definitively expired old credential permits explicit fresh-key recovery');
+ }finally{await pool.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customerId]);await pool.query('DELETE FROM radius_nas WHERE id=$1',[nasId]);await pool.end();}
+});

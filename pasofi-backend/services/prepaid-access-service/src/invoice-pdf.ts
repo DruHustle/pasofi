@@ -2,14 +2,35 @@ import {PDFDocument,rgb,type PDFFont} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import {readFile} from 'node:fs/promises';
 
-export type InvoiceSnapshot={
- schemaVersion:1;number:string;issuedAt:string;paidAt:string;
+type InvoiceBase={
+ number:string;issuedAt:string;paidAt:string;
  operator:{name:string;brand:string;address:string;supportPhone:string;taxId?:string;issuerConfirmed?:boolean};
  source:{type:'cash'|'digital';id:string;siteName:string|null};
- line:{bundleId:string;description:string;quantity:1;byteLimit:string;validitySeconds:number;unitAmountMinor:number;totalMinor:number};
  payment:{method:string;evidence:'agent_attestation'|'provider_verified';reference:string;provider:string|null};
  currency:string;totalMinor:number;simulation:boolean;notice:string;
 };
+type InvoiceLine={bundleId:string;description:string;quantity:1;validitySeconds:number;unitAmountMinor:number;totalMinor:number};
+// Schema 1 remains the exact historical, metered invoice shape. Only new
+// time-only snapshots use schema 2; null never becomes a fabricated byte cap.
+export type InvoiceSnapshot=InvoiceBase&(
+ {schemaVersion:1;line:InvoiceLine&{byteLimit:string;allowanceType?:never}}
+ |{schemaVersion:2;line:InvoiceLine&{allowanceType:'time_only';byteLimit:null}}
+);
+
+function allowanceCaption(snapshot:InvoiceSnapshot){
+ const line=snapshot.line;
+ if(!Number.isSafeInteger(line.validitySeconds)||line.validitySeconds<1)throw Error('invalid_invoice_allowance');
+ if(snapshot.schemaVersion===2){
+  if(line.allowanceType!=='time_only'||line.byteLimit!==null)throw Error('invalid_invoice_allowance');
+  const seconds=line.validitySeconds;
+  const [amount,unit]=seconds%86400===0?[seconds/86400,'day']:seconds%3600===0?[seconds/3600,'hour']:seconds%60===0?[seconds/60,'minute']:[seconds,'second'];
+  return `Unlimited data - ${amount} ${unit}${amount===1?'':'s'} after activation`;
+ }
+ if(snapshot.schemaVersion!==1||line.allowanceType!==undefined||typeof line.byteLimit!=='string'||!/^\d+$/.test(line.byteLimit)||BigInt(line.byteLimit)<1n)throw Error('invalid_invoice_allowance');
+ const bytes=BigInt(line.byteLimit),fraction=(bytes%1000000000n).toString().padStart(9,'0').replace(/0+$/,'');
+ const gigabytes=`${bytes/1000000000n}${fraction?`.${fraction}`:''}`,duration=line.validitySeconds%86400===0?`${line.validitySeconds/86400} days`:`${line.validitySeconds} seconds`;
+ return `${gigabytes} GB - ${duration} from first connection`;
+}
 
 // Embedded licensed fonts remove viewer substitution. Replace unsupported values
 // deterministically. The complete original strings remain in the snapshot.
@@ -27,6 +48,7 @@ function lines(value:string,font:PDFFont,size:number,width:number){
  if(line)result.push(line);return result;
 }
 export async function renderInvoicePdf(snapshot:InvoiceSnapshot):Promise<Buffer>{
+ const data=allowanceCaption(snapshot);
  const document=await PDFDocument.create();document.registerFontkit(fontkit);
  const [regularBytes,boldBytes]=await (fontFiles??=Promise.all([
   readFile(new URL('../assets/invoice-fonts/LiberationSans-Regular.ttf',import.meta.url)),
@@ -36,7 +58,7 @@ export async function renderInvoicePdf(snapshot:InvoiceSnapshot):Promise<Buffer>
  const blue=rgb(0.08,0.22,0.87),ink=rgb(0.10,0.15,0.23),muted=rgb(0.33,0.39,0.48),pale=rgb(0.94,0.96,1),lime=rgb(0.83,0.98,0.28);
  const page=document.addPage([595.28,841.89]),left=44,right=551.28,width=right-left;
  const receipt=snapshot.operator.issuerConfirmed===false;
- document.setTitle(`${snapshot.number} - ${snapshot.operator.brand} ${receipt?'payment receipt':'paid invoice'}`);document.setAuthor(snapshot.operator.name);document.setCreator('Pasofi');document.setProducer('Pasofi invoice renderer v1');
+ document.setTitle(`${snapshot.number} - ${snapshot.operator.brand} ${receipt?'payment receipt':'paid invoice'}`);document.setAuthor(snapshot.operator.name);document.setCreator('Pasofi');document.setProducer(`Pasofi invoice renderer v${snapshot.schemaVersion}`);
  document.setCreationDate(new Date(snapshot.issuedAt));document.setModificationDate(new Date(snapshot.issuedAt));document.setLanguage('en');
  const text=(value:string,x:number,y:number,size=10,strong=false,color=ink)=>page.drawText(printable(value,strong?bold:font),{x,y,size,font:strong?bold:font,color});
  const paragraph=(value:string,y:number,size=10,color=muted,maxWidth=width)=>{for(const line of lines(value,font,size,maxWidth)){text(line,left,y,size,false,color);y-=size+5;}return y;};
@@ -52,9 +74,6 @@ export async function renderInvoicePdf(snapshot:InvoiceSnapshot):Promise<Buffer>
  page.drawLine({start:{x:left,y:599},end:{x:right,y:599},thickness:1,color:rgb(0.83,0.87,0.94)});
  text('DESCRIPTION',left,575,9,true,muted);text('QTY',404,575,9,true,muted);text('AMOUNT',480,575,9,true,muted);
  text(snapshot.line.description,left,550,12,true);text('1',410,550,11);text(amount,right-bold.widthOfTextAtSize(amount,12),550,12,true);
- const bytes=BigInt(snapshot.line.byteLimit),fraction=(bytes%1000000000n).toString().padStart(9,'0').replace(/0+$/,'');
- const gigabytes=`${bytes/1000000000n}${fraction?`.${fraction}`:''}`,duration=snapshot.line.validitySeconds%86400===0?`${snapshot.line.validitySeconds/86400} days`:`${snapshot.line.validitySeconds} seconds`;
- const data=`${gigabytes} GB - ${duration} from first connection`;
  text(data,left,529,10,false,muted);text(`Bundle ${snapshot.line.bundleId}`,left,510,9,false,muted);
  page.drawRectangle({x:left,y:437,width,height:52,color:pale});
  text(snapshot.simulation?'SIMULATED TOTAL':'TOTAL PAID',left+14,457,11,true,blue);text(amount,right-14-bold.widthOfTextAtSize(amount,19),454,19,true,blue);

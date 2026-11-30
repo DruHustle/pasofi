@@ -1,3 +1,4 @@
+import {allowanceType,assertAllowanceContract,assertAllowanceSale,type AllowanceContractVersion} from './allowances.js';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {seal,unseal,type DeliveryKeys} from './delivery-crypto.js';
@@ -31,13 +32,16 @@ async function makeVoucher(client:PoolClient,source:{saleId:string}|{creditId:st
 }
 // The credit writer holds the credit lock and writes its delivery event in the same transaction.
 export async function createEcoCashVoucher(client:PoolClient,creditId:string,keys:DeliveryKeys):Promise<string>{
+ const credit=(await client.query('SELECT allowance_type FROM ecocash_credits WHERE id=$1 FOR UPDATE',[creditId])).rows[0];
+ if(!credit)throw new VoucherError('credit_unavailable');
+ if(allowanceType(credit)!=='metered')throw new VoucherError('time_only_ecocash_unsupported');
  return (await makeVoucher(client,{creditId},null,keys)).id;
 }
 // These domain functions are called only after the commerce boundary resolves
 // the current MFA-verified staff role and enforces its approved site scope.
-export type SaleOptions={replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both'|'paper';pairingCode?:string;phone?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
+export type SaleOptions={allowanceVersion?:AllowanceContractVersion;replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both'|'paper';pairingCode?:string;phone?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
 export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bundleId:string, requestKey:string, deliveryKey:DeliveryKeys,options:SaleOptions={}) {
- const commissionBps=options.commissionBps??0,delivery=options.delivery??'receipt';
+ const commissionBps=options.commissionBps??0,delivery=options.delivery??'receipt',version=options.allowanceVersion??1;
  // A paper handoff is a deliberate, separately persisted sale intent. Keep
  // the paired-private receipt default and reject mixed delivery authorities.
  if(!['receipt','sms','both','paper'].includes(delivery)||(delivery==='paper'&&(!options.siteInventory||options.pairingCode!==undefined||options.phone!==undefined)))throw new VoucherError('invalid_delivery');
@@ -50,7 +54,8 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${agentId}:${requestKey}`]);
   const previous=await client.query('SELECT * FROM agent_sales WHERE agent_id=$1 AND idempotency_key=$2',[agentId,requestKey]);
   if(previous.rowCount){
-    const sale=previous.rows[0],expectedFingerprint=sale.payment_method==='cash'?fingerprint:legacyFingerprint;
+    const sale=previous.rows[0];assertAllowanceContract(sale,version);
+    const baseFingerprint=sale.payment_method==='cash'?fingerprint:legacyFingerprint,expectedFingerprint=allowanceType(sale)==='time_only'?digest('allowance:time_only:'+baseFingerprint.toString('hex')):baseFingerprint;
     if(sale.site_id!==siteId || sale.bundle_id!==bundleId || (sale.request_hash&&!sale.request_hash.equals(expectedFingerprint))) throw new VoucherError('idempotency_conflict');
     if((await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[sale.id])).rowCount)return {saleId:sale.id,voucherId:null,code:'',replayed:true};
     const voucher=await client.query("SELECT * FROM issued_vouchers WHERE sale_id=$1 AND state IN ('valid','redeemed')",[sale.id]);
@@ -75,8 +80,9 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   if(options.siteInventory&&(!payment||payment.method!=='cash'||payment.confirmed!==true))throw new VoucherError('cash_confirmation_required');
   // A withdrawal and a new sale must agree on which committed first. Paid
   // retries above still recover the original invoice after withdrawal.
-  const product=await client.query('SELECT price_minor,currency,byte_limit::text,validity_seconds FROM bundle_versions WHERE id=$1 AND published=true FOR SHARE',[bundleId]);
+  const product=await client.query('SELECT price_minor,currency,byte_limit::text,validity_seconds,allowance_type FROM bundle_versions WHERE id=$1 AND published=true FOR SHARE',[bundleId]);
   if(!product.rowCount) throw new VoucherError('bundle_unavailable');
+  assertAllowanceSale(product.rows[0],version,siteId);
   if(options.siteInventory&&(!Number.isSafeInteger(payment!.amountMinor)||payment!.amountMinor!==product.rows[0].price_minor||payment!.currency!==product.rows[0].currency))throw new VoucherError('cash_amount_mismatch');
   let shiftId:string|null=null;
   if(options.siteInventory){
@@ -93,14 +99,15 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
    if(!pairing.rowCount)throw new VoucherError('pairing_unavailable');
    const reference=pairing.rows[0],terms=product.rows[0];
    if(reference.expires_at.getTime()<=Date.now())throw new VoucherError('pairing_unavailable');
-   if(reference.bundle_id!==bundleId||reference.site_id!==siteId||reference.price_minor!==terms.price_minor||reference.currency!==terms.currency||String(reference.byte_limit)!==String(terms.byte_limit)||reference.validity_seconds!==terms.validity_seconds)throw new VoucherError('pairing_terms_mismatch');
+   if(reference.bundle_id!==bundleId||reference.site_id!==siteId||reference.price_minor!==terms.price_minor||reference.currency!==terms.currency||String(reference.byte_limit)!==String(terms.byte_limit)||reference.validity_seconds!==terms.validity_seconds||allowanceType(reference)!==allowanceType(terms))throw new VoucherError('pairing_terms_mismatch');
    pairedCustomer=reference.customer_id;pairingId=reference.id;
   }
   if(options.siteInventory&&['receipt','both'].includes(delivery)&&!pairingId)throw new VoucherError('pairing_required');
   if(options.siteInventory&&['sms','both'].includes(delivery)&&(!options.phone||!/^263[0-9]{9}$/.test(options.phone)))throw new VoucherError('invalid_phone');
   const item=product.rows[0], saleId=randomUUID();
-  await client.query(`INSERT INTO agent_sales (id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,site_name,commission_bps,commission_minor,delivery,simulation,request_hash,payment_method,cash_received_minor,cash_confirmed_at,shift_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '30 days',$10,$11,$12,$13,$14,$15,$16,$17,CASE WHEN $16='cash' THEN now() ELSE NULL END,$18)`,[saleId,agentId,siteId,requestKey,bundleId,item.price_minor,item.currency,item.byte_limit,item.validity_seconds,siteName,commissionBps,Math.floor(item.price_minor*commissionBps/10000),delivery,options.simulation??true,options.siteInventory?fingerprint:legacyFingerprint,options.siteInventory?'cash':null,options.siteInventory?item.price_minor:null,shiftId]);
+  const baseFingerprint=options.siteInventory?fingerprint:legacyFingerprint,saleFingerprint=allowanceType(item)==='time_only'?digest('allowance:time_only:'+baseFingerprint.toString('hex')):baseFingerprint;
+  await client.query(`INSERT INTO agent_sales (id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,site_name,commission_bps,commission_minor,delivery,simulation,request_hash,payment_method,cash_received_minor,cash_confirmed_at,shift_id,allowance_type)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '30 days',$10,$11,$12,$13,$14,$15,$16,$17,CASE WHEN $16='cash' THEN now() ELSE NULL END,$18,$19)`,[saleId,agentId,siteId,requestKey,bundleId,item.price_minor,item.currency,item.byte_limit,item.validity_seconds,siteName,commissionBps,Math.floor(item.price_minor*commissionBps/10000),delivery,options.simulation??true,saleFingerprint,options.siteInventory?'cash':null,options.siteInventory?item.price_minor:null,shiftId,allowanceType(item)]);
   if(options.siteInventory)await client.query('UPDATE agent_site_inventory SET quantity=quantity-1 WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[agentId,siteId,bundleId]);
   else await client.query('UPDATE agent_inventory SET quantity=quantity-1 WHERE agent_id=$1 AND bundle_id=$2',[agentId,bundleId]);
   if(options.siteInventory){
@@ -114,12 +121,12 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   return {saleId,voucherId:voucher.id,code:voucher.code,replayed:false};
  });
 }
-export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false) {
+export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false,version:AllowanceContractVersion=1) {
  const code=normalized(raw);
  if(code.length!==16 || [...code].some(c=>!alphabet.includes(c))) throw new VoucherError('invalid_or_used');
  return tx(pool,async client=>{
   const codeHash=digest(code);
-  const result=await client.query(`SELECT v.*,s.bundle_id,s.byte_limit::text AS allowance,s.validity_seconds,s.sold_at,s.start_by,s.start_by>=now() AS usable,d.paired_customer_id
+  const result=await client.query(`SELECT v.*,s.bundle_id,s.allowance_type,s.byte_limit::text AS allowance,s.validity_seconds,s.sold_at,s.start_by,s.start_by>=now() AS usable,d.paired_customer_id
     FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id LEFT JOIN agent_sale_deliveries d ON d.sale_id=s.id WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash]);
   let v=result.rows[0];
   if(!v && demo) {
@@ -127,13 +134,14 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
     // the voucher state must remain eligible until the entitlement write commits.
     const credit=(await client.query(`SELECT c.id FROM ecocash_credits c JOIN issued_vouchers v ON v.ecocash_credit_id=c.id
       WHERE v.code_hash=$1 AND c.environment='simulation' AND c.state='issued' FOR UPDATE OF c`,[codeHash])).rows[0];
-    if(credit) v=(await client.query(`SELECT v.*,c.bundle_id,c.byte_limit::text AS allowance,c.validity_seconds,
+    if(credit) v=(await client.query(`SELECT v.*,c.bundle_id,c.allowance_type,c.byte_limit::text AS allowance,c.validity_seconds,
       c.paid_at AS sold_at,c.start_by,c.start_by>=clock_timestamp() AS usable
       FROM issued_vouchers v JOIN ecocash_credits c ON c.id=v.ecocash_credit_id WHERE c.id=$1 AND v.code_hash=$2 FOR UPDATE OF v`,[credit.id,codeHash])).rows[0];
   }
   if(!v)throw new VoucherError('invalid_or_used');
   if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
   if(v.paired_customer_id&&v.paired_customer_id!==customerId)throw new VoucherError('invalid_or_used');
+  assertAllowanceContract(v,version);
   if(v.state==='redeemed' && v.redeemed_by===customerId){
     const prior=await client.query('SELECT id FROM purchase_entitlements WHERE source_voucher_id=$1',[v.id]);
     if(!prior.rowCount) throw new VoucherError('unavailable');
@@ -141,8 +149,8 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
   }
   if(v.state!=='valid' || !v.usable) throw new VoucherError('invalid_or_used');
   const entitlementId=randomUUID();
-  await client.query(`INSERT INTO purchase_entitlements (id,order_id,source_voucher_id,customer_id,bundle_id,byte_limit,validity_seconds,purchased_at,start_by)
-    VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8)`,[entitlementId,v.id,customerId,v.bundle_id,v.allowance,v.validity_seconds,v.sold_at,v.start_by]);
+  await client.query(`INSERT INTO purchase_entitlements (id,order_id,source_voucher_id,customer_id,bundle_id,byte_limit,validity_seconds,purchased_at,start_by,allowance_type)
+    VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9)`,[entitlementId,v.id,customerId,v.bundle_id,v.allowance,v.validity_seconds,v.sold_at,v.start_by,allowanceType(v)]);
   await client.query("UPDATE issued_vouchers SET state='redeemed',redeemed_by=$2 WHERE id=$1",[v.id,customerId]);
   return {entitlementId,replayed:false};
  });

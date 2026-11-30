@@ -1,3 +1,4 @@
+import {allowanceType,assertAllowanceContract,assertAllowanceSale,allowanceSaleAvailable,type AllowanceContractVersion} from './allowances.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {eligibleMethod,SETTLEMENT_PROVIDERS,type PaymentAdapter as Adapter,type MethodEligibility as Eligibility} from './payment-provider.js';
@@ -10,13 +11,14 @@ async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{co
 // persistContext runs in the attempt-creation transaction, so provider-specific
 // context (e.g. a sealed payer number) is durable before any provider call.
 export async function beginProviderPayment(pool:Pool,customerId:string,orderId:string,requestKey:string,siteId:string,methodCode:string,eligibility:Eligibility,adapter:Adapter,
- persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>,siteAvailable?:(client:PoolClient)=>Promise<boolean>){
+ persistContext?:(client:PoolClient,attemptId:string)=>Promise<void>,authorizeAgent?:(row:AgentCheckoutRow)=>Promise<void>,siteAvailable?:(client:PoolClient)=>Promise<boolean>,allowanceVersion:AllowanceContractVersion=1){
  if(!SETTLEMENT_PROVIDERS.includes(adapter.provider))throw new PaymentError('provider_unavailable');
  customerId=customerId.toLowerCase();orderId=orderId.toLowerCase();requestKey=requestKey.toLowerCase();siteId=siteId.toLowerCase();
  const attempt=await tx(pool,async client=>{
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`${customerId}:${requestKey}`]);
   const order=await client.query('SELECT * FROM purchase_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE',[orderId,customerId]);
   if(!order.rowCount)throw new PaymentError('order_not_found');
+  assertAllowanceContract(order.rows[0],allowanceVersion);
   const attribution=await lockAgentCheckoutForOrder(client,orderId);
   // PostgreSQL can evaluate a SELECT projection before waiting for its row lock.
   // Check the deadline on a fresh statement after acquiring the order.
@@ -30,7 +32,7 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
    // A lost response may still require remote creation. Recheck the site after
    // acquiring the order lock, while preserving read-only recovery of this
    // exact attempt when a concurrent pause has already committed.
-   const canInitiate=payable&&agentReplayAllowed&&(!siteAvailable||row.provider_reference||!['initiating','unknown'].includes(row.state)||await siteAvailable(client));
+   const canInitiate=payable&&agentReplayAllowed&&allowanceSaleAvailable(order.rows[0],siteId)&&(!siteAvailable||row.provider_reference||!['initiating','unknown'].includes(row.state)||await siteAvailable(client));
    const age=(Date.now()-new Date(row.created_at).getTime())/1000;
    if(canInitiate&&!row.provider_reference&&row.state==='initiating'&&adapter.initiationReplaySeconds!==undefined
     &&Number.isFinite(age)&&age>=0&&age<adapter.initiationReplaySeconds){
@@ -43,6 +45,7 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
    }
    return {created:false,payable:!!canInitiate,row,order:order.rows[0],attribution};
   }
+  assertAllowanceSale(order.rows[0],allowanceVersion,siteId);
   if(!payable)throw new PaymentError('order_not_payable');
   // The boundary locks the current site row until this attempt commits. Its
   // earlier public availability read alone cannot serialize a site pause.
@@ -57,7 +60,7 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
    await reserveAgentCheckout(client,attribution,order.rows[0],siteId,methodCode,adapter.provider);
   }
   const id=randomUUID();
-  const created=await client.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state) VALUES ($1,$2,$3,$4,$5,$6,$7,'initiating') RETURNING *",[id,orderId,customerId,requestKey,siteId,methodCode,adapter.provider]);
+  const created=await client.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,allowance_contract_version,state) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'initiating') RETURNING *",[id,orderId,customerId,requestKey,siteId,methodCode,adapter.provider,allowanceVersion]);
   if(persistContext)await persistContext(client,id);
   return {created:true,payable,row:created.rows[0],order:order.rows[0],attribution};
  });
@@ -71,6 +74,7 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
   // must still satisfy today's merchant/method/site qualification. A known
   // reference remains readable above and can always reconcile existing money.
   if(replay){
+   assertAllowanceSale(attempt.order,allowanceVersion,siteId);
    const method=eligibility?.method as {code?:unknown}|undefined;
    if(method?.code!==methodCode||!eligibleMethod(method,attempt.order.currency,attempt.order.price_minor,eligibility.merchantEnabledCodes,eligibility.siteQualifiedCodes))throw new PaymentError('method_not_qualified');
    if(attempt.attribution){if(!authorizeAgent)throw new AgentCheckoutError('agent_checkout_unavailable');await authorizeAgent(attempt.attribution);}
@@ -126,12 +130,12 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
   return {attemptId:attempt.row.id,state:'unknown',redirectUrl:null};
  }
 }
-export async function expireUnusedOrder(pool:Pool,customerId:string,orderId:string){
+export async function expireUnusedOrder(pool:Pool,customerId:string,orderId:string,version:AllowanceContractVersion=1){
  return tx(pool,async client=>{
-  const found=await client.query(`SELECT purchase_mode,status,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
+  const found=await client.query(`SELECT purchase_mode,status,allowance_type,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
    FROM purchase_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE`,[orderId,customerId]);
   if(!found.rowCount)throw new PaymentError('order_not_found');
-  const order=found.rows[0];
+  const order=found.rows[0];assertAllowanceContract(order,version);
   if(order.purchase_mode!=='checkout')throw new PaymentError('wrong_order_mode');
   if(order.expired_unused_at)return {orderId,state:'expired_unused',safeToRequote:true,replayed:true};
   if(order.status!=='awaiting_payment')throw new PaymentError('order_not_expirable');
@@ -162,7 +166,7 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
  if(status.state==='pending')return {state:'pending'};
  if(!['verified_success','failed','reversed'].includes(status.state))return {state:'unable_to_verify'};
  return tx(pool,async client=>{
-  const rows=await client.query(`SELECT a.*,o.price_minor,o.currency,o.bundle_id,o.byte_limit::text,o.validity_seconds,o.status AS order_status
+  const rows=await client.query(`SELECT a.*,o.price_minor,o.currency,o.bundle_id,o.byte_limit::text,o.validity_seconds,o.allowance_type,o.status AS order_status
     FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id WHERE a.id=$1 FOR UPDATE OF a,o`,[attemptId]);
   if(!rows.rowCount)throw new PaymentError('reference_unavailable');
   const a=rows.rows[0];
@@ -260,7 +264,7 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
    await client.query("UPDATE provider_payment_attempts SET state='review',updated_at=now() WHERE id=$1",[attemptId]);return {state:'pending_review'};
   }
   const entitlementId=randomUUID();
-  await client.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES ($1,$2,$3,$4,$5,$6,now()+interval '30 days')",[entitlementId,a.order_id,a.customer_id,a.bundle_id,a.byte_limit,a.validity_seconds]);
+  await client.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,allowance_type,start_by) VALUES ($1,$2,$3,$4,$5,$6,$7,now()+interval '30 days')",[entitlementId,a.order_id,a.customer_id,a.bundle_id,a.byte_limit,a.validity_seconds,allowanceType(a)]);
   await client.query('UPDATE verified_charges SET fulfilled_entitlement_id=$2 WHERE id=$1',[chargeId,entitlementId]);
   await client.query("UPDATE purchase_orders SET status='payment_confirmed' WHERE id=$1",[a.order_id]);
   await client.query("UPDATE provider_payment_attempts SET state='succeeded',updated_at=now() WHERE id=$1",[attemptId]);

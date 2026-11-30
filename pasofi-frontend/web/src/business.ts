@@ -1,13 +1,28 @@
 import { ApiError } from './api';
 
+import { validAllowanceTerms, type AllowanceTerms, type TimeOnlyAllowance, type MeteredAllowance } from './allowance-contract';
+export { allowanceDataLabel, isMetered, isTimeOnly, validAllowanceTerms, validCamelAllowanceTerms } from './allowance-contract';
+export type { AllowanceTerms, CamelAllowanceTerms, AllowanceType } from './allowance-contract';
+
 export type Capabilities = {
+  allowanceContractVersion?: 2;
   demo: boolean; paymentMode: 'disabled' | 'mock' | 'sandbox' | 'production';
   paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
   routerFleet?: boolean; routerFleetWrite?: boolean;
 };
-export type Product = { id: string; price_minor: number; currency: string; byte_limit: string; validity_seconds: number };
+export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
+export type TimeOnlyProduct = Product & TimeOnlyAllowance;
+export type MeteredProduct = Product & MeteredAllowance;
+export function validProduct(value: unknown): value is Product {
+  if (!value || typeof value !== 'object') return false;
+  const product = value as Product;
+  return typeof product.id === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(product.id)
+    && Number.isSafeInteger(product.price_minor) && product.price_minor > 0
+    && typeof product.currency === 'string' && /^[A-Z]{3}$/.test(product.currency)
+    && validAllowanceTerms(product) && Number.isSafeInteger(product.validity_seconds) && product.validity_seconds > 0;
+}
 export type Site = { id: string; name: string; enabled?: boolean; version?: string; cashSalesApproved?: boolean };
 export type CashEvidence = { method: 'cash' | 'unrecorded'; evidence: 'agent_attestation' | 'unrecorded'; receivedMinor: number | null; currency: string | null; confirmedAt: string | null; confirmedBy: string | null };
 export function cashDescription(payment: CashEvidence | undefined, simulation: boolean) {
@@ -24,6 +39,7 @@ export const money = (minor: number, currency = 'USD') => new Intl.NumberFormat(
 export const localDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.') {
   if (!(error instanceof ApiError)) return fallback;
+  if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe; account recovery and disconnect remain available.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
   if (error.status === 403) return 'This action is not available for your account or assigned site. Refresh your account permissions.';
@@ -40,6 +56,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     staff_mfa_required: 'Verify your staff sign-in again to manage access.',
     staff_administration_unavailable: 'Staff invitations and access requests are temporarily unavailable.',
     staff_review_conflict: 'This request changed. Refresh access requests before reviewing it again.',
+    credential_contract_conflict: 'Your earlier hotspot sign-in was prepared before this update. Keep the original request and wait for its expiry before preparing another connection; do not start a second request.',
     no_usable_entitlement: 'Your account has no bundle eligible for a new hotspot session. Check the remaining data and validity of your bundles.',
     accounting_review_required: 'Your previous connection needs an accounting review. Contact your PasoFi agent before reconnecting.',
     session_pending_or_active: 'A hotspot session is still open. Check its status before starting another connection.',

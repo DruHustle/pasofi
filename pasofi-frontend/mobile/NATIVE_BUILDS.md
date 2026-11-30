@@ -303,6 +303,12 @@ bundle and inspect the payment choices. They may use one explicitly offered
 log. Unknown availability remains unqualified. An observed service pause or
 disabled checkout never emits a positive purchase marker.
 
+Android accessibility can expose a card button underneath the fixed bottom bar.
+Before choosing an offer, retry or payment tab, the observer positions its real
+bounds between the shared header and navigation using bounded page swipes. It
+retains each observed frame and refuses to tap if the control remains covered;
+the same checkout and untouched-consent assertions still determine acceptance.
+
 `PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED` records the actual two payment
 tabs. `PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED` requires the offered mobile
 method label `Card or mobile wallet` and its provider limits to be visible. The

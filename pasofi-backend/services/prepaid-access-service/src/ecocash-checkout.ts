@@ -18,8 +18,8 @@ import {EcoCashOnlinePaymentsClient,normalizeEcoCashMsisdn,prepareEcoCashPayment
 import type {PaymentAdapter,PaymentInput,PaymentTerms,VerifiedStatus} from './payment-provider.js';
 
 export const ECOCASH_METHOD_CODE='ECOCASH';
-// Bundle prices are USD 0.50–10.00. Confirm the merchant agreement's limits
-// during qualification; these are conservative application bounds.
+// Confirm the merchant agreement's limits during qualification; these are
+// conservative application bounds, not a published bundle price range.
 export const ECOCASH_METHOD={active:true,code:ECOCASH_METHOD_CODE,name:'EcoCash',currencies:['USD'],minimumAmount:'0.50',maximumAmount:'500.00'};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -67,6 +67,13 @@ const aad=(attemptId:string)=>`ecocash:checkout:${attemptId}`;
 // Runs inside the attempt-creation transaction, so the payer context exists
 // before any provider call can be made for this attempt.
 export async function persistEcoCashContext(client:PoolClient,config:EcoCashCheckoutConfiguration,attemptId:string,msisdn:string){
+ // This adapter has not qualified time-only products. Enforce the boundary
+ // under the same order lock even when called directly outside HTTP checkout.
+ const order=(await client.query(`SELECT o.allowance_type FROM provider_payment_attempts a
+  JOIN purchase_orders o ON o.id=a.order_id AND o.customer_id=a.customer_id
+  WHERE a.id=$1 FOR UPDATE OF o,a`,[attemptId])).rows[0];
+ if(order?.allowance_type==='time_only')throw new EcoCashCheckoutError('time_only_ecocash_unsupported');
+ if(!order||order.allowance_type!=='metered')throw new EcoCashCheckoutError('ecocash_context_unavailable');
  const sealed=seal(msisdn,config.keys,aad(attemptId));
  await client.query(`INSERT INTO ecocash_checkout_contexts(attempt_id,environment,merchant_code,payer_key_id,payer_iv,payer_cipher,payer_tag,payer_hint)
   VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[attemptId,config.client.environment,config.client.merchantCode,sealed.keyId,sealed.iv,sealed.cipher,sealed.tag,msisdn.slice(-3)]);

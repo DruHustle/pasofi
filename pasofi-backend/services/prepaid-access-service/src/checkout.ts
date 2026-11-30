@@ -1,3 +1,4 @@
+import {allowanceType,allowanceRow,assertAllowanceContract,assertAllowanceSale,allowanceFailure} from './allowances.js';
 import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
@@ -82,13 +83,15 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
  const adapter=adapters[0]??null;
  if(stripeAdapter)registerStripeWebhook(app,pool,stripeAdapter);
  async function account(request:FastifyRequest,reply:FastifyReply){if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
- app.get('/v1/payments/methods',async(request,reply)=>{
+ for(const version of [1,2] as const) app.get(`/v${version}/payments/methods`,async(request,reply)=>{
   if(!config.enabled||!adapter)return reply.code(404).send({error:'payments_disabled'});
   const q=object(request.query);if(typeof q.siteId!=='string'||!uuid.test(q.siteId)||typeof q.bundleId!=='string')return reply.code(400).send({error:'site_and_bundle_required'});
   try{
    const product=(await pool.query('SELECT b.* FROM bundle_versions b,sales_locations s WHERE b.id=$1 AND b.published AND s.id=$2 AND s.enabled',[q.bundleId,q.siteId])).rows[0];
    if(!product)return reply.code(404).send({error:'site_or_bundle_unavailable'});
-   const list=methods(offers,q.siteId.toLowerCase());
+   assertAllowanceSale(product,version,q.siteId.toLowerCase());
+   const compatibleOffers=allowanceType(product)==='time_only'?offers.filter(offer=>!(offer.adapter instanceof EcoCashCheckoutAdapter)):offers;
+   const list=methods(compatibleOffers,q.siteId.toLowerCase());
    const available=list.items.filter(m=>eligibleMethod(m,product.currency,product.price_minor,list.merchant,list.site));
    const qualified=list.items.filter(m=>m.active&&list.merchant.has(m.code)&&list.site.has(m.code));
    const currencyMethods=qualified.filter(m=>m.currencies.includes(product.currency));
@@ -104,9 +107,9 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    return {enabled:true,mode:config.mode,simulation:config.mode!=='production',unavailableReason,
     ...(minimumMinor!==undefined?{minimumMinor,currency:product.currency}:{}),...(maximumMinor!==undefined?{maximumMinor,currency:product.currency}:{}),
     methods:available.map(m=>({code:m.code,name:m.name,currency:product.currency,minMinor:parseMinorUnits(m.minimumAmount),maxMinor:parseMinorUnits(m.maximumAmount)}))};
-  }catch{return reply.code(503).send({error:'payment_methods_unavailable'});}
+  }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_methods_unavailable'});}
  });
- app.post<{Params:{id:string}}>('/v1/orders/:id/checkout',{
+ for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/checkout`,{
   config:{rateLimit:{max:10,timeWindow:'1 minute'}},
   preValidation:async(_request,reply)=>{if(!adapter||(!config.enabled&&!stripeAdapter))return reply.code(404).send({error:'payments_disabled'});},
   schema:{body:{type:'object',required:['siteId','methodCode'],additionalProperties:false,properties:{siteId:{type:'string'},methodCode:{type:'string',maxLength:40},payerMsisdn:{type:'string',maxLength:16}}}},
@@ -116,8 +119,9 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
   const b=object(request.body),key=request.headers['idempotency-key'];
   if(!uuid.test(request.params.id)||typeof key!=='string'||!uuid.test(key)||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.methodCode!=='string')return reply.code(400).send({error:'invalid_checkout'});
   try{
-   const order=(await pool.query('SELECT purchase_mode FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
+   const order=(await pool.query('SELECT purchase_mode,allowance_type FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
    if(!order)return reply.code(404).send({error:'order_not_found'});
+   assertAllowanceContract(order,version);
    if(order.purchase_mode!=='checkout')return reply.code(409).send({error:'wrong_order_mode'});
    const previous=(await pool.query('SELECT * FROM provider_payment_attempts WHERE customer_id=$1 AND request_key=$2',[id,key.toLowerCase()])).rows[0];
    if(previous&&(previous.order_id!==request.params.id.toLowerCase()||previous.site_id!==b.siteId.toLowerCase()||previous.method_code!==b.methodCode))throw new PaymentError('idempotency_conflict');
@@ -125,6 +129,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const list=methods(offers,b.siteId),offer=offers.find(o=>o.item.code===b.methodCode),method=offer?.item;
    const chosen=(previous?adapters.find(a=>a.provider===previous.provider):undefined)??offer?.adapter??adapter;
    if(previous&&chosen.provider!==previous.provider)throw new PaymentError('provider_unavailable');
+   if(!previous&&allowanceType(order)==='time_only'&&chosen instanceof EcoCashCheckoutAdapter)throw new EcoCashCheckoutError('time_only_ecocash_unsupported');
    let result:{attemptId:string;state:string;redirectUrl:string|null;failureCode?:string};
    if(!config.enabled||!location.rowCount){
     if(!previous)return reply.code(!config.enabled?404:409).send({error:!config.enabled?'payments_disabled':'site_unavailable'});
@@ -135,22 +140,23 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
     let persist:((client:import('pg').PoolClient,attemptId:string)=>Promise<void>)|undefined;
     if(chosen instanceof EcoCashCheckoutAdapter&&!previous){const msisdn=payerNumber(b.payerMsisdn);persist=(client,attemptId)=>persistEcoCashContext(client,chosen.config,attemptId,msisdn);}
     result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row),async client=>
-     !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount);
+     !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount,version);
    }
    return {...result,redirectUrl:null,simulation:SIMULATED_PROVIDERS.includes(chosen.provider),
     ...(chosen instanceof StripeAdapter?{stripe:await stripePresentation(pool,id,result.attemptId,chosen)}:{}),
     ...(chosen instanceof EcoCashCheckoutAdapter?{ecocash:await ecocashPresentation(pool,id,result.attemptId)}:{}),
    };
   }catch(error){
+   if(allowanceFailure(reply,error))return reply;
    if(error instanceof EcoCashCheckoutError)return reply.code(400).send({error:error.code});
    return reply.code(error instanceof AgentCheckoutError?error.status:error instanceof PaymentError?409:503).send({error:error instanceof PaymentError||error instanceof AgentCheckoutError?error.code:'payment_unavailable'});
   }
  });
- app.get<{Params:{id:string}}>('/v1/orders/:id/status',async(request,reply)=>{
+ for(const version of [1,2] as const) app.get<{Params:{id:string}}>(`/v${version}/orders/:id/status`,async(request,reply)=>{
   const id=await account(request,reply);if(!id)return;
   if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
   try {
-   const order=(await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,status,created_at,quote_expires_at,purchase_mode,expired_unused_at FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
+   const order=(await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode,expired_unused_at FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
    if(!order)return reply.code(404).send({error:'order_not_found'});
    const attempts=(await pool.query('SELECT id,provider,state,initiation_failure_code AS "failureCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
    const provenance=(await pool.query("SELECT COALESCE(bool_and(provider=ANY($3::text[])),false) AS simulated FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2",[order.id,id,SIMULATED_PROVIDERS])).rows[0];
@@ -158,16 +164,16 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const review=(await pool.query('SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL LIMIT 1',[order.id])).rowCount;
    const charges=(await pool.query('SELECT state,fulfilled_entitlement_id FROM verified_charges WHERE order_id=$1',[order.id])).rows;
    const fulfillmentState=review?'pending_review':e?.revoked_at?'reversed':charges.some(c=>c.state==='succeeded'&&c.fulfilled_entitlement_id===e?.id)?'fulfilled':charges.some(c=>c.state==='reversed')?'reversed':'unconfirmed';
-   return {order:(await withAgentCheckoutSources(pool,[order]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,simulation:order.purchase_mode==='demo'||provenance.simulated};
-  }catch{return reply.code(503).send({error:'payment_unavailable'});}
+   return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,simulation:order.purchase_mode==='demo'||provenance.simulated};
+  }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}
  });
- app.post<{Params:{id:string}}>('/v1/orders/:id/expire-unused',{config:{rateLimit:{max:10,timeWindow:'1 minute'}},schema:{body:{type:'object',additionalProperties:false}}},async(request,reply)=>{
+ for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/expire-unused`,{config:{rateLimit:{max:10,timeWindow:'1 minute'}},schema:{body:{type:'object',additionalProperties:false}}},async(request,reply)=>{
   const id=await account(request,reply);if(!id)return;
   if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
-  try{return await expireUnusedOrder(pool,id,request.params.id);}
-  catch(error){return reply.code(error instanceof PaymentError?(error.code==='order_not_found'?404:409):503).send({error:error instanceof PaymentError?error.code:'payment_unavailable'});}
+  try{return await expireUnusedOrder(pool,id,request.params.id,version);}
+  catch(error){return allowanceFailure(reply,error)??reply.code(error instanceof PaymentError?(error.code==='order_not_found'?404:409):503).send({error:error instanceof PaymentError?error.code:'payment_unavailable'});}
  });
- if(mock)app.post<{Params:{id:string}}>('/v1/orders/:id/mock-payment',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{const id=await account(request,reply);if(!id)return;const b=object(request.body);if(!uuid.test(request.params.id)||!['success','failed','reversed'].includes(b.outcome))return reply.code(400).send({error:'invalid_mock_outcome'});try{const target=(await pool.query('SELECT m.reference,m.state,a.id AS attempt_id FROM mock_provider_payments m JOIN provider_payment_attempts a ON a.provider_reference=m.reference JOIN purchase_orders o ON o.id=m.order_id WHERE o.id=$1 AND o.customer_id=$2 AND o.purchase_mode=\'checkout\' AND a.provider=\'mock\' ORDER BY a.created_at DESC LIMIT 1',[request.params.id,id])).rows[0];if(!target)return reply.code(404).send({error:'order_not_found'});const next=b.outcome==='success'?'verified_success':b.outcome;if(target.state==='reversed'&&next!=='reversed')return reply.code(409).send({error:'reversal_is_final'});await pool.query("UPDATE mock_provider_payments SET state=$2 WHERE reference=$1 AND (state<>'reversed' OR $2='reversed')",[target.reference,next]);return {...await reconcileProviderPayment(pool,target.attempt_id,mock),simulation:true};}catch{return reply.code(503).send({error:'payment_unavailable'});}});
+ if(mock)for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/mock-payment`,{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{const id=await account(request,reply);if(!id)return;const b=object(request.body);if(!uuid.test(request.params.id)||!['success','failed','reversed'].includes(b.outcome))return reply.code(400).send({error:'invalid_mock_outcome'});try{const target=(await pool.query('SELECT m.reference,m.state,a.id AS attempt_id,o.allowance_type FROM mock_provider_payments m JOIN provider_payment_attempts a ON a.provider_reference=m.reference JOIN purchase_orders o ON o.id=m.order_id WHERE o.id=$1 AND o.customer_id=$2 AND o.purchase_mode=\'checkout\' AND a.provider=\'mock\' ORDER BY a.created_at DESC LIMIT 1',[request.params.id,id])).rows[0];if(!target)return reply.code(404).send({error:'order_not_found'});assertAllowanceContract(target,version);const next=b.outcome==='success'?'verified_success':b.outcome;if(target.state==='reversed'&&next!=='reversed')return reply.code(409).send({error:'reversal_is_final'});await pool.query("UPDATE mock_provider_payments SET state=$2 WHERE reference=$1 AND (state<>'reversed' OR $2='reversed')",[target.reference,next]);return {...await reconcileProviderPayment(pool,target.attempt_id,mock),simulation:true};}catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}});
  let running:Promise<void>|undefined,timer:ReturnType<typeof setInterval>|undefined;
  // Each provider's worker claims only its own jobs; one provider's outage
  // cannot block reconciliation for another.
