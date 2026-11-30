@@ -181,7 +181,9 @@ for (const platform of ['ios', 'android'] as const) {
     const registrations={issuer,audience:'https://api.pasofi.test',ios:'pasofi_apple_test_client',android:'pasofi_android_test_client',renewal:true};
     const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
     const encode=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url');
-    let authorization: URLSearchParams | undefined, established=false, readHistory=false;
+    let authorization: URLSearchParams | undefined, established=false, readHistory=false, authorizations=0;
+    let releaseAuthorization!: () => void;
+    const authorizationReturn = new Promise<void>(resolve => { releaseAuthorization = resolve; });
     await page.route(issuer+'**',async route=>{
       const url=new URL(route.request().url());
       const headers={'access-control-allow-origin':'*','access-control-allow-methods':'POST, GET, OPTIONS',
@@ -229,18 +231,29 @@ for (const platform of ['ios', 'android'] as const) {
       expect(authorization.get('prompt')).toBeNull();
       expect(authorization.get('scope')).toBe('openid offline_access');
       expect(authorization.get('acr_values')).toBe('urn:onesa:authentication:pasofi-customer');
+      authorizations++; await authorizationReturn;
       return callback+'?code=sample&state='+authorization.get('state');
     }});
     await page.goto(configuredBaseURL);
     await page.getByRole('button',{name:'My PasoFi',exact:true}).click();
     await page.getByRole('button',{name:'History',exact:true}).first().click();
-    await page.getByRole('link',{name:'Sign up',exact:true}).click();
+    await expect(page.getByRole('navigation', { name: 'Account tools' })).toHaveCount(0);
+    await page.locator('.customer-session-notice').getByRole('link',{name:'Sign up',exact:true}).click();
+    const opening = page.getByRole('button', { name: 'Opening sign-in…', exact: true });
+    await expect(opening).toBeVisible(); await expect(opening).toBeDisabled();
+    await expect.poll(() => authorizations).toBe(1);
+    await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('online')); });
+    await expect(opening).toBeVisible(); await expect(opening).toBeDisabled();
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toHaveCount(0);
+    expect(authorizations).toBe(1);
+    releaseAuthorization();
     // The Android system-browser deep link is asynchronous. Wait for the
     // server-side session exchange and protected history read, not a fixed delay.
     await expect.poll(() => established && readHistory, { timeout: 15000 }).toBe(true);
     await expect(page.getByText('Bundle reference: '+orderId)).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('heading',{name:'Your activity'})).toBeVisible();
     expect(readHistory).toBe(true);expect(established).toBe(true);
+    expect(authorizations).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-customer-token');
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-rotating-token');
     expect(await page.evaluate(()=>(window as any).browserApiFetches)).toBe(0);
@@ -321,11 +334,48 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
     await expect(page.getByRole('link',{name:'Continue to PasoFi account on the web',exact:true})).toHaveAttribute('href','https://pasofi.mobile.onesa.eu/#account');
     await expect(page.getByRole('link',{name:'Sign up',exact:true})).toHaveAttribute('href','https://account.onesa.eu/register?audience=user&product=pasofi&platform=ios');
     await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
-    expect(requests.length).toBeGreaterThan(0); expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/capabilities']));
+    // The public response was already read at launch. Reusing it may
+    // withhold account access, but must not start any private request.
+    expect(requests).toHaveLength(0);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
 }
 
+
+test('signed-out History and Account keep contextual authentication and guest recovery without top tools', async ({ page, configuredBaseURL }) => {
+  const requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path === '/api/capabilities') return reply(capabilities);
+    if (request.path === '/api/session') return reply({ error: 'not_authenticated' }, 401);
+    if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, handoff: true });
+    return availableCatalogueReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  for (const [label, heading] of [['History', 'Your activity'], ['Account', 'Your account']]) {
+    await page.getByRole('navigation', { name: /^(Main|Account) navigation$/ }).getByRole('button', { name: label, exact: true }).click();
+    const title = page.getByRole('heading', { name: heading, exact: true });
+    await expect(title).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Account tools' })).toHaveCount(0);
+    for (const name of ['← Back to PasoFi', 'My WiFi', 'My account', 'Recover']) {
+      await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+    }
+    const entry = page.locator('.customer-session-notice');
+    await expect(entry.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(entry.getByRole('link', { name: 'Sign up', exact: true })).toHaveAttribute('href', 'https://account.onesa.eu/register?audience=user&product=pasofi&platform=ios');
+    const titleFrame = (await title.boundingBox())!, entryFrame = (await entry.boundingBox())!;
+    expect(entryFrame.y).toBeGreaterThanOrEqual(titleFrame.y + titleFrame.height);
+    await entry.getByRole('button', { name: 'Recover an existing account', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Recover your account', exact: true })).toBeVisible();
+    await expect(page.getByLabel('Account reference', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Recovery key', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close recovery', exact: true }).click();
+    await expect(title).toBeVisible();
+  }
+  await page.locator('.customer-session-notice').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
 
 const recoveryBundle = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
 const openCatalogueCapabilities = { ...capabilities, paymentMode: 'production', paymentCheckout: true };
@@ -389,15 +439,25 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
         return !!heading && heading.top >= topBar.bottom - 1;
       })).toBe(true);
     }
+    async function compactOwnedAccount() {
+      await expect(page.getByRole('navigation', { name: 'Account tools' })).toHaveCount(0);
+      for (const name of ['← Back to PasoFi', 'My WiFi', 'My account', 'Recover', 'Sign in']) {
+        await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+      }
+      await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
+    }
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
+    await compactOwnedAccount();
     if (viewport.width === 390) await page.screenshot({ path: testInfo.outputPath('history-header.png') });
     await stableHeader();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+    await compactOwnedAccount();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
     await stableHeader();
     await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
@@ -412,7 +472,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['My WiFi', 'My WiFi']]) {
       if (action === 'My WiFi') {
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
-        await page.getByRole('navigation', { name: 'Account tools' }).getByRole('button', { name: 'My WiFi', exact: true }).click();
+        await page.getByRole('navigation', { name: 'Account sections' }).getByRole('button', { name: 'Wi-Fi', exact: true }).click();
       } else await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await stableHeader();
@@ -580,7 +640,7 @@ test('a native pin selected before the zoom frame keeps its actions visible afte
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
-for (const [width, height] of [[320, 844], [320, 640], [390, 844]]) test('native Hotspot locations keeps address, copy and directions actions inside one selected pin at ' + width + 'px' + (height === 640 ? ' with 640px height' : ''), async ({ page, configuredBaseURL }, testInfo) => {
+for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], [844, 390]]) test('native Hotspot locations keeps address, copy and directions actions inside one selected pin at ' + width + 'px' + (height === 640 ? ' with 640px height' : ''), async ({ page, configuredBaseURL }, testInfo) => {
   await page.setViewportSize({ width, height });
   let tileRequests = 0;
   await page.route('https://tile.openstreetmap.org/**', async route => { tileRequests++; await route.fulfill({ contentType: 'image/png', body: mapTile }); });
@@ -599,7 +659,20 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844]]) test('native
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
   const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
-  await expect(locations.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true })).toBeVisible();
+  const guidance = locations.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true });
+  await expect(guidance).toBeVisible();
+  await expect(map).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+  const mapBox = await map.boundingBox(), guidanceBox = await guidance.boundingBox();
+  expect(mapBox!.height).toBeGreaterThanOrEqual(280);
+  expect(guidanceBox!.y).toBeGreaterThanOrEqual(mapBox!.y + mapBox!.height);
+  if (height >= 640) {
+    const navigationBox = await page.getByRole('navigation', { name: 'Main navigation', exact: true }).boundingBox();
+    const unusedSpace = navigationBox!.y - (guidanceBox!.y + guidanceBox!.height);
+    expect(unusedSpace).toBeGreaterThanOrEqual(0);
+    expect(unusedSpace).toBeLessThanOrEqual(16);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(height + 1);
+  }
   await expect(locations.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
@@ -1161,9 +1234,9 @@ for (const failedPath of ['/api/capabilities', '/api/bundles']) {
     await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
     await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
     phase = 'return';
-    await page.getByRole('button', { name: failedPath === '/api/bundles' ? 'Bundles' : '← Back to PasoFi', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
-    expect(requests.filter(record => record.phase === 'return').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+    expect(requests.filter(record => record.phase === 'return').map(record => record.request.path)).toEqual(['/api/bundles']);
     expect(requests.every(record => record.request.method === 'GET')).toBe(true);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
@@ -1232,56 +1305,195 @@ for (const patch of [{ paymentCheckout: false }, { mobileCookies: false }, { nat
   });
 }
 
-for (const initialStatus of ['pending', 'ready'] as const) {
-  test(`mobile catalogue cancels account-entry reads and rejects stale ${initialStatus} availability on return`, async ({ page, configuredBaseURL }) => {
-    let phase: 'launch' | 'account' | 'return' = 'launch';
-    const requests: { phase: string; request: NativeRequest }[] = [], cancelled: string[] = [];
-    const oldCapabilities = delayedCatalogueReply(), accountCapabilities = delayedCatalogueReply(), freshCapabilities = delayedCatalogueReply(), freshBundles = delayedCatalogueReply();
-    await nativeBridge(page, request => {
-      requests.push({ phase, request });
-      if (phase === 'launch' && initialStatus === 'pending' && request.path === '/api/capabilities') return oldCapabilities.promise;
-      if (phase === 'account' && request.path === '/api/capabilities') return accountCapabilities.promise;
-      if (phase === 'return' && request.path === '/api/capabilities') return freshCapabilities.promise;
-      if (phase === 'return' && request.path === '/api/bundles') return freshBundles.promise;
-      return availableCatalogueReply(request);
-    }, { platform: 'android', cancel: requestId => { cancelled.push(requestId); } });
-    await page.goto(configuredBaseURL);
-    await expect.poll(() => requests.some(record => record.phase === 'launch' && record.request.path === '/api/capabilities')).toBe(true);
-    await expect(page.locator('.pf-card-button')).toHaveText(initialStatus === 'ready' ? 'Buy' : 'Checking…');
-    phase = 'account';
-    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
-    if (initialStatus === 'pending') {
-      const oldIds = requests.filter(record => record.phase === 'launch' && record.request.path === '/api/capabilities').map(record => record.request.requestId);
-      await expect.poll(() => oldIds.every(id => cancelled.includes(id))).toBe(true);
-    }
-    // Until the account capability check settles, it has no catalogue reads of
-    // its own. A new bundle request here would belong to the hidden parent.
-    expect(requests.filter(record => record.phase === 'account' && record.request.path === '/api/bundles')).toHaveLength(0);
-    accountCapabilities.resolve(reply(openCatalogueCapabilities));
-    await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
-    await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
-    await page.evaluate(() => {
-      (window as any).staleCatalogueBuy = false;
-      new MutationObserver(() => {
-        if (document.querySelector('.pf-card-button:not(:disabled)')) (window as any).staleCatalogueBuy = true;
-      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+for (const platform of ['ios', 'android'] as const) {
+  for (const initialStatus of ['pending', 'ready'] as const) {
+    test(`${platform} rapid Bundles and Account navigation shares ${initialStatus} service readiness`, async ({ page, configuredBaseURL }) => {
+      const requests: NativeRequest[] = [], cancelled: string[] = [];
+      const initialCapabilities = delayedCatalogueReply();
+      await nativeBridge(page, request => {
+        requests.push(request);
+        if (request.path === '/api/capabilities' && initialStatus === 'pending') return initialCapabilities.promise;
+        return availableCatalogueReply(request);
+      }, { platform, cancel: requestId => { cancelled.push(requestId); } });
+      await page.goto(configuredBaseURL);
+      await expect(page.locator('.pf-card-button')).toHaveText(initialStatus === 'ready' ? 'Buy' : 'Checking…');
+      await expect.poll(() => requests.some(request => request.path === '/api/capabilities')).toBe(true);
+      const publicReads = requests.filter(request => request.path === '/api/capabilities');
+      const activeRequest = publicReads.at(-1)!.requestId;
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+      await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
+      if (initialStatus === 'pending') {
+        await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
+        expect(cancelled).not.toContain(activeRequest);
+        expect(requests.some(request => !['/api/capabilities', '/api/bundles'].includes(request.path))).toBe(false);
+        initialCapabilities.resolve(reply(openCatalogueCapabilities));
+      }
+      await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+      await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+      expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(publicReads.length);
+
+      await page.evaluate(() => {
+        (window as any).repeatedServiceCheck = false;
+        new MutationObserver(() => {
+          if (document.body.textContent?.includes('Checking the configured PasoFi service…')) (window as any).repeatedServiceCheck = true;
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      });
+      for (let visit = 0; visit < 3; visit++) {
+        await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+      }
+      await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+      expect(await page.evaluate(() => (window as any).repeatedServiceCheck)).toBe(false);
+      expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(publicReads.length);
+      expect(requests.filter(request => request.path === '/api/session').length).toBeGreaterThanOrEqual(4);
+      expect(requests.every(request => request.method === 'GET')).toBe(true);
+      expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
     });
-    phase = 'return';
-    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
-    await expect.poll(() => requests.filter(record => record.phase === 'return').length).toBe(2);
-    oldCapabilities.resolve(reply(openCatalogueCapabilities));
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+  }
+}
+
+for (const outcome of ['paused', 'unqualified', 'unavailable'] as const) {
+  test(`expired mobile service readiness fails closed when the next check is ${outcome}`, async ({ page, configuredBaseURL }) => {
+    const startedAt = Date.now(); await page.clock.setFixedTime(startedAt);
+    let refreshing = false;
+    const requests: NativeRequest[] = [], freshCapabilities = delayedCatalogueReply();
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (refreshing && request.path === '/api/capabilities') return freshCapabilities.promise;
+      return availableCatalogueReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    refreshing = true; await page.clock.setFixedTime(startedAt + 16000);
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
+    expect(requests.some(request => request.path === '/api/session')).toBe(false);
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
     await expect(page.locator('.pf-card-button')).toBeDisabled();
-    freshCapabilities.resolve(reply({ ...openCatalogueCapabilities, paymentCheckout: false }));
-    freshBundles.resolve(reply({ products: [recoveryBundle] }));
-    await expect(page.getByText('Purchases paused', { exact: true })).toBeVisible();
+    freshCapabilities.resolve(outcome === 'unavailable' ? reply({ error: 'temporarily_unavailable' }, 503)
+      : reply({ ...openCatalogueCapabilities, ...(outcome === 'paused' ? { paymentCheckout: false } : { mobileCookies: false }) }));
+    await expect(page.getByText(outcome === 'unavailable' ? 'Purchase status unavailable' : 'Purchases paused', { exact: true })).toBeVisible();
     await expect(page.locator('.pf-card-button')).toBeDisabled();
-    expect(await page.evaluate(() => (window as any).staleCatalogueBuy)).toBe(false);
-    expect(requests.filter(record => record.phase === 'return').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
-    expect(requests.every(record => record.request.method === 'GET')).toBe(true);
-    expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}
+
+test('a superseded public check cannot restore availability after a foreground recheck disables the app', async ({ page, configuredBaseURL }) => {
+  let phase: 'launch' | 'foreground' = 'launch';
+  const oldCapabilities = delayedCatalogueReply(), currentCapabilities = delayedCatalogueReply();
+  const requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path === '/api/capabilities') return phase === 'launch' ? oldCapabilities.promise : currentCapabilities.promise;
+    return availableCatalogueReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  phase = 'foreground';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  currentCapabilities.resolve(reply({ ...openCatalogueCapabilities, mobileCookies: false }));
+  await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+  oldCapabilities.resolve(reply(openCatalogueCapabilities));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+  expect(requests.some(request => request.path === '/api/session')).toBe(false);
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+  await expect(page.getByText('Purchases paused', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-card-button')).toBeDisabled();
+});
+
+test('rapid Account reentry cannot display a late response from an earlier customer session', async ({ page, configuredBaseURL }) => {
+  let phase: 'old' | 'signed-out' = 'old';
+  const oldSession = delayedCatalogueReply(), requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    if (request.path === '/api/session') return phase === 'old' ? oldSession.promise : reply({ error: 'not_authenticated' }, 401);
+    return availableCatalogueReply(request);
+  });
+  await page.goto(configuredBaseURL);
+  await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+  const serviceReads = requests.filter(request => request.path === '/api/capabilities').length;
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByText('Checking your account…', { exact: true })).toBeVisible();
+  await expect.poll(() => requests.some(request => request.path === '/api/session')).toBe(true);
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+  phase = 'signed-out';
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  oldSession.resolve(reply({ customerId }));
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Your account is available in this app.', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+for (const boundary of ['signed_out', 'recovered', 'online'] as const) {
+  test(`mobile public readiness is invalidated by ${boundary} while Account is closed`, async ({ page, configuredBaseURL }) => {
+    let changed = false;
+    const refreshed = delayedCatalogueReply(), requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (changed && request.path === '/api/capabilities') return refreshed.promise;
+      return availableCatalogueReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    const initialReads = requests.filter(request => request.path === '/api/capabilities').length;
+    changed = true;
+    await page.evaluate(boundary => {
+      if (boundary === 'online') window.dispatchEvent(new Event('online'));
+      else { const channel = new BroadcastChannel('pamofi.session'); channel.postMessage(boundary); channel.close(); }
+    }, boundary);
+    await expect(page.locator('.pf-card-button')).toBeDisabled();
+    await expect.poll(() => requests.filter(request => request.path === '/api/capabilities').length).toBe(initialReads + 1);
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
+    expect(requests.some(request => request.path === '/api/session')).toBe(false);
+    refreshed.resolve(reply({ ...openCatalogueCapabilities, nativeCustomerApiVersion: 2 }));
+    await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(initialReads + 1);
+    expect(requests.some(request => request.path === '/api/session')).toBe(false);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}
+
+for (const event of ['visibilitychange', 'online'] as const) {
+  test(`active recovery survives ${event} and revalidates before the next account entry`, async ({ page, configuredBaseURL }) => {
+    let returned = false;
+    const refreshed = delayedCatalogueReply(), requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (returned && request.path === '/api/capabilities') return refreshed.promise;
+      return availableCatalogueReply(request);
+    });
+    await page.goto(configuredBaseURL);
+    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await page.locator('.customer-session-notice').getByRole('button', { name: 'Recover an existing account', exact: true }).click();
+    await page.getByLabel('Account reference', { exact: true }).fill('SYNTHETIC-REFERENCE');
+    await page.getByLabel('Recovery key', { exact: true }).fill('SYNTHETIC-RECOVERY-KEY');
+    const serviceReads = requests.filter(request => request.path === '/api/capabilities').length;
+    returned = true;
+    await page.evaluate(event => (event === 'online' ? window : document).dispatchEvent(new Event(event)), event);
+    await expect(page.getByLabel('Account reference', { exact: true })).toHaveValue('SYNTHETIC-REFERENCE');
+    await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue('SYNTHETIC-RECOVERY-KEY');
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toHaveCount(0);
+    expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads);
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+    await expect.poll(() => requests.filter(request => request.path === '/api/capabilities').length).toBe(serviceReads + 1);
+    await expect(page.locator('.pf-card-button')).toBeDisabled();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await expect(page.getByText('Checking the configured PasoFi service…', { exact: true })).toBeVisible();
+    refreshed.resolve(reply({ ...openCatalogueCapabilities, mobileCookies: false }));
+    await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads + 1);
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }
 
@@ -1296,22 +1508,20 @@ for (const platform of ['ios', 'android'] as const) {
     for (const [title, action, path] of [
       ['Redeem voucher', 'Redeem voucher on the web', '#voucher'],
       ['Check usage', 'Check usage on the web', '#usage'],
-      ['My WiFi', 'Open My WiFi on the web', '#wifi'],
     ]) {
-      if (title === 'My WiFi') await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
       await page.getByRole('button', { name: title, exact: true }).click();
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: 'This feature is currently unavailable in the app.' })).toBeVisible();
       await expect(page.getByRole('link', { name: action, exact: true })).toHaveAttribute('href', `https://pasofi.mobile.onesa.eu/${path}`);
       await expect(page.getByRole('button', { name: 'Retry service connection' })).toHaveCount(0);
-      await page.getByRole('button', { name: '← Back to PasoFi' }).click();
-      await expect.poll(() => calls.filter(call => call.method === 'request' && call.options.path === '/api/bundles').length).toBe(['Redeem voucher', 'Check usage', 'My WiFi'].indexOf(title) + 1);
+      await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+      await expect.poll(() => calls.filter(call => call.method === 'request' && call.options.path === '/api/bundles').length).toBe(['Redeem voucher', 'Check usage'].indexOf(title) + 1);
     }
 
     const reads = calls.filter(call => call.method === 'request');
     expect(reads.every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
-    expect(reads.filter(call => call.options.path === '/api/capabilities')).toHaveLength(6);
-    expect(reads.filter(call => call.options.path === '/api/bundles')).toHaveLength(3);
+    expect(reads.filter(call => call.options.path === '/api/capabilities')).toHaveLength(0);
+    expect(reads.filter(call => call.options.path === '/api/bundles')).toHaveLength(2);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
 }
@@ -1320,14 +1530,18 @@ test('unresponsive native capabilities request returns to offline preview withou
   const calls = await nativeBridge(page, request => request.path === '/api/capabilities'
     ? new Promise<NativeReply>(() => {})
     : reply({ error: 'not_authenticated' }, 401));
-  await page.goto(configuredBaseURL); await afterLaunchReads(calls, callPath);
+  await page.goto(configuredBaseURL);
+  await expect.poll(() => calls.some(call => callPath(call) === '/api/capabilities')).toBe(true);
+  const serviceReads = calls.filter(call => callPath(call) === '/api/capabilities').length;
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await expect(page.getByText('Checking the configured PasoFi service', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible({ timeout: 16000 });
-  await expect(page.getByRole('button', { name: '← Back to PasoFi' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
-  expect(calls.filter(call => call.method === 'request').map(call => call.options.path)).toEqual(['/api/capabilities']);
-  await page.getByRole('button', { name: '← Back to PasoFi' }).click();
+  expect(calls.filter(call => callPath(call) === '/api/capabilities')).toHaveLength(serviceReads);
+  expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
+  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
 });
 for (const platform of ['ios', 'android'] as const) {
@@ -1489,7 +1703,7 @@ test('Android cold-start return survives a missed notification and is acknowledg
   await page.goto(configuredBaseURL);
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code' })).toBeVisible({ timeout: 5000 });
   await expect.poll(() => page.evaluate(() => (window as any).__pendingHandoffReturn())).toBeNull();
-  await page.getByRole('button', { name: 'Back to PasoFi', exact: false }).click();
+  await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
   await page.evaluate(() => (window as any).__returnToHandoff());
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code' })).toBeVisible();
@@ -1505,6 +1719,6 @@ test('unavailable native capabilities keep the read-only fallback and do not imp
   await expect(page.getByText('A request may still have completed', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Start a new customer account' })).toHaveCount(0);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && call.options.path === '/api/capabilities')).toBe(true);
-  await page.getByRole('button', { name: 'Back to PasoFi', exact: false }).click();
+  await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
 });

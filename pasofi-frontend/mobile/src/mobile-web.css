@@ -137,13 +137,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
 .mobile-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700}
 
-/* Account actions sit below the persistent header; its safe-area inset is
-   applied once, even while the account is loading or unavailable. */
-.mobile-app .mobile-account-links{gap:8px;align-items:center;padding:12px max(16px, env(safe-area-inset-right)) 14px max(16px, env(safe-area-inset-left));background:transparent;border-bottom:0;color:var(--pf-navy)}
-.mobile-app .mobile-account-links :is(button,a){display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid #cfdbe5;border-radius:999px;background:#fff;color:var(--pf-navy);font-size:13px;font-weight:700;text-decoration:none}
-.mobile-app .mobile-account-links button:first-of-type{background:#e7efff;border-color:#d0def8}
-.mobile-app .mobile-account-links :is(button,a):focus-visible{outline:2px solid #0057d9;outline-offset:2px}
-
 /* The established website story, including the full uncropped photograph. */
 .mobile-home-story{display:grid;grid-template-columns:minmax(0,1fr);margin-top:12px;background:#e7efff;border:1px solid #d0def8;border-radius:15px;overflow:hidden}
 .mobile-home-story>img{display:block;width:100%;height:auto;align-self:center}
@@ -153,12 +146,16 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-home-story .pf-text-link{min-height:44px;gap:6px;color:#084ac0}
 @media(min-width:600px){.mobile-home-story{grid-template-columns:repeat(2,minmax(0,1fr))}.mobile-home-story>div{padding:24px}}
 
-.mobile-locations{margin:20px 0}
-.mobile-locations>p{margin:0 0 12px;font-size:13px;line-height:1.6;color:#55697a}
-
-/* Dedicated locations hub: map interaction stays below the shared header. */
-.mobile-location-map{margin:16px 0 12px}
-.mobile-app .mobile-map-canvas{height:380px;border:1px solid #cfdbe5;border-radius:16px;isolation:isolate;z-index:0;background:#e8eef3;font-family:var(--pf-font)}
+/* Let the map use the space between the shared header and bottom navigation.
+   Short screens can still scroll; the caption stays below a usable map. */
+.mobile-app.mobile-locations-shell{display:flex;flex-direction:column;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+.mobile-locations-shell>.mobile-header{flex:none;width:100%;margin:0}
+.mobile-locations-shell>.mobile-content{display:flex;flex:1;flex-direction:column;width:100%;margin:0 auto}
+.mobile-locations{display:flex;flex:1;flex-direction:column;margin:8px 0 0}
+.mobile-locations>.mobile-page-heading{flex:none;margin:0}
+.mobile-locations>p{flex:none;margin:0;font-size:13px;line-height:1.6;color:#55697a}
+.mobile-location-map{display:flex;flex:1;flex-direction:column;margin:12px 0}
+.mobile-app .mobile-map-canvas{flex:1;min-height:280px;border:1px solid #cfdbe5;border-radius:16px;isolation:isolate;z-index:0;background:#e8eef3;font-family:var(--pf-font)}
 .mobile-map-canvas .leaflet-control-zoom.leaflet-bar a{width:44px;height:44px;line-height:44px}
 .mobile-map-canvas .leaflet-control-attribution{font-size:10px;max-width:100%;white-space:normal}
 .mobile-map-marker::before{content:"";display:block;position:absolute;width:32px;height:32px;left:6px;top:2px;border:3px solid #fff;border-radius:50% 50% 50% 0;background:#0070f2;box-shadow:0 2px 6px #001a3366;transform:rotate(-45deg)}
@@ -191,4 +188,3 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-map-fallback>label{display:grid;gap:6px}
 .mobile-map-fallback select{width:100%;min-height:44px;padding:8px;font:inherit}
 .mobile-map-fallback .mobile-location-details{margin-top:16px}
-@media(min-width:600px){.mobile-app .mobile-map-canvas{height:400px;max-height:65dvh}}

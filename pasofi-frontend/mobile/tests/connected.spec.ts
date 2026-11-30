@@ -171,7 +171,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
   test(`${platform} payment sheet ${outcome} preserves server-only fulfillment and memory-only client secret`,async({page,configuredBaseURL})=>{
     const siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',orderId='ffffffff-ffff-4fff-8fff-ffffffffffff';
     const order={id:orderId,bundle_id:'flex',price_minor:100,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString()};
-    const clientSecret='pi_SyntheticPayment123_secret_SYNTHETIC';let checkoutCalls=0;
+    const clientSecret='pi_SyntheticPayment123_secret_SYNTHETIC';let checkoutCalls=0,verifiedStatusCalls=0;
     await page.addInitScript(({platform,outcome,apiOrigin})=>{
       const runtime=window as any;runtime.CapacitorCustomPlatform={name:platform};runtime.paymentBridgeCalls=[];
       runtime.Capacitor={PluginHeaders:[{name:'PasoFiStripe',methods:[{name:'availability',rtype:'promise'},{name:'present',rtype:'promise'}]},
@@ -192,7 +192,8 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
           }
           if(plugin!=='PasoFiStripe')throw Error('unexpected native plugin');
           runtime.paymentBridgeCalls.push({method,keys:Object.keys(options).sort()});
-          return method==='availability'?{applePay:platform==='ios',googlePay:platform==='android'}:{status:outcome};
+          if(method==='availability')return {applePay:platform==='ios',googlePay:platform==='android'};
+          return new Promise(resolve=>{runtime.finishPaymentSheet=()=>resolve({status:outcome});});
         }};
     },{platform,outcome,apiOrigin});
     await mock(page,async(route,path,method,reply)=>{
@@ -201,14 +202,23 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
       if(path==='/api/payments/methods'){await reply({enabled:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}]});return true;}
       if(path==='/api/orders'&&method==='POST'){await reply({order});return true;}
       if(path===`/api/orders/${orderId}/checkout`){checkoutCalls++;expect(route.request().postDataJSON()).toEqual({siteId,methodCode:'STRIPE_CARD'});await reply({attemptId:orderId,state:'pending',simulation:true,redirectUrl:null,stripe:{provider:'stripe',clientSecret,publishableKey:['pk','test','SYNTHETIC'].join('_'),testMode:true,merchantCountryCode:'GB',merchantDisplayName:'PasoFi',applePayMerchantId:'merchant.invalid.synthetic',googlePay:true}});return true;}
-      if(path===`/api/orders/${orderId}/status`){await reply({order,attempts:[{id:orderId,state:'pending'}],entitlementId:null,entitlementRevokedAt:null,fulfillmentState:'unconfirmed',simulation:true});return true;}
+      if(path===`/api/orders/${orderId}/status`){verifiedStatusCalls++;await reply({order,attempts:[{id:orderId,state:'pending'}],entitlementId:null,entitlementRevokedAt:null,fulfillmentState:'unconfirmed',simulation:true});return true;}
       return false;
     });
     await openCheckout(page,configuredBaseURL);
     await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
     await expect(page.getByRole('heading',{name:`Pay securely with ${platform==='ios'?'Apple Pay':'Google Pay'} or card`})).toBeVisible();
+    const statusReadsBeforeSheet=verifiedStatusCalls;
     await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
+    const confirming=page.getByRole('button',{name:'Confirming payment…',exact:true});
+    await expect(confirming).toBeVisible();await expect(confirming).toBeDisabled();
+    await expect.poll(()=>page.evaluate(()=>typeof (window as any).finishPaymentSheet)).toBe('function');
+    await page.evaluate(()=>{document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));});
+    await expect(confirming).toBeVisible();await expect(confirming).toBeDisabled();
+    await expect(page.getByText('Checking the configured PasoFi service…',{exact:true})).toHaveCount(0);
+    await page.evaluate(()=>(window as any).finishPaymentSheet());
     await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':'Payment not confirmed.',{exact:outcome==='cancelled'})).toBeVisible();
+    expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet+(outcome==='completed'?1:0));
     await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
     const calls=await page.evaluate(()=>(window as any).paymentBridgeCalls) as {method:string;keys:string[]}[];
@@ -250,7 +260,7 @@ test('a configured HTTPS gateway still fails closed until native cookie access i
   const requested: string[] = [];
   await mock(page, async (_route, path, _method, reply) => { requested.push(path); if (path === '/api/capabilities') { await reply({ ...capabilities, mobileCookies: false }); return true; } return false; });
   await open(page, configuredBaseURL); await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
-  expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.getByRole('button', { name: '← Back to PasoFi' }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
+  expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
 });
 
 test('qualified mobile API session and voucher redemption use credentialed HTTPS and remain disconnected', async ({ page, configuredBaseURL }, testInfo) => {
@@ -372,7 +382,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
 }
 
 test('gateway failure preserves the useful offline preview and offers retry', async ({ page, configuredBaseURL }) => {
-  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible(); await page.getByRole('button', { name: '← Back to PasoFi' }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
+  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible(); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
   // A configured build never substitutes example prices for an unreachable live catalogue.
   await expect(page.getByRole('button', { name: 'Retry bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: 'View Flex example bundle' })).toHaveCount(0);
 });

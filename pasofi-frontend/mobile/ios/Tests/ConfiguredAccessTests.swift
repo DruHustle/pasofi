@@ -102,6 +102,18 @@ final class ConfiguredAccessTests: XCTestCase {
         return true
     }
 
+    @MainActor private func compactAccountNavigation(_ app: XCUIApplication, heading: XCUIElement, screen: String) {
+        for label in ["← Back to PasoFi", "Back to PasoFi", "My WiFi", "My account", "Recover"] {
+            XCTAssertFalse(button(app, label).exists, "The installed " + screen + " screen must not retain the removed account-tool pill: " + label)
+        }
+        let authEntries = [button(app, "Sign in"), app.links.matching(NSPredicate(format: "label ==[c] %@", "Sign up")).firstMatch]
+        for entry in authEntries where entry.exists {
+            XCTAssertGreaterThanOrEqual(entry.frame.minY, heading.frame.maxY - 1,
+                "Signed-out authentication belongs below the destination heading, not in a top tools row")
+        }
+        print("PASOFI_NATIVE_COMPACT_ACCOUNT_NAVIGATION_CONFIRMED screen=" + screen)
+    }
+
     @MainActor private func observeHomeStory(_ app: XCUIApplication, baseline: [String: CGRect]) -> Bool {
         let photo = app.images.matching(NSPredicate(format: "label == %@",
             "Two adults working together on a laptop at a shared table")).firstMatch
@@ -382,10 +394,7 @@ final class ConfiguredAccessTests: XCTestCase {
         print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.")
         #endif
         let connected = signIn.exists
-        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Back to PasoFi")).firstMatch
-        guard back.exists else { XCTFail("Missing Back to PasoFi return control"); return }
-        back.tap()
-        guard button(app, "Browse bundles").waitForExistence(timeout: 15) else { XCTFail("Home did not resume"); return }
+        guard returnHome(app) else { return }
         print("PASOFI_RETURNED_HOME")
         if connected { observePurchaseChoices(app, baseline: baseline) }
     }
@@ -398,16 +407,9 @@ final class ConfiguredAccessTests: XCTestCase {
             ("History", "Your activity", "history"),
             ("Account", "Your account", "account"),
             ("Redeem voucher", "Redeem a voucher", "voucher"),
-            ("Check usage", "Your internet", "usage"),
-            ("My WiFi", "My WiFi", "wifi")
+            ("Check usage", "Your internet", "usage")
         ]
         for (label, heading, screen) in destinations {
-            if label == "My WiFi" {
-                let account = button(app, "Account")
-                guard show(account, in: app, allowNavigation: true) else { XCTFail("Home did not expose Account"); return }
-                account.tap()
-                guard button(app, "My WiFi").waitForExistence(timeout: 22) else { XCTFail("Account tools did not expose My WiFi"); return }
-            }
             let entry = button(app, label)
             guard show(entry, in: app, allowNavigation: label == "History" || label == "Account") else {
                 XCTFail("Home did not expose " + label); return
@@ -417,6 +419,9 @@ final class ConfiguredAccessTests: XCTestCase {
             let contentReady = title.waitForExistence(timeout: 22)
             guard header(app, screen: screen, baseline: baseline) != nil else { return }
             if contentReady {
+                if screen == "history" || screen == "account" {
+                    compactAccountNavigation(app, heading: title, screen: screen)
+                }
                 print("PASOFI_NATIVE_ACCOUNT_DESTINATION_CONFIRMED screen=" + screen + "; navigation only")
             } else {
                 print("PASOFI_NATIVE_ACCOUNT_DESTINATION_UNQUALIFIED screen=" + screen + "; requested content was not observed")
