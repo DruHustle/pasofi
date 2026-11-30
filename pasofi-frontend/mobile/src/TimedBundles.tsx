@@ -1,5 +1,4 @@
 import { useId } from 'react';
-import Icon from './Icon';
 import BundlePrice from './BundlePrice';
 import type { TimeOnlyProduct } from './business';
 import './timed-bundles.css';
@@ -56,10 +55,8 @@ export default function TimedBundles({ published = [], checking = false, canBuy 
         } : entry.draft;
         const actionLabel = checking ? `Checking ${offer.label} unlimited bundle availability`
           : purchasable ? `Buy ${offer.label} unlimited bundle` : `${offer.label} unlimited bundle purchasing is not available`;
-        return <li className="pf-bundle-card pf-timed-card" key={offer.id} aria-labelledby={`${id}-${offer.id}`}>
-          <div className="pf-bundle-top"><span className="pf-plan-name" id={`${id}-${offer.id}`}>{offer.label}</span></div>
-          <h3 aria-label="Unlimited data">Unlimited <span>data</span></h3>
-          <p className="pf-validity pf-timed-duration"><Icon name="clock" />{durationDetail(offer.durationSeconds)}</p>
+        return <li className="pf-bundle-card pf-timed-card" key={offer.id} aria-label={offer.label}>
+          <h3 className="pf-timed-duration">{durationDetail(offer.durationSeconds)}</h3>
           <div className="pf-bundle-price"><BundlePrice minor={offer.price.minor} currency={offer.price.currency} /><span className="pf-timed-currency">{offer.price.currency}</span></div>
           {entry.kind === 'published' ? <button type="button" className="pf-card-button" disabled={!purchasable} aria-label={actionLabel}
             onClick={event => { if (purchasable) buy?.(entry.product, event.currentTarget); }}>

@@ -227,3 +227,11 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .customer-how[open]>summary{margin-bottom:6px}
 /* The EcoCash notice follows the payment action with clear separation. */
 .pf-app .customer-payment-card .customer-ecocash-journeys{margin-top:28px;padding-top:20px;border-top:1px solid #e1e7ef}
+
+/* On phones, duration uses the same pill size and primary colour as Buy. */
+@media(max-width:699px){
+  .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price validity" "data price action"}
+  .pf-app .pf-catalogue:not(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card>.pf-duration-pill{align-self:center;justify-self:stretch;justify-content:center;min-width:0;width:100%;min-height:44px;margin:0;padding:9px 5px;border:0;border-radius:999px;background:#0070f2;color:#fff;font-size:12px;font-weight:700;line-height:1.35;text-align:center}
+  .pf-app .pf-catalogue:not(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-duration-pill>.pf-icon{display:none}
+  .pf-app .pf-catalogue--preview{--pf-bundle-card-height:196px}
+}

@@ -96,7 +96,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
         return <article className="pf-bundle-card" key={bundle.id} aria-labelledby={nameId} data-best-value={best.has(bundle.id) || undefined}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{name}</span>{best.has(bundle.id) && <span className="pf-bundle-badge">Best value</span>}</div>
           <h3>{data.amount}<span>{data.unit}</span></h3>
-          <p className="pf-validity"><Icon name="clock" />{bundleDuration(bundle.validity_seconds)}</p>
+          <p className="pf-validity pf-duration-pill"><Icon name="clock" />{bundleDuration(bundle.validity_seconds)}</p>
           <div className="pf-bundle-price"><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr>{perGb && <span className="pf-per-gb"> · {perGb}</span>}</span></div>
           <button className="pf-card-button" aria-label={label} disabled={example || checking || !purchasable} onClick={() => choose(bundle)}>{example ? 'Buy' : checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}</button>
         </article>;

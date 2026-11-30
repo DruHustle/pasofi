@@ -136,7 +136,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
         return <article className="pf-bundle-card" key={bundle.id} aria-labelledby={nameId} data-best-value={best || undefined}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{name}</span>{best && <span className="pf-bundle-badge">Best value</span>}<Icon name="wifi"/></div>
           <h3>{data.amount}<span>{data.unit}</span></h3>
-          <p className="pf-validity"><Icon name="clock"/>{bundleDuration(bundle.validity_seconds)}</p>
+          <p className="pf-validity pf-duration-pill"><Icon name="clock"/>{bundleDuration(bundle.validity_seconds)}</p>
           <div className="pf-bundle-price"><BundlePrice minor={bundle.price_minor} currency={bundle.currency}/></div>
           {(!narrowHotspotCatalogue || availableToBuy) && <button className="pf-button pf-button-primary" disabled={!availableToBuy} aria-label={label} onClick={event => choose(bundle, event.currentTarget)}>{checkingAvailability ? 'Checking…' : demo ? 'Try demo' : availableToBuy ? 'Buy' : capabilities === null ? 'Unavailable' : 'Paused'}<Icon name="arrow"/></button>}
         </article>;

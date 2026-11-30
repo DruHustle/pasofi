@@ -25,9 +25,7 @@ async function expectTimedBundles(page: Page) {
   await expect(catalogue.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
   await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(0);
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
-  await expect(row.locator('.pf-plan-name')).toHaveText(['30 min', '1 hour', '5 hours', 'Day', 'Week', 'Month']);
-  await expect(row.getByRole('heading', { name: 'Unlimited data', exact: true })).toHaveText(Array(6).fill('Unlimited data'));
-  await expect(row.locator('.pf-timed-duration')).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
   await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
   await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
