@@ -1273,7 +1273,11 @@ for (const platform of ['ios', 'android'] as const) {
     await live.getByRole('button', { name: 'Buy 30 min unlimited bundle', exact: true }).click();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await expect(bundle).toHaveValue(unlimited.id);
-    await expect(bundle.locator('option:checked')).toContainText('Unlimited data');
+    await expect(bundle.locator('option:checked')).toHaveText('UNLIMITED 30M · $1.25');
+    const summary = page.locator('.customer-payment-card .summary-tile');
+    await expect(summary.locator('strong')).toHaveText('$1.25');
+    await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · One active connection');
+    await expect(summary.locator('p')).toHaveText('Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.');
     await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
     expect(requests.some(request => request.path.startsWith('/api/v2/payments/methods?'))).toBe(true);
@@ -1746,7 +1750,9 @@ test('native API preserves rate-limit errors and exact invoice PDF bytes without
   }, { orderId });
   expect(result.failure).toEqual({ status: 429, code: 'rate_limited', retryAfterMs: 20_000 });
   expect(result.text).toBe(pdf); expect(result.type).toBe('application/pdf'); expect(result.cookie).toBe(''); expect(result.fetches).toBe(0);
-  expect(requests.at(-1)?.responseType).toBe('pdf');
+  const invoiceRequests = requests.filter(request => request.path === `/api/customer/invoices/${orderId}/pdf`);
+  expect(invoiceRequests).toHaveLength(1);
+  expect(invoiceRequests[0]).toMatchObject({ method: 'GET', responseType: 'pdf' });
 });
 
 test('native invoice decoding rejects disguised or excessive PDF data', async ({ page, configuredBaseURL }) => {
