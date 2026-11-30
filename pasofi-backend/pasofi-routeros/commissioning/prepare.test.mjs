@@ -63,12 +63,16 @@ test('complete input emits only read-only router scripts and disabled incrementa
     if (filename.endsWith('.rsc')) {
       assert.match(content, /serial-number\] != "TESTSERIAL0001"/);
       assert.doesNotMatch(content, /\/(?:[^\n\[\]]*?)[ \t](?:add|set|remove|enable|disable|reset|reboot|fetch|import|export|copy|update)(?:[ \t\r\n\]]|$)/);
-      assert.doesNotMatch(content, /private-key|\/radius print|\/ip hotspot user |secret=|lease-script|use-doh-server|\/ip dns print|\/ip dhcp-client print/);
+      const withoutUserCount = content.replace(':set ($pfiUsers->"nondefault") [:len [/ip hotspot user find where default=no]]', '');
+      assert.doesNotMatch(withoutUserCount, /private-key|\/radius print|\/ip hotspot user |secret=|lease-script|use-doh-server|\/ip dns print|\/ip dhcp-client print/);
     }
   }
   assert.match(files['check-disabled-staging.rsc'], /radius-interim-update\] != 1m/);
   assert.match(files['check-disabled-staging.rsc'], /Expected separate disabled customer bridge/);
   assert.match(files['check-disabled-staging.rsc'], /RADIUS must remain disabled/);
+  assert.equal(report.gates['guest-access-bypass'], 'pending-live-evidence');
+  assert.match(files['collect-guest-security.rsc'], /PASOFI_GUEST_SECURITY_V1:complete/);
+  assert.match(files['GUEST_ACCESS_SECURITY.md'], /configuration-candidate/);
   assert.match(files['nas-registration.sql.review'], /INSERT INTO radius_nas/);
   assert.match(files['nas-registration.sql.review'], /,false\);/);
   assert.doesNotMatch(files['nas-registration.sql.review'], /\b(?:UPDATE|DELETE|ALTER|DROP|TRUNCATE)\b/);

@@ -10,6 +10,7 @@ import { registrationSql, validateRegistry } from '../../infra/radius-production
 import { buildPages } from '../portal/welcome/build-install.mjs';
 import { requiresHotspotPackage, routerName as name, validateBaseline } from './baseline.mjs';
 import { buildCollector } from './collect.mjs';
+import { buildGuestSecurityCollector } from './guest-security.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repository = resolve(here, '../../..');
@@ -24,7 +25,7 @@ const schema = {
 const gates = [
   'hotspot-package-availability', 'physical-device-mode-confirmation', 'management-and-uplink-recovery',
   'separate-customer-topology', 'private-service-transport', 'incremental-nas-enrollment',
-  'trusted-hotspot-https', 'private-https-disconnect-control', 'guest-isolation-and-ipv6',
+  'trusted-hotspot-https', 'private-https-disconnect-control', 'guest-isolation-and-ipv6', 'guest-access-bypass',
   'cash-sale-and-redemption', 'paid-auth-and-accounting', 'disconnect-absence-and-reconnect',
   'quota-expiry-outage-and-load', 'site-launch-decision',
 ];
@@ -182,8 +183,10 @@ export async function buildPackage(baselineInput, input) {
     'nas-enrollment.json': JSON.stringify({ ...registry, purpose: 'incremental-owner-reviewed-enrollment', enabled: false, replaceExistingAuthority: false }, null, 2) + '\n',
     'nas-registration.sql.review': registrationSql(registry),
     'collect-readiness.rsc': buildCollector(baseline),
+    'collect-guest-security.rsc': buildGuestSecurityCollector(baseline),
     'check-disabled-staging.rsc': stagingCheck(validated),
     'ACCEPTANCE.md': await readFile(join(here, 'ACCEPTANCE.md'), 'utf8'),
+    'GUEST_ACCESS_SECURITY.md': await readFile(join(here, 'GUEST_ACCESS_SECURITY.md'), 'utf8'),
     'README.md': await readFile(join(here, 'README.md'), 'utf8'),
   };
   files['review.json'] = JSON.stringify({

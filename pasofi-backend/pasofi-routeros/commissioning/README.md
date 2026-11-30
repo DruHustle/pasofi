@@ -10,7 +10,7 @@ The owner-designated site labels and downstream hardware are tracked separately 
 This package uses a **private inspected router baseline** to prepare a
 serial-pinned read-only collector, explicit missing-input report, disabled-NAS SQL for owner
 review, inputs for the existing service-link/welcome generators, a read-only
-staging check, and a customer acceptance record. It does not configure a router,
+staging check, a read-only guest security collector/preflight, and a customer acceptance record. It does not configure a router,
 contact a server, generate credentials, enable sales, or establish cash-service
 readiness.
 
@@ -220,6 +220,18 @@ selected metadata only; it does not validate firewall ordering, private DNS/TLS,
 certificate ownership, source preservation, customer radio isolation or real
 cash/auth/accounting behavior. A successful staging check leaves all release
 gates pending.
+
+The mandatory `guest-access-bypass` gate uses
+[Guest access security](GUEST_ACCESS_SECURITY.md). Run the generated
+`collect-guest-security.rsc` on the identified router, retain its complete
+private transcript, and assess it using `guest-security.mjs` with the same
+baseline/plan and any explicitly reviewed dedicated-IP HTTPS policy. Missing
+IPv6, FastTrack, walled-garden, binding, DNS or rule-order evidence cannot pass.
+The result distinguishes unsafe paths, unreviewed configuration and intentional
+MAC trial/whitelist exceptions; it performs no mutation. Even a configuration
+candidate retains `customerServiceQualified: false`. Clear the commissioning
+gate only after the owner records the actual negative/positive traffic matrix,
+expiry/revocation/outage tests and the accepted policy for free/exempt access.
 
 Fleet administration and paid-session termination are separate integrations.
 Do not enable sales or issuance because a router appears in the fleet. Preserve

@@ -35,6 +35,7 @@ application receipt as evidence for another gate.
 | Recovery | Baseline management, WAN default route, DNS/Internet and CPE paths work after reboot; obtain a real customer DHCP lease later | Pending |
 | Customer separation | Intended guest members only; management/CPE/recovery path retained; two phones have distinct IP/MAC host identities | Pending |
 | IPv4/IPv6 and AP policy | Unauthenticated Internet blocked except exact approved destinations; guest-to-management and guest-to-guest isolation; no IPv6 or secondary NAT bypass | Pending |
+| Guest access bypass | Complete private guest-security transcript and preflight; owner-reviewed unknowns/exemptions; actual VPN, arbitrary TCP/UDP/QUIC, DNS and IPv6 denial before admission and after expiry/revocation using [the security matrix](GUEST_ACCESS_SECURITY.md). A configuration candidate alone cannot pass this gate. | Pending |
 | Private service | Fresh WireGuard handshake, exact `/32` source preservation, RADIUS request/reply traffic; no customer/private-service forwarding | Pending |
 | Server enrollment | Correct existing runtime/database and site mapping; one intended enabled NAS for site selection during controlled testing; independent per-NAS secret; existing authority preserved | Pending |
 | Trusted customer HTTPS | Exact registered `/login`, correct certificate chain/hostname/time/private key, real iOS and Android captive flow; credentials submitted only to that origin | Pending |
@@ -98,6 +99,15 @@ For free welcome, measure actual time/rate and repeat-use behavior separately
 from paid entitlement. A MAC-based trial is not a per-person quota. Verify the
 dedicated customer app after trial expiry and after paid quota expiry; do not
 open a broad shared CDN or unrestricted Internet to make the portal load.
+
+Complete the [guest security preflight and physical matrix](GUEST_ACCESS_SECURITY.md)
+on every actual customer path. Include a previously established VPN and
+long-lived connection at quota/time expiry, authority outage, reboot and a
+second device changing its presented IP/MAC. Preserve the existing trial or
+staff exemption while reviewing it; a repeatable anonymous trial or MAC-only
+bypass binding must remain an explicit exception and cannot establish strict
+paid-only admission. No absolute inability-to-bypass guarantee follows from
+this record.
 
 Interrupt each dependency separately, restore it and reconcile. Record router
 free memory, uptime and error/reboot observations at the planned simultaneous
