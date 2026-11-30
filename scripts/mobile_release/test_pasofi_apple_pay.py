@@ -130,7 +130,9 @@ class PasoFiApplePayTests(unittest.TestCase):
     def test_exported_info_must_match_frozen_merchant_and_entitlement_path(self):
         base = {"CFBundleIdentifier": self.config["appId"], "CFBundleVersion": "17",
                 "CFBundleShortVersionString": "1.0.3", "CFBundleSupportedPlatforms": ["iPhoneOS"],
-                "DTPlatformName": "iphoneos", "DTXcode": "2600", "ITSAppUsesNonExemptEncryption": False}
+                "DTPlatformName": "iphoneos", "DTXcode": "2720", "DTXcodeBuild": "27B52",
+                "DTSDKName": "iphoneos27.2", "DTPlatformVersion": "27.2", "MinimumOSVersion": "15.0",
+                "ITSAppUsesNonExemptEncryption": False}
         for selection in (self.selected, self.disabled):
             record = {**self.record, "pasofiApplePay": selection}
             info = {**base, "PasoFiApplePayMerchantIdentifier": selection["merchantId"],
@@ -146,7 +148,9 @@ class PasoFiApplePayTests(unittest.TestCase):
         self.assertIs(source.get("ITSAppUsesNonExemptEncryption"), False)
         info = {"CFBundleIdentifier": self.config["appId"], "CFBundleVersion": "17",
                 "CFBundleShortVersionString": "1.0.3", "CFBundleSupportedPlatforms": ["iPhoneOS"],
-                "DTPlatformName": "iphoneos", "DTXcode": "2600", "ITSAppUsesNonExemptEncryption": False}
+                "DTPlatformName": "iphoneos", "DTXcode": "2720", "DTXcodeBuild": "27B52",
+                "DTSDKName": "iphoneos27.2", "DTPlatformVersion": "27.2", "MinimumOSVersion": "15.0",
+                "ITSAppUsesNonExemptEncryption": False}
         record = {key: value for key, value in self.record.items() if key != "pasofiApplePay"}
         release.validate_ios_info(info, self.config, record)
         for value in (None, True, "false", 0):
@@ -155,6 +159,23 @@ class PasoFiApplePayTests(unittest.TestCase):
         del info["ITSAppUsesNonExemptEncryption"]
         with self.assertRaisesRegex(ValueError, "encryption declaration"):
             release.validate_ios_info(info, self.config, record)
+
+    def test_exported_pasofi_info_requires_qualified_toolchain_and_ios15_target(self):
+        info = {"CFBundleIdentifier": self.config["appId"], "CFBundleVersion": "17",
+                "CFBundleShortVersionString": "1.0.3", "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "DTPlatformName": "iphoneos", "DTXcode": "2720", "DTXcodeBuild": "27B52",
+                "DTSDKName": "iphoneos27.2", "DTPlatformVersion": "27.2", "MinimumOSVersion": "15.0",
+                "ITSAppUsesNonExemptEncryption": False}
+        record = {key: value for key, value in self.record.items() if key != "pasofiApplePay"}
+        release.validate_ios_info(info, self.config, record)
+        wrong = {"DTXcode": "2660", "DTXcodeBuild": "17F113", "DTSDKName": "iphoneos26.5",
+                 "DTPlatformVersion": "26.5", "MinimumOSVersion": "17.0"}
+        for key, value in wrong.items():
+            for candidate in ({**info, key: value}, {k: v for k, v in info.items() if k != key}):
+                with self.subTest(key=key, value=candidate.get(key)), self.assertRaises(ValueError):
+                    release.validate_ios_info(candidate, self.config, record)
+        with self.assertRaises(ValueError):
+            release.validate_ios_info({**info, "DTSDKName": "iphonesimulator27.2"}, self.config, record)
 
     def test_signed_entitlements_allow_only_selected_merchant_and_existing_domains(self):
         for selection in (self.selected, self.disabled):

@@ -172,12 +172,21 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'both' || inputs.platform == 'ios'
     permissions:
       contents: read
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify pinned Apple release toolchain
+        shell: bash
+        run: |
+          test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
+          ruby -rxcodeproj -e 'abort "xcodeproj missing" unless defined?(Xcodeproj::Project)'
       - name: Inspect both help streams before authenticated release validation
         run: python3 scripts/mobile_release/verify_macos_altool.py
 
@@ -186,9 +195,10 @@ jobs:
     needs: [qualify, ios-toolchain]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'DruHustle/pasofi' && github.ref == 'refs/heads/main' && (inputs.platform == 'both' || inputs.platform == 'ios')
     environment: mobile-internal
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
       RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
@@ -204,6 +214,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Verify pinned Apple release toolchain
+        shell: bash
+        run: |
+          test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+          test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
       - name: Recheck exact main source
         env:
           GITHUB_TOKEN: ${{ github.token }}

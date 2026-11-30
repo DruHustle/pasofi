@@ -218,9 +218,9 @@ Official requirements: [Capacitor 8 migration guide](https://capacitorjs.com/doc
 Manual **Build PasoFi native previews** runs may select `ios_toolchain=27.2`.
 The default `current` option retains the existing macOS 26 build and installed
 observer environments, including the iOS 26 Home-return investigation. Separate
-toolchain runs use separate concurrency groups. The internal store-release
-workflow remains unchanged; this option does not publish a build or qualify it
-for distribution.
+toolchain runs use separate concurrency groups. This option does not publish a
+build. Its source-bound build and installed observations are prerequisites for
+the internal iOS store-toolchain migration described below.
 
 The 27.2 option uses GitHub's standard `xcode-27` ARM64 runner and explicitly sets
 `DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer`. It requires Xcode
@@ -241,6 +241,26 @@ lists `xcode-27` as a standard runner, free for this public repository; the paid
 checks are authoritative. A missing or interrupted runtime fails qualification;
 it is not retried into a passing application result. Actual successful 27.2 build
 and installed-observer evidence remains required before changing store tooling.
+
+### Internal iOS release toolchain
+
+The internal release workflow uses the standard `xcode-27` runner for both its
+credential-free Apple upload-tool check and signed iOS job. Both select
+`/Applications/Xcode_27.2.app/Contents/Developer` and require Xcode 27.2 build
+`27B52` with matching iPhoneOS and simulator SDK 27.2 before release work.
+The credential-free check also verifies the existing Ruby `xcodeproj` dependency
+used by release preparation on this runner.
+The exported PasoFi IPA must independently report that exact Xcode/device SDK
+and `MinimumOSVersion=15.0`. The sanitized signing receipt retains these actual
+`iosToolchain` fields. The deployment target remains iOS 15; no signing identity,
+merchant selection, entitlement, upload destination or protected check name is
+changed by this toolchain selection.
+
+Retain successful current-source 27.2 simulator/device compilation and strict
+installed-observer evidence before approving the migration for publication.
+The existing exact-main source checks and one-dispatch upload rules still apply.
+A subsequent iOS-only delivery uses the next independently verified unused build
+counter and requires processed-build/internal-group readback in App Store Connect.
 
 ### Verified Onesa sign-in return
 
