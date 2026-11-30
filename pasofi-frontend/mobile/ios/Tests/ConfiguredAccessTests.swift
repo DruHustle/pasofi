@@ -30,6 +30,43 @@ final class ConfiguredAccessTests: XCTestCase {
         add(attachment)
     }
 
+    @MainActor private func captureLocationActionGeometry(_ app: XCUIApplication, location: String,
+                                                          stage: String, actions: [(String, XCUIElement)]) {
+        // QA observer only: read native AX geometry without changing the app or its controls.
+        func rectangle(_ value: CGRect) -> [String: Double] {
+            ["x": Double(value.minX), "y": Double(value.minY),
+             "width": Double(value.width), "height": Double(value.height),
+             "maxX": Double(value.maxX), "maxY": Double(value.maxY)]
+        }
+        let observations: [[String: Any]] = actions.map { item in
+            let (name, element) = item
+            let exists = element.exists
+            return ["action": name, "exists": exists,
+                    "label": exists ? element.label : "",
+                    "elementType": exists ? String(describing: element.elementType) : "missing",
+                    "elementTypeRaw": exists ? Int(element.elementType.rawValue) : -1,
+                    "enabled": exists && element.isEnabled,
+                    "hittable": exists && element.isHittable,
+                    "frame": rectangle(exists ? element.frame : .zero)]
+        }
+        let record: [String: Any] = ["version": 1, "location": location, "stage": stage,
+                                     "timestamp": Date().timeIntervalSince1970,
+                                     "appFrame": rectangle(app.frame), "actions": observations]
+        do {
+            let data = try JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys])
+            let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+            attachment.name = "PasoFi popup geometry - " + stage + " - " + location
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        } catch {
+            XCTFail("Could not retain popup geometry: " + location)
+        }
+        let hierarchy = XCTAttachment(string: app.debugDescription)
+        hierarchy.name = "PasoFi popup AX hierarchy - " + stage + " - " + location
+        hierarchy.lifetime = .keepAlways
+        add(hierarchy)
+    }
+
     @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
                                     allowNavigation: Bool = false) -> Bool {
         guard target.exists && target.isHittable else { return false }
@@ -452,9 +489,12 @@ final class ConfiguredAccessTests: XCTestCase {
                 XCTFail("The selected pin did not open its location heading and Contact Agent action: " + name); return
             }
             guard copy.waitForExistence(timeout: 5), show(copy, in: app) else { XCTFail("The selected pin lacks its labelled copy action: " + name); return }
+            let actions = [("contact", contact), ("copy", copy), ("directions", directions)]
+            captureLocationActionGeometry(app, location: name, stage: "before-comparison", actions: actions)
             guard directions.waitForExistence(timeout: 5), show(directions, in: app),
                   visible(contact, in: app), visible(copy, in: app),
                   contact.frame.maxY <= copy.frame.minY, copy.frame.maxY <= directions.frame.minY else {
+                captureLocationActionGeometry(app, location: name, stage: "failed-comparison", actions: actions)
                 capture(app, "Missing or unordered location action rows - " + name)
                 XCTFail("The selected pin must show Contact Agent, Copy Address and Get Directions in three ordered rows: " + name); return
             }

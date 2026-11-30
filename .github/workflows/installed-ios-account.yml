@@ -26,6 +26,10 @@ on:
         description: Require the published native protocol and installed guest account entry to work
         type: boolean
         default: false
+      popup_geometry_replay:
+        description: Isolated QA branch only; inspect the fixed c611 simulator artifact without qualifying new application source
+        type: boolean
+        default: false
       ios_toolchain:
         description: Toolchain used for the exact configured simulator archive
         type: choice
@@ -38,7 +42,7 @@ permissions:
   actions: read
 jobs:
   installed-ios-account:
-    name: ${{ inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
+    name: ${{ inputs.popup_geometry_replay && 'iOS popup geometry diagnostic (fixed app artifact)' || inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
     runs-on: ${{ inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26' }}
     timeout-minutes: 35
     defaults:
@@ -47,7 +51,9 @@ jobs:
     env:
       BUILD_RUN: ${{ inputs.build_run }}
       ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.popup_geometry_replay && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/ios-popup-geometry-20261130' && 'c611355c8be3c24d247afa3a5110c7ac3db85362' || github.event.pull_request.head.sha || github.sha }}
+      OBSERVER_SOURCE_SHA: ${{ github.sha }}
+      PASOFI_POPUP_GEOMETRY_REPLAY: ${{ inputs.popup_geometry_replay && 'true' || 'false' }}
       PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ inputs.require_connection && 'true' || 'false' }}
       PASOFI_IOS_TOOLCHAIN: ${{ inputs.ios_toolchain || 'current' }}
     steps:
@@ -79,13 +85,32 @@ jobs:
           check="$RUNNER_TEMP/pasofi-installed-client"
           mkdir -p "$check/package" "$check/download"
           [[ "$BUILD_RUN" =~ ^[0-9]+$ && "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          artifact_pattern='pasofi-ios-configured-simulator-*'
+          if [ "$PASOFI_POPUP_GEOMETRY_REPLAY" = true ]; then
+            if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] \
+              || [ "$GITHUB_REPOSITORY" != DruHustle/pasofi ] \
+              || [ "$GITHUB_REF" != refs/heads/qa/ios-popup-geometry-20261130 ] \
+              || [ "$BUILD_RUN" != 46329904363 ] \
+              || [ "$ARCHIVE_SHA256" != 9c60157e301de8a95a54a69ed20fd240ae21f877f41f44e0568674a78b1075a6 ] \
+              || [ "$EXPECTED_SOURCE_SHA" != c611355c8be3c24d247afa3a5110c7ac3db85362 ] \
+              || [ "$PASOFI_REQUIRE_NATIVE_CONNECTION" != true ] \
+              || [ "$PASOFI_IOS_TOOLCHAIN" != current ]; then
+              echo '::error::Popup geometry replay is restricted to the fixed original artifact and strict inputs on the isolated manual QA branch.'
+              exit 1
+            fi
+            artifact_pattern='pasofi-ios-configured-simulator-c611355c8be3c24d247afa3a5110c7ac3db85362'
+            printf '%s\n' 'DIAGNOSTIC_SAME_ARTIFACT_REPLAY; does not qualify the observer commit as application source.' > "$check/OBSERVATION_MODE.txt"
+            cat "$check/OBSERVATION_MODE.txt" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' 'EXACT_SOURCE_OBSERVATION' > "$check/OBSERVATION_MODE.txt"
+          fi
           actual_source=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.head_sha')
           if [ "$actual_source" != "$EXPECTED_SOURCE_SHA" ]; then
             echo "::error::Installed iOS acceptance cannot validate a stale release: artifact run $BUILD_RUN built $actual_source, current PR source is $EXPECTED_SOURCE_SHA."
             echo "::error::Build the configured simulator on this exact commit, then dispatch with its run ID and SHA-256."
             exit 1
           fi
-          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'pasofi-ios-configured-simulator-*' --dir "$check/download"
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --pattern "$artifact_pattern" --dir "$check/download"
           archive=$(find "$check/download" -name PasoFi-configured-simulator.tar.gz -type f)
           test -f "$archive"
           printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | shasum -a 256 -c -
@@ -155,6 +180,9 @@ jobs:
           runs=("$check"/test-build/Build/Products/*.xctestrun)
           test "${#runs[@]}" -eq 1
           printf '%s\n' "$EXPECTED_SOURCE_SHA" > "$check/INSTALLED_SOURCE_SHA.txt"
+          printf '%s\n' "$OBSERVER_SOURCE_SHA" > "$check/OBSERVER_SOURCE_SHA.txt"
+          printf '%s\n' "$BUILD_RUN" > "$check/BUILD_RUN.txt"
+          printf '%s\n' "$ARCHIVE_SHA256" > "$check/INSTALLED_ARCHIVE_SHA256.txt"
           xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "platform=iOS Simulator,id=$PASOFI_SIMULATOR" \
             -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 \
             -resultBundlePath "$check/InstalledClient.xcresult"
@@ -174,6 +202,10 @@ jobs:
             ${{ runner.temp }}/pasofi-installed-client/InstalledClient.xcresult
             ${{ runner.temp }}/pasofi-installed-client/attachments
             ${{ runner.temp }}/pasofi-installed-client/INSTALLED_SOURCE_SHA.txt
+            ${{ runner.temp }}/pasofi-installed-client/OBSERVER_SOURCE_SHA.txt
+            ${{ runner.temp }}/pasofi-installed-client/OBSERVATION_MODE.txt
+            ${{ runner.temp }}/pasofi-installed-client/BUILD_RUN.txt
+            ${{ runner.temp }}/pasofi-installed-client/INSTALLED_ARCHIVE_SHA256.txt
             ${{ runner.temp }}/pasofi-installed-client/XCODE_VERSION.txt
             ${{ runner.temp }}/pasofi-installed-client/REQUESTED_TOOLCHAIN.txt
             ${{ runner.temp }}/pasofi-installed-client/SIMULATOR_*.json
