@@ -10,9 +10,13 @@
 .pf-catalogue--preview{--pf-bundle-card-height:184px}
 .pf-catalogue:has(.pf-bundle-tabs):not(.pf-catalogue--hotspot) .pf-bundle-card{min-height:var(--pf-bundle-card-height)}
 /* Keep the data label full width while the validity pill shares the Buy column. */
-:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-bundle-card{grid-template-areas:"name name" "data data" ". validity" "price action"}
+:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-bundle-panel .pf-bundle-card{grid-template-areas:"name name" "data data" ". validity" "price action"}
 :is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-validity{justify-self:stretch;width:auto;justify-content:center}
-@media(min-width:700px){.pf-catalogue:not(.pf-catalogue--preview){--pf-bundle-card-height:148px}}
+@media(min-width:700px){
+  .pf-catalogue:not(.pf-catalogue--preview){--pf-bundle-card-height:148px}
+  /* Keep three rows in the full catalogue while giving Unlimited the whole data row. */
+  .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-panel .pf-timed-card{grid-template-areas:"name validity" "data data" "price action"}
+}
 /* The compact hotspot filter remains within its Fixed Bundles panel. */
 .pf-catalogue--hotspot .pf-bundle-tabs{margin:0}
 .pf-catalogue--hotspot .pf-bundle-panel>.pf-catalogue-options{margin-bottom:8px}

@@ -243,7 +243,7 @@ test('price comparison groups currencies instead of treating their face values a
   expect(state.mutations).toEqual([]);
 });
 
-for (const width of [320, 390, 1280]) {
+for (const width of [320, 390, 700, 1280]) {
   test(`catalogue comparison controls and supporting text remain usable at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
     await fixture(page, catalogue.filter(item => !item.id.startsWith('large-')));
