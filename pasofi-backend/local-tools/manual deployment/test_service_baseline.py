@@ -126,6 +126,8 @@ class ServiceBaselineTests(unittest.TestCase):
                 service = model["services"][name]
                 if "image" in change:
                     service["image"] = change["image"]
+                if "environment" in change:
+                    service.setdefault("environment", {}).update(change["environment"])
                 if "volumes" in change:
                     replacements = {item["target"]: item for item in change["volumes"]}
                     service["volumes"] = [replacements.get(item["target"], item)
@@ -185,6 +187,28 @@ class ServiceBaselineTests(unittest.TestCase):
         path = self.fixture.containers[name]["Config"]["Labels"][self.engine.LABEL + "project.config_files"]
         return path, self.models[path]
 
+    def layered_json_origin(self, name="network", *, count=3, empty_label=False):
+        container = self.fixture.containers[name]
+        labels = container["Config"]["Labels"]
+        directory = Path(labels[self.engine.LABEL + "project.working_dir"])
+        # Deliberately not filename-sorted: later values must win in label order.
+        paths = [directory / filename for filename in
+                 ("20-baseline.json", "90-upgrade.json", "10-router.json", "05-operations.json")[:count]]
+        model = copy.deepcopy(self.fixture.model)
+        model["services"][name]["environment"]["LAYERED_SETTING"] = "original"
+        paths[0].write_text(json.dumps(model))
+        for index, path in enumerate(paths[1:], 1):
+            value = "retained" if index == count - 1 else "intermediate"
+            path.write_text(json.dumps({"services": {name: {"environment": {"LAYERED_SETTING": value}}}}))
+        labels[self.engine.LABEL + "project.config_files"] = ",".join(map(str, paths))
+        if empty_label:
+            labels[self.engine.LABEL + "project.environment_file"] = ""
+        else:
+            labels.pop(self.engine.LABEL + "project.environment_file", None)
+        container["Config"]["Env"].append("LAYERED_SETTING=retained")
+        self.expected_hashes[str(paths[0])] = {name: labels[self.engine.LABEL + "config-hash"]}
+        return paths
+
     def historical_origin_fixture(self):
         source, model = self.origin("network")
         model["services"]["network"]["environment"]["PUBLIC_ORIGIN"] = "https://current.example.test"
@@ -220,6 +244,156 @@ class ServiceBaselineTests(unittest.TestCase):
         for path in self.directory.iterdir():
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertFalse(Path(self.args.release_root).exists())
+
+    def test_layered_json_origins_capture_and_preflight_keep_order_hashes_and_empty_interpolation(self):
+        origins = {"network": self.layered_json_origin(),
+                   "radius-api": self.layered_json_origin("radius-api", count=4, empty_label=True)}
+        original = copy.deepcopy(self.fixture.containers)
+        self.capture()
+        with self.operations():
+            self.engine.deploy(self.args)
+        record = json.loads(self.path.read_text())
+        model = json.loads(Path(str(self.path) + ".compose.json").read_text())
+        for name, paths in origins.items():
+            with self.subTest(service=name):
+                origin = record["origins"][name]
+                self.assertEqual(origin["environment_mode"], "self-contained-json")
+                self.assertEqual(origin["environment_files"], [])
+                self.assertEqual(origin["compose_files"], [
+                    {"path": str(path), "sha256": self.engine.file_digest(path)} for path in paths])
+                self.assertEqual(model["services"][name]["environment"]["LAYERED_SETTING"], "retained")
+                commands = [command for command in self.fixture.commands
+                            if "-f" in command and command[command.index("-f") + 1] == str(paths[0])]
+                self.assertTrue(any("--hash" in command for command in commands))
+                for command in commands:
+                    self.assertEqual([command[index + 1] for index, value in enumerate(command) if value == "-f"],
+                                     list(map(str, paths)))
+                    self.assertEqual([command[index + 1] for index, value in enumerate(command) if value == "--env-file"],
+                                     ["/dev/null"])
+        self.assertEqual(self.fixture.containers, original)
+        self.assertTrue(model["volumes"]["database"]["external"])
+        self.assertNotIn("LAYERED_SETTING", self.path.read_text())
+        self.assertNotIn("LAYERED_SETTING", self.output.getvalue())
+        self.assertFalse(self.mutating_commands())
+        self.backup.assert_not_called()
+        self.build.assert_not_called()
+
+    def test_layered_origins_retain_hash_runtime_mount_and_database_checks(self):
+        paths = self.layered_json_origin()
+        runtime = self.fixture.containers["network"]
+        digest = self.expected_hashes[str(paths[0])]["network"]
+        self.expected_hashes[str(paths[0])]["network"] = "f" * 64
+        with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "rendered service hash"):
+            self.engine.deploy(self.args)
+        self.expected_hashes[str(paths[0])]["network"] = digest
+        original = copy.deepcopy(runtime)
+        cases = ((lambda c: c["Config"]["Env"].append("UNRECORDED_GATE=true"), "environment differs"),
+                 (lambda c: c["Mounts"][0].update(Source="/unrecorded/source"), "bind mount"),
+                 (lambda c: c["Config"]["Labels"].pop(self.engine.LABEL + "config-hash"), "configuration hash"))
+        for mutate, message in cases:
+            with self.subTest(guard=message):
+                runtime.clear()
+                runtime.update(copy.deepcopy(original))
+                mutate(runtime)
+                with self.operations(), self.assertRaisesRegex(self.engine.Refusal, message):
+                    self.engine.deploy(self.args)
+        runtime.clear()
+        runtime.update(original)
+        self.role_result = "mismatch"
+        with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "database authority"):
+            self.engine.deploy(self.args)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.mutating_commands())
+        self.backup.assert_not_called()
+        self.build.assert_not_called()
+
+    def test_layered_origin_file_or_order_drift_stops_before_backup(self):
+        paths = self.layered_json_origin()
+        self.capture()
+        self.args.apply = True
+        for path in paths:
+            with self.subTest(changed_layer=path.name):
+                original = path.read_bytes()
+                # Valid JSON, same rendered meaning: every input's bytes still matter.
+                path.write_bytes(original + b"\n ")
+                with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "no longer matches"):
+                    self.engine.deploy(self.args)
+                self.backup.assert_not_called()
+                self.build.assert_not_called()
+                path.write_bytes(original)
+        labels = self.fixture.containers["network"]["Config"]["Labels"]
+        labels[self.engine.LABEL + "project.config_files"] = ",".join(map(str, [paths[0], paths[2], paths[1]]))
+        with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "environment differs"):
+            self.engine.deploy(self.args)
+        self.backup.assert_not_called()
+        self.build.assert_not_called()
+        self.assertFalse(self.mutating_commands())
+
+    def test_layered_json_rejects_transitive_inputs_in_every_layer_before_render(self):
+        paths = self.layered_json_origin("radius-api", count=4, empty_label=True)
+        cases = (("include", lambda model: model.update(include=["/unrecorded.json"])),
+                 ("top-level extends", lambda model: model.update(extends={"file": "/unrecorded.json"})),
+                 ("service env_file", lambda model: model["services"]["radius-api"].update(env_file=["/unrecorded.env"])),
+                 ("service extends", lambda model: model["services"]["radius-api"].update(extends={"file": "/unrecorded.json", "service": "radius-api"})))
+        for path in paths:
+            original = path.read_bytes()
+            for kind, mutate in cases:
+                with self.subTest(layer=path.name, input=kind):
+                    model = json.loads(original)
+                    mutate(model)
+                    path.write_text(json.dumps(model))
+                    with patch.object(self.engine, "run") as run, \
+                            self.assertRaisesRegex(self.engine.Refusal, "unrecorded configuration files"):
+                        self.engine.origin_record(self.fixture.containers["radius-api"])
+                    run.assert_not_called()
+            path.write_bytes(original)
+
+    def test_layered_json_rejects_yaml_and_malformed_layers(self):
+        paths = self.layered_json_origin()
+        container = self.fixture.containers["network"]
+        label = self.engine.LABEL + "project.config_files"
+        yaml = paths[1].with_suffix(".yaml")
+        yaml.write_text("services: {}\n")
+        for order in ([yaml], [yaml, paths[1]], [paths[0], yaml], [paths[0], paths[1], yaml]):
+            container["Config"]["Labels"][label] = ",".join(map(str, order))
+            with self.subTest(files=[path.name for path in order]), \
+                    self.assertRaisesRegex(self.engine.Refusal, "self-contained JSON"):
+                self.engine.origin_record(container)
+        container["Config"]["Labels"][label] = ",".join(map(str, paths))
+        for path in paths:
+            original = path.read_bytes()
+            for invalid in ([], {}, {"services": []}, {"services": {"network": None}}):
+                with self.subTest(layer=path.name, invalid=invalid):
+                    path.write_text(json.dumps(invalid))
+                    with self.assertRaises(self.engine.Refusal):
+                        self.engine.origin_record(container)
+            path.write_bytes(original)
+
+    def test_layered_json_inputs_remain_regular_bounded_unlinked_files(self):
+        paths = self.layered_json_origin()
+        container = self.fixture.containers["network"]
+        for path in paths:
+            original = path.read_bytes()
+            path.unlink()
+            with self.subTest(layer=path.name, condition="missing"), \
+                    self.assertRaisesRegex(self.engine.Refusal, "missing, linked or too large"):
+                self.engine.origin_record(container)
+            path.symlink_to(paths[0] if path != paths[0] else paths[-1])
+            with self.subTest(layer=path.name, condition="symlink"), \
+                    self.assertRaisesRegex(self.engine.Refusal, "missing, linked or too large"):
+                self.engine.origin_record(container)
+            path.unlink()
+            path.mkdir()
+            with self.subTest(layer=path.name, condition="directory"), \
+                    self.assertRaisesRegex(self.engine.Refusal, "missing, linked or too large"):
+                self.engine.origin_record(container)
+            path.rmdir()
+            with path.open("wb") as handle:
+                handle.truncate(8 * 1024 * 1024 + 1)
+            with self.subTest(layer=path.name, condition="oversized"), \
+                    self.assertRaisesRegex(self.engine.Refusal, "missing, linked or too large"):
+                self.engine.origin_record(container)
+            path.write_bytes(original)
 
     def test_capture_and_preflight_accept_only_mount_enumeration_permutations(self):
         observations = 0

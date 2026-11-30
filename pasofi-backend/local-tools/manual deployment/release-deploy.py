@@ -376,17 +376,19 @@ def origin_record(container):
     elif environment:
         env_files, mode = paths(environment), "recorded-files"
     else:
-        # Historical isolated updates used complete JSON models. No .env file
-        # is guessed: the exact rendered hash and all runtime checks must match.
-        require(len(files) == 1 and Path(files[0]["path"]).suffix == ".json",
-                "Missing environment labels require one existing self-contained JSON model.")
-        raw = json.loads(Path(files[0]["path"]).read_text())
-        require(type(raw) is dict and type(raw.get("services")) is dict,
-                "The historical JSON model is not a complete Compose model.")
-        require(not any(key in raw for key in ("include", "extends"))
-                and all(type(value) is dict and not any(key in value for key in ("env_file", "extends"))
-                        for value in raw["services"].values()),
-                "A self-contained JSON origin cannot load unrecorded configuration files.")
+        # Historical isolated updates can layer JSON overlays on a complete
+        # model. Validate every recorded layer before rendering their exact
+        # order; a later override cannot hide an unrecorded configuration input.
+        require(all(Path(item["path"]).suffix == ".json" for item in files),
+                "Missing environment labels require existing self-contained JSON layers.")
+        for item in files:
+            raw = json.loads(Path(item["path"]).read_text())
+            require(type(raw) is dict and type(raw.get("services")) is dict,
+                    "Each historical JSON layer must contain a Compose services object.")
+            require(not any(key in raw for key in ("include", "extends"))
+                    and all(type(value) is dict and not any(key in value for key in ("env_file", "extends"))
+                            for value in raw["services"].values()),
+                    "A self-contained JSON origin cannot load unrecorded configuration files.")
         env_files, mode = [], "self-contained-json"
     return {"service": service, "container_id": container["Id"], "image_id": container["Image"],
             "config_hash": config_hash, "runtime_sha256": runtime_digest(container),
