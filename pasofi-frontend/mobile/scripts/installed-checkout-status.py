@@ -89,10 +89,11 @@ def labelled_node(label, nodes, exact=True):
         for key in ("text", "content-desc"))), None)
 
 
-def review_viewport(nodes):
+def content_viewport(nodes, navigation_labels=("Main navigation", "Account navigation")):
     web = next((node_bounds(node) for node in nodes if node.get("class") == "android.webkit.WebView" and node_bounds(node)), None)
     header = [labelled_node(label, nodes) for label in ("PasoFi home", "Help", "My PasoFi")]
-    navigation = labelled_node("Account navigation", nodes)
+    navigation = next((node for label in navigation_labels
+                       if (node := labelled_node(label, nodes)) is not None), None)
     if web is None or any(node is None for node in header) or navigation is None:
         return None
     frames = [node_bounds(node) for node in header]
@@ -101,6 +102,41 @@ def review_viewport(nodes):
     top = max(web[1], max(frame[3] for frame in frames) + inset)
     bottom = min(web[3], node_bounds(navigation)[1]) - 2
     return (web[0], top, web[2], bottom) if bottom > top else None
+
+
+def review_viewport(nodes):
+    return content_viewport(nodes, ("Account navigation",))
+
+
+def tap_content(label):
+    # Android exposes WebView nodes underneath fixed chrome. Their raw midpoint
+    # can hit Account instead of Buy even though the requested label is present.
+    # Position the observed control within the actual content viewport first.
+    for attempt in range(4):
+        nodes = screen()
+        target = next((node for node in nodes if node.get("enabled") == "true"
+                       and node.get("clickable") == "true"
+                       and labelled_node(label, [node]) is not None), None)
+        viewport = content_viewport(nodes)
+        if target is None or viewport is None:
+            raise RuntimeError("No verified content control and viewport for " + label)
+        frame = node_bounds(target)
+        if frame[0] < viewport[0] or frame[2] > viewport[2]:
+            raise RuntimeError("The content control extends outside the horizontal viewport: " + label)
+        capture_payment_view("content-" + re.sub(r"[^a-z0-9]+", "-", label.lower()) + "-" + str(attempt))
+        if frame[1] >= viewport[1] and frame[3] <= viewport[3]:
+            print("Tapping visible content control:", label, "bounds", frame, "viewport", viewport, flush=True)
+            adb("shell", "input", "tap", str((frame[0] + frame[2]) // 2), str((frame[1] + frame[3]) // 2))
+            return
+        if attempt == 3:
+            raise RuntimeError("The content control remains behind fixed app chrome after bounded positioning: " + label)
+        # A real swipe in the outer page gutter keeps the gesture clear of the
+        # card actions. Fresh accessibility bounds decide the eventual tap.
+        x = viewport[0] + 4
+        y = (viewport[1] + viewport[3]) // 2
+        shift = y - (frame[1] + frame[3]) // 2
+        distance = (1 if shift > 0 else -1) * min(abs(shift), (viewport[3] - viewport[1]) // 3)
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + distance), "600")
 
 
 def review_frames(nodes):
@@ -350,7 +386,7 @@ if __name__ == "__main__":
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
             if retry and not retried_catalogue:
                 print("Installed catalogue offered " + retry + "; using that read-only recovery once", flush=True)
-                tap(retry, exact=True)
+                tap_content(retry)
                 retried_catalogue = True
                 end = time.monotonic() + 55
                 continue
@@ -358,7 +394,7 @@ if __name__ == "__main__":
                 print("Installed app displayed the live catalogue with purchases paused; no payment was attempted", flush=True)
                 break
             if not opened_checkout and locate("Buy flex bundle", exact=True, nodes=nodes):
-                tap("Buy flex bundle", exact=True)
+                tap_content("Buy flex bundle")
                 opened_checkout = True
                 print("Installed app selected the published Flex bundle; no checkout was submitted", flush=True)
                 continue
@@ -368,7 +404,7 @@ if __name__ == "__main__":
             if opened_checkout and not selected_online and locate("Online payment", exact=True, nodes=nodes):
                 if locate("Cash with an agent", exact=True, nodes=nodes):
                     print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED", flush=True)
-                tap("Online payment", exact=True)
+                tap_content("Online payment")
                 selected_online = True
                 continue
             if locate("Online checkout is not enabled here", nodes=nodes):

@@ -93,8 +93,10 @@ Only a published product returned by the v2 service contract can enter checkout.
 A server-provided price/duration replaces its planned display; the client does
 not invent a purchasable product from this document.
 
-Publication and new sales require explicit time-only sales enablement and a
-nonempty set of qualified physical sites. Network credentials and grants also
+Publication and new sales require the separately qualified v2 contract rollout,
+explicit time-only sales enablement and a nonempty set of qualified physical sites.
+The contract advertisement defaults to v1 until that rollout is complete.
+Network credentials and grants also
 check their exact site independently. Historical purchases, refunds, invoices,
 verified payment fulfillment and network settlement remain recoverable when new
 sales are paused. See [implementation and activation record](UNLIMITED_TIMED_BUNDLES.md).

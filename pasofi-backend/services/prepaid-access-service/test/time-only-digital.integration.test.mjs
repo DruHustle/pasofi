@@ -32,7 +32,7 @@ async function fixture(t,provider='stripe'){
  const env={DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',PAMOFI_TEST_CONFIRM_ISOLATED:'1',IDENTITY_URL:`http://127.0.0.1:${identity.address().port}`,INTERNAL_IDENTITY_SECRET:secret,PUBLIC_ORIGIN:origin,PUBLIC_ORIGIN_ALIASES:'[]',
   PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_AGENT_COMMISSION_BPS:'1000',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'synthetic',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({synthetic:randomBytes(32).toString('base64')}),
   PAMOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_ECOCASH_CHECKOUT_ENABLED:'false',
-  PAMOFI_TIME_ONLY_SALES_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site]),...stripe.environment([site]),
+  PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'true',PAMOFI_TIME_ONLY_SALES_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site]),...stripe.environment([site]),
   ...(provider==='mock'?{PAMOFI_PAYMENT_PROVIDER:'mock',PAMOFI_PAYMENT_MODE:'mock',STRIPE_SECRET_KEY:'',STRIPE_PUBLISHABLE_KEY:'',STRIPE_WEBHOOK_SECRET:'',STRIPE_ACCOUNT_ID:''}:{})};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const app=buildApp(stripe.client),adapter=provider==='stripe'?new StripeAdapter(stripeConfiguration(true),stripe.client):null;
@@ -72,6 +72,22 @@ async function fixture(t,provider='stripe'){
  return {pool,app,customer,otherCustomer,site,agent,bundle,stripe,adapter,call,expect,quote,start,reference,deliver,pause,resume,count,terms};
 }
 
+test('manual v2 payment and agent requests cannot bypass an unqualified contract rollout',{skip:!database},async t=>{
+ const f=await fixture(t),order=f.expect((await f.quote()).response,201).order;
+ process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
+ assert.equal(f.expect(await f.call('GET','/v1/capabilities'),200).allowanceContractVersion,1);
+ assert.deepEqual(f.expect((await f.quote()).response,409),{error:'time_only_unavailable'});
+ assert.deepEqual(f.expect(await f.call('GET',`/v2/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`),409),{error:'time_only_unavailable'});
+ assert.deepEqual(f.expect(await f.start(order),409),{error:'time_only_unavailable'});
+ assert.deepEqual(f.expect(await f.call('POST','/v2/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle},'staff=agent'),409),{error:'time_only_unavailable'});
+ assert.equal(f.stripe.createCalls.length,0);
+ assert.equal(await f.count('provider_payment_attempts',order.id),0);
+ assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,1);
+ assert.equal((await f.pool.query('SELECT id FROM agent_checkouts WHERE agent_id=$1',[f.agent])).rowCount,0);
+ assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,f.bundle])).rows[0].quantity,1);
+ assert.equal(f.expect(await f.call('GET',`/v2/orders/${order.id}/status`),200).order.id,order.id);
+});
+
 test('v2 mock payment preserves time-only terms while legacy calls fail before quote, provider or fulfillment writes',{skip:!database},async t=>{
  const f=await fixture(t,'mock');
  const refused=await f.quote({version:1});assert.deepEqual(f.expect(refused.response,426),{error:'upgrade_required'});
@@ -106,6 +122,7 @@ test('v2 Stripe uses immutable server terms and recovers a known paid purchase a
  assert.equal(intent.amount,75);assert.equal(intent.currency,'usd');assert.equal(intent.metadata.pasofi_order_id,order.id);assert.equal(intent.metadata.pasofi_customer_id,f.customer);assert.equal(intent.metadata.pasofi_site_id,f.site);
  assert.equal(f.stripe.createCalls.length,1);assert.ok(started.stripe?.clientSecret);
  f.pause();
+ process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
  const recovered=f.expect(await f.start(order,key),200);assert.equal(recovered.attemptId,started.attemptId);assert.equal(recovered.stripe.clientSecret,started.stripe.clientSecret);assert.equal(f.stripe.createCalls.length,1);
  assert.equal((await f.start(order,randomUUID())).statusCode,409);assert.equal(f.stripe.createCalls.length,1);
  f.stripe.succeed(ref);await f.deliver(ref);

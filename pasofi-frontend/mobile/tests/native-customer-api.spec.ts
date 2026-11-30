@@ -401,6 +401,41 @@ function headerJourneyReply(request: NativeRequest): NativeReply {
   return availableCatalogueReply(request);
 }
 
+test('short Android guest viewport reaches the selected Flex cash and online review without mutations', async ({ page, configuredBaseURL }, testInfo) => {
+  // Match the 320x640 emulator after its 24px status/navigation system bars.
+  await page.setViewportSize({ width: 320, height: 592 });
+  const requests: NativeRequest[] = [];
+  await nativeBridge(page, request => {
+    requests.push(request);
+    return request.path === '/api/session' ? reply({ error: 'not_authenticated' }, 401) : headerJourneyReply(request);
+  }, { platform: 'android' });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await expect(page.getByText('No account is active in this', { exact: false })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+  const buy = page.getByRole('button', { name: 'Buy flex bundle', exact: true });
+  await expect(buy).toBeEnabled();
+  await page.evaluate(() => document.fonts.ready);
+  const initialBounds = await buy.boundingBox();
+  const navigationBounds = await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox();
+  await testInfo.attach('initial Android catalogue bounds', { body: JSON.stringify({ initialBounds, navigationBounds }), contentType: 'application/json' });
+  await page.screenshot({ path: testInfo.outputPath('android-guest-before-scroll.png') });
+  // User-visible scrolling is necessary when a card sits behind fixed chrome.
+  // Playwright checks the actual hit target before clicking the chosen button.
+  await buy.click();
+  await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
+  await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
+  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+  await expect(page.getByText('Provider limits:', { exact: false })).toBeVisible();
+  await expect(page.getByRole('checkbox')).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+  expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
 for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 844, height: 390 }]) {
   test(`configured iPhone keeps a stable top bar ${viewport.width}x${viewport.height} across account and bundle entry`, async ({ page, configuredBaseURL }, testInfo) => {
     await page.setViewportSize(viewport);

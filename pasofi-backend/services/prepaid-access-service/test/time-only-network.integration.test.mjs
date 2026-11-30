@@ -93,12 +93,15 @@ test('operator time-only settlement retains independent proof and stale-review f
  const input=async()=>({expectedVersion:await version(),finalUpload:maximum.toString(),finalDownload:maximum.toString(),reason:'Synthetic verified final router counters',evidenceReference:'synthetic-time-only-final-counter-proof'});
  await assert.rejects(resolveNetworkReview(f.pool,grant.id,actor,key,await input()),{code:'fresh_independent_absence_required'});
  const stale=await input();await reconcileGrant(f.pool,f.evidence(grant));
+ assert.equal(await version(),stale.expectedVersion,'refreshing independent absence must not invalidate an unchanged review');
+ await recordAccounting(f.pool,{...start,kind:'interim',upload:2n});
  await assert.rejects(resolveNetworkReview(f.pool,grant.id,actor,key,stale),{code:'stale_review'});
+ await reconcileGrant(f.pool,f.evidence(grant));
  const current=await input();process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
  const outcomes=await Promise.all(Array.from({length:3},()=>resolveNetworkReview(f.pool,grant.id,actor,key,current)));
  assert.equal(outcomes.filter(item=>!item.replayed).length,1);
- assert.ok(outcomes.every(item=>item.chargedBytes===(maximum*2n).toString()&&item.additionalBytes===(maximum*2n-1n).toString()));
- const saved=(await f.pool.query('SELECT additional_bytes::text FROM network_operator_resolutions WHERE grant_id=$1',[grant.id])).rows[0];assert.equal(saved.additional_bytes,(maximum*2n-1n).toString());
+ assert.ok(outcomes.every(item=>item.chargedBytes===(maximum*2n).toString()&&item.additionalBytes===(maximum*2n-2n).toString()));
+ const saved=(await f.pool.query('SELECT additional_bytes::text FROM network_operator_resolutions WHERE grant_id=$1',[grant.id])).rows[0];assert.equal(saved.additional_bytes,(maximum*2n-2n).toString());
  assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,(maximum*2n).toString());
 });
 
