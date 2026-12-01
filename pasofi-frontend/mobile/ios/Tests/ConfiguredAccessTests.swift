@@ -31,30 +31,30 @@ final class ConfiguredAccessTests: XCTestCase {
     }
 
     @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
-                                    allowNavigation: Bool = false) -> Bool {
+                                    allowNavigation: Bool = false, minimumY: CGFloat? = nil) -> Bool {
         guard target.exists && target.isHittable else { return false }
         let frame = target.frame
         let home = button(app, "Home")
         let bottom = !allowNavigation && home.exists && home.isHittable ? home.frame.minY - 8 : app.frame.maxY
         return frame.width > 0 && frame.height > 0 && frame.minX >= app.frame.minX - 1
-            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= app.frame.minY
+            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= (minimumY ?? app.frame.minY)
             && frame.maxY <= bottom
     }
 
     @MainActor private func show(_ target: XCUIElement, in app: XCUIApplication,
                                  towardTop: Bool = false, allowNavigation: Bool = false,
-                                 attempts: Int = 12) -> Bool {
+                                 attempts: Int = 12, minimumY: CGFloat? = nil) -> Bool {
         // Short, screen-relative drags avoid skipping a compact section entirely.
         for _ in 0..<attempts {
-            if visible(target, in: app, allowNavigation: allowNavigation) { return true }
-            let moveTowardTop = towardTop || (target.exists && target.frame.minY < app.frame.minY)
+            if visible(target, in: app, allowNavigation: allowNavigation, minimumY: minimumY) { return true }
+            let moveTowardTop = towardTop || (target.exists && target.frame.minY < (minimumY ?? app.frame.minY))
             let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
             if moveTowardTop { upper.press(forDuration: 0.05, thenDragTo: lower) }
             else { lower.press(forDuration: 0.05, thenDragTo: upper) }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        return visible(target, in: app, allowNavigation: allowNavigation)
+        return visible(target, in: app, allowNavigation: allowNavigation, minimumY: minimumY)
     }
 
     @MainActor private func header(_ app: XCUIApplication, screen: String,
@@ -242,6 +242,30 @@ final class ConfiguredAccessTests: XCTestCase {
         return observeCashPicker(app)
     }
 
+    @MainActor private func openOnlinePanel(_ app: XCUIApplication, online: XCUIElement,
+                                            baseline: [String: CGRect]) -> Bool {
+        let checkout = text(app, "Checkout", exact: true)
+        let cash = text(app, "Buy with an agent", exact: true)
+        // A WebKit control clipped by the sticky header can still report isHittable.
+        let belowHeader = (baseline.values.map { $0.maxY }.max() ?? app.frame.minY) + 24
+        for attempt in 0..<2 {
+            if checkout.exists { return true }
+            guard cash.exists, online.isEnabled, show(online, in: app, attempts: 8, minimumY: belowHeader) else {
+                capture(app, "Cash and online navigation before selection")
+                XCTFail("The cash panel did not expose a fully visible Online payment tab below the header")
+                return false
+            }
+            // Only the navigation tab is tapped. No order or payment control is operated.
+            online.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if checkout.waitForExistence(timeout: 5) { return true }
+            if attempt == 0 && cash.exists { continue }
+            break
+        }
+        capture(app, "Online payment navigation did not reveal Checkout")
+        XCTFail("The Online payment tab did not open the Checkout panel after a bounded navigation retry")
+        return false
+    }
+
     @MainActor private func observePurchaseChoices(_ app: XCUIApplication, baseline: [String: CGRect]) {
         let bundles = button(app, "Bundles")
         guard bundles.waitForExistence(timeout: 15) else { XCTFail("Home did not offer Bundles"); return }
@@ -292,16 +316,14 @@ final class ConfiguredAccessTests: XCTestCase {
                 }
                 let online = button(app, "Online payment")
                 if !selectedOnline && online.exists {
-                    if online.isEnabled && online.isHittable {
-                        if button(app, "Cash with an agent").exists {
-                            print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED")
-                        }
-                        online.tap(); selectedOnline = true; scrollStep = 0
-                        guard header(app, screen: "flex-online", baseline: baseline) != nil else { return }
-                    } else {
-                        reveal(online, in: app, step: &scrollStep)
-                        Thread.sleep(forTimeInterval: 0.5)
+                    if button(app, "Cash with an agent").exists {
+                        print("PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED")
                     }
+                    guard openOnlinePanel(app, online: online, baseline: baseline) else { return }
+                    selectedOnline = true; scrollStep = 0
+                    deadline = Date().addingTimeInterval(55)
+                    guard header(app, screen: "flex-online", baseline: baseline) != nil else { return }
+                    print("PASOFI_NATIVE_ONLINE_CHECKOUT_PANEL_CONFIRMED")
                     continue
                 }
                 if text(app, "Online checkout is not enabled here").exists {
@@ -332,7 +354,13 @@ final class ConfiguredAccessTests: XCTestCase {
         attachment.name = "PasoFi read-only purchase entry"
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTFail("The installed app did not expose the published Flex card choice after at most one offered catalogue retry")
+        if selectedOnline {
+            XCTFail("The Checkout panel did not expose the offered card method and provider limits")
+        } else if opened {
+            XCTFail("The selected bundle did not expose an available purchase path")
+        } else {
+            XCTFail("The installed app did not expose the published bundle after at most one offered catalogue retry")
+        }
     }
 
     @MainActor func testConfiguredAccountEntry() throws {
