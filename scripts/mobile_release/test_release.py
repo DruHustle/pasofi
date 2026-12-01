@@ -231,6 +231,15 @@ class PlayTransactionTests(unittest.TestCase):
                 self.assertEqual(self.calls, [])
                 self.assertEqual(receipt_file.read_bytes(), before)
 
+    def test_artifact_only_cannot_upload_even_with_play_console_acknowledgement(self):
+        work, receipt_file = self.prepare_receipt()
+        before = receipt_file.read_bytes()
+        with patch.dict(os.environ, {"ANDROID_ARTIFACT_ONLY": "true"}), \
+                patch("upload.google_token") as token, self.assertRaisesRegex(ValueError, "artifact signing only"):
+            upload.upload({}, self.record, "android", work, source_digest="a" * 64)
+        token.assert_not_called()
+        self.assertEqual(receipt_file.read_bytes(), before)
+
     def test_rerun_or_missing_attempt_blocks_before_oauth_edit_or_receipt_change(self):
         work, receipt_file = self.prepare_receipt()
         before = receipt_file.read_bytes()

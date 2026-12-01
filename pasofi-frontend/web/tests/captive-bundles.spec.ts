@@ -11,6 +11,7 @@ const plans = [
   { name: 'flex', data: 5, days: 7, cents: 100, price: '$1.00' },
   { name: 'week', data: 20, days: 7, cents: 300, price: '$3.00' },
   { name: 'fortnight', data: 35, days: 14, cents: 500, price: '$5.00' },
+  { name: 'three-week', data: 60, days: 21, cents: 800, price: '$8.00' },
   { name: 'month', data: 75, days: 30, cents: 1000, price: '$10.00' },
 ];
 const products: Product[] = plans.map(plan => ({
@@ -95,12 +96,12 @@ test.describe('narrow hotspot catalogue', () => {
       const pause = catalogue.getByRole('button', { name: 'Refresh availability' });
       await expect(catalogue.getByText('Purchases paused', { exact: true })).toBeVisible();
       await expect(pause).toHaveCount(1);
-      await expect(rows).toHaveCount(5);
+      await expect(rows).toHaveCount(plans.length);
       await expect(rows.getByRole('button')).toHaveCount(0);
       for (const plan of plans) {
         const row = rows.filter({ hasText: plan.price });
-        await expect(row).toHaveAccessibleName(new RegExp(`^${plan.name}$`, 'i'));
-        await expect(row.getByRole('heading')).toHaveText(`${plan.data}GB`);
+        await expect(row).toHaveAccessibleName(`${plan.data} GB ${plan.days} days`);
+        await expect(row.getByRole('heading')).toHaveText(`${plan.data} GB`);
         await expect(row.getByText(`${plan.days} days`, { exact: true })).toBeVisible();
         await expect(row.locator('.pf-bundle-price')).toHaveText(plan.price);
       }
@@ -115,7 +116,7 @@ test.describe('narrow hotspot catalogue', () => {
           const box = item.getBoundingClientRect();
           return { top: box.top, bottom: box.bottom, overflow: item.scrollWidth - item.clientWidth };
         }));
-        expect(bounds).toHaveLength(5);
+        expect(bounds).toHaveLength(plans.length);
         for (const row of bounds) {
           expect(row.top).toBeGreaterThanOrEqual(0);
           expect(row.bottom).toBeLessThanOrEqual(nav!.y);
@@ -132,7 +133,7 @@ test.describe('narrow hotspot catalogue', () => {
       await page.keyboard.press('Enter');
       await expect(sort).toBeVisible();
       await sort.selectOption('price-desc');
-      await expect(rows.first()).toHaveAccessibleName(/^month$/i);
+      await expect(rows.first()).toHaveAccessibleName('75 GB 30 days');
       await catalogue.getByRole('button', { name: 'Weekly', exact: true }).click();
       await expect(rows).toHaveCount(2);
       await catalogue.getByRole('button', { name: 'All bundles', exact: true }).click();
@@ -143,9 +144,9 @@ test.describe('narrow hotspot catalogue', () => {
       capabilities.paymentCheckout = !cash;
       capabilities.paymentMode = cash ? 'disabled' : 'sandbox';
       await pause.click();
-      const action = catalogue.getByRole('button', { name: cash ? 'Buy mini from an agent' : 'Buy mini online' });
+      const action = catalogue.getByRole('button', { name: cash ? 'Buy 2 GB for 3 days from an agent' : 'Buy 2 GB for 3 days online' });
       await expect(action).toBeEnabled();
-      await expect(rows.getByRole('button')).toHaveCount(5);
+      await expect(rows.getByRole('button')).toHaveCount(plans.length);
       await expectAllRowsInView();
       const target = await action.boundingBox();
       expect(target!.width).toBeGreaterThanOrEqual(44);
@@ -162,14 +163,14 @@ test('wide hotspot screens retain the full comparison controls and existing avai
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${origin}/connect`);
   await expect(page.locator('html')).toHaveCSS('scrollbar-width', 'auto');
-  await expect(page.getByRole('article', { name: 'mini', exact: true }).locator('.pf-bundle-price')).toHaveText('$0.50');
+  await expect(page.getByRole('article', { name: '2 GB 3 days', exact: true }).locator('.pf-bundle-price')).toHaveText('$0.50');
   const voucher = page.getByRole('region', { name: 'Have a voucher?' });
   await expect(voucher.getByText('Voucher redemption is currently paused.')).toBeVisible();
   await expect(voucher.getByRole('button', { name: 'Redeem voucher' })).toHaveCount(0);
   await page.getByRole('button', { name: 'View bundles', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Sort bundles', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'mini purchasing is not available' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '2 GB for 3 days purchasing is not available' })).toBeDisabled();
 
   await page.goto(`${origin}/#home`);
   const photo = page.getByRole('img', { name: 'Three friends sharing a happy moment around a smartphone' });

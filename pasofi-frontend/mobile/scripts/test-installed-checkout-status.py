@@ -21,7 +21,7 @@ def snapshot(bounds, *, enabled=True, navigation="Main navigation"):
         node("Help", "[211,36][255,81]"),
         node("My PasoFi", "[260,36][304,81]"),
         node(navigation, "[0,536][320,616]"),
-        node("Buy flex bundle", bounds, enabled=str(enabled).lower(), clickable="true"),
+        node("Buy 5 GB for 7 days", bounds, enabled=str(enabled).lower(), clickable="true"),
     ]
 
 
@@ -31,7 +31,7 @@ class InstalledTapTests(unittest.TestCase):
         with patch.object(observer, "screen", side_effect=frames), \
              patch.object(observer, "adb", side_effect=lambda *args: calls.append(args)), \
              patch.object(observer, "capture_payment_view"):
-            observer.tap_content("Buy flex bundle")
+            observer.tap_content("Buy 5 GB for 7 days")
         return calls
 
     def test_buy_under_account_is_scrolled_before_using_fresh_safe_bounds(self):
@@ -51,7 +51,7 @@ class InstalledTapTests(unittest.TestCase):
              patch.object(observer, "adb", side_effect=lambda *args: calls.append(args)), \
              patch.object(observer, "capture_payment_view"):
             with self.assertRaisesRegex(RuntimeError, "remains behind fixed app chrome"):
-                observer.tap_content("Buy flex bundle")
+                observer.tap_content("Buy 5 GB for 7 days")
         self.assertEqual([call[2] for call in calls], ["swipe", "swipe", "swipe"])
 
     def test_missing_navigation_or_disabled_control_never_sends_input(self):
@@ -60,7 +60,7 @@ class InstalledTapTests(unittest.TestCase):
             with self.subTest(frames=frames), patch.object(observer, "screen", return_value=frames), \
                  patch.object(observer, "adb") as adb:
                 with self.assertRaisesRegex(RuntimeError, "No verified content control"):
-                    observer.tap_content("Buy flex bundle")
+                    observer.tap_content("Buy 5 GB for 7 days")
                 adb.assert_not_called()
 
     def test_account_review_still_requires_account_navigation(self):

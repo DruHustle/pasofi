@@ -48,7 +48,7 @@ for (const [route, title] of [['checkout', 'Checkout'], ['receipt', 'Private rec
 test('a selected agent bundle survives reload and uses the published price', async ({ page }) => {
   const mutations = await guest(page, { staffSales: true, receiptPairing: true });
   await page.goto('/#bundles');
-  await page.getByRole('button', { name: 'Buy weekly from an agent', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
   await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
   await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
   await expect(page.locator('.customer-summary-price')).toContainText('$2.00');

@@ -66,15 +66,13 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .pf-bundle-grid{display:grid;gap:8px}
 .pf-bundle-skeleton{min-height:94px;border-radius:16px;background:linear-gradient(90deg,#eef2f6,#f7f9fb,#eef2f6);background-size:200% 100%}
 
-.pf-bundle-card{--pf-accent:#0070f2;--pf-accent-ink:#0057d9;--pf-accent-soft:#fff;--pf-accent-line:#e1e7ef;display:grid;grid-template-columns:minmax(0,1fr) auto 76px;grid-template-areas:"name price action" "data price action" "validity price action" "detail detail detail";column-gap:12px;row-gap:2px;padding:10px 12px 10px 14px;background:var(--pf-accent-soft);border:1px solid var(--pf-accent-line);border-radius:14px;box-shadow:inset 4px 0 0 var(--pf-accent),0 1px 2px #0a16280d,0 6px 18px #0a16280f}
+.pf-bundle-card{--pf-accent:#0070f2;--pf-accent-ink:#0057d9;--pf-accent-soft:#fff;--pf-accent-line:#e1e7ef;display:grid;grid-template-columns:minmax(0,1fr) auto 76px;grid-template-areas:"name price action" "data price action" "detail detail detail";column-gap:12px;row-gap:2px;padding:10px 12px 10px 14px;background:var(--pf-accent-soft);border:1px solid var(--pf-accent-line);border-radius:14px;box-shadow:inset 4px 0 0 var(--pf-accent),0 1px 2px #0a16280d,0 6px 18px #0a16280f}
 .pf-bundle-card[data-best-value]{--pf-accent-line:#9fe38a}
 .pf-bundle-top{grid-area:name;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.pf-plan-name{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--pf-accent-ink)}
+.pf-plan-name{font-size:12px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--pf-accent-ink)}
 .pf-bundle-badge{display:inline-flex;align-items:center;min-height:20px;padding:1px 8px;border-radius:999px;background:#c7f5b5;color:#0b3d24;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
 .pf-bundle-card h3{grid-area:data;display:flex;align-items:baseline;gap:4px;margin:2px 0 0;font-size:32px;font-weight:800;letter-spacing:-.05em;line-height:1;color:var(--pf-navy);font-variant-numeric:tabular-nums}
 .pf-bundle-card h3 span{font-size:15px;font-weight:800;letter-spacing:0;color:inherit}
-.pf-validity{grid-area:validity;display:inline-flex;align-items:center;justify-self:start;width:max-content;gap:5px;margin:4px 0 0;padding:2px 8px 2px 6px;border-radius:999px;background:#eaf2ff;color:#0057d9;font-size:12px;font-weight:700}
-.pf-validity .mobile-icon{width:13px;height:13px}
 .pf-bundle-price{grid-area:price;align-self:center;display:grid;gap:2px;text-align:right}
 .pf-bundle-price strong{display:inline-flex;align-items:flex-start;justify-content:flex-end;font-size:26px;font-weight:800;letter-spacing:-.04em;line-height:1;color:var(--pf-navy);font-variant-numeric:tabular-nums}
 .pf-price-symbol,.pf-price-cents{font-size:15px;font-weight:700;letter-spacing:0;margin-top:3px}
@@ -91,7 +89,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 /* Home preview: swipe through bundles. */
 .pf-catalogue--preview .pf-bundle-grid{grid-auto-flow:column;grid-auto-columns:minmax(188px,62%);gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 12px;margin:0 -2px;scrollbar-width:none}
 .pf-catalogue--preview .pf-bundle-grid::-webkit-scrollbar{display:none}
-.pf-catalogue--preview .pf-bundle-card{scroll-snap-align:start;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "data data" "validity validity" "price action" "detail detail";row-gap:4px;padding:16px 14px 14px;box-shadow:inset 0 4px 0 var(--pf-accent),0 1px 2px #0a16280d,0 6px 18px #0a16280f}
+.pf-catalogue--preview .pf-bundle-card{scroll-snap-align:start;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "data data" "price action" "detail detail";row-gap:4px;padding:16px 14px 14px;box-shadow:inset 0 4px 0 var(--pf-accent),0 1px 2px #0a16280d,0 6px 18px #0a16280f}
 .pf-catalogue--preview .pf-bundle-price{align-self:end;text-align:left;margin-top:10px}
 .pf-catalogue--preview .pf-bundle-price strong{justify-content:flex-start}
 .pf-catalogue--preview .pf-card-button{align-self:end;min-width:76px;padding:9px 10px}
@@ -189,8 +187,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-map-fallback select{width:100%;min-height:44px;padding:8px;font:inherit}
 .mobile-map-fallback .mobile-location-details{margin-top:16px}
 
-/* Duration and Buy share a column and the same pill geometry. Time is a label. */
-.mobile-app .pf-catalogue:not(.pf-catalogue--preview) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price validity" "data price action"}
-.mobile-app .pf-catalogue .pf-bundle-card>.pf-duration-pill{align-self:center;justify-self:stretch;justify-content:center;min-width:0;width:100%;min-height:44px;margin:0;padding:9px 6px;border:0;border-radius:999px;background:var(--pf-blue);color:#fff;font-size:13px;font-weight:700;line-height:1.35;text-align:center}
-.mobile-app .pf-duration-pill>.mobile-icon{display:none}
+/* Keep the purchase action centered beside the stacked validity and allowance. */
+.mobile-app .pf-catalogue:not(.pf-catalogue--preview) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price action" "data price action"}
 .mobile-app .pf-catalogue--preview{--pf-bundle-card-height:196px}

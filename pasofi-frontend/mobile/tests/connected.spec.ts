@@ -53,7 +53,7 @@ async function open(page: Page, origin: string) { await page.goto(origin); await
 async function openCheckout(page: Page, origin: string) {
   await page.goto(origin);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   const options = page.getByRole('navigation', { name: 'Payment options' });
   await expect(page.getByRole('heading', { name: /^(Checkout|Buy with an agent)$/ })).toBeVisible();
   if (await options.count()) await options.getByRole('button', { name: 'Online payment', exact: true }).click();
@@ -421,7 +421,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   const main = page.getByRole('navigation', { name: 'Main navigation' });
   // Like the website: choose a live bundle, then pay in My PasoFi.
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
   await page.getByRole('button', { name: 'Prepare checkout' }).click();
@@ -438,7 +438,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await expect(page.locator('.purchase-location')).toContainText('Configured test site');
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
