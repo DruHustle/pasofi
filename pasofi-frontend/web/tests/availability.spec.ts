@@ -139,6 +139,26 @@ for (const width of [320, 390]) {
   });
 }
 
+test('History exposes one pending workspace as capability and code requests finish', async ({ page }) => {
+  await guestAvailability(page);
+  await page.addInitScript(() => {
+    const state = window as Window & { duplicatePendingWorkspace?: boolean };
+    state.duplicatePendingWorkspace = false;
+    new MutationObserver(() => {
+      if (document.querySelectorAll('#pending-customer-heading').length > 1) state.duplicatePendingWorkspace = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  // Hold a cold workspace import separately from the account's capability read.
+  await page.route(url => /\/(?:src\/CustomerAccess\.tsx|assets\/CustomerAccess-[^/]+\.js)$/.test(url.pathname), async route => {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    await route.continue();
+  });
+  await page.goto('/#history');
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.locator('.customer-workspace[data-screen="history"]')).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { duplicatePendingWorkspace?: boolean }).duplicatePendingWorkspace)).toBe(false);
+});
+
 test('a pending service check keeps rapid customer navigation on the selected screen', async ({ page }) => {
   const state = await guestAvailability(page);
   await page.goto('/#bundles');
