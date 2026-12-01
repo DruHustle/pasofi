@@ -50,6 +50,7 @@ jobs:
         run: |
           test -s pasofi-frontend/web/dist/index.html
           test -s pasofi-frontend/mobile/dist/index.html
+          node --test pasofi-frontend/web/test/release-associations.test.mjs
       - name: Package review materials
         if: github.event_name != 'pull_request'
         run: |

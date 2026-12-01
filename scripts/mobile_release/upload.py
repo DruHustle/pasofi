@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from release import command, google_play_auth_mode, public_environment, require, sha256
+from release import build_number, command, google_play_auth_mode, public_environment, require, sha256
 
 APPLE = "https://api.appstoreconnect.apple.com"
 GOOGLE = "https://androidpublisher.googleapis.com"
@@ -135,8 +135,10 @@ def upload_google(record, artifact, token, *, call=request):
         require(isinstance(tracks.get("tracks"), list), "Existing Play tracks could not be verified")
         existing = [t for t in tracks["tracks"] if t.get("track") == "internal"]
         require(len(existing) == 1, "Existing Google Play internal track must be configured in Play Console first")
-        occupied = {str(v) for t in tracks["tracks"] for r in t.get("releases", []) for v in r.get("versionCodes", [])}
-        require(record["buildNumber"] not in occupied, "Build number is already present in Google Play; do not re-upload it")
+        versions = [int(build_number(str(code))) for track in tracks["tracks"]
+                    for release in track.get("releases", []) for code in release.get("versionCodes", [])]
+        require(int(build_number(record["buildNumber"])) > max(versions, default=0),
+                "Choose a build number greater than every version code currently on a Google Play track")
         require(0 < artifact.stat().st_size <= 512 * 1024 * 1024, "Bundle size is outside upload bounds")
         uploaded = call("POST", GOOGLE + "/upload" + urllib.parse.urlsplit(url).path + "/bundles?uploadType=media",
                         token, artifact.read_bytes(), "application/octet-stream")
@@ -256,6 +258,22 @@ def upload_apple(record, artifact, private):
     raise ValueError("Upload accepted but Apple processing remains pending; inspect this build before another dispatch")
 
 
+def confirm_internal_testing(build_id, token):
+    url = APPLE + "/v1/builds/" + urllib.parse.quote(build_id, safe="") + "/buildBetaDetail"
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        detail = request("GET", url, token).get("data", {})
+        require(detail.get("type") == "buildBetaDetails", "TestFlight beta details could not be verified")
+        state = detail.get("attributes", {}).get("internalBuildState")
+        if state == "IN_BETA_TESTING":
+            return state
+        if state in {"EXPIRED", "PROCESSING_EXCEPTION", "MISSING_EXPORT_COMPLIANCE", "IN_EXPORT_COMPLIANCE_REVIEW"}:
+            raise ValueError(f"Internal TestFlight group assigned; Apple reports {state}. Inspect the existing build")
+        require(state in {"PROCESSING", "READY_FOR_BETA_TESTING"}, "Unrecognized internal TestFlight build state")
+        time.sleep(15)
+    raise ValueError("Internal TestFlight group assigned; testing remains unconfirmed. Inspect the existing build and group")
+
+
 def upload(config, record, platform, work, *, source_digest):
     if platform == "android":
         # Refuse before OAuth, provider requests, or marking an upload as started.
@@ -274,6 +292,12 @@ def upload(config, record, platform, work, *, source_digest):
         receipt["distribution"] = "upload-started-outcome-unknown"
         receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
         result = upload_google(record, artifact, google_token(private)) if platform == "android" else upload_apple(record, artifact, private)
-    receipt.update(result)
-    receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
+        receipt.update(result)
+        receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
+        if platform == "ios":
+            # Keep the confirmed assignment if Apple's readback fails. Repeat only
+            # the read externally; the already uploaded build must not be replayed.
+            token, _ = apple_token(private)
+            receipt["internalBuildState"] = confirm_internal_testing(result["buildId"], token)
+            receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
     print(result["distribution"], record["appId"], record["version"], "build", record["buildNumber"])
