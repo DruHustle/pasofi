@@ -8,7 +8,7 @@ import {buildApp} from '../dist/app.js';
 import {beginProviderPayment,reconcileProviderPayment} from '../dist/payments.js';
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 async function fixture(){
  const pool=new pg.Pool({connectionString:url,max:4}),customer=randomUUID(),site=randomUUID(),orders=[randomUUID(),randomUUID(),randomUUID()];
  for(const id of orders)await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) VALUES($1,$2,$3,'flex',100,'USD',5000000000,604800,'awaiting_payment',now()+interval '15 minutes','checkout')",[id,customer,randomUUID()]);
@@ -43,7 +43,7 @@ test('mock reconciliation cannot claim, query or fulfill historical Pesepay atte
  }finally{await f.cleanup();}
 });
 test('authenticated historical payment status remains available while all digital checkout is disabled',{skip:!url},async t=>{
- const f=await fixture(),env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',PAMOFI_PAYMENTS_ENABLED:'false',IDENTITY_URL:'http://identity.test',INTERNAL_IDENTITY_SECRET:'test_only_history_identity_secret_at_least_32_bytes',PAMOFI_COMMERCE_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAMOFI_SMS_DELIVERY_ENABLED:'false'};
+ const f=await fixture(),env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',PASOFI_PAYMENTS_ENABLED:'false',IDENTITY_URL:'http://identity.test',INTERNAL_IDENTITY_SECRET:'test_only_history_identity_secret_at_least_32_bytes',PASOFI_COMMERCE_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PASOFI_SMS_DELIVERY_ENABLED:'false'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const other=randomUUID();
  t.mock.method(globalThis,'fetch',async(_url,options)=>['customer=owner','customer=other'].includes(options.headers.cookie)?new Response(JSON.stringify({customerId:options.headers.cookie==='customer=owner'?f.customer:other}),{headers:{'content-type':'application/json'}}):new Response('{}',{status:401}));

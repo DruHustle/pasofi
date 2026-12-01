@@ -115,7 +115,7 @@ test('a held old-account usage read cannot replace the account reopened after cr
     if (path === '/api/usage') { const captured = owner; if (captured === customerId) { held(); await gate; } await json(route, usageSnapshot(captured === customerId ? '1000000000' : '3000000000', { customerId: captured })).catch(() => {}); if (captured === customerId) finished(); return true; }
     return false;
   });
-  await open(page); await waiting; owner = otherCustomer; await page.evaluate(() => { const channel = new BroadcastChannel('pamofi.session'); channel.postMessage('signed_out'); channel.close(); });
+  await open(page); await waiting; owner = otherCustomer; await page.evaluate(() => { const channel = new BroadcastChannel('pasofi.session'); channel.postMessage('signed_out'); channel.close(); });
   await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toHaveCount(0); await page.goto('/#usage'); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB'); release(); await done; await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB'); await expect(page.getByTestId('usage-used')).toHaveText('3.000 GB');
 });
 
@@ -251,7 +251,7 @@ for (const mismatch of ['router', 'login URL'] as const) {
   });
 }
 
-const preparedRequestStorage = 'pamofi.networkRequest.v1';
+const preparedRequestStorage = 'pasofi.networkRequest.v1';
 type RecoveryRequest = { siteId: string; nasId: string; requestKey: string };
 async function mockNetworkRecovery(page: Page) {
   const points = [accessPoint(nasId, 'Router A'), accessPoint(secondNasId, 'Router B', 'second.example.test')];
@@ -359,7 +359,7 @@ for (const change of ['signed_out', 'recovered'] as const) {
     const state = await mockNetworkRecovery(page); await open(page); await prepareRecoveryRequest(page);
     const firstKey = state.requests[0].requestKey;
     state.owner = '99999999-9999-4999-8999-999999999999';
-    await page.evaluate(change => { const channel = new BroadcastChannel('pamofi.session'); channel.postMessage(change); channel.close(); }, change);
+    await page.evaluate(change => { const channel = new BroadcastChannel('pasofi.session'); channel.postMessage(change); channel.close(); }, change);
     await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
     await page.goto('/#usage');
     await expect(page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' })).toHaveValue('');

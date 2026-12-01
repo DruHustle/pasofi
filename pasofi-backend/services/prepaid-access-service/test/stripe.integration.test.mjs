@@ -7,7 +7,7 @@ import {beginProviderPayment,reconcileProviderPayment} from '../dist/payments.js
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const eligibility={method:{active:true,code:'STRIPE_CARD',currencies:['USD'],minimumAmount:'0.50',maximumAmount:'999999.99'},merchantEnabledCodes:new Set(['STRIPE_CARD']),siteQualifiedCodes:new Set(['STRIPE_CARD'])};
 async function fixture(){
  const pool=new pg.Pool({connectionString:url,max:10}),customer=randomUUID(),site=randomUUID(),order=randomUUID(),key=randomUUID();

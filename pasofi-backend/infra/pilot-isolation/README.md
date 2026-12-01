@@ -33,7 +33,7 @@ the bridge, radio, DHCP and gateway readbacks; validate them in Safe Mode.
 
 ```sh
 node --test pasofi-backend/infra/pilot-isolation/network-plan.test.mjs
-node pasofi-backend/infra/pilot-isolation/network-plan.mjs /private/tmp/pamofi-pilot-network.rsc
+node pasofi-backend/infra/pilot-isolation/network-plan.mjs /private/tmp/pasofi-pilot-network.rsc
 ```
 
 The separate `hotspot-plan.mjs` prepares a disabled first-router HotSpot
@@ -52,12 +52,12 @@ set it; actual HTTPS interception and captive-client behavior remain unverified.
 
 ```sh
 node --test pasofi-backend/infra/pilot-isolation/hotspot-plan.test.mjs
-node pasofi-backend/infra/pilot-isolation/hotspot-plan.mjs /private/tmp/pamofi-pilot-https.rsc
+node pasofi-backend/infra/pilot-isolation/hotspot-plan.mjs /private/tmp/pasofi-pilot-https.rsc
 ```
 
 Run `node --test pasofi-backend/infra/pilot-isolation/plan.test.mjs` and prepare
 a new review file with `node pasofi-backend/infra/pilot-isolation/plan.mjs
-/private/tmp/pamofi-pilot-isolation.rsc`. Inspect and checksum the file, retain
+/private/tmp/pasofi-pilot-isolation.rsc`. Inspect and checksum the file, retain
 independent local recovery, upload it and use RouterOS `verbose=yes dry-run`.
 Live import requires a fresh Safe Mode session and readback; a syntax check
 alone does not verify behavior. Do not enable the bridge or radio as a shortcut

@@ -8,7 +8,7 @@ import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
 import {issueGrant} from '../dist/grants.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
-const prepaidUrl=process.env.PAMOFI_TEST_DATABASE_URL,networkUrl=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL;
+const prepaidUrl=process.env.PASOFI_TEST_DATABASE_URL,networkUrl=process.env.PASOFI_TEST_NETWORK_DATABASE_URL;
 const options={skip:!prepaidUrl||!networkUrl,timeout:30000};
 
 async function fixture(t,{contractVersion=1,allowanceType='metered'}={}){
@@ -16,7 +16,7 @@ async function fixture(t,{contractVersion=1,allowanceType='metered'}={}){
  const customerId=randomUUID(),otherCustomer=randomUUID(),siteId=randomUUID(),nasId=randomUUID(),otherNas=randomUUID(),requestKey=randomUUID(),otherRequest=randomUUID();
  const orders=[randomUUID(),randomUUID()],entitlements=[randomUUID(),randomUUID()],applicationName=`credential-replay-${randomUUID()}`;
  const ledger=new pg.Pool({connectionString:prepaidUrl,max:8,application_name:applicationName}),network=new pg.Pool({connectionString:networkUrl,max:6});
- const env={APP_ENV:'demo',NODE_ENV:'development',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:randomBytes(32).toString('hex'),NETWORK_URL:'http://network.example.test',RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':randomBytes(32).toString('hex')}),PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([siteId])};
+ const env={APP_ENV:'demo',NODE_ENV:'development',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:randomBytes(32).toString('hex'),NETWORK_URL:'http://network.example.test',RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':randomBytes(32).toString('hex')}),PASOFI_TIME_ONLY_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([siteId])};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const publicApp=Fastify(),privateApp=Fastify(),state={calls:[],afterReply:null};
  registerNetworkInternal(privateApp,network);
@@ -106,7 +106,7 @@ test('time-only customer delivery and exact pending replay use stored v2 authori
  const replay=await f.send();assert.equal(replay.statusCode,200);assert.deepEqual(replay.json(),f.first);
  const calls=f.state.calls.length;
  const legacy=await f.send({},'owner',1);assert.equal(legacy.statusCode,426);assert.deepEqual(legacy.json(),{error:'upgrade_required'});
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
  const paused=await f.send();assert.equal(paused.statusCode,409);assert.deepEqual(paused.json(),{error:'time_only_unavailable'});
  assert.equal(f.state.calls.length,calls);assert.deepEqual(await f.counts(),before);assert.deepEqual(await f.grantSnapshot(),f.originalGrant);
 });

@@ -9,8 +9,8 @@ test('proxy configuration requires explicit IP ranges and rejects blanket trust'
   for (const value of ['*','true','loopback','0.0.0.0/0','::/0','10.0.4.0/33','::/129','10.0.4.1,','10.0.4.1/foo','10.0.4.1/24/1']) assert.throws(()=>trustedProxyCidrs(value),/invalid_trusted_proxy_cidrs/);
 });
 test('forwarded client rate limits trust only configured proxy hops',async()=>{
-  const keys=['DATABASE_URL','PAMOFI_TRUST_PROXY_CIDRS'],saved=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
-  delete process.env.DATABASE_URL;process.env.PAMOFI_TRUST_PROXY_CIDRS='10.0.4.0/24';
+  const keys=['DATABASE_URL','PASOFI_TRUST_PROXY_CIDRS'],saved=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+  delete process.env.DATABASE_URL;process.env.PASOFI_TRUST_PROXY_CIDRS='10.0.4.0/24';
   const app=buildApp();
   app.after(()=>{app.get('/test/proxy-limit',{config:{rateLimit:{max:2,timeWindow:'1 minute'}}},async request=>({ip:request.ip}));});
   const call=(remoteAddress,forwarded)=>app.inject({url:'/test/proxy-limit',remoteAddress,headers:{'x-forwarded-for':forwarded}});

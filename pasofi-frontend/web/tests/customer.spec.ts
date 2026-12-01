@@ -13,7 +13,7 @@ for (const width of [320, 360, 1280]) {
     await page.getByRole('button',{name:'View demo access'}).click();
     await expect(page.getByText('Queued · not connected')).toBeVisible();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-demo-${width}.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-demo-${width}.png`),fullPage:true});
     await page.reload();
     await page.getByRole('button',{name:'My demo access'}).click();
     await expect(page.getByText('Queued · not connected')).toBeVisible();
@@ -62,7 +62,7 @@ test('a lost first response retries the same customer session', async ({page}, t
   expect(customers.length).toBeGreaterThan(1);
   expect(new Set(customers).size).toBe(1);
   expect(new Set(keys).size).toBe(1);
-  expect(await page.evaluate(()=>sessionStorage.getItem('pamofi.sessionCreationRetry'))).toBeNull();
+  expect(await page.evaluate(()=>sessionStorage.getItem('pasofi.sessionCreationRetry'))).toBeNull();
 });
 test('a rejected cookie keeps the retry secret until the session is confirmed', async ({page}, testInfo) => {
   let stripCookie=true;
@@ -83,7 +83,7 @@ test('a rejected cookie keeps the retry secret until the session is confirmed', 
   await page.goto('/');
   await page.getByRole('button',{name:'Try flex demo bundle'}).click();
   await expect(page.getByRole('alert')).toContainText('could not reach');
-  expect(await page.evaluate(()=>sessionStorage.getItem('pamofi.sessionCreationRetry'))).not.toBeNull();
+  expect(await page.evaluate(()=>sessionStorage.getItem('pasofi.sessionCreationRetry'))).not.toBeNull();
   stripCookie=false;
   await page.context().clearCookies();
   await page.getByRole('button',{name:'Close demo purchase'}).click();
@@ -91,7 +91,7 @@ test('a rejected cookie keeps the retry secret until the session is confirmed', 
   await expect(page.getByRole('button',{name:'Create demo order'})).toBeVisible();
   expect(customers.length).toBeGreaterThan(1);
   expect(new Set(customers).size).toBe(1);expect(new Set(keys).size).toBe(1);
-  expect(await page.evaluate(()=>sessionStorage.getItem('pamofi.sessionCreationRetry'))).toBeNull();
+  expect(await page.evaluate(()=>sessionStorage.getItem('pasofi.sessionCreationRetry'))).toBeNull();
 });
 
 test('signing out revokes this browser session and saved recovery restores its purchase', async ({ page }) => {

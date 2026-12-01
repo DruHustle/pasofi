@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-if [ "${PAMOFI_RADIUS_QUALIFIED:-}" != true ]; then
+if [ "${PASOFI_RADIUS_QUALIFIED:-}" != true ]; then
   echo 'Production RADIUS requires explicit qualification.' >&2
   exit 1
 fi
@@ -8,7 +8,7 @@ bound=$(cat /run/secrets/radius_bind_ip)
 case "$bound" in
   ''|*[!0-9.]*) echo 'A single canonical private IPv4 bind is required.' >&2; exit 1 ;;
 esac
-if [ "$bound" != "${PAMOFI_RADIUS_TUNNEL_IP:-}" ]; then
+if [ "$bound" != "${PASOFI_RADIUS_TUNNEL_IP:-}" ]; then
   echo 'RADIUS host binding does not match the reviewed material.' >&2
   exit 1
 fi

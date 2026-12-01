@@ -45,7 +45,7 @@ concurrency:
 env:
   CI: '1'
   EXPO_NO_TELEMETRY: '1'
-  VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+  VITE_PASOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
 jobs:
   qualify:
     name: Native source and release contract

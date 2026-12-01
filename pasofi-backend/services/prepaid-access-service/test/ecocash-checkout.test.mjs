@@ -9,15 +9,15 @@ import {EcoCashOnlinePaymentsClient,prepareEcoCashPayment} from '../dist/ecocash
 const site=randomUUID();
 const keys=JSON.stringify({k1:Buffer.alloc(32,7).toString('base64')});
 // Synthetic sandbox values only; no real merchant or customer data.
-const sandbox={PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_ECOCASH_CHECKOUT_ENABLED:'true',ECOCASH_ENVIRONMENT:'sandbox',APP_ENV:'demo',NODE_ENV:'development',
+const sandbox={PASOFI_PAYMENTS_ENABLED:'true',PASOFI_ECOCASH_CHECKOUT_ENABLED:'true',ECOCASH_ENVIRONMENT:'sandbox',APP_ENV:'demo',NODE_ENV:'development',
  ECOCASH_API_USERNAME:'synthetic-user',ECOCASH_API_PASSWORD:'synthetic-password',ECOCASH_MERCHANT_CODE:'001535',ECOCASH_MERCHANT_PIN:'0000',
  ECOCASH_MERCHANT_NUMBER:'263788732685',ECOCASH_TERMINAL_ID:'UAT00003',ECOCASH_LOCATION:'Synthetic site',ECOCASH_SUPER_MERCHANT_NAME:'ECOCASH',
  ECOCASH_MERCHANT_NAME:'Pasofi sandbox fixture',ECOCASH_QUALIFIED_SITE_IDS_JSON:JSON.stringify([site]),
  VOUCHER_DELIVERY_ACTIVE_KEY_ID:'k1',VOUCHER_DELIVERY_KEYS_JSON:keys};
-const production={...sandbox,ECOCASH_ENVIRONMENT:'production',APP_ENV:'production',NODE_ENV:'production',PAMOFI_PAYMENT_MODE:'production',
+const production={...sandbox,ECOCASH_ENVIRONMENT:'production',APP_ENV:'production',NODE_ENV:'production',PASOFI_PAYMENT_MODE:'production',
  ECOCASH_PRODUCTION_QUALIFIED:'true',ECOCASH_API_BASE_URL:'https://payments.ecocash.invalid/payment/v1/',ECOCASH_MERCHANT_PIN:'4821',
- PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',PAMOFI_RADIUS_QUALIFIED:'true',PAMOFI_ROUTER_CONTROL_QUALIFIED:'true'};
-const names=[...new Set([...Object.keys(production),'PAMOFI_PAYMENT_PROVIDER','PAMOFI_PAYMENT_MODE','DATABASE_URL'])];
+ PASOFI_CUSTOMER_NETWORK_ENABLED:'true',PASOFI_RADIUS_QUALIFIED:'true',PASOFI_ROUTER_CONTROL_QUALIFIED:'true'};
+const names=[...new Set([...Object.keys(production),'PASOFI_PAYMENT_PROVIDER','PASOFI_PAYMENT_MODE','DATABASE_URL'])];
 
 async function withEnv(values,fn){
  const saved=Object.fromEntries(names.map(name=>[name,process.env[name]]));
@@ -27,9 +27,9 @@ async function withEnv(values,fn){
 
 test('ECO-001 EcoCash stays off by default: no capability, no routes and no outbound calls',async t=>{
  let calls=0;t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('outbound request forbidden');});
- const {PAMOFI_ECOCASH_CHECKOUT_ENABLED:_off,...configuredButOff}=sandbox;
- for(const env of [{},configuredButOff,{...sandbox,PAMOFI_PAYMENTS_ENABLED:'false'}]){
-  await withEnv({...env,DATABASE_URL:'postgresql://unused:unused@127.0.0.1:1/never_connect',PAMOFI_COMMERCE_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',INTERNAL_RADIUS_ENABLED:'false'},async()=>{
+ const {PASOFI_ECOCASH_CHECKOUT_ENABLED:_off,...configuredButOff}=sandbox;
+ for(const env of [{},configuredButOff,{...sandbox,PASOFI_PAYMENTS_ENABLED:'false'}]){
+  await withEnv({...env,DATABASE_URL:'postgresql://unused:unused@127.0.0.1:1/never_connect',PASOFI_COMMERCE_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',INTERNAL_RADIUS_ENABLED:'false'},async()=>{
    assert.deepEqual(paymentConfiguration(true),{enabled:false,mode:'disabled'});
    assert.equal(ecocashCheckoutAvailable(true),false);
    const app=buildApp();try{
@@ -64,23 +64,23 @@ test('ECO-002 every activation requirement is independently required and fails c
  await withEnv({...sandbox,ECOCASH_QUALIFIED_SITE_IDS_JSON:'[]'},async()=>{assert.equal(ecocashCheckoutConfiguration(true)?.newCheckout,false);assert.equal(ecocashCheckoutAvailable(true),false);});
  // A provider-selector typo can never be "rescued" into EcoCash or mock.
  for(const provider of ['ecocash','pesepay','','MOCK','stripe ']){
-  await withEnv({...sandbox,PAMOFI_PAYMENT_PROVIDER:provider},async()=>{assert.deepEqual(paymentConfiguration(true),{enabled:false,mode:'disabled'},provider);assert.equal(ecocashCheckoutAvailable(true),false);});
+  await withEnv({...sandbox,PASOFI_PAYMENT_PROVIDER:provider},async()=>{assert.deepEqual(paymentConfiguration(true),{enabled:false,mode:'disabled'},provider);assert.equal(ecocashCheckoutAvailable(true),false);});
  }
  await withEnv(production,async()=>{
   assert.deepEqual(paymentConfiguration(false),{enabled:true,mode:'production'});
   assert.equal(ecocashCheckoutConfiguration(false)?.live,true);
   assert.equal(ecocashCheckoutConfiguration(true),null,'production configuration is refused in demo');
  });
- await withEnv({...production,PAMOFI_PAYMENT_PROVIDER:'mock'},async()=>{
+ await withEnv({...production,PASOFI_PAYMENT_PROVIDER:'mock'},async()=>{
   assert.deepEqual(paymentConfiguration(false),{enabled:false,mode:'disabled'},'the demo-only selector cannot expose live checkout');
   assert.equal(ecocashCheckoutAvailable(false),false);
   assert.equal(ecocashCheckoutConfiguration(false)?.live,true,'existing EcoCash attempts can still be reconciled');
  });
- for(const name of ['ECOCASH_PRODUCTION_QUALIFIED','ECOCASH_API_BASE_URL','PAMOFI_PAYMENT_MODE']){
+ for(const name of ['ECOCASH_PRODUCTION_QUALIFIED','ECOCASH_API_BASE_URL','PASOFI_PAYMENT_MODE']){
   const {[name]:_missing,...env}=production;
   await withEnv(env,async()=>assert.equal(ecocashCheckoutConfiguration(false),null,name));
  }
- for(const name of ['PAMOFI_CUSTOMER_NETWORK_ENABLED','PAMOFI_RADIUS_QUALIFIED','PAMOFI_ROUTER_CONTROL_QUALIFIED','PAMOFI_ECOCASH_CHECKOUT_ENABLED']){
+ for(const name of ['PASOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_RADIUS_QUALIFIED','PASOFI_ROUTER_CONTROL_QUALIFIED','PASOFI_ECOCASH_CHECKOUT_ENABLED']){
   await withEnv({...production,[name]:'false'},async()=>{
    assert.equal(ecocashCheckoutConfiguration(false)?.newCheckout,false,`${name} closes new checkout`);
    assert.deepEqual(paymentConfiguration(false),{enabled:false,mode:'disabled'},name);

@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const bridge='pfi-pilot-br', wifi='pfi-pilot-wifi', profile='pfi-pilot-open';
-const tag='PamoFi pilot:';
+const tag='PasoFi pilot:';
 function guard(menu,chain,direction) {
   const match=`[${menu} find where chain="${chain}"]`;
   const rule=`chain=${chain} action=drop ${direction}-interface="${bridge}" comment="${tag} ${chain} ${direction}"`;
@@ -18,8 +18,8 @@ export function buildPlan() {
     ':if ([:len [/interface wireless find where name="wlan1" and mode="ap-bridge" and disabled=no]] != 1) do={ :error "Expected active wlan1 access point is missing" }',
     ...[bridge,wifi].map(name=>`:if ([:len [/interface find where name="${name}"]] > 0) do={ :error "Pilot interface name already exists" }`),
     `:if ([:len [/interface wireless security-profiles find where name="${profile}"]] > 0) do={ :error "Pilot security profile already exists" }`,
-    `:if ([:len [/interface bridge port find where comment~"^${tag}"]] > 0) do={ :error "Prior pilot bridge port exists; inspect and recover before applying" }`,
-    ...['/ip firewall filter','/ipv6 firewall filter'].map(menu=>`:if ([:len [${menu} find where comment~"^${tag}"]] > 0) do={ :error "Pilot firewall state already exists" }`),
+    `:if ([:len [/interface bridge port find where comment~"^(PasoFi|PamoFi) pilot:"]] > 0) do={ :error "Prior pilot bridge port exists; inspect and recover before applying" }`,
+    ...['/ip firewall filter','/ipv6 firewall filter'].map(menu=>`:if ([:len [${menu} find where comment~"^(PasoFi|PamoFi) pilot:"]] > 0) do={ :error "Pilot firewall state already exists" }`),
     `/interface bridge add name="${bridge}" disabled=yes comment="${tag} isolated bridge"`,
     ...['/ip firewall filter','/ipv6 firewall filter'].flatMap(menu=>[
       guard(menu,'input','in'),guard(menu,'output','out'),guard(menu,'forward','in'),guard(menu,'forward','out'),

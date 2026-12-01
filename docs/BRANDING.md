@@ -35,8 +35,9 @@ alternative product brands and must not be renamed as a text-only cleanup:
 | --- | --- |
 | `com.onesa.pasofi` | Installed Android/iOS application identity and signing |
 | `PasoFiCustomerApi`, `PasoFiStripe`, matching native classes and Info.plist keys | Existing JavaScript/native bridge and signed entitlement contract |
-| `X-PasoFi-Native-Customer`, existing `X-PamoFi-*` / `X-Pamofi-*` headers | Deployed transport contract |
-| Existing `pamofi.*` storage keys, `__Host-pamofi_*` cookies and `PAMOFI_*` settings | Existing sessions, queued retries, configuration and recovery |
+| `X-PasoFi-Native-Customer`, `X-PasoFi-Cookie-Version: 2` | Native customer builds use the versioned session cookie contract. Installed v1 builds receive the previous cookie name on the same restricted routes. |
+| `X-PasoFi-Proxy-Token`, `X-PasoFi-Client-IP` | The trusted edge also sets the earlier header pair from the same verified inputs during the gateway transition. |
+| `pasofi.*` tab storage, `__Host-pasofi_*` cookies, `PASOFI_*` settings | Existing per-account retries migrate on tab reload. Old cookie names are accepted only in the absence of their canonical equivalent. The canonical deployment setting wins even when empty. |
 | `PasoFi staff` TOTP issuer | Existing authenticator enrolment and frontend validation contract |
 | Stripe response `merchantDisplayName: 'PasoFi'` | Older installed native builds validate this exact wire value. Updated native PaymentSheet presentation shows **Pasofi**. A future wire change requires a versioned rollout. |
 | Configured SMS sender identifiers, including the legacy fallback `PasoFi` | Provider provisioning may bind the accepted alpha sender. Message bodies use **Pasofi**; a sender rename needs provider acceptance. |

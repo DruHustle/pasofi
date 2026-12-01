@@ -91,7 +91,7 @@ test('bundled observations stay unknown and plan examples cannot be used without
 });
 
 test('assessment CLI reads only public observation input and rejects malformed/private inputs without echoing them', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'pamofi-assess-'));
+  const root = await mkdtemp(join(tmpdir(), 'pasofi-assess-'));
   try {
     const script = fileURLToPath(new URL('./assess.mjs', import.meta.url)), input = join(root, 'observations.json');
     await writeFile(input, JSON.stringify(base));

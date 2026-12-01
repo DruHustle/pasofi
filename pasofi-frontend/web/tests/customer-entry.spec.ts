@@ -61,7 +61,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   const mutations: { method: string; path: string; body: unknown }[] = [];
   let signedOut = false;
   const authorizationUrl = 'https://auth.example.invalid/authorize?state=' + 'e'.repeat(43);
-  const savedPurchaseKey = 'pamofi.operation:customer:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:purchase-details';
+  const savedPurchaseKey = 'pasofi.operation:customer:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:purchase-details';
   const savedPurchase = JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex' }) });
   await page.route('**/api/**', route => {
     const request = route.request(), url = new URL(request.url());

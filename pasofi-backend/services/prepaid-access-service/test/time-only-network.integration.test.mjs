@@ -10,11 +10,11 @@ import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
 import {resolveNetworkReview} from '../dist/network-admin.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const maximum=(1n<<64n)-1n;
 async function fixture(t,seconds=1800){
  const pool=new pg.Pool({connectionString:url,max:8}),customer=randomUUID(),site=randomUUID(),nas=randomUUID(),orders=[],entitlements=[];
- const env={APP_ENV:'demo',NODE_ENV:'development',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:randomBytes(32).toString('hex'),PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site])};
+ const env={APP_ENV:'demo',NODE_ENV:'development',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:randomBytes(32).toString('hex'),PASOFI_TIME_ONLY_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site])};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  t.after(async()=>{
   try{
@@ -45,9 +45,9 @@ test('time-only grants use null quota, preserve FIFO and reject legacy or unqual
  const f=await fixture(t),later=await f.purchase('metered',0);
  await assert.rejects(f.issue(1),{code:'upgrade_required'});
  await assert.rejects(f.issue(2,randomUUID()),{code:'time_only_unavailable'});
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';await assert.rejects(f.issue(),{code:'time_only_unavailable'});
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';await assert.rejects(f.issue(),{code:'time_only_unavailable'});
  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM access_grants WHERE customer_id=$1',[f.customer])).rows[0].n,0);
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='true';
  const grant=await f.grant();
  assert.equal(grant.allowance_type,'time_only');assert.equal(grant.access_contract_version,2);assert.equal(grant.reserved_bytes,null);
  assert.equal(grant.deadline.getTime()-grant.issued_at.getTime(),1800000);
@@ -69,7 +69,7 @@ test('time-only grants use null quota, preserve FIFO and reject legacy or unqual
 test('time-only accounting measures the full uint64 counter sum once and can settle while issuance is paused', {skip:!url},async t=>{
  const f=await fixture(t),grant=await f.grant(),start=f.event(grant),total=(maximum*2n).toString();
  await recordAccounting(f.pool,start);
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';process.env.PASOFI_CUSTOMER_NETWORK_ENABLED='false';
  const usage={...start,kind:'interim',upload:maximum,download:maximum};
  assert.deepEqual(await recordAccounting(f.pool,usage),{state:'active',chargedBytes:total});
  assert.deepEqual(await recordAccounting(f.pool,usage),{state:'active',chargedBytes:total});
@@ -97,7 +97,7 @@ test('operator time-only settlement retains independent proof and stale-review f
  await recordAccounting(f.pool,{...start,kind:'interim',upload:2n});
  await assert.rejects(resolveNetworkReview(f.pool,grant.id,actor,key,stale),{code:'stale_review'});
  await reconcileGrant(f.pool,f.evidence(grant));
- const current=await input();process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+ const current=await input();process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
  const outcomes=await Promise.all(Array.from({length:3},()=>resolveNetworkReview(f.pool,grant.id,actor,key,current)));
  assert.equal(outcomes.filter(item=>!item.replayed).length,1);
  assert.ok(outcomes.every(item=>item.chargedBytes===(maximum*2n).toString()&&item.additionalBytes===(maximum*2n-2n).toString()));
@@ -126,7 +126,7 @@ test('the versioned ledger route requires its own signed grant scope and keeps a
  const allowed=await post('/internal/v2/radius/grants',body,'radius:grant:v2');assert.equal(allowed.statusCode,200);const grant=allowed.json();
  assert.equal(grant.contractVersion,2);assert.equal(grant.allowanceType,'time_only');assert.equal(grant.reservedBytes,null);
  assert.equal(Date.parse(grant.deadline)-Date.parse(grant.issuedAt),86400000,'long bundles retain the existing one-day per-session deadline cap');
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
  assert.equal((await post('/internal/v2/radius/grants',body,'radius:grant:v2')).json().error,'time_only_unavailable');
  const accounting={grantId:grant.grantId,siteId:f.site,nasId:f.nas,generation:grant.generation,sessionId:body.sessionId,kind:'start',upload:'0',download:'0'};
  const received=await post('/internal/v1/radius/accounting',accounting,'radius:account');assert.equal(received.statusCode,200);assert.deepEqual(received.json(),{state:'active',chargedBytes:'0'});

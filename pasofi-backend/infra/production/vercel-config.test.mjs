@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { splitOrigins, protectedDirectory, protectedFile, inspectVercelConfiguration } from './vercel-config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const origins = { PAMOFI_PUBLIC_HOST: 'api.pamofi.test', PAMOFI_PUBLIC_ORIGIN: 'https://pamofi.test' };
+const origins = { PASOFI_PUBLIC_HOST: 'api.pasofi.test', PASOFI_PUBLIC_ORIGIN: 'https://pasofi.test' };
 function cli(file, args, env = process.env) {
   const environment = { ...env };
   delete environment.NODE_TEST_CONTEXT;
@@ -18,17 +18,17 @@ function cli(file, args, env = process.env) {
   return result;
 }
 async function temporary(fn) {
-  const directory = await mkdtemp(join(tmpdir(), 'pamofi-vercel-config-'));
+  const directory = await mkdtemp(join(tmpdir(), 'pasofi-vercel-config-'));
   try { return await fn(directory); } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 test('split deployment requires separate canonical HTTPS DNS origins and rejects injected or ambiguous hosts', () => {
-  assert.deepEqual(splitOrigins(origins), { host: 'api.pamofi.test', oracleOrigin: 'https://api.pamofi.test', browserOrigin: 'https://pamofi.test' });
-  for (const host of [undefined, '', '127.0.0.1', '127.1', '999.999.999.999', 'localhost', 'api.local', 'api.localhost', 'api.x', 'API.pamofi.test', 'api.pamofi.test.', 'api..test', '-api.test', 'api.pamofi.test:443', 'api.test/evil', 'api.test;return 200', 'api.test\n', 'a'.repeat(64) + '.test']) {
-    assert.throws(() => splitOrigins({ ...origins, PAMOFI_PUBLIC_HOST: host }));
+  assert.deepEqual(splitOrigins(origins), { host: 'api.pasofi.test', oracleOrigin: 'https://api.pasofi.test', browserOrigin: 'https://pasofi.test' });
+  for (const host of [undefined, '', '127.0.0.1', '127.1', '999.999.999.999', 'localhost', 'api.local', 'api.localhost', 'api.x', 'API.pasofi.test', 'api.pasofi.test.', 'api..test', '-api.test', 'api.pasofi.test:443', 'api.test/evil', 'api.test;return 200', 'api.test\n', 'a'.repeat(64) + '.test']) {
+    assert.throws(() => splitOrigins({ ...origins, PASOFI_PUBLIC_HOST: host }));
   }
-  for (const origin of [undefined, '', 'http://pamofi.test', 'https://api.pamofi.test', 'https://pamofi.test/', 'https://pamofi.test:443', 'https://pamofi.test:8443', 'https://user:secret@pamofi.test', 'https://pamofi.test?x=1', 'https://pamofi.test#x', 'https://127.0.0.1', 'https://localhost', 'https://PAMOFI.test', 'https://pamofi.local', 'https://pamofi.localhost', 'https://pamofi.x']) {
-    assert.throws(() => splitOrigins({ ...origins, PAMOFI_PUBLIC_ORIGIN: origin }));
+  for (const origin of [undefined, '', 'http://pasofi.test', 'https://api.pasofi.test', 'https://pasofi.test/', 'https://pasofi.test:443', 'https://pasofi.test:8443', 'https://user:secret@pasofi.test', 'https://pasofi.test?x=1', 'https://pasofi.test#x', 'https://127.0.0.1', 'https://localhost', 'https://PASOFI.test', 'https://pasofi.local', 'https://pasofi.localhost', 'https://pasofi.x']) {
+    assert.throws(() => splitOrigins({ ...origins, PASOFI_PUBLIC_ORIGIN: origin }));
   }
 });
 
@@ -59,20 +59,20 @@ test('secret preflight rejects public directories, repository storage, symlinks,
   await link(file, join(secrets, 'hardlinked')); await assert.rejects(protectedFile(secrets, 'value')); await unlink(join(secrets, 'hardlinked'));
   await chmod(file, 0o666); await assert.rejects(protectedFile(secrets, 'value')); await chmod(file, 0o444);
   assert.equal(await protectedFile(secrets, 'value'), 'value');
-  const inside = await mkdtemp(join(resolve(here, '../../..'), 'pamofi-vercel-private-test-'));
+  const inside = await mkdtemp(join(resolve(here, '../../..'), 'pasofi-vercel-private-test-'));
   try { await assert.rejects(protectedDirectory(inside)); } finally { await rm(inside, { recursive: true }); }
 }));
 
 test('offline preflight checks token, certificate hostname/key and reports prepared-only without revealing secrets', async () => temporary(async directory => {
   const secrets = join(directory, 'secrets'); await mkdir(secrets, { mode: 0o700 });
   const token = randomBytes(32).toString('hex'); await writeFile(join(secrets, 'vercel_proxy_token'), token + '\n', { mode: 0o400 });
-  const certificate = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, 'public_tls_key'), '-out', join(secrets, 'public_tls_cert'), '-days', '1', '-subj', '/CN=api.pamofi.test', '-addext', 'subjectAltName=DNS:api.pamofi.test'], { encoding: 'utf8', timeout: 15000 });
+  const certificate = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, 'public_tls_key'), '-out', join(secrets, 'public_tls_cert'), '-days', '1', '-subj', '/CN=api.pasofi.test', '-addext', 'subjectAltName=DNS:api.pasofi.test'], { encoding: 'utf8', timeout: 15000 });
   if (certificate.error) throw certificate.error;
   assert.equal(certificate.status, 0, certificate.stderr);
   await chmod(join(secrets, 'public_tls_key'), 0o444); await chmod(join(secrets, 'public_tls_cert'), 0o444);
-  const env = { ...process.env, ...origins, PAMOFI_SECRETS_DIR: secrets };
+  const env = { ...process.env, ...origins, PASOFI_SECRETS_DIR: secrets };
   const report = await inspectVercelConfiguration(env);
-  assert.equal(report.status, 'prepared-only'); assert.equal(report.oracleOrigin, 'https://api.pamofi.test');
+  assert.equal(report.status, 'prepared-only'); assert.equal(report.oracleOrigin, 'https://api.pasofi.test');
   assert.equal(JSON.stringify(report).includes(token), false);
   const run = cli('preflight-vercel.mjs', [], env);
   assert.equal(run.status, 0, run.stderr); assert.equal(JSON.parse(run.stdout).status, 'prepared-only');
@@ -80,30 +80,30 @@ test('offline preflight checks token, certificate hostname/key and reports prepa
   const assets = join(directory, 'hotspot-web'); await mkdir(assets);
   await writeFile(join(assets, 'index.html'), '<script type="module" src="/assets/index.js"></script>');
   await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/portal-api"}\n');
-  const portalEnv = { ...env, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: assets };
-  assert.equal((await inspectVercelConfiguration(portalEnv)).hotspotPortal.origin, 'https://api.pamofi.test');
-  const hotspotCallback = 'https://api.pamofi.test/onesa-callback.html';
+  const portalEnv = { ...env, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pasofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pasofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pasofi.test"]', PASOFI_HOTSPOT_WEB_DIR: assets };
+  assert.equal((await inspectVercelConfiguration(portalEnv)).hotspotPortal.origin, 'https://api.pasofi.test');
+  const hotspotCallback = 'https://api.pasofi.test/onesa-callback.html';
   const managedPortal = { ...portalEnv, PASOFI_ONESA_HOTSPOT_REDIRECT_URI: hotspotCallback };
   await assert.rejects(inspectVercelConfiguration(managedPortal));
   await writeFile(join(assets, 'hotspot-onesa-callback.html'), '<script src="/onesa-callback.js" data-api-prefix="/portal-api"></script>');
   await writeFile(join(assets, 'onesa-callback.js'), '/* isolated fixture */');
   assert.equal((await inspectVercelConfiguration(managedPortal)).hotspotPortal.customerCallback, hotspotCallback);
-  await assert.rejects(inspectVercelConfiguration({ ...managedPortal, PASOFI_ONESA_HOTSPOT_REDIRECT_URI: 'https://wrong.pamofi.test/onesa-callback.html' }));
+  await assert.rejects(inspectVercelConfiguration({ ...managedPortal, PASOFI_ONESA_HOTSPOT_REDIRECT_URI: 'https://wrong.pasofi.test/onesa-callback.html' }));
   await assert.rejects(inspectVercelConfiguration({ ...managedPortal, PASOFI_ONESA_MODE: 'portal' }));
   await assert.rejects(inspectVercelConfiguration({ ...managedPortal, PASOFI_HOTSPOT_PORTAL: 'false' }));
   for (const change of [
     { PASOFI_HOTSPOT_PORTAL: 'yes' }, { PASOFI_PUBLIC_ORIGIN_ALIASES: '[]' },
-    { PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test","http://insecure.test"]' },
-    { PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://wrong.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://wrong.pamofi.test"]' },
-    { PASOFI_HOTSPOT_PUBLIC_HOST: 'wrong.pamofi.test' },
-    { PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test/' }, { PASOFI_HOTSPOT_WEB_DIR: './relative' },
+    { PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pasofi.test","http://insecure.test"]' },
+    { PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://wrong.pasofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://wrong.pasofi.test"]' },
+    { PASOFI_HOTSPOT_PUBLIC_HOST: 'wrong.pasofi.test' },
+    { PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pasofi.test/' }, { PASOFI_HOTSPOT_WEB_DIR: './relative' },
   ]) await assert.rejects(inspectVercelConfiguration({ ...portalEnv, ...change }));
   await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/api"}\n');
   await assert.rejects(inspectVercelConfiguration(portalEnv));
   await chmod(join(secrets, 'vercel_proxy_token'), 0o444);
   await assert.rejects(inspectVercelConfiguration(env));
   await chmod(join(secrets, 'vercel_proxy_token'), 0o400);
-  await assert.rejects(inspectVercelConfiguration({ ...env, PAMOFI_PUBLIC_HOST: 'wrong.pamofi.test' }));
+  await assert.rejects(inspectVercelConfiguration({ ...env, PASOFI_PUBLIC_HOST: 'wrong.pasofi.test' }));
   for (const bad of [token.toUpperCase(), token + '\n\n', token + '\r\n', '0'.repeat(63), token + ' ']) {
     await chmod(join(secrets, 'vercel_proxy_token'), 0o600);
     await writeFile(join(secrets, 'vercel_proxy_token'), bad);

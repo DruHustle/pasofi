@@ -234,11 +234,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     (async () => {
       try {
         const id = await identity(false, true); if (!isCurrent(revision)) return;
-        try { const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`); if (saved) { setCheckoutPending(true); const draft = JSON.parse(JSON.parse(saved).payload) as PurchaseDetails; adoptPurchase(draft); invoiceChoiceExplicit.current = true; setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); restoredMethod.current = draft.methodCode; setBundleId(draft.bundleId); setSiteId(draft.siteId); setMethodCode(draft.methodCode); setCheckoutPending(true); selectTab('purchase', draft.bundleId); setMessage('Your unfinished checkout details were restored. Safely retry or check its verified status before starting another purchase.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
-        const savedReference = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
+        try { const saved = sessionStorage.getItem(`pasofi.operation:customer:${id}:purchase-details`); if (saved) { setCheckoutPending(true); const draft = JSON.parse(JSON.parse(saved).payload) as PurchaseDetails; adoptPurchase(draft); invoiceChoiceExplicit.current = true; setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); restoredMethod.current = draft.methodCode; setBundleId(draft.bundleId); setSiteId(draft.siteId); setMethodCode(draft.methodCode); setCheckoutPending(true); selectTab('purchase', draft.bundleId); setMessage('Your unfinished checkout details were restored. Safely retry or check its verified status before starting another purchase.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
+        const savedReference = sessionStorage.getItem(`pasofi.operation:customer:${id}:receipt-pairing`);
         if (savedReference && agentPurchaseAvailable) { const draft = JSON.parse(JSON.parse(savedReference).payload) as { bundleId: string; siteId: string }; if (draft.bundleId && draft.siteId) { setReferencePending(true); setBundleId(draft.bundleId); setSiteId(draft.siteId); await createReference(id, draft, revision); } else { finishMutation(`customer:${id}`, 'receipt-pairing'); } }
         let paidId: string | null = null;
-        try { paidId = sessionStorage.getItem(`pamofi.operation:customer:${id}:paid-receipt`); } catch { /* History still has the paid invoice. */ }
+        try { paidId = sessionStorage.getItem(`pasofi.operation:customer:${id}:paid-receipt`); } catch { /* History still has the paid invoice. */ }
         if ((!savedReference || !agentPurchaseAvailable) && paidId && invoiceIdPattern.test(paidId)) {
           try {
             const result = await api<{ receipt?: Receipt }>(`/api/receipt-pairings/${paidId}`);
@@ -295,7 +295,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         setPairingState(result.status);
         if (result.receipt) {
           setReceipt(result.receipt);
-          try { sessionStorage.setItem(`pamofi.operation:customer:${id}:paid-receipt`, pairing.id); } catch { /* Keep the verified receipt available on screen. */ }
+          try { sessionStorage.setItem(`pasofi.operation:customer:${id}:paid-receipt`, pairing.id); } catch { /* Keep the verified receipt available on screen. */ }
           setMessage('Your private receipt is ready. Redeem its voucher to queue the bundle; this does not connect you automatically.');
         }
         if (['ready', 'expired', 'cancelled'].includes(result.status)) {
@@ -343,7 +343,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (!result.entitlementId) throw Error('invalid_redemption');
       if (!isCurrent(revision)) return;
       if (receipt?.voucher.code && code === receipt.voucher.code.replace(/[\s-]/g, '').toUpperCase()) {
-        try { sessionStorage.removeItem(`pamofi.operation:customer:${id}:paid-receipt`); } catch { /* Redemption has already succeeded. */ }
+        try { sessionStorage.removeItem(`pasofi.operation:customer:${id}:paid-receipt`); } catch { /* Redemption has already succeeded. */ }
         setReceipt(null);
       }
       setVoucherCode(''); setRecoveryReminder(true); setMessage(result.replayed ? 'This voucher was already redeemed into your account.' : 'Voucher redeemed. Your bundle is queued; time starts only after a successful hotspot connection.'); selectTab('access');
@@ -374,7 +374,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     if (busy || (!referencePending && (catalogueLoading || catalogueError)) || !agentPurchaseAvailable || !bundleId || !purchaseSiteId) return; const revision = generation.current; setBusy(true); setMessage(''); setReceipt(null);
     try {
       const id = await identity(true);
-      const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
+      const saved = sessionStorage.getItem(`pasofi.operation:customer:${id}:receipt-pairing`);
       const payload = saved ? JSON.parse(JSON.parse(saved).payload) as { bundleId: string; siteId: string } : { bundleId, siteId: purchaseSiteId };
       setBundleId(payload.bundleId); setSiteId(payload.siteId); setReferencePending(true);
       await createReference(id, payload, revision);
@@ -393,7 +393,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function restoreSavedOrder(id: string, revision: number, originalBundle: string) {
     // Read-only lookup. Never create an order or replay a provider payment merely
     // because a page was restored, the catalogue changed, or checkout was paused.
-    const lookup = ++savedOrderLookup.current, orderKey = `pamofi.operation:customer:${id}:order:${originalBundle}`, detailsKey = `pamofi.operation:customer:${id}:purchase-details`;
+    const lookup = ++savedOrderLookup.current, orderKey = `pasofi.operation:customer:${id}:order:${originalBundle}`, detailsKey = `pasofi.operation:customer:${id}:purchase-details`;
     const raw = sessionStorage.getItem(orderKey), details = sessionStorage.getItem(detailsKey);
     const sameIntent = () => {
       if (!isCurrent(revision) || ownerRef.current !== id || lookup !== savedOrderLookup.current) return false;
@@ -467,7 +467,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       const id = await identity(true), purchaseOwner = `customer:${id}`;
       // Restore the complete original request, including an omitted legacy invoice
       // choice. Current capabilities must never change an unresolved retry body.
-      const savedDetails = sessionStorage.getItem(`pamofi.operation:${purchaseOwner}:purchase-details`);
+      const savedDetails = sessionStorage.getItem(`pasofi.operation:${purchaseOwner}:purchase-details`);
       if (!savedDetails && agentMode) {
         if (!agentIntent || !agentQuote || !agentReady || Date.parse(agentPreview!.checkout.expiresAt) <= Date.now() || methodCode !== 'STRIPE_CARD' || siteId !== agentQuote.siteId || bundleId !== agentQuote.bundleId) throw new ApiError(409, 'agent_checkout_unavailable');
         try { bindAgentCheckout(agentIntent, id); } catch { throw new ApiError(409, 'agent_checkout_owner_changed'); }
@@ -475,7 +475,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       const details: PurchaseDetails = savedDetails ? JSON.parse(JSON.parse(savedDetails).payload) : { bundleId, siteId: purchaseSiteId, methodCode, ...(agentIntent && agentQuote ? { agentCheckout: agentIntent, agentQuote } : {}), ...(methodCode === 'ECOCASH' ? { payerMsisdn: payerMsisdn.replace(/[\s-]/g, '') } : {}), ...(capabilities.invoices ? { invoiceDelivery: invoiceDeliveryPayload(invoiceDelivery) } : {}) };
       adoptPurchase(details);
       mutationIntent(purchaseOwner, 'purchase-details', details); setCheckoutPending(true); restoredMethod.current = details.methodCode;
-      const savedOrder = sessionStorage.getItem(`pamofi.operation:${purchaseOwner}:order:${details.bundleId}`);
+      const savedOrder = sessionStorage.getItem(`pasofi.operation:${purchaseOwner}:order:${details.bundleId}`);
       const payload = savedOrder ? JSON.parse(JSON.parse(savedOrder).payload) : { bundleId: details.bundleId, mode: 'checkout', ...(details.agentCheckout ? { agentCheckout: details.agentCheckout } : {}), ...(details.invoiceDelivery ? { invoiceDelivery: details.invoiceDelivery } : {}) };
       if (!sameAgentCheckout(payload.agentCheckout, details.agentCheckout)) throw new ApiError(409, 'agent_checkout_source_mismatch');
       const key = mutationIntent(purchaseOwner, `order:${details.bundleId}`, payload);
@@ -515,7 +515,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     ++profileRevision.current; setSessionProfile(null);
     try {
       await api('/api/session', { method: 'DELETE' }); clearSessionSecrets();
-      try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
+      try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pasofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
       announceSessionChange('signed_out'); if (isCurrent(revision)) { invalidateAccount(); close(); }
     } catch (error) { if (isCurrent(revision)) setMessage(customerMessage(error)); }
     finally { if (isCurrent(revision)) { setBusy(false); setLeaving(false); } }

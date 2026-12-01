@@ -8,8 +8,8 @@ const uuid={type:'string',pattern:'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}
 class CredentialBoundaryError extends Error {constructor(readonly code:'credential_expired'|'credential_contract_conflict'|'nas_selection_required'|'accounting_review_required'|'session_pending_or_active'|'no_usable_entitlement'){super(code);}}
 type Selection={siteId:string;nasId?:string;requestKey:string};
 export function customerNetworkEnabled(demo:boolean) {
-  if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||Buffer.byteLength(process.env.INTERNAL_NETWORK_SECRET||'')<32)return false;
-  if(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PAMOFI_RADIUS_QUALIFIED!=='true')return false;
+  if(process.env.PASOFI_CUSTOMER_NETWORK_ENABLED!=='true'||Buffer.byteLength(process.env.INTERNAL_NETWORK_SECRET||'')<32)return false;
+  if(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PASOFI_RADIUS_QUALIFIED!=='true')return false;
   try { const url=new URL(process.env.NETWORK_URL||''); return (url.protocol==='https:'||(demo&&url.protocol==='http:'))&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash; }
   catch{return false;}
 }

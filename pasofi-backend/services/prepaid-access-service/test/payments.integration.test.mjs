@@ -6,7 +6,7 @@ import pg from 'pg';
 import { beginProviderPayment, reconcileProviderPayment, markStaleInitiationsUnknown } from '../dist/payments.js';
 import { PesepayAdapter, encryptPesepay } from '../dist/pesepay.js';
 import { issueGrant, recordAccounting } from '../dist/grants.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const method={active:true,code:'PZW211',currencies:['USD'],minimumAmount:1,maximumAmount:500};
 const eligibility={method,merchantEnabledCodes:new Set(['PZW211']),siteQualifiedCodes:new Set(['PZW211'])};
 test('provider reconciliation fulfills once, isolates duplicate charges and reverses only its source',{skip:!url},async()=>{
@@ -153,7 +153,7 @@ test('an untrusted checkout URL retains the provider reference and reconciles wi
  const pool=new pg.Pool({connectionString:url,max:4}),customer=randomUUID(),site=randomUUID(),order=randomUUID(),reference=`PP-${randomUUID()}`,key=randomUUID();
  const encryptionKey='0123456789abcdef0123456789abcdef';
  let initiations=0,checks=0;
- const adapter=new PesepayAdapter({environment:'sandbox',integrationKey:'synthetic-integration-key',encryptionKey,applicationId:1234,resultUrl:'https://pamofi.example/result',returnUrl:'https://pamofi.example/return',allowedCheckoutOrigins:['https://checkout.pesepay.com']},async(endpoint,request)=>{
+ const adapter=new PesepayAdapter({environment:'sandbox',integrationKey:'synthetic-integration-key',encryptionKey,applicationId:1234,resultUrl:'https://pasofi.example/result',returnUrl:'https://pasofi.example/return',allowedCheckoutOrigins:['https://checkout.pesepay.com']},async(endpoint,request)=>{
   let data;
   if(request.method==='POST') {
    initiations++;

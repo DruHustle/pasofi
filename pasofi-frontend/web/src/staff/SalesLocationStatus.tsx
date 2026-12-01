@@ -27,7 +27,7 @@ export default function SalesLocationStatus({staff,sites,capabilities,onSites}:{
  const canChange=capabilities?.salesLocationStatus===true&&staff.status==='approved'&&staff.role==='admin';
  useEffect(()=>{
   live.current=true;
-  try{const saved=sessionStorage.getItem(`pamofi.operation:${owner}:sales-location-status`);if(saved){try{setDraft(restoredDraft(saved));}catch{setStorageProblem('unreadable');}}}
+  try{const saved=sessionStorage.getItem(`pasofi.operation:${owner}:sales-location-status`);if(saved){try{setDraft(restoredDraft(saved));}catch{setStorageProblem('unreadable');}}}
   catch{setStorageProblem('unavailable');}
   finally{setStorageReady(true);}
   return()=>{live.current=false;};

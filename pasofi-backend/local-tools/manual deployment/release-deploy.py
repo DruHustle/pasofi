@@ -25,7 +25,10 @@ UPDATABLE = (*APPS, "web")
 PROTECTED = ("postgres", "radius", "radius-api")
 LABEL = "com.docker.compose."
 NODE_IMAGE = "node:24.22.1-alpine"
-RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
+RETAINED_ID = Path("/home/ubuntu/pasofi/production/cluster-system-id")
+# Physical installation provenance survives the product rename.
+PREVIOUS_NAMESPACE = "pamofi"
+PREVIOUS_RETAINED_ID = Path("/home/ubuntu") / PREVIOUS_NAMESPACE / "production/cluster-system-id"
 HOTSPOT_HOST = "hotspot.pasofi.mobile.onesa.eu"
 HOTSPOT_ORIGIN = "https://" + HOTSPOT_HOST
 HOTSPOT_CALLBACK = "PASOFI_ONESA_HOTSPOT_REDIRECT_URI"
@@ -36,12 +39,12 @@ SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "
                "-o", "PermitLocalCommand=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
                "-o", "RequestTTY=no"]
 CONFIG_BINDS = {
-    "/opt/pamofi/entrypoint.mjs": "entrypoint.mjs",
-    "/opt/pamofi/apply-grants.mjs": "apply-grants.mjs",
-    "/opt/pamofi/role-policies.json": "role-policies.json",
+    "/opt/pasofi/entrypoint.mjs": "entrypoint.mjs",
+    "/opt/pasofi/apply-grants.mjs": "apply-grants.mjs",
+    "/opt/pasofi/role-policies.json": "role-policies.json",
     "/etc/nginx/conf.d/default.conf": "gateway/internal.conf",
-    "/etc/nginx/pamofi/internal-common.conf": "gateway/internal-common.conf",
-    "/opt/pamofi/vercel-entrypoint.sh": "gateway/vercel-entrypoint.sh",
+    "/etc/nginx/pasofi/internal-common.conf": "gateway/internal-common.conf",
+    "/opt/pasofi/vercel-entrypoint.sh": "gateway/vercel-entrypoint.sh",
     "/opt/pasofi/hotspot-portal.conf": "gateway/hotspot-portal.conf",
 }
 
@@ -202,18 +205,33 @@ def discover_stack(containers):
 
 
 def retained_database_identity():
-    """Read the existing independent record; never adopt a live database ID."""
+    """Use a previously retained ID; matching copies are allowed during relocation."""
     message = ("The retained PostgreSQL installation record is missing or unsafe. "
                "Automatic deployment cannot replace it with the live database identity.")
+    records = set()
+    for path in (RETAINED_ID, PREVIOUS_RETAINED_ID):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise Refusal(message) from None
+        records.add(read_retained_identity(path, message))
+    require(records, message)
+    require(len(records) == 1, "The retained PostgreSQL installation records disagree; verify both before deployment.")
+    return records.pop()
+
+
+def read_retained_identity(path, message):
     try:
-        descriptor = os.open(RETAINED_ID, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(descriptor, "rb") as handle:
             info = os.fstat(handle.fileno())
             owners = {0, os.geteuid()}
             # A privileged operator can read the existing installation owner's
             # private record without changing its ownership or adopting a live ID.
             if os.geteuid() == 0:
-                parent = RETAINED_ID.parent.lstat()
+                parent = path.parent.lstat()
                 require(stat.S_ISDIR(parent.st_mode) and parent.st_mode & 0o022 == 0, message)
                 owners.add(parent.st_uid)
             require(stat.S_ISREG(info.st_mode) and info.st_size <= 128
@@ -437,12 +455,30 @@ def merge_baseline_service(combined, model, name):
             existing[key] = copy.deepcopy(value)
 
 
+def require_cutover_layout(service):
+    """The release overlay upgrades pinned sources; it cannot rename live mount destinations or credentials."""
+    environment = service.get("environment", {})
+    legacy_env = PREVIOUS_NAMESPACE.upper() + "_"
+    config_paths = (service.get("entrypoint") or [], service.get("command") or [],
+                    [item.get("target", "") for item in service.get("volumes", [])])
+    paths = [value for values in config_paths for value in (values if isinstance(values, list) else [values])]
+    old_paths = ("/opt/" + PREVIOUS_NAMESPACE + "/", "/etc/nginx/" + PREVIOUS_NAMESPACE + "/", "/run/" + PREVIOUS_NAMESPACE + "/")
+    require(not any(key.startswith(legacy_env) for key in environment)
+            and environment.get("PASOFI_ROLE_PREFIX") != PREVIOUS_NAMESPACE
+            and legacy_env not in (environment.get("NGINX_ENVSUBST_FILTER") or "")
+            and not any(isinstance(value, str) and (prefix in value or value == prefix[:-1])
+                        for prefix in old_paths for value in paths),
+            "Complete the deployment naming cutover before upgrading: stage the canonical environment, role/DSN files, "
+            "and read-only Compose targets together on the existing project and external volume, then recapture the baseline.")
+
+
 def verify_migration_database(service, migration, model, containers):
     """A borrowed job must use this live app's database and separate owner role."""
+    require_cutover_layout(migration)
     message = "The selected migration does not match its live service database authority."
-    require(migration.get("entrypoint") == ["node", "/opt/pamofi/entrypoint.mjs"],
+    require(migration.get("entrypoint") == ["node", "/opt/pasofi/entrypoint.mjs"],
             "A selected migration must execute the pinned production entrypoint.")
-    for target in ("/opt/pamofi/entrypoint.mjs", "/opt/pamofi/apply-grants.mjs", "/opt/pamofi/role-policies.json"):
+    for target in ("/opt/pasofi/entrypoint.mjs", "/opt/pasofi/apply-grants.mjs", "/opt/pasofi/role-policies.json"):
         mounts = [item for item in migration.get("volumes", []) if item.get("target") == target]
         require(len(mounts) == 1 and mounts[0].get("type") == "bind" and mounts[0].get("read_only") is True,
                 "A selected migration is missing a required read-only pinned configuration bind.")
@@ -463,12 +499,12 @@ def verify_migration_database(service, migration, model, containers):
     current = containers[service]
     environment = runtime_env(current)
     migrate_env = migration.get("environment", {})
-    prefix = environment.get("PAMOFI_ROLE_PREFIX", "pamofi")
+    prefix = environment.get("PASOFI_ROLE_PREFIX", "pasofi")
     suffix = service.replace("-", "_")
     require(re.fullmatch(r"[a-z][a-z0-9_]{0,24}", prefix or "")
-            and migrate_env.get("PAMOFI_ROLE_PREFIX", "pamofi") == prefix
+            and migrate_env.get("PASOFI_ROLE_PREFIX", "pasofi") == prefix
             and all(environment.get(key) == migrate_env.get(key) == "production" for key in ("APP_ENV", "NODE_ENV"))
-            and environment.get("PAMOFI_SERVICE") == migrate_env.get("PAMOFI_SERVICE") == service, message)
+            and environment.get("PASOFI_SERVICE") == migrate_env.get("PASOFI_SERVICE") == service, message)
     runtime_target = environment.get("DATABASE_URL_FILE")
     migration_target = migrate_env.get("MIGRATION_DATABASE_URL_FILE")
     require(type(runtime_target) is str and type(migration_target) is str
@@ -569,8 +605,9 @@ def baseline_observation(manifest, project, containers, migration_origins, origi
         require(name in model.get("services", {}),
                 "An owned migration is absent from its selected origin; review --migration-origin mappings.")
         migration = model["services"][name]
+        require_cutover_layout(migration)
         require(migration.get("command") == ["migrate"]
-                and migration.get("environment", {}).get("PAMOFI_SERVICE") == service,
+                and migration.get("environment", {}).get("PASOFI_SERVICE") == service,
                 "A selected migration is not the matching service-owned migration command.")
         databases[service] = verify_migration_database(service, migration, model, containers)
         merge_baseline_service(combined, model, name)
@@ -752,7 +789,9 @@ def validate_existing(model, containers, selected, *, only=None):
         container = containers[name]
         require(container.get("State", {}).get("Running"), "An expected service is stopped; resolve it before upgrade.")
         configured = services[name]
+        require_cutover_layout(configured)
         actual_env = runtime_env(container)
+        require_cutover_layout({"environment": actual_env})
         defaults = json.loads(run(["docker", "image", "inspect", "--format", "{{json .Config.Env}}", container["Image"]])) or []
         expected_env = dict(item.split("=", 1) for item in defaults if "=" in item)
         expected_env.update({k: str(v) for k, v in configured.get("environment", {}).items()})
@@ -838,7 +877,7 @@ def configure_hotspot_onesa(model, changes):
     canonical = urlsplit(identity.get("PASOFI_ONESA_REDIRECT_URI") or "")
     require(gateway.get("PASOFI_HOTSPOT_PORTAL") == "true"
             and gateway.get("PASOFI_HOTSPOT_PUBLIC_HOST") in (None, "", HOTSPOT_HOST)
-            and gateway.get("PAMOFI_PUBLIC_HOST") not in (None, "", HOTSPOT_HOST)
+            and gateway.get("PASOFI_PUBLIC_HOST") not in (None, "", HOTSPOT_HOST)
             and identity.get("PASOFI_ONESA_MODE") == "managed"
             and identity.get("PASOFI_ONESA_ISSUER") == "https://auth.onesa.eu/"
             and canonical.scheme == "https" and canonical.hostname
@@ -869,6 +908,7 @@ def plan_overlay(model, source, selected, commit, containers, *, enable_hotspot_
     for name in update_names:
         original = model["services"].get(name)
         require(original is not None, "The existing stack is missing a selected migration or service.")
+        require_cutover_layout(original)
         change = {}
         base = name.removesuffix("-migrate")
         if base in selected:

@@ -1,15 +1,15 @@
 # Optional, reviewed deployment overlay for EcoCash checkout ("Pay in PasoFi").
 # Do not add this to the running stack before every step in
 # services/prepaid-access-service/ECOCASH_ACTIVATION.md is complete.
-# New EcoCash checkout stays closed until PAMOFI_ECOCASH_CHECKOUT_ENABLED=true,
+# New EcoCash checkout stays closed until PASOFI_ECOCASH_CHECKOUT_ENABLED=true,
 # ECOCASH_PRODUCTION_QUALIFIED=true, a non-empty qualified-site list and the
 # physical customer-network gates are all set. Base production stays disabled.
 services:
   prepaid-access:
     environment:
-      PAMOFI_PAYMENTS_ENABLED: '${PAMOFI_PAYMENTS_ENABLED:-false}'
-      PAMOFI_PAYMENT_MODE: production
-      PAMOFI_ECOCASH_CHECKOUT_ENABLED: '${PAMOFI_ECOCASH_CHECKOUT_ENABLED:-false}'
+      PASOFI_PAYMENTS_ENABLED: '${PASOFI_PAYMENTS_ENABLED:-false}'
+      PASOFI_PAYMENT_MODE: production
+      PASOFI_ECOCASH_CHECKOUT_ENABLED: '${PASOFI_ECOCASH_CHECKOUT_ENABLED:-false}'
       ECOCASH_ENVIRONMENT: production
       ECOCASH_PRODUCTION_QUALIFIED: '${ECOCASH_PRODUCTION_QUALIFIED:-false}'
       ECOCASH_API_BASE_URL: '${ECOCASH_API_BASE_URL:?Set the production base URL issued by EcoCash at go-live}'
@@ -33,9 +33,9 @@ services:
       - ecocash_merchant_pin
 secrets:
   ecocash_api_password:
-    file: '${PAMOFI_SECRETS_DIR:?Set the protected secret directory}/ecocash_api_password'
+    file: '${PASOFI_SECRETS_DIR:?Set the protected secret directory}/ecocash_api_password'
   ecocash_merchant_pin:
-    file: '${PAMOFI_SECRETS_DIR:?Set the protected secret directory}/ecocash_merchant_pin'
+    file: '${PASOFI_SECRETS_DIR:?Set the protected secret directory}/ecocash_merchant_pin'
 networks:
   ecocash_egress:
     labels:
@@ -44,4 +44,4 @@ networks:
     internal: false
     ipam:
       config:
-        - subnet: '${PAMOFI_ECOCASH_EGRESS_SUBNET:?Set a reviewed non-overlapping private IPv4 EcoCash-egress CIDR}'
+        - subnet: '${PASOFI_ECOCASH_EGRESS_SUBNET:?Set a reviewed non-overlapping private IPv4 EcoCash-egress CIDR}'

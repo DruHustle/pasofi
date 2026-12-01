@@ -22,7 +22,7 @@ function opaquePng(size, scanlines) {
 
 const mobile = new URL('../', import.meta.url);
 const svg = await readFile(new URL('assets/app-icon.svg', mobile), 'utf8');
-const browser = await chromium.launch({ executablePath: process.env.PAMOFI_CHROME_PATH });
+const browser = await chromium.launch({ executablePath: process.env.PASOFI_CHROME_PATH });
 try {
   const page = await browser.newPage();
   const render = async (size, variant = 'square') => {

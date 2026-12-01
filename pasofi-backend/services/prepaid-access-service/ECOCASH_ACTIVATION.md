@@ -22,10 +22,10 @@ New EcoCash checkout opens only when **every** row holds. If any one is missing,
 
 | Setting | Required value |
 |---|---|
-| `PAMOFI_ECOCASH_CHECKOUT_ENABLED` | `true`. This is the journey's own switch and defaults to `false`. |
-| `PAMOFI_PAYMENTS_ENABLED` | `true`. This is the global new-payments switch; setting it `false` pauses new sales without stopping reconciliation. |
+| `PASOFI_ECOCASH_CHECKOUT_ENABLED` | `true`. This is the journey's own switch and defaults to `false`. |
+| `PASOFI_PAYMENTS_ENABLED` | `true`. This is the global new-payments switch; setting it `false` pauses new sales without stopping reconciliation. |
 | `ECOCASH_ENVIRONMENT` | `production`. `sandbox` is accepted only with `APP_ENV=demo` and `NODE_ENV=development`. |
-| `APP_ENV`, `NODE_ENV`, `PAMOFI_PAYMENT_MODE` | All `production`. |
+| `APP_ENV`, `NODE_ENV`, `PASOFI_PAYMENT_MODE` | All `production`. |
 | `ECOCASH_PRODUCTION_QUALIFIED` | `true`, set only after the qualification below is recorded. |
 | `ECOCASH_API_BASE_URL` | The production base URL EcoCash issues at go-live: HTTPS, no credentials, no query, ending in `/`. The sandbox host is refused. |
 | `ECOCASH_API_USERNAME`, `ECOCASH_API_PASSWORD_FILE` | Basic-auth credentials. The password is loaded from a protected secret file. |
@@ -33,10 +33,10 @@ New EcoCash checkout opens only when **every** row holds. If any one is missing,
 | `ECOCASH_MERCHANT_PIN_FILE` | The merchant PIN from a protected secret file. This is never a customer PIN. |
 | `ECOCASH_QUALIFIED_SITE_IDS_JSON` | A non-empty JSON array of site UUIDs that passed acceptance. An empty list keeps reconciliation running but sells nothing. |
 | `VOUCHER_DELIVERY_ACTIVE_KEY_ID`, `VOUCHER_DELIVERY_KEYS_JSON` | The existing sealing keys, which also seal payer numbers. |
-| `PAMOFI_CUSTOMER_NETWORK_ENABLED`, `PAMOFI_RADIUS_QUALIFIED`, `PAMOFI_ROUTER_CONTROL_QUALIFIED` | All `true`: the same physical gates Stripe needs. |
-| `PAMOFI_PAYMENT_PROVIDER` | Unset, `mock` (demo only) or `stripe`. Any other value, including `ecocash`, disables all checkout. |
+| `PASOFI_CUSTOMER_NETWORK_ENABLED`, `PASOFI_RADIUS_QUALIFIED`, `PASOFI_ROUTER_CONTROL_QUALIFIED` | All `true`: the same physical gates Stripe needs. |
+| `PASOFI_PAYMENT_PROVIDER` | Unset, `mock` (demo only) or `stripe`. Any other value, including `ecocash`, disables all checkout. |
 
-Deploy with `infra/production/ecocash-payments.compose.yaml` on top of the existing files. Like the Stripe overlay, it adds one outbound-only network for `prepaid-access`. Choose `PAMOFI_ECOCASH_EGRESS_SUBNET` only after checking it doesn't overlap host routes, Docker subnets, site LANs or Tailscale routes. Apply migration `036_ecocash_checkout.sql` and the updated `role-policies.json` grants through the existing migrator first.
+Deploy with `infra/production/ecocash-payments.compose.yaml` on top of the existing files. Like the Stripe overlay, it adds one outbound-only network for `prepaid-access`. Choose `PASOFI_ECOCASH_EGRESS_SUBNET` only after checking it doesn't overlap host routes, Docker subnets, site LANs or Tailscale routes. Apply migration `036_ecocash_checkout.sql` and the updated `role-policies.json` grants through the existing migrator first.
 
 When credentials are configured but the switch is off, the service still reconciles existing EcoCash attempts using read-only lookups. It never sends a new charge.
 

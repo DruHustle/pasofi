@@ -1,6 +1,6 @@
 # Source template: initialize an empty dedicated cluster, run the migration profile,
 # then start runtime services. No production credential has a fallback value.
-name: pamofi-production
+name: pasofi-production
 x-runtime: &runtime
   restart: unless-stopped
   init: true
@@ -11,10 +11,10 @@ x-runtime: &runtime
   stop_grace_period: 15s
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  entrypoint: [node, /opt/pamofi/entrypoint.mjs]
+  entrypoint: [node, /opt/pasofi/entrypoint.mjs]
   command: [serve]
   volumes:
-    - ./entrypoint.mjs:/opt/pamofi/entrypoint.mjs:ro
+    - ./entrypoint.mjs:/opt/pasofi/entrypoint.mjs:ro
   networks: [services, database]
   healthcheck:
     test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health/ready',{signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -29,8 +29,9 @@ x-env: &environment
   NODE_ENV: production
   HOST: 0.0.0.0
   PORT: '3000'
-  PUBLIC_ORIGIN: https://${PAMOFI_PUBLIC_HOST:?Set the qualified public hostname}
-  PAMOFI_TRUST_PROXY_CIDRS: ${PAMOFI_SERVICES_SUBNET:?Set the private service-network CIDR}
+  PUBLIC_ORIGIN: https://${PASOFI_PUBLIC_HOST:?Set the qualified public hostname}
+  PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+  PASOFI_TRUST_PROXY_CIDRS: ${PASOFI_SERVICES_SUBNET:?Set the private service-network CIDR}
   NODE_EXTRA_CA_CERTS: /run/secrets/internal_ca
 x-migration: &migration
   profiles: [migrate]
@@ -42,12 +43,12 @@ x-migration: &migration
   pids_limit: 100
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  entrypoint: [node, /opt/pamofi/entrypoint.mjs]
+  entrypoint: [node, /opt/pasofi/entrypoint.mjs]
   command: [migrate]
   volumes:
-    - ./entrypoint.mjs:/opt/pamofi/entrypoint.mjs:ro
-    - ./apply-grants.mjs:/opt/pamofi/apply-grants.mjs:ro
-    - ./role-policies.json:/opt/pamofi/role-policies.json:ro
+    - ./entrypoint.mjs:/opt/pasofi/entrypoint.mjs:ro
+    - ./apply-grants.mjs:/opt/pasofi/apply-grants.mjs:ro
+    - ./role-policies.json:/opt/pasofi/role-policies.json:ro
   networks: [database]
   depends_on:
     postgres: {condition: service_healthy}
@@ -61,10 +62,11 @@ services:
     pids_limit: 150
     shm_size: 64m
     stop_grace_period: 60s
-    entrypoint: [/bin/sh, /opt/pamofi/postgres-entrypoint.sh]
+    entrypoint: [/bin/sh, /opt/pasofi/postgres-entrypoint.sh]
     command: [postgres, -c, shared_buffers=64MB, -c, max_connections=80, -c, password_encryption=scram-sha-256]
     environment:
-      POSTGRES_USER: pamofi_bootstrap
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      POSTGRES_USER: ${PASOFI_ROLE_PREFIX:-pasofi}_bootstrap
       POSTGRES_DB: postgres
       PGDATA: /var/lib/postgresql/data/pgdata
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -92,14 +94,14 @@ services:
       - assistant_runtime_password
     volumes:
       - database:/var/lib/postgresql/data
-      - ./postgres-entrypoint.sh:/opt/pamofi/postgres-entrypoint.sh:ro
-      - ./init.sh:/opt/pamofi/init.sh:ro
-      - ./roles.sql:/opt/pamofi/roles.sql:ro
-      - ./postgres-ready.sh:/opt/pamofi/postgres-ready.sh:ro
-      - ./postgres-ready.sql:/opt/pamofi/postgres-ready.sql:ro
+      - ./postgres-entrypoint.sh:/opt/pasofi/postgres-entrypoint.sh:ro
+      - ./init.sh:/opt/pasofi/init.sh:ro
+      - ./roles.sql:/opt/pasofi/roles.sql:ro
+      - ./postgres-ready.sh:/opt/pasofi/postgres-ready.sh:ro
+      - ./postgres-ready.sql:/opt/pasofi/postgres-ready.sql:ro
     networks: [database]
     healthcheck:
-      test: [CMD, /bin/sh, /opt/pamofi/postgres-ready.sh]
+      test: [CMD, /bin/sh, /opt/pasofi/postgres-ready.sh]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -107,10 +109,10 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *runtime
-    image: ${PAMOFI_IDENTITY_IMAGE:?Set the immutable identity image}
+    image: ${PASOFI_IDENTITY_IMAGE:?Set the immutable identity image}
     environment:
       <<: *environment
-      PAMOFI_SERVICE: identity
+      PASOFI_SERVICE: identity
       DATABASE_URL_FILE: /run/secrets/identity_runtime_url
       INTERNAL_IDENTITY_SECRET_FILE: /run/secrets/internal_identity_secret
       SESSION_CREATION_SECRET_FILE: /run/secrets/session_creation_secret
@@ -125,21 +127,22 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *migration
-    image: ${PAMOFI_IDENTITY_IMAGE:?Set the immutable identity image}
+    image: ${PASOFI_IDENTITY_IMAGE:?Set the immutable identity image}
     environment:
       APP_ENV: production
       NODE_ENV: production
-      PAMOFI_SERVICE: identity
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      PASOFI_SERVICE: identity
       MIGRATION_DATABASE_URL_FILE: /run/secrets/identity_migrate_url
     secrets: [identity_migrate_url]
   prepaid-access:
     labels:
       eu.onesa.product: pasofi
     <<: *runtime
-    image: ${PAMOFI_PREPAID_IMAGE:?Set the immutable prepaid-access image}
+    image: ${PASOFI_PREPAID_IMAGE:?Set the immutable prepaid-access image}
     environment:
       <<: *environment
-      PAMOFI_SERVICE: prepaid-access
+      PASOFI_SERVICE: prepaid-access
       DATABASE_URL_FILE: /run/secrets/prepaid_runtime_url
       INTERNAL_IDENTITY_SECRET_FILE: /run/secrets/internal_identity_secret
       INTERNAL_EVENTS_SECRET_FILE: /run/secrets/internal_events_secret
@@ -150,23 +153,23 @@ services:
       NOTIFICATION_URL: https://notification.internal
       NETWORK_URL: https://network.internal
       OUTBOX_DISPATCH_ENABLED: 'true'
-      PAMOFI_COMMERCE_ENABLED: ${PAMOFI_COMMERCE_ENABLED:?Choose whether to enable staff commerce}
-      PAMOFI_CASH_CUSTOMER_GO: 'false'
-      PAMOFI_CASH_APPROVED_SITE_IDS_JSON: '[]'
-      PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED: ${PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:-false}
+      PASOFI_COMMERCE_ENABLED: ${PASOFI_COMMERCE_ENABLED:?Choose whether to enable staff commerce}
+      PASOFI_CASH_CUSTOMER_GO: 'false'
+      PASOFI_CASH_APPROVED_SITE_IDS_JSON: '[]'
+      PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED: ${PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:-false}
       PASOFI_INVOICE_ISSUER_JSON: '${PASOFI_INVOICE_ISSUER_JSON:-}'
-      PAMOFI_CASH_CURRENCIES: '${PAMOFI_CASH_CURRENCIES-["USD"]}'
-      PAMOFI_AGENT_COMMISSION_BPS: ${PAMOFI_AGENT_COMMISSION_BPS:?Set the reviewed commission in basis points}
+      PASOFI_CASH_CURRENCIES: '${PASOFI_CASH_CURRENCIES-["USD"]}'
+      PASOFI_AGENT_COMMISSION_BPS: ${PASOFI_AGENT_COMMISSION_BPS:?Set the reviewed commission in basis points}
       VOUCHER_DELIVERY_ACTIVE_KEY_ID: ${VOUCHER_DELIVERY_ACTIVE_KEY_ID:?Set the current voucher encryption key ID}
-      PAMOFI_PAYMENTS_ENABLED: 'false'
-      PAMOFI_PAYMENT_MODE: disabled
-      PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED: 'false'
-      PAMOFI_TIME_ONLY_SALES_ENABLED: 'false'
-      PAMOFI_SMS_DELIVERY_ENABLED: 'false'
-      PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false'
-      PAMOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
-      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
-      PAMOFI_RADIUS_QUALIFIED: 'false'
+      PASOFI_PAYMENTS_ENABLED: 'false'
+      PASOFI_PAYMENT_MODE: disabled
+      PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED: 'false'
+      PASOFI_TIME_ONLY_SALES_ENABLED: 'false'
+      PASOFI_SMS_DELIVERY_ENABLED: 'false'
+      PASOFI_CUSTOMER_NETWORK_ENABLED: 'false'
+      PASOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
+      PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
+      PASOFI_RADIUS_QUALIFIED: 'false'
     secrets:
       - prepaid_runtime_url
       - internal_ca
@@ -179,30 +182,31 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *migration
-    image: ${PAMOFI_PREPAID_IMAGE:?Set the immutable prepaid-access image}
+    image: ${PASOFI_PREPAID_IMAGE:?Set the immutable prepaid-access image}
     environment:
       APP_ENV: production
       NODE_ENV: production
-      PAMOFI_SERVICE: prepaid-access
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      PASOFI_SERVICE: prepaid-access
       MIGRATION_DATABASE_URL_FILE: /run/secrets/prepaid_migrate_url
     secrets: [prepaid_migrate_url]
   network:
     labels:
       eu.onesa.product: pasofi
     <<: *runtime
-    image: ${PAMOFI_NETWORK_IMAGE:?Set the immutable network image}
+    image: ${PASOFI_NETWORK_IMAGE:?Set the immutable network image}
     environment:
       <<: *environment
-      PAMOFI_SERVICE: network
+      PASOFI_SERVICE: network
       DATABASE_URL_FILE: /run/secrets/network_runtime_url
       INTERNAL_NETWORK_SECRET_FILE: /run/secrets/internal_network_secret
       RADIUS_CREDENTIAL_KEYS_FILE: /run/secrets/radius_credential_keys
       PREPAID_URL: https://prepaid.internal
       RADIUS_CREDENTIAL_KEY_VERSION: ${RADIUS_CREDENTIAL_KEY_VERSION:?Set the current RADIUS credential encryption key version}
-      PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false'
-      PAMOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
-      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
-      PAMOFI_RADIUS_QUALIFIED: 'false'
+      PASOFI_CUSTOMER_NETWORK_ENABLED: 'false'
+      PASOFI_TIME_ONLY_NETWORK_ENABLED: 'false'
+      PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '[]'
+      PASOFI_RADIUS_QUALIFIED: 'false'
       NETWORK_RECONCILER_ENABLED: 'false'
     secrets:
       - network_runtime_url
@@ -213,21 +217,22 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *migration
-    image: ${PAMOFI_NETWORK_IMAGE:?Set the immutable network image}
+    image: ${PASOFI_NETWORK_IMAGE:?Set the immutable network image}
     environment:
       APP_ENV: production
       NODE_ENV: production
-      PAMOFI_SERVICE: network
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      PASOFI_SERVICE: network
       MIGRATION_DATABASE_URL_FILE: /run/secrets/network_migrate_url
     secrets: [network_migrate_url]
   notification:
     labels:
       eu.onesa.product: pasofi
     <<: *runtime
-    image: ${PAMOFI_NOTIFICATION_IMAGE:?Set the immutable notification image}
+    image: ${PASOFI_NOTIFICATION_IMAGE:?Set the immutable notification image}
     environment:
       <<: *environment
-      PAMOFI_SERVICE: notification
+      PASOFI_SERVICE: notification
       DATABASE_URL_FILE: /run/secrets/notification_runtime_url
       INTERNAL_EVENTS_SECRET_FILE: /run/secrets/internal_events_secret
       INTERNAL_DELIVERY_SECRET_FILE: /run/secrets/internal_delivery_secret
@@ -250,21 +255,22 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *migration
-    image: ${PAMOFI_NOTIFICATION_IMAGE:?Set the immutable notification image}
+    image: ${PASOFI_NOTIFICATION_IMAGE:?Set the immutable notification image}
     environment:
       APP_ENV: production
       NODE_ENV: production
-      PAMOFI_SERVICE: notification
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      PASOFI_SERVICE: notification
       MIGRATION_DATABASE_URL_FILE: /run/secrets/notification_migrate_url
     secrets: [notification_migrate_url]
   assistant:
     labels:
       eu.onesa.product: pasofi
     <<: *runtime
-    image: ${PAMOFI_ASSISTANT_IMAGE:?Set the immutable assistant image}
+    image: ${PASOFI_ASSISTANT_IMAGE:?Set the immutable assistant image}
     environment:
       <<: *environment
-      PAMOFI_SERVICE: assistant
+      PASOFI_SERVICE: assistant
       DATABASE_URL_FILE: /run/secrets/assistant_runtime_url
     secrets:
       - assistant_runtime_url
@@ -273,17 +279,18 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *migration
-    image: ${PAMOFI_ASSISTANT_IMAGE:?Set the immutable assistant image}
+    image: ${PASOFI_ASSISTANT_IMAGE:?Set the immutable assistant image}
     environment:
       APP_ENV: production
       NODE_ENV: production
-      PAMOFI_SERVICE: assistant
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX:-pasofi}
+      PASOFI_SERVICE: assistant
       MIGRATION_DATABASE_URL_FILE: /run/secrets/assistant_migrate_url
     secrets: [assistant_migrate_url]
   web:
     labels:
       eu.onesa.product: pasofi
-    image: ${PAMOFI_WEB_IMAGE:?Set the immutable built web image}
+    image: ${PASOFI_WEB_IMAGE:?Set the immutable built web image}
     restart: unless-stopped
     mem_limit: 96m
     pids_limit: 100
@@ -303,8 +310,8 @@ services:
     pids_limit: 100
     security_opt: [no-new-privileges:true]
     environment:
-      PAMOFI_PUBLIC_HOST: ${PAMOFI_PUBLIC_HOST:?Set the qualified public hostname}
-      NGINX_ENVSUBST_FILTER: ^PAMOFI_PUBLIC_HOST$
+      PASOFI_PUBLIC_HOST: ${PASOFI_PUBLIC_HOST:?Set the qualified public hostname}
+      NGINX_ENVSUBST_FILTER: ^PASOFI_PUBLIC_HOST$
     ports: ["80:80", "443:443"]
     volumes:
       - ./gateway/public.conf.template:/etc/nginx/templates/default.conf.template:ro
@@ -322,46 +329,46 @@ services:
     security_opt: [no-new-privileges:true]
     volumes:
       - ./gateway/internal.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./gateway/internal-common.conf:/etc/nginx/pamofi/internal-common.conf:ro
+      - ./gateway/internal-common.conf:/etc/nginx/pasofi/internal-common.conf:ro
     secrets: [internal_tls_cert, internal_tls_key]
     networks:
       services:
         aliases: [identity.internal, prepaid.internal, network.internal, notification.internal, assistant.internal]
 secrets:
-  postgres_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/postgres_password"}
-  internal_ca: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_ca"}
-  public_tls_cert: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/public_tls_cert"}
-  public_tls_key: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/public_tls_key"}
-  internal_tls_cert: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_tls_cert"}
-  internal_tls_key: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_tls_key"}
-  identity_migrate_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_migrate_password"}
-  identity_runtime_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_runtime_password"}
-  identity_migrate_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_migrate_url"}
-  identity_runtime_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_runtime_url"}
-  internal_identity_secret: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_identity_secret"}
-  session_creation_secret: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/session_creation_secret"}
-  staff_mfa_encryption_key: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/staff_mfa_encryption_key"}
-  prepaid_migrate_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_migrate_password"}
-  prepaid_runtime_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_runtime_password"}
-  prepaid_migrate_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_migrate_url"}
-  prepaid_runtime_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_runtime_url"}
-  internal_events_secret: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_events_secret"}
-  internal_network_secret: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_network_secret"}
-  internal_delivery_secret: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_delivery_secret"}
-  voucher_delivery_keys_json: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/voucher_delivery_keys_json"}
-  network_migrate_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_migrate_password"}
-  network_runtime_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_runtime_password"}
-  network_migrate_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_migrate_url"}
-  network_runtime_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_runtime_url"}
-  radius_credential_keys: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/radius_credential_keys"}
-  notification_migrate_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_migrate_password"}
-  notification_runtime_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_runtime_password"}
-  notification_migrate_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_migrate_url"}
-  notification_runtime_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_runtime_url"}
-  assistant_migrate_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_migrate_password"}
-  assistant_runtime_password: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_runtime_password"}
-  assistant_migrate_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_migrate_url"}
-  assistant_runtime_url: {file: "${PAMOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_runtime_url"}
+  postgres_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/postgres_password"}
+  internal_ca: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_ca"}
+  public_tls_cert: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/public_tls_cert"}
+  public_tls_key: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/public_tls_key"}
+  internal_tls_cert: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_tls_cert"}
+  internal_tls_key: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_tls_key"}
+  identity_migrate_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_migrate_password"}
+  identity_runtime_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_runtime_password"}
+  identity_migrate_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_migrate_url"}
+  identity_runtime_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/identity_runtime_url"}
+  internal_identity_secret: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_identity_secret"}
+  session_creation_secret: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/session_creation_secret"}
+  staff_mfa_encryption_key: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/staff_mfa_encryption_key"}
+  prepaid_migrate_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_migrate_password"}
+  prepaid_runtime_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_runtime_password"}
+  prepaid_migrate_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_migrate_url"}
+  prepaid_runtime_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/prepaid_runtime_url"}
+  internal_events_secret: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_events_secret"}
+  internal_network_secret: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_network_secret"}
+  internal_delivery_secret: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/internal_delivery_secret"}
+  voucher_delivery_keys_json: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/voucher_delivery_keys_json"}
+  network_migrate_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_migrate_password"}
+  network_runtime_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_runtime_password"}
+  network_migrate_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_migrate_url"}
+  network_runtime_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/network_runtime_url"}
+  radius_credential_keys: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/radius_credential_keys"}
+  notification_migrate_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_migrate_password"}
+  notification_runtime_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_runtime_password"}
+  notification_migrate_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_migrate_url"}
+  notification_runtime_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/notification_runtime_url"}
+  assistant_migrate_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_migrate_password"}
+  assistant_runtime_password: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_runtime_password"}
+  assistant_migrate_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_migrate_url"}
+  assistant_runtime_url: {file: "${PASOFI_SECRETS_DIR:?Set the absolute protected secret directory}/assistant_runtime_url"}
 networks:
   database:
     labels:
@@ -373,11 +380,11 @@ networks:
     internal: true
     ipam:
       config:
-        - subnet: ${PAMOFI_SERVICES_SUBNET:?Set a non-overlapping private IPv4 service-network CIDR}
+        - subnet: ${PASOFI_SERVICES_SUBNET:?Set a non-overlapping private IPv4 service-network CIDR}
   public:
     labels:
       eu.onesa.product: pasofi
 volumes:
   database:
     external: true
-    name: ${PAMOFI_DATABASE_VOLUME:?Create and name the persistent production database volume}
+    name: ${PASOFI_DATABASE_VOLUME:?Create and name the persistent production database volume}

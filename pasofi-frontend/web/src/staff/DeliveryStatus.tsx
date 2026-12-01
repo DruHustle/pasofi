@@ -19,7 +19,7 @@ export default function DeliveryStatus({ staff, sale, enabled, close }: { staff:
   }
   useEffect(() => {
     live.current = true; if (smsRequested) void load();
-    try { const saved = sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`); if (saved) { const payload = JSON.parse(JSON.parse(saved).payload) as { reason: string }; setReason(payload.reason); setPending(true); } } catch { /* A new mutation will refuse unsafe storage before sending. */ }
+    try { const saved = sessionStorage.getItem(`pasofi.operation:${owner}:${operation}`); if (saved) { const payload = JSON.parse(JSON.parse(saved).payload) as { reason: string }; setReason(payload.reason); setPending(true); } } catch { /* A new mutation will refuse unsafe storage before sending. */ }
     return () => { live.current = false; };
   }, [sale.id, staff.staffId, staff.version]);
   const terminal = !!delivery && ['failed', 'delivered', 'canceled'].includes(delivery.state);

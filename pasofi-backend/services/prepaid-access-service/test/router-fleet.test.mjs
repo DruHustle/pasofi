@@ -34,15 +34,15 @@ async function fixture(fn) {
   Object.assign(process.env, {
     INTERNAL_IDENTITY_SECRET: 'test_private_identity_signing_secret_32bytes', IDENTITY_URL: `http://127.0.0.1:${identity.address().port}`,
     INTERNAL_NETWORK_SECRET: secret, NETWORK_URL: `http://127.0.0.1:${network.address().port}`,
-    PAMOFI_ROUTER_FLEET_ENABLED: 'true', PAMOFI_ROUTER_FLEET_WRITE_ENABLED: 'true',
-    PAMOFI_COMMERCE_ENABLED: 'false', PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false',
+    PASOFI_ROUTER_FLEET_ENABLED: 'true', PASOFI_ROUTER_FLEET_WRITE_ENABLED: 'true',
+    PASOFI_COMMERCE_ENABLED: 'false', PASOFI_CUSTOMER_NETWORK_ENABLED: 'false',
   });
   const app = Fastify({logger: false, bodyLimit: 16384});
   app.register(rateLimit,{global:false});
   app.after(()=>registerCommerce(app, {}, true, async () => null, request => request.headers.origin === origin));
   const call = (path = '', options = {}) => app.inject({
     method: options.method ?? 'GET', url: `/v1/admin/routers${path}`,
-    headers: {cookie: '__Host-pamofi_staff_session=private_browser_cookie', origin, 'idempotency-key': requestKey, ...options.headers},
+    headers: {cookie: '__Host-pasofi_staff_session=private_browser_cookie', origin, 'idempotency-key': requestKey, ...options.headers},
     ...(options.body === undefined ? {} : {payload: options.body}),
   });
   try { await fn({call, events, setStaff: value => {staff = {...staff, ...value};}, setIdentityStatus: value => {identityStatus = value;}, setNetwork: value => {networkBehavior = value;}}); }
@@ -94,7 +94,7 @@ test('fleet rejects foreign origins, actor injection, arbitrary resources, malfo
 
 test('writes require their own switch while change history and reconciliation stay available', async () => {
   await fixture(async ({call, events}) => {
-    process.env.PAMOFI_ROUTER_FLEET_WRITE_ENABLED = 'false';
+    process.env.PASOFI_ROUTER_FLEET_WRITE_ENABLED = 'false';
     assert.deepEqual(routerFleetCapabilities(true), {routerFleet: true, routerFleetWrite: false});
     for (const [path, body] of [[`/${id}/changes`, preview], [`/${id}/changes/${changeId}/apply`, {}], [`/${id}/changes/${changeId}/rollback`, {reason: 'Restore previous router label'}]]) {
       assert.equal((await call(path, {method: 'POST', body})).statusCode, 409);
@@ -102,7 +102,7 @@ test('writes require their own switch while change history and reconciliation st
     assert.equal((await call(`/${id}/changes/${changeId}`)).statusCode, 200);
     assert.equal((await call(`/${id}/changes/${changeId}/reconcile`, {method: 'POST', body: {}})).statusCode, 200);
     assert.equal(events.length, 2);
-    process.env.PAMOFI_ROUTER_FLEET_ENABLED = 'false';
+    process.env.PASOFI_ROUTER_FLEET_ENABLED = 'false';
     assert.equal((await call()).statusCode, 404); assert.deepEqual(routerFleetCapabilities(true), {routerFleet: false, routerFleetWrite: false});
   });
 });
@@ -132,7 +132,7 @@ test('upstream failures never disclose service credentials or retry a potentiall
 test('production capability requires a valid HTTPS service origin and private signing key', () => {
   const saved = {...process.env};
   try {
-    Object.assign(process.env, {PAMOFI_ROUTER_FLEET_ENABLED: 'true', PAMOFI_ROUTER_FLEET_WRITE_ENABLED: 'true', INTERNAL_NETWORK_SECRET: secret});
+    Object.assign(process.env, {PASOFI_ROUTER_FLEET_ENABLED: 'true', PASOFI_ROUTER_FLEET_WRITE_ENABLED: 'true', INTERNAL_NETWORK_SECRET: secret});
     for (const value of ['http://network.internal', 'https://user:pass@network.internal', 'https://network.internal/path', 'https://network.internal?command=reboot']) {
       process.env.NETWORK_URL = value; assert.equal(routerFleetCapabilities(false).routerFleet, false);
     }

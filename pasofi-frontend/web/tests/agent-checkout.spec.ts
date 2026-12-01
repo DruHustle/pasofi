@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { usageSnapshot } from './usage-fixture';
 
 const mobile = false;
-const apiOrigin = 'https://api.pamofi.test';
+const apiOrigin = 'https://api.pasofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', otherCustomer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const offerId = '11111111-1111-4111-8111-111111111111', otherOffer = '22222222-2222-4222-8222-222222222222';
@@ -28,7 +28,7 @@ const test = base.extend<{}, { checkoutBaseURL: string }>({
     });
     const directory = fileURLToPath(new URL('../', import.meta.url));
     const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
-      cwd: directory, env: { ...process.env, VITE_PAMOFI_API_BASE_URL: mobile ? apiOrigin : '', VITE_PASOFI_HOTSPOT_PORTAL: '' }, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: directory, env: { ...process.env, VITE_PASOFI_API_BASE_URL: mobile ? apiOrigin : '', VITE_PASOFI_HOTSPOT_PORTAL: '' }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = ''; server.stdout.on('data', data => { output = (output + data).slice(-3000); }); server.stderr.on('data', data => { output = (output + data).slice(-3000); });
     const origin = `http://127.0.0.1:${port}`;
@@ -182,7 +182,7 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
     await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
   }
-  const saved = await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`), customerId);
+  const saved = await page.evaluate(id => sessionStorage.getItem(`pasofi.operation:customer:${id}:purchase-details`), customerId);
   expect(saved).toContain(offerId); expect(saved).not.toContain(otherOffer);
 });
 

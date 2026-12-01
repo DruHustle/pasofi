@@ -13,9 +13,9 @@ test('pilot network plan requires disabled, guarded interfaces and never enables
   assert.equal((plan.match(/Pilot deny rule is disabled/g)||[]).length,2);
   assert.equal((plan.match(/get \$pfiRule disabled\] = true/g)||[]).length,2);
   assert.doesNotMatch(plan,/firewall filter find where[^\n]*disabled=no/);
-  assert.doesNotMatch(plan,/comment~"\^PamoFi pilot:"/);
-  assert.doesNotMatch(plan,/comment="PamoFi pilot: (?:input|output|forward) (?:in|out)"/);
-  assert.match(plan,/PamoFi pilot DHCP disabled:/);
+  assert.doesNotMatch(plan,/comment~"\^PasoFi pilot:"/);
+  assert.doesNotMatch(plan,/comment="PasoFi pilot: (?:input|output|forward) (?:in|out)"/);
+  assert.match(plan,/PasoFi pilot DHCP disabled:/);
   assert.match(plan,/address=10\.77\.10\.1\/24 interface="pfi-pilot-br"/);
   assert.match(plan,/dhcp-server add name="pfi-pilot-dhcp".*disabled=yes/);
   assert.doesNotMatch(plan,/\/ip dns static add|\/ip firewall nat add|\/ip hotspot add|\/radius add|disabled=no comment=/);

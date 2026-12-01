@@ -29,7 +29,7 @@ export default function CashRefunds({staff}:{staff:Staff}) {
   }
   finally{if(live.current)setBusy(false);}
  }
- async function load(){setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pamofi.operation:${owner}:cash-refund`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setRefunds([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);}}
+ async function load(){setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pasofi.operation:${owner}:cash-refund`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setRefunds([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);}}
  useEffect(()=>{live.current=true;void load();return()=>{live.current=false;};},[staff.staffId,staff.version]);
  function choose(refund:Refund,next:typeof action){setSelected(refund);setAction(next);setReason('');setConfirmed(false);setMessage('');}
  async function submit(event:React.FormEvent){

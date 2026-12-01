@@ -8,11 +8,11 @@ import {buildApp} from '../dist/app.js';
 import {issueRadiusCredential} from '../dist/credentials.js';
 import {fleetFixture} from './fleet-fixture.mjs';
 
-const database=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL;
+const database=process.env.PASOFI_TEST_NETWORK_DATABASE_URL;
 test('fleet preview/apply/rollback has durable authorization, idempotency, drift and unknown-outcome fences',{skip:!database,timeout:90000},async()=>{
  const saved={...process.env},nas=randomUUID(),unconfigured=randomUUID(),site=randomUUID(),actor=randomUUID(),otherActor=randomUUID(),secret=randomBytes(32).toString('hex');
  const fixture=await fleetFixture(nas),pool=new pg.Pool({connectionString:database,max:3});
- Object.assign(process.env,{DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_NETWORK_SECRET:secret,ROUTEROS_FLEET_FILE:fixture.registry,ROUTER_FLEET_ENABLED:'true',ROUTER_FLEET_WRITES_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'false',INTERNAL_RADIUS_ENABLED:'false',NETWORK_RECONCILER_ENABLED:'false'});
+ Object.assign(process.env,{DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_NETWORK_SECRET:secret,ROUTEROS_FLEET_FILE:fixture.registry,ROUTER_FLEET_ENABLED:'true',ROUTER_FLEET_WRITES_ENABLED:'true',PASOFI_CUSTOMER_NETWORK_ENABLED:'false',INTERNAL_RADIUS_ENABLED:'false',NETWORK_RECONCILER_ENABLED:'false'});
  const app=buildApp(),base=`/internal/v1/router-fleet/routers/${nas}`;
  const token=(scope,who=actor,extra={})=>new SignJWT({scope,actorId:who,actorVersion:'1',...extra}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('network').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));
  const read=async(path=base,who=actor)=>app.inject({url:path,headers:{authorization:'Bearer '+await token('router-fleet:read',who)}});
@@ -158,6 +158,6 @@ test('fleet preview/apply/rollback has durable authorization, idempotency, drift
   fixture.state.pending=null;await app.close();
   await pool.query('DELETE FROM router_fleet_events WHERE nas_id=$1',[nas]);await pool.query('DELETE FROM router_fleet_changes WHERE nas_id=$1',[nas]);
   await pool.query('DELETE FROM radius_nas WHERE id=ANY($1::uuid[])',[[nas,unconfigured]]);await pool.end();await fixture.close();
-  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_NETWORK_SECRET','ROUTEROS_FLEET_FILE','ROUTER_FLEET_ENABLED','ROUTER_FLEET_WRITES_ENABLED','PAMOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_RADIUS_ENABLED','NETWORK_RECONCILER_ENABLED']){if(saved[name]===undefined)delete process.env[name];else process.env[name]=saved[name];}
+  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_NETWORK_SECRET','ROUTEROS_FLEET_FILE','ROUTER_FLEET_ENABLED','ROUTER_FLEET_WRITES_ENABLED','PASOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_RADIUS_ENABLED','NETWORK_RECONCILER_ENABLED']){if(saved[name]===undefined)delete process.env[name];else process.env[name]=saved[name];}
  }
 });

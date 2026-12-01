@@ -25,8 +25,8 @@ test('an active, verified, MFA-authenticated PasoFi platform administrator is re
   }
 });
 
-test('staff entry, callback and administrative route require the same browser and live legacy identity grant', { skip: !process.env.PAMOFI_TEST_DATABASE_URL }, async (t) => {
-  Object.assign(process.env, { DATABASE_URL: process.env.PAMOFI_TEST_DATABASE_URL, PUBLIC_ORIGIN: origin,
+test('staff entry, callback and administrative route require the same browser and live legacy identity grant', { skip: !process.env.PASOFI_TEST_DATABASE_URL }, async (t) => {
+  Object.assign(process.env, { DATABASE_URL: process.env.PASOFI_TEST_DATABASE_URL, PUBLIC_ORIGIN: origin,
     APP_ENV: 'production', NODE_ENV: 'production', STAFF_MFA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), PASOFI_ONESA_CLIENT_ID: clientId,
     PASOFI_ONESA_CLIENT_SECRET: clientSecret, PASOFI_ONESA_MODE: 'portal', PASOFI_ONESA_ISSUER: issuer, PASOFI_ONESA_REDIRECT_URI: origin + '/onesa-callback.html' });
   const app = buildApp();
@@ -71,13 +71,13 @@ test('staff entry, callback and administrative route require the same browser an
   assert.equal(verified.statusCode,200,verified.body);
   assert.equal((await request('POST','onesa/complete',params,flowCookie)).statusCode,401);
   assert.equal(tokenCalls,1);
-  const session = getCookie(verified,'__Host-pamofi_staff_session'), cookie = session.name + '=' + session.value;
+  const session = getCookie(verified,'__Host-pasofi_staff_session'), cookie = session.name + '=' + session.value;
   const loggedIn = await request('GET','session',undefined,cookie);
   assert.equal(loggedIn.json().staffId,assertion.sub);
   assert.equal(loggedIn.json().mfaVerified,true);
   assert.equal((await request('GET','users',undefined,cookie)).statusCode,200);
-  const fixture = new URL(process.env.PAMOFI_TEST_STAFF_FIXTURE_URL || process.env.PAMOFI_TEST_DATABASE_URL);
-  const runtime = new URL(process.env.PAMOFI_TEST_DATABASE_URL);
+  const fixture = new URL(process.env.PASOFI_TEST_STAFF_FIXTURE_URL || process.env.PASOFI_TEST_DATABASE_URL);
+  const runtime = new URL(process.env.PASOFI_TEST_DATABASE_URL);
   assert.equal(fixture.host, runtime.host);
   assert.equal(fixture.pathname, runtime.pathname);
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(fixture.hostname));
@@ -113,7 +113,7 @@ test('staff entry, callback and administrative route require the same browser an
     assertion.amr = ['pwd','otp'];
     const signed = await operatorSignIn();
     assert.equal(signed.statusCode,200,signed.body);
-    const value = getCookie(signed,'__Host-pamofi_staff_session');
+    const value = getCookie(signed,'__Host-pasofi_staff_session');
     const operatorCookie = value.name + '=' + value.value;
     const operator = (await request('GET','session',undefined,operatorCookie)).json();
     await assert.rejects(db.query('UPDATE staff_onesa_bindings SET staff_id=$1 WHERE staff_id=$2',[randomUUID(),staffId]),{code:'23514'});
@@ -124,7 +124,7 @@ test('staff entry, callback and administrative route require the same browser an
     assert.equal((await request('GET','users',undefined,operatorCookie)).statusCode,403);
     await db.query("UPDATE staff_users SET role='support',version=version+1 WHERE id=$1",[staffId]);
     assert.equal((await request('GET','session',undefined,operatorCookie)).statusCode,401);
-    const support = getCookie(await operatorSignIn(),'__Host-pamofi_staff_session');
+    const support = getCookie(await operatorSignIn(),'__Host-pasofi_staff_session');
     const supportCookie = support.name+'='+support.value;
     assert.equal((await request('GET','session',undefined,supportCookie)).json().role,'support');
     await db.query('DELETE FROM staff_onesa_bindings WHERE staff_id=$1',[staffId]);

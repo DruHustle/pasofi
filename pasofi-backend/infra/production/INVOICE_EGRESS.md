@@ -7,7 +7,7 @@ credential, restricted route and operator-owned delivery are qualified.
 
 | Boundary | Fixed value |
 | --- | --- |
-| Docker network | `pamofi-production_invoice_egress` |
+| Docker network | `pasofi-production_invoice_egress` |
 | IPv4 subnet / gateway | `10.245.245.0/28` / `10.245.245.1` |
 | Linux bridge | `pf-invoice0` |
 | Network ownership label | `eu.onesa.pasofi.invoice-egress=v1` |
@@ -150,7 +150,7 @@ start, not other products.
      --opt com.docker.network.bridge.enable_icc=false \
      --opt com.docker.network.bridge.enable_ip_masquerade=true \
      --label eu.onesa.pasofi.invoice-egress=v1 \
-     pamofi-production_invoice_egress
+     pasofi-production_invoice_egress
    ```
 
 4. Run `refresh`; independently inspect that owned hooks precede other rules,

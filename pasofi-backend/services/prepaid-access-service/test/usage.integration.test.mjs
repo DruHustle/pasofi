@@ -9,12 +9,12 @@ import {readUsageActivity} from '../dist/usage-activity.js';
 import {readCustomerSites} from '../dist/customer-sites.js';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 async function fixture(t,{http=false}={}){
  const pool=new pg.Pool({connectionString:url,max:6}),customer=randomUUID(),other=randomUUID(),ids=[];
  let app,saved;
  if(http){
-  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:'http://identity.test',INTERNAL_IDENTITY_SECRET:'test_only_usage_identity_secret_at_least_32_bytes',PAMOFI_PAYMENTS_ENABLED:'false',PAMOFI_PESEPAY_SANDBOX_ENABLED:'false'};
+  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:'http://identity.test',INTERNAL_IDENTITY_SECRET:'test_only_usage_identity_secret_at_least_32_bytes',PASOFI_PAYMENTS_ENABLED:'false',PASOFI_PESEPAY_SANDBOX_ENABLED:'false'};
   saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
   t.mock.method(globalThis,'fetch',async(_url,options)=>{
    const cookie=options.headers.cookie??'';

@@ -6,7 +6,7 @@ import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { processDelivery } from '../dist/worker.js';
 
-const database = process.env.PAMOFI_TEST_DATABASE_URL;
+const database = process.env.PASOFI_TEST_DATABASE_URL;
 const secret = 'synthetic_ecocash_delivery_key_for_tests_only';
 
 function envelope() {

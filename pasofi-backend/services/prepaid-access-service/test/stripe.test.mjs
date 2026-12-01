@@ -20,8 +20,8 @@ function clientFor(c,t,change=()=>({}),requests=[]){
 }
 
 test('Stripe configuration fails closed across environment, key mode, merchant and site qualification',()=>{
- const c=config(),env={PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_PROVIDER:'stripe',PAMOFI_PAYMENT_MODE:'sandbox',APP_ENV:'demo',NODE_ENV:'development',
-  PAMOFI_CUSTOMER_NETWORK_ENABLED:'false',PAMOFI_RADIUS_QUALIFIED:'false',PAMOFI_ROUTER_CONTROL_QUALIFIED:'false',
+ const c=config(),env={PASOFI_PAYMENTS_ENABLED:'true',PASOFI_PAYMENT_PROVIDER:'stripe',PASOFI_PAYMENT_MODE:'sandbox',APP_ENV:'demo',NODE_ENV:'development',
+  PASOFI_CUSTOMER_NETWORK_ENABLED:'false',PASOFI_RADIUS_QUALIFIED:'false',PASOFI_ROUTER_CONTROL_QUALIFIED:'false',
   STRIPE_SECRET_KEY:c.secretKey,STRIPE_PUBLISHABLE_KEY:c.publishableKey,STRIPE_WEBHOOK_SECRET:c.webhookSecret,STRIPE_ACCOUNT_ID:c.accountId,
   STRIPE_MERCHANT_COUNTRY:c.country,STRIPE_MINIMUM_USD_MINOR:'50',STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify([randomUUID()]),STRIPE_PRODUCTION_QUALIFIED:'false',STRIPE_APPLE_PAY_ENABLED:'false',STRIPE_APPLE_PAY_MERCHANT_ID:'',STRIPE_GOOGLE_PAY_ENABLED:'false'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
@@ -44,14 +44,14 @@ test('Stripe configuration fails closed across environment, key mode, merchant a
    Object.assign(process.env,env,{[name]:value});assert.equal(stripeConfiguration(true),null,`${name} must fail closed`);
   }
   Object.assign(process.env,env);assert.equal(stripeConfiguration(false),null,'test mode cannot issue production access');
-  Object.assign(process.env,env,{PAMOFI_PAYMENTS_ENABLED:'false'});
+  Object.assign(process.env,env,{PASOFI_PAYMENTS_ENABLED:'false'});
   assert.deepEqual(paymentConfiguration(true),{enabled:false,mode:'disabled'});
   assert.ok(stripeConfiguration(true),'pausing new payments retains verification of existing attempts');
-  Object.assign(process.env,env,{PAMOFI_PAYMENT_MODE:'production',APP_ENV:'production',NODE_ENV:'production',STRIPE_SECRET_KEY:synthetic('sk','live'),STRIPE_PUBLISHABLE_KEY:synthetic('pk','live')});
+  Object.assign(process.env,env,{PASOFI_PAYMENT_MODE:'production',APP_ENV:'production',NODE_ENV:'production',STRIPE_SECRET_KEY:synthetic('sk','live'),STRIPE_PUBLISHABLE_KEY:synthetic('pk','live')});
   assert.equal(stripeConfiguration(false),null,'credentials alone cannot qualify live checkout');
   process.env.STRIPE_PRODUCTION_QUALIFIED='true';
   assert.ok(stripeConfiguration(false),'verified merchant configuration remains available for existing-money reconciliation');
-  for(const gate of ['PAMOFI_CUSTOMER_NETWORK_ENABLED','PAMOFI_RADIUS_QUALIFIED','PAMOFI_ROUTER_CONTROL_QUALIFIED']){
+  for(const gate of ['PASOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_RADIUS_QUALIFIED','PASOFI_ROUTER_CONTROL_QUALIFIED']){
    for(const value of ['false',undefined]){
     if(value===undefined)delete process.env[gate];else process.env[gate]=value;
     assert.ok(stripeConfiguration(false),`${gate} must not stop signed reconciliation of existing money`);

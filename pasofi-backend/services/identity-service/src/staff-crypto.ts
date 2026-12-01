@@ -1,3 +1,4 @@
+import { legacyMfaContext } from './identity-compatibility.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 
@@ -49,16 +50,16 @@ export function mfaKey(demo: boolean): Buffer | null {
 
 export function encryptMfa(secret: string, key: Buffer, staffId: string): string {
   const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(Buffer.from(`pamofi-staff-mfa-v1:${staffId}`));
+  cipher.setAAD(Buffer.from(`pasofi-staff-mfa-v2:${staffId}`));
   const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join('.');
+  return ['v2', iv.toString('base64url'), cipher.getAuthTag().toString('base64url'), ciphertext.toString('base64url')].join('.');
 }
 
 export function decryptMfa(envelope: string, key: Buffer, staffId: string): string {
   const [version, iv, tag, ciphertext, extra] = envelope.split('.');
-  if (version !== 'v1' || !iv || !tag || !ciphertext || extra !== undefined || Buffer.from(iv, 'base64url').length !== 12 || Buffer.from(tag, 'base64url').length !== 16) throw new Error('mfa_envelope_invalid');
+  if ((version !== 'v1' && version !== 'v2') || !iv || !tag || !ciphertext || extra !== undefined || Buffer.from(iv, 'base64url').length !== 12 || Buffer.from(tag, 'base64url').length !== 16) throw new Error('mfa_envelope_invalid');
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
-  decipher.setAAD(Buffer.from(`pamofi-staff-mfa-v1:${staffId}`));
+  decipher.setAAD(Buffer.from(version === 'v1' ? legacyMfaContext(staffId) : `pasofi-staff-mfa-v2:${staffId}`));
   decipher.setAuthTag(Buffer.from(tag, 'base64url'));
   return Buffer.concat([decipher.update(Buffer.from(ciphertext, 'base64url')), decipher.final()]).toString('utf8');
 }

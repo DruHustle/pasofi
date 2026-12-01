@@ -10,7 +10,7 @@ This is the primary customer workflow while direct provider and bank integration
 
 An administrator completes password and authenticator sign-in, approves the agent application, assigns the agent's site and allocates published bundle inventory. Pending, suspended or unassigned staff cannot issue sales for that site. The service resolves the current staff role and scope for each authorized action; the UI is not the authority.
 
-The published bundle defines the integer minor-unit cash price, currency, byte allowance, validity and start-by policy. The operator configures the allowed cash currencies in `PAMOFI_CASH_CURRENCIES`; the current monetary representation supports currencies with two decimal minor units. Existing installations default to USD until this setting is explicitly changed. The server snapshots these terms and the commission when the sale commits. An agent cannot submit an arbitrary price, commission or allowance. Stock is debited in the same database transaction that creates the sale, voucher, private receipt association and outbox event.
+The published bundle defines the integer minor-unit cash price, currency, byte allowance, validity and start-by policy. The operator configures the allowed cash currencies in `PASOFI_CASH_CURRENCIES`; the current monetary representation supports currencies with two decimal minor units. Existing installations default to USD until this setting is explicitly changed. The server snapshots these terms and the commission when the sale commits. An agent cannot submit an arbitrary price, commission or allowance. Stock is debited in the same database transaction that creates the sale, voucher, private receipt association and outbox event.
 
 ## Onboard chosen agents before launch
 

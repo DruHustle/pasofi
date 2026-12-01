@@ -17,11 +17,11 @@ test('production RADIUS clients use exact NAS /32 and require authenticated requ
 test('NAS registrations are explicit, disabled and reject ambiguous identity or injected material',()=>{
   const original=fixture();assert.equal(validateRegistry(original),original);
   for(const change of [{secret:'x'},{serverTunnelIp:'0.0.0.0'},{serverTunnelIp:'127.0.0.1'},{nases:[]},{nases:[original.nases[0],original.nases[0]]}])assert.throws(()=>validateRegistry({...fixture(),...change}));
-  for(const update of [{nasId:['f21a346c-f639-4a84-8511-a7d26ef080f7']},{siteId:'NOT-UUID'},{clientName:'a\nsecret = x'},{routerTunnelIp:'10.77.254.1'},{loginUrl:'http://login.pamofi.com/login'},{loginUrl:'https://login.pamofi.com/login?next=evil'},{siteName:'bad\nvalue'}])assert.throws(()=>validateRegistry({...fixture(),nases:[{...fixture().nases[0],...update}]}));
+  for(const update of [{nasId:['f21a346c-f639-4a84-8511-a7d26ef080f7']},{siteId:'NOT-UUID'},{clientName:'a\nsecret = x'},{routerTunnelIp:'10.77.254.1'},{loginUrl:'http://login.pasofi.com/login'},{loginUrl:'https://login.pasofi.com/login?next=evil'},{siteName:'bad\nvalue'}])assert.throws(()=>validateRegistry({...fixture(),nases:[{...fixture().nases[0],...update}]}));
   original.nases[0].siteName="Owner's pilot";const sql=registrationSql(original);assert.match(sql,/Owner''s pilot/);assert.match(sql,/,false\);/);assert.doesNotMatch(sql,/ON CONFLICT|enabled=true/);
 });
 test('preparation creates private independent secrets and actual mutually trusted TLS material without overwrite',async()=>{
-  const parent=await mkdtemp(join(tmpdir(),'pamofi-radius-prepare-'));
+  const parent=await mkdtemp(join(tmpdir(),'pasofi-radius-prepare-'));
   try{
     const directory=join(parent,'protected');await prepare(fixture(),directory);
     assert.equal((await stat(directory)).mode&0o777,0o700);
@@ -36,14 +36,19 @@ test('preparation creates private independent secrets and actual mutually truste
   }finally{await rm(parent,{recursive:true,force:true});}
 });
 test('authority loader requires production qualification, runtime DB role and file-only credentials',async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'pamofi-radius-loader-'));
+  const dir=await mkdtemp(join(tmpdir(),'pasofi-radius-loader-'));
   try{
-    const values={DATABASE_URL:'postgresql://pamofi_network_runtime:secret@postgres:5432/pamofi_network',INTERNAL_NETWORK_SECRET:'a'.repeat(64),RADIUS_CLIENT_FINGERPRINT:'b'.repeat(64)};
-    const env={APP_ENV:'production',NODE_ENV:'production',PAMOFI_RADIUS_QUALIFIED:'true',PREPAID_URL:'https://prepaid.internal',RADIUS_CA_FILE:'ca',RADIUS_SERVER_CERT_FILE:'cert',RADIUS_SERVER_KEY_FILE:'key',NODE_EXTRA_CA_CERTS:'internal-ca'};
+    const values={DATABASE_URL:'postgresql://pasofi_network_runtime:secret@postgres:5432/pasofi_network',INTERNAL_NETWORK_SECRET:'a'.repeat(64),RADIUS_CLIENT_FINGERPRINT:'b'.repeat(64)};
+    const env={APP_ENV:'production',NODE_ENV:'production',PASOFI_RADIUS_QUALIFIED:'true',PREPAID_URL:'https://prepaid.internal',RADIUS_CA_FILE:'ca',RADIUS_SERVER_CERT_FILE:'cert',RADIUS_SERVER_KEY_FILE:'key',NODE_EXTRA_CA_CERTS:'internal-ca'};
     for(const [name,value]of Object.entries(values)){const path=join(dir,name);await writeFile(path,value+'\n');env[`${name}_FILE`]=path;}
     assert.deepEqual(await loadEnvironment(env),values);
-    for(const update of [{APP_ENV:'demo'},{PAMOFI_RADIUS_QUALIFIED:'false'},{DATABASE_URL:values.DATABASE_URL},{PREPAID_URL:'http://prepaid:3000'},{RADIUS_CA_FILE:''},{PAMOFI_ROLE_PREFIX:'bad;sql'}])await assert.rejects(loadEnvironment({...env,...update}));
-    await writeFile(env.DATABASE_URL_FILE,'postgresql://pamofi_network_migrate:secret@postgres:5432/pamofi_network');await assert.rejects(loadEnvironment(env));
+    const legacy={...env,PAMOFI_RADIUS_QUALIFIED:'true'};delete legacy.PASOFI_RADIUS_QUALIFIED;
+    await writeFile(env.DATABASE_URL_FILE,values.DATABASE_URL.replaceAll('pasofi_','pamofi_'));
+    assert.equal((await loadEnvironment(legacy)).DATABASE_URL,values.DATABASE_URL.replaceAll('pasofi_','pamofi_'));
+    await assert.rejects(loadEnvironment({...legacy,PASOFI_RADIUS_QUALIFIED:'false'}));
+    await writeFile(env.DATABASE_URL_FILE,values.DATABASE_URL);
+    for(const update of [{APP_ENV:'demo'},{PASOFI_RADIUS_QUALIFIED:'false'},{DATABASE_URL:values.DATABASE_URL},{PREPAID_URL:'http://prepaid:3000'},{RADIUS_CA_FILE:''},{PASOFI_ROLE_PREFIX:'bad;sql'}])await assert.rejects(loadEnvironment({...env,...update}));
+    await writeFile(env.DATABASE_URL_FILE,'postgresql://pasofi_network_migrate:secret@postgres:5432/pasofi_network');await assert.rejects(loadEnvironment(env));
     await writeFile(env.DATABASE_URL_FILE,values.DATABASE_URL);await writeFile(env.RADIUS_CLIENT_FINGERPRINT_FILE,'not-a-fingerprint');await assert.rejects(loadEnvironment(env));
   }finally{await rm(dir,{recursive:true,force:true});}
 });

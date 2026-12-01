@@ -8,7 +8,7 @@ import {registerNetworkInternal as registerOldNetworkInternal} from './fixtures/
 
 async function fixture(register,work){
  const secret=randomBytes(32).toString('hex');
- const env={APP_ENV:'demo',NODE_ENV:'development',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret};
+ const env={APP_ENV:'demo',NODE_ENV:'development',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const state={queries:0,validatedBody:null},app=Fastify();
  // Crossing this trap proves entry into issuance. No credential routine, real

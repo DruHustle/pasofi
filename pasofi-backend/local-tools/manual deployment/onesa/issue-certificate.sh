@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-root=/home/ubuntu/pamofi/production
-host=pamofi.onesa.eu
+root=/home/ubuntu/pasofi/production
+host=pasofi.onesa.eu
 ip=92.5.170.138
-image=pamofi-certbot:5.9.0-arm64
+image=pasofi-certbot:5.9.0-arm64
 [ "$(docker image inspect "$image" --format '{{.Id}}')" = 'sha256:bc93cb710b413e6b456d622f9b0133b3e109c0a78c2ed9976af43d209b0a1805' ] || { echo 'Unexpected Certbot image.' >&2; exit 1; }
 [ ! -e "$root/secrets/public_tls_cert" ] && [ ! -e "$root/secrets/public_tls_key" ] || { echo 'Public TLS files already exist; refusing overwrite.' >&2; exit 1; }
 getent ahostsv4 "$host" | awk '{print $1}' | sort -u | grep -qx "$ip" || { echo 'DNS is not pointing to the expected host.' >&2; exit 1; }
@@ -28,4 +28,4 @@ keypub=$(openssl pkey -in "$key" -pubout -outform DER | sha256sum | awk '{print 
 [ "$certpub" = "$keypub" ] || { echo 'Certificate and key do not match.' >&2; exit 1; }
 install -o ubuntu -g ubuntu -m 0444 "$cert" "$root/secrets/public_tls_cert"
 install -o ubuntu -g ubuntu -m 0444 "$key" "$root/secrets/public_tls_key"
-printf 'Issued and installed the PamoFi public certificate; temporary HTTP firewall rule will be removed.\n'
+printf 'Issued and installed the PasoFi public certificate; temporary HTTP firewall rule will be removed.\n'

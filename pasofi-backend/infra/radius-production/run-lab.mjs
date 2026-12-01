@@ -81,17 +81,17 @@ try{
   await run('openssl',['req','-newkey','rsa:2048','-nodes','-keyout',join(materials,'nas_server_key'),'-out',join(materials,'nas_server.csr'),'-subj','/CN=disposable-nas']);
   await run('openssl',['x509','-req','-in',join(materials,'nas_server.csr'),'-CA',join(materials,'radius_ca'),'-CAkey',join(materials,'radius_ca_key'),'-CAcreateserial','-out',join(materials,'nas_server_cert'),'-days','1','-extfile',join(materials,'nas.ext')]);
   for(const name of ['wrong_client_key','wrong_client_cert','wrong_ca','nas_server_key','nas_server_cert'])await chmod(join(materials,name),0o444);
-  const environment={...dockerEnvironment,PAMOFI_ROLE_PREFIX:'pamo_lab',PAMOFI_RADIUS_QUALIFIED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'false',PAMOFI_RADIUS_TUNNEL_IP:serverIp,PAMOFI_RADIUS_SECRETS_DIR:materials,PAMOFI_SECRETS_DIR:materials,PAMOFI_DATABASE_VOLUME:project+'-unused',PAMOFI_PUBLIC_HOST:'pamofi.test',PAMOFI_SERVICES_SUBNET:servicesPrefix+'.0/24',PAMOFI_COMMERCE_ENABLED:'false',PAMOFI_AGENT_COMMISSION_BPS:'0',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'initial',RADIUS_CREDENTIAL_KEY_VERSION:'1'};
-  for(const name of ['IDENTITY','PREPAID','NETWORK','NOTIFICATION','ASSISTANT','WEB'])environment[`PAMOFI_${name}_IMAGE`]=nodeImage;
+  const environment={...dockerEnvironment,PASOFI_ROLE_PREFIX:'pamo_lab',PASOFI_RADIUS_QUALIFIED:'true',PASOFI_CUSTOMER_NETWORK_ENABLED:'false',PASOFI_RADIUS_TUNNEL_IP:serverIp,PASOFI_RADIUS_SECRETS_DIR:materials,PASOFI_SECRETS_DIR:materials,PASOFI_DATABASE_VOLUME:project+'-unused',PASOFI_PUBLIC_HOST:'pasofi.test',PASOFI_SERVICES_SUBNET:servicesPrefix+'.0/24',PASOFI_COMMERCE_ENABLED:'false',PASOFI_AGENT_COMMISSION_BPS:'0',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'initial',RADIUS_CREDENTIAL_KEY_VERSION:'1'};
+  for(const name of ['IDENTITY','PREPAID','NETWORK','NOTIFICATION','ASSISTANT','WEB'])environment[`PASOFI_${name}_IMAGE`]=nodeImage;
   stage='actual production Compose rendering';
   const rendered=JSON.parse((await docker(['compose','-p',project,'-f',join(production,'compose.yaml'),'-f',join(here,'compose.yaml'),'--profile','radius-qualified','config','--format','json'],{env:environment})).stdout);
   const radius=rendered.services.radius;
   assert.equal(radius.image,radiusImage);assert.equal(rendered.services['radius-api'].ports?.length||0,0);
-  assert.equal(rendered.services['radius-api'].environment.PAMOFI_ROLE_PREFIX,'pamo_lab');
-  assert.equal(rendered.services['radius-api'].environment.PAMOFI_CUSTOMER_NETWORK_ENABLED,'false','RADIUS transport must not enable customer authentication');
+  assert.equal(rendered.services['radius-api'].environment.PASOFI_ROLE_PREFIX,'pamo_lab');
+  assert.equal(rendered.services['radius-api'].environment.PASOFI_CUSTOMER_NETWORK_ENABLED,'false','RADIUS transport must not enable customer authentication');
   assert.deepEqual(radius.ports.map(port=>({ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol})).sort((a,b)=>a.target-b.target),[{ip:serverIp,target:1812,published:'1812',protocol:'udp'},{ip:serverIp,target:1813,published:'1813',protocol:'udp'}]);
-  assert.equal(radius.environment.PAMOFI_RADIUS_QUALIFIED,'true');
-  for(const svc of ['network','prepaid-access'])assert.equal(rendered.services[svc].environment.PAMOFI_CUSTOMER_NETWORK_ENABLED,'false');
+  assert.equal(radius.environment.PASOFI_RADIUS_QUALIFIED,'true');
+  for(const svc of ['network','prepaid-access'])assert.equal(rendered.services[svc].environment.PASOFI_CUSTOMER_NETWORK_ENABLED,'false');
   assert.equal(rendered.services.network.environment.NETWORK_RECONCILER_ENABLED,'false');
   assert.equal(rendered.networks.radius_transport.internal,true);
   assert.notEqual(rendered.networks.radius_ingress.internal,true);assert.notEqual(rendered.networks.router_control.internal,true);
@@ -100,7 +100,7 @@ try{
   const secrets={};for(const name of ['radius_ca','radius_server_cert','radius_server_key','radius_client_fingerprint','radius_client_cert','radius_client_key','radius_bind_ip','wrong_client_cert','wrong_client_key','wrong_ca','nas_server_key','nas_server_cert'])secrets[name]={file:join(materials,name)};
   await mkdir(join(directory,'events'),{mode:0o700});
   const fixtureUser=`${process.getuid()}:${process.getgid()}`;
-  const authority={image:nodeImage,user:fixtureUser,entrypoint:['node','/lab/authority.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'96m',pids_limit:50,volumes:[`${join(here,'lab-authority.mjs')}:/lab/authority.mjs:ro`,`${join(directory,'events')}:/lab-events`],environment:{PAMOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture'},secrets:['radius_ca','radius_server_cert','radius_server_key','radius_client_fingerprint'],networks:{radius_transport:{ipv4_address:transportPrefix+'.3'}},healthcheck:{test:['CMD','node','-e',"const s=require('node:net').connect(3443,'127.0.0.1');s.setTimeout(1000);s.once('connect',()=>process.exit(0));s.once('error',()=>process.exit(1));s.once('timeout',()=>process.exit(1))"],interval:'1s',timeout:'2s',retries:20}};
+  const authority={image:nodeImage,user:fixtureUser,entrypoint:['node','/lab/authority.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'96m',pids_limit:50,volumes:[`${join(here,'lab-authority.mjs')}:/lab/authority.mjs:ro`,`${join(directory,'events')}:/lab-events`],environment:{PASOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture'},secrets:['radius_ca','radius_server_cert','radius_server_key','radius_client_fingerprint'],networks:{radius_transport:{ipv4_address:transportPrefix+'.3'}},healthcheck:{test:['CMD','node','-e',"const s=require('node:net').connect(3443,'127.0.0.1');s.setTimeout(1000);s.once('connect',()=>process.exit(0));s.once('error',()=>process.exit(1));s.once('timeout',()=>process.exit(1))"],interval:'1s',timeout:'2s',retries:20}};
   const cloneRadius=(suffix,authPort,replacements={})=>{
     const value=structuredClone(radius);delete value.profiles;
     value.networks={radius_transport:{ipv4_address:transportPrefix+suffix},radius_ingress:{ipv4_address:ingressPrefix+suffix}};
@@ -109,7 +109,7 @@ try{
     value.depends_on={'radius-api':{condition:'service_healthy'}};return value;
   };
   const nas=ip=>({image:radiusImage,entrypoint:['/bin/sh','-c','sleep 36000'],cap_drop:['ALL'],security_opt:['no-new-privileges:true'],networks:{nas:{ipv4_address:ip}}});
-  const router={image:nodeImage,entrypoint:['node','/lab/nas.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'64m',pids_limit:30,volumes:[`${join(here,'lab-nas.mjs')}:/lab/nas.mjs:ro`],environment:{PAMOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture',EXPECTED_CONTROL_SOURCE:serverIp},secrets:['nas_server_key','nas_server_cert'],networks:{nas:{ipv4_address:nasIp}},ports:[{target:443,protocol:'tcp',host_ip:'0.0.0.0'}]};
+  const router={image:nodeImage,entrypoint:['node','/lab/nas.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'64m',pids_limit:30,volumes:[`${join(here,'lab-nas.mjs')}:/lab/nas.mjs:ro`],environment:{PASOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture',EXPECTED_CONTROL_SOURCE:serverIp},secrets:['nas_server_key','nas_server_cert'],networks:{nas:{ipv4_address:nasIp}},ports:[{target:443,protocol:'tcp',host_ip:'0.0.0.0'}]};
   const control={image:nodeImage,user:fixtureUser,entrypoint:['node','-e','setInterval(()=>{},10000)'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],secrets:['radius_ca','wrong_ca'],networks:{services:{},database:{},router_control:{}}};
   const bridge=(prefix,options={})=>({driver:'bridge',ipam:{config:[{subnet:prefix+'.0/24',gateway:prefix+'.1'}]},...options});
   const config={services:{'radius-api':authority,radius:cloneRadius('.2',1812),'radius-wrong-client':cloneRadius('.4',1814,{radius_client_cert:'wrong_client_cert',radius_client_key:'wrong_client_key'}),'radius-wrong-ca':cloneRadius('.5',1816,{radius_ca:'wrong_ca'}),'nas-a':router,'nas-a-packets':{...nas(nasIp),networks:undefined,network_mode:'service:nas-a'},'nas-b':nas(nasPrefix+'.11'),'nas-unknown':nas(nasPrefix+'.12'),control},networks:{
@@ -154,13 +154,13 @@ try{
   const events=(await readFile(join(directory,'events/events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.ok(events.some(e=>e.result==='pin-rejected'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_b'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_a'&&e.path==='/radius/accounting'));
   stage='HTTPS control routing and observed source NAT';
-  const controlProbe=`import https from 'node:https';import fs from 'node:fs';const r=https.get('https://${nasIp}/rest/system/resource',{ca:fs.readFileSync('/run/secrets/'+process.argv[1]),headers:{'x-pamofi-lab':'disposable-fixture'},timeout:3000},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>{console.log(body);process.exit(res.statusCode===200?0:1)});});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});`;
+  const controlProbe=`import https from 'node:https';import fs from 'node:fs';const r=https.get('https://${nasIp}/rest/system/resource',{ca:fs.readFileSync('/run/secrets/'+process.argv[1]),headers:{'x-pasofi-lab':'disposable-fixture'},timeout:3000},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>{console.log(body);process.exit(res.statusCode===200?0:1)});});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});`;
   const routed=await compose(['exec','-T','control','node','--input-type=module','-e',controlProbe,'radius_ca']);
   assert.equal(JSON.parse(routed.stdout).source,serverIp);
   assert.notEqual((await compose(['exec','-T','control','node','--input-type=module','-e',controlProbe,'wrong_ca'],{allowFailure:true})).code,0);
   stage='qualification and authority outage denials';
-  const gate=await compose(['exec','-T','-e','PAMOFI_RADIUS_QUALIFIED=false','radius','/bin/sh','/opt/pamofi-radius/entrypoint.sh'],{allowFailure:true});assert.notEqual(gate.code,0);assert.match(gate.stderr+gate.stdout,/qualification/i);
-  const bind=await compose(['exec','-T','-e','PAMOFI_RADIUS_TUNNEL_IP=0.0.0.0','radius','/bin/sh','/opt/pamofi-radius/entrypoint.sh'],{allowFailure:true});assert.notEqual(bind.code,0);assert.match(bind.stderr+bind.stdout,/bind/i);
+  const gate=await compose(['exec','-T','-e','PASOFI_RADIUS_QUALIFIED=false','radius','/bin/sh','/opt/pasofi-radius/entrypoint.sh'],{allowFailure:true});assert.notEqual(gate.code,0);assert.match(gate.stderr+gate.stdout,/qualification/i);
+  const bind=await compose(['exec','-T','-e','PASOFI_RADIUS_TUNNEL_IP=0.0.0.0','radius','/bin/sh','/opt/pasofi-radius/entrypoint.sh'],{allowFailure:true});assert.notEqual(bind.code,0);assert.match(bind.stderr+bind.stdout,/bind/i);
   await compose(['stop','radius-api']);
   assert.doesNotMatch((await packet('nas-a',1812,'auth',secretA,auth)).stdout,/Received Access-Accept/);
   assert.doesNotMatch((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);

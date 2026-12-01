@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { usageSnapshot } from './usage-fixture';
 
-const apiOrigin = 'https://api.pamofi.test';
+const apiOrigin = 'https://api.pasofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,7 +27,7 @@ const test = base.extend<{}, { configuredBaseURL: string }>({
     });
     const directory = fileURLToPath(new URL('../', import.meta.url));
     const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-      { cwd: directory, env: { ...process.env, VITE_PAMOFI_API_BASE_URL: apiOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
+      { cwd: directory, env: { ...process.env, VITE_PASOFI_API_BASE_URL: apiOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = ''; server.stdout.on('data', data => { output = (output + data).slice(-4000); }); server.stderr.on('data', data => { output = (output + data).slice(-4000); });
     const origin = `http://127.0.0.1:${port}`;
     try {
@@ -343,7 +343,7 @@ test('native build fails closed without its bridge or exact pinned origin/protoc
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
-for (const availability of [{ configured: false }, { origin: 'https://different.pamofi.test' }, { protocol: 2 }, { requestId: orderId }]) {
+for (const availability of [{ configured: false }, { origin: 'https://different.pasofi.test' }, { protocol: 2 }, { requestId: orderId }]) {
   test(`native bridge refuses unqualified configuration ${JSON.stringify(availability)}`, async ({ page, configuredBaseURL }) => {
     const calls = await nativeBridge(page, () => reply(capabilities), { availability });
     await page.goto(configuredBaseURL);
@@ -1573,7 +1573,7 @@ for (const boundary of ['signed_out', 'recovered', 'online'] as const) {
     changed = true;
     await page.evaluate(boundary => {
       if (boundary === 'online') window.dispatchEvent(new Event('online'));
-      else { const channel = new BroadcastChannel('pamofi.session'); channel.postMessage(boundary); channel.close(); }
+      else { const channel = new BroadcastChannel('pasofi.session'); channel.postMessage(boundary); channel.close(); }
     }, boundary);
     await expect(page.locator('.pf-card-button')).toBeDisabled();
     await expect.poll(() => requests.filter(request => request.path === '/api/capabilities').length).toBe(initialReads + 1);
@@ -1688,7 +1688,7 @@ for (const platform of ['ios', 'android'] as const) {
       const identities = await Promise.all([ensureSession(), ensureSession()]);
       const key = crypto.randomUUID();
       const order = await api('/api/orders', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify({ bundleId: 'flex' }) });
-      return { identities, key, order, creationRetry: sessionStorage.getItem('pamofi.sessionCreationRetry'), local: JSON.stringify(localStorage), fetches: (window as any).browserApiFetches };
+      return { identities, key, order, creationRetry: sessionStorage.getItem('pasofi.sessionCreationRetry'), local: JSON.stringify(localStorage), fetches: (window as any).browserApiFetches };
     });
     expect(result.identities).toEqual([customerId, customerId]); expect(result.order).toEqual({ order: { id: orderId } });
     expect(result.creationRetry).toBeNull(); expect(result.local).toBe('{}'); expect(result.fetches).toBe(0);
@@ -1719,7 +1719,7 @@ test('an ambiguous native account-creation failure retries through private nativ
   expect(await page.evaluate(async () => { const path = '/src/session.ts', { ensureSession } = await import(path); return ensureSession(); })).toBe(customerId);
   expect(creations).toBe(2);
   for (const request of requests.filter(request => request.method === 'POST')) expect(request).not.toHaveProperty('idempotencyKey');
-  expect(await page.evaluate(() => sessionStorage.getItem('pamofi.sessionCreationRetry'))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.sessionCreationRetry'))).toBeNull();
 });
 
 for (const code of ['session_changed', 'logout_pending']) {
@@ -1733,7 +1733,7 @@ for (const code of ['session_changed', 'logout_pending']) {
     });
     expect(result).toEqual({ accepted: false, code });
     expect(requests.map(request => `${request.method} ${request.path}`)).toEqual(['GET /api/session']);
-    expect(await page.evaluate(() => sessionStorage.getItem('pamofi.sessionCreationRetry'))).toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem('pasofi.sessionCreationRetry'))).toBeNull();
   });
 }
 
@@ -1743,8 +1743,8 @@ test('native OS failures expose only fixed error codes and reject JS attempts to
   await page.goto(configuredBaseURL); await afterLaunchReads(requests, requestPath);
   const result = await page.evaluate(async () => {
     const path = '/src/api.ts', { api } = await import(path), failures = [];
-    for (const headers of [{ Cookie: '__Host-pamofi_session=synthetic' }, { Origin: 'https://evil.test' }, { Authorization: 'Bearer synthetic' },
-      { 'X-PasoFi-Native-Customer': '1' }, { 'X-Pamofi-Client-Ip': '192.0.2.1' }]) {
+    for (const headers of [{ Cookie: '__Host-pasofi_session=synthetic' }, { Origin: 'https://evil.test' }, { Authorization: 'Bearer synthetic' },
+      { 'X-PasoFi-Native-Customer': '1' }, { 'X-Pasofi-Client-Ip': '192.0.2.1' }]) {
       try { await api('/api/session', { headers }); failures.push('accepted'); } catch (error) { failures.push((error as { code?: string }).code); }
     }
     let nativeFailure;

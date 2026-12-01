@@ -7,7 +7,7 @@ import { signIn } from './lab-portal.mjs';
 import { randomBytes } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 
-const [tlsPort, plainPort, secrets] = process.argv.slice(2), origin = 'https://pamofi.test';
+const [tlsPort, plainPort, secrets] = process.argv.slice(2), origin = 'https://pasofi.test';
 const ca = await readFile(join(secrets, 'internal_ca'));
 const password = (await readFile(join(secrets, 'first_staff_password'), 'utf8')).trim();
 let checks = 0;
@@ -15,9 +15,9 @@ function check(actual, expected) { assert.equal(actual, expected); checks++; }
 function request(path, { method = 'GET', body, cookie, requestOrigin = origin, forwarded, retrySecret, plain = false, untrustedCa = false } = {}) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    const req = (plain ? http : https).request({ hostname: '127.0.0.1', port: Number(plain ? plainPort : tlsPort), servername: 'pamofi.test', path, method,
+    const req = (plain ? http : https).request({ hostname: '127.0.0.1', port: Number(plain ? plainPort : tlsPort), servername: 'pasofi.test', path, method,
       ...(plain ? {} : { ca: untrustedCa ? [] : ca, rejectUnauthorized: true }),
-      headers: { host: 'pamofi.test', origin: requestOrigin, ...(cookie ? { cookie } : {}), ...(forwarded ? { 'x-forwarded-for': forwarded } : {}), ...(retrySecret ? { 'idempotency-key': retrySecret } : {}), ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}) }, timeout: 7000
+      headers: { host: 'pasofi.test', origin: requestOrigin, ...(cookie ? { cookie } : {}), ...(forwarded ? { 'x-forwarded-for': forwarded } : {}), ...(retrySecret ? { 'idempotency-key': retrySecret } : {}), ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}) }, timeout: 7000
     }, response => {
       const chunks = []; let size = 0;
       response.on('data', part => { size += part.length; if (size > 1024 * 1024) response.destroy(Error('Unexpected large gateway response')); else chunks.push(part); });
@@ -54,7 +54,7 @@ for (const name of ['demo', 'paymentCheckout', 'deliverySms', 'networkAccess', '
 const retrySecret = randomBytes(32).toString('base64url');
 const customerResponse = await request('/api/session', { method: 'POST', body: {}, retrySecret });
 check(customerResponse.status, 201);
-const customerCookie = token(customerResponse, '__Host-pamofi_session'), customerId = JSON.parse(customerResponse.text).customerId;
+const customerCookie = token(customerResponse, '__Host-pasofi_session'), customerId = JSON.parse(customerResponse.text).customerId;
 assert.ok(customerCookie); assert.match(customerResponse.headers['set-cookie'][0], /Secure/); assert.match(customerResponse.headers['set-cookie'][0], /HttpOnly/); checks += 3;
 check((await request('/api/handoff', { method: 'POST', body: {}, cookie: customerCookie, requestOrigin: 'https://evil.test' })).status, 403);
 result = await request('/api/handoff', { method: 'POST', body: {}, cookie: customerCookie }); check(result.status, 201);
@@ -64,8 +64,8 @@ check((await request('/api/handoff/redeem', { method: 'POST', body: { handoffCod
 
 result = await request('/api/staff/password-reset/availability'); check(result.status, 200); check(JSON.parse(result.text).enabled, false);
 for (const [path, body] of [
-  ['password-reset/request',{email:'operator@pamofi.invalid'}],
-  ['login',{email:'operator@pamofi.invalid',password}], ['mfa/setup',{}],
+  ['password-reset/request',{email:'operator@pasofi.invalid'}],
+  ['login',{email:'operator@pasofi.invalid',password}], ['mfa/setup',{}],
 ]) {
   result = await request('/api/staff/'+path,{method:'POST',body});
   check(result.status,403); check(JSON.parse(result.text).error,'portal_sign_in_required');
@@ -82,7 +82,7 @@ check((await request('/api/staff/session', { cookie: adminCookie })).status, 401
 // The edge must overwrite a forged client chain; all these requests originate
 // from one actual peer and must share the real registration route limit.
 for (let attempt = 0; attempt < 9; attempt++) {
-  result = await request('/api/staff/register', { method: 'POST', body: { email: 'csrf@pamofi.invalid', password, displayName: 'Denied applicant' }, requestOrigin: 'https://evil.test', forwarded: `198.51.100.${attempt + 1}` });
+  result = await request('/api/staff/register', { method: 'POST', body: { email: 'csrf@pasofi.invalid', password, displayName: 'Denied applicant' }, requestOrigin: 'https://evil.test', forwarded: `198.51.100.${attempt + 1}` });
   check(result.status, attempt < 8 ? 403 : 429);
 }
 console.log(`Public TLS smoke passed ${checks} checks: certificate trust, route boundaries, secure customer handoff, Portal MFA against a synthetic HTTPS issuer, private staff resolution and forged-proxy rate limits.`);

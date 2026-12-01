@@ -5,22 +5,22 @@ import https from 'node:https';
 import { readFile } from 'node:fs/promises';
 import { X509Certificate } from 'node:crypto';
 
-assert.equal(process.env.PAMOFI_PRODUCTION_AUTHORITY_SMOKE, 'disposable-fixture');
+assert.equal(process.env.PASOFI_PRODUCTION_AUTHORITY_SMOKE, 'disposable-fixture');
 assert.notEqual(process.getuid(), 0);
-const nas = process.env.PAMOFI_AUTHORITY_SMOKE_NAS;
+const nas = process.env.PASOFI_AUTHORITY_SMOKE_NAS;
 assert.match(nas, /^lab_unregistered_[a-f0-9]{16}$/);
 const ca = await readFile('/run/secrets/radius_ca');
 const cert = await readFile('/run/secrets/radius_client_cert');
 const key = await readFile('/run/secrets/radius_client_key');
 const wrongCa = await readFile('/run/secrets/radius_probe_wrong_ca');
-assert.equal(new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase(), process.env.PAMOFI_AUTHORITY_SMOKE_FINGERPRINT);
+assert.equal(new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase(), process.env.PASOFI_AUTHORITY_SMOKE_FINGERPRINT);
 assert.ok(new X509Certificate(cert).verify(new X509Certificate(ca).publicKey));
 async function request(path, { client = true, trusted = true } = {}) {
   return new Promise((resolve, reject) => {
     const req = https.request('https://radius-api:3443' + path, {
       method: 'POST', agent: false, ca: trusted ? ca : wrongCa, ...(client ? { cert, key } : {}),
       rejectUnauthorized: true, minVersion: 'TLSv1.3', maxVersion: 'TLSv1.3',
-      timeout: 5000, headers: { 'content-type': 'application/json', 'content-length': '2', 'x-pamofi-nas': nas },
+      timeout: 5000, headers: { 'content-type': 'application/json', 'content-length': '2', 'x-pasofi-nas': nas },
     }, response => {
       const chunks = []; let length = 0;
       response.on('data', part => { length += part.length; if (length > 16384) response.destroy(Error('Unexpected large authority response')); else chunks.push(part); });

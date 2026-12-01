@@ -22,7 +22,7 @@ services:
     networks: [services, database, onesa_identity_egress]
 secrets:
   pasofi_onesa_client_secret:
-    file: ${PAMOFI_SECRETS_DIR:?Set the protected secret directory}/pasofi_onesa_client_secret
+    file: ${PASOFI_SECRETS_DIR:?Set the protected secret directory}/pasofi_onesa_client_secret
 networks:
   onesa_identity_egress:
     driver: bridge

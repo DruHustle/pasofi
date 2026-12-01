@@ -89,7 +89,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       if (inventory.status === 'fulfilled') setStock(inventory.value.inventory);
       else { setStock([]); failures.inventory = messageFor(inventory.reason); }
       setSectionErrors(failures); setLoaded(true);
-      const saved = sessionStorage.getItem(`pamofi.operation:${owner}:allocation`);
+      const saved = sessionStorage.getItem(`pasofi.operation:${owner}:allocation`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as { agentId: string; siteId: string; bundleId: string; quantity: number; reason: string };
         setAgentId(draft.agentId); setSiteId(draft.siteId); setBundleId(draft.bundleId); setQuantity(String(draft.quantity)); setAllocationReason(draft.reason); setPendingAllocation(true);

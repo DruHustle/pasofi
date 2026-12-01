@@ -2,7 +2,7 @@ import {test,expect,type Page,type Route} from '@playwright/test';
 import {usageSnapshot} from './usage-fixture';
 
 const staffId='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',customerId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const storageKey=`pamofi.operation:staff:${staffId}:sales-location-status`;
+const storageKey=`pasofi.operation:staff:${staffId}:sales-location-status`;
 const longLocationName='Lawfield Farm customer welcome and cash sales location serving the northern residential community';
 const staff={staffId,email:'admin@staff.invalid',displayName:'Test administrator',status:'approved',role:'admin',siteIds:[],version:1,mfaVerified:true,mfaEnrolled:true};
 type Location={id:string;name:string;enabled?:boolean;version?:string};

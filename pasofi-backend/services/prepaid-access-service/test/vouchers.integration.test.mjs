@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { sellVoucher, redeemVoucher, replaceVoucher } from '../dist/vouchers.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 test('agent stock, issuance, redemption and replacement races preserve value', {skip:!url}, async () => {
  const pool=new pg.Pool({connectionString:url,max:10});
  const agent=randomUUID(), site=randomUUID(), request=randomUUID(), customer=randomUUID(), other=randomUUID(), key=randomBytes(32);

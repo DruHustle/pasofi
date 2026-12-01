@@ -30,10 +30,10 @@ server-published v2 product can enter checkout; its price and duration take
 precedence over the planned display.
 
 Public clients stay on contract v1 until the prepaid service is explicitly given
-`PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED=true`. New sales require that rollout gate,
-`PAMOFI_TIME_ONLY_SALES_ENABLED=true`,
-`PAMOFI_TIME_ONLY_NETWORK_ENABLED=true` and a valid nonempty
-`PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON`. Site-bound sale and issuance boundaries
+`PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED=true`. New sales require that rollout gate,
+`PASOFI_TIME_ONLY_SALES_ENABLED=true`,
+`PASOFI_TIME_ONLY_NETWORK_ENABLED=true` and a valid nonempty
+`PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON`. Site-bound sale and issuance boundaries
 require exact membership. All defaults are off, including in demo. The RADIUS
 production overlay passes these explicit settings to prepaid, network and the
 RADIUS authority; pre-existing physical qualification gates still apply.
@@ -190,7 +190,7 @@ must continue for both modes when new sales or issuance is paused.
    absence of both RADIUS byte-cap attributes, correct finite Session-Timeout and
    unchanged metered responses. Test old/new credential-version replay conflicts.
 4. Follow the staged coordinator procedure below. Apply the additive migrations
-   and applications with `PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED=false`; complete
+   and applications with `PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED=false`; complete
    the exact internal gateway routes and separately qualified v2 RADIUS authority
    before the prepaid service advertises `allowanceContractVersion: 2`. Verify
    metered v1/v2 credential round trips in that deployment before publishing the
@@ -258,7 +258,7 @@ Do not remove those protections or treat a new network image as authority eviden
    schedule. Neither source checkout nor container health alone establishes this.
 6. Record successful metered v1 and v2 credential/grant round trips through the
    actual deployed services, including replay/version behavior. Then set only
-   `PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED=true` in the existing prepaid deployment
+   `PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED=true` in the existing prepaid deployment
    configuration and apply the reviewed scoped change. The RADIUS Compose overlay
    forwards this optional input to prepaid only; its default is false. Read back
    `/api/capabilities`, `/api/v2/bundles`, owned usage/history and exact service

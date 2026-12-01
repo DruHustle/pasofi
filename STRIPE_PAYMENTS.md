@@ -2,8 +2,8 @@
 
 This integration extends the existing Pasofi checkout, order, reconciliation and
 invoice ledger. It does not enable payments in any running environment. Base
-production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
-`PAMOFI_PAYMENT_MODE=disabled`.
+production Compose still sets `PASOFI_PAYMENTS_ENABLED=false` and
+`PASOFI_PAYMENT_MODE=disabled`.
 
 ## Payment flow and trust boundaries
 
@@ -69,10 +69,10 @@ country, not a sample test fixture's country or the hotspot's location.
 
 | Setting | Purpose |
 |---|---|
-| `PAMOFI_PAYMENT_PROVIDER=stripe` | Select this provider explicitly |
-| `PAMOFI_PAYMENTS_ENABLED` | Permit **new** checkout; default remains false |
-| `PAMOFI_PAYMENT_MODE=sandbox` | Only accepted in existing `APP_ENV=demo`, `NODE_ENV=development` |
-| `PAMOFI_PAYMENT_MODE=production` | Only accepted in production with explicit qualification |
+| `PASOFI_PAYMENT_PROVIDER=stripe` | Select this provider explicitly |
+| `PASOFI_PAYMENTS_ENABLED` | Permit **new** checkout; default remains false |
+| `PASOFI_PAYMENT_MODE=sandbox` | Only accepted in existing `APP_ENV=demo`, `NODE_ENV=development` |
+| `PASOFI_PAYMENT_MODE=production` | Only accepted in production with explicit qualification |
 | `STRIPE_PRODUCTION_QUALIFIED=true` | Operator attestation after recorded test/device acceptance; credentials alone do not enable live checkout |
 | `STRIPE_ACCOUNT_ID` | Exact `acct_…` merchant ID |
 | `STRIPE_MERCHANT_COUNTRY` | Actual two-letter uppercase merchant country |
@@ -81,20 +81,20 @@ country, not a sample test fixture's country or the hotspot's location.
 | `STRIPE_SECRET_KEY` | Matching server-only key. Demo accepts restricted and temporary claimable Stripe test keys. Production accepts `sk_live_` or a restricted `rk_live_` key (preferred; see below) and loads it through `STRIPE_SECRET_KEY_FILE`. |
 | `STRIPE_WEBHOOK_SECRET` | Endpoint-specific signing secret; production loads it through `STRIPE_WEBHOOK_SECRET_FILE` |
 | `STRIPE_QUALIFIED_SITE_IDS_JSON` | Nonempty JSON array of explicitly accepted site UUIDs |
-| `PAMOFI_CUSTOMER_NETWORK_ENABLED=true` | Required for live checkout; supplied by the qualified RADIUS overlay |
-| `PAMOFI_RADIUS_QUALIFIED=true` | Required for live checkout; the actual private RADIUS authority must be qualified |
-| `PAMOFI_ROUTER_CONTROL_QUALIFIED=true` | Required for live checkout; the private RouterOS reconciler must be qualified for session termination |
+| `PASOFI_CUSTOMER_NETWORK_ENABLED=true` | Required for live checkout; supplied by the qualified RADIUS overlay |
+| `PASOFI_RADIUS_QUALIFIED=true` | Required for live checkout; the actual private RADIUS authority must be qualified |
+| `PASOFI_ROUTER_CONTROL_QUALIFIED=true` | Required for live checkout; the private RouterOS reconciler must be qualified for session termination |
 | `STRIPE_APPLE_PAY_ENABLED` | Advertise Apple Pay configuration only when true |
 | `STRIPE_APPLE_PAY_MERCHANT_ID` | Provisioned Apple merchant identifier; must match the signed app's entitlement |
 | `STRIPE_GOOGLE_PAY_ENABLED` | Permit the Google Pay option; SDK still checks device availability |
-| `PAMOFI_STRIPE_EGRESS_SUBNET` | Required explicit, reviewed private IPv4 CIDR for the opt-in provider bridge; no automatic allocation |
+| `PASOFI_STRIPE_EGRESS_SUBNET` | Required explicit, reviewed private IPv4 CIDR for the opt-in provider bridge; no automatic allocation |
 
 Sandbox Stripe attempts use the distinct `stripe_test` ledger identity and their
 invoices are marked simulated. Sandbox mode is rejected for a production ledger,
 even if test credentials are present. Existing mock-only demonstration remains
 available; legacy providers remain disabled.
 
-Live **new checkout** fails closed unless all three customer-network/RADIUS/RouterOS flags above are explicitly `true`, in addition to the merchant attestation and nonempty qualified-site list. The RADIUS overlay supplies the first two flags to prepaid; the RouterOS overlay supplies the third to prepaid and enables the network reconciler with the same attestation. Applying only the Stripe overlay, or setting merchant credentials/`STRIPE_PRODUCTION_QUALIFIED` without the physical-service gates, cannot expose live checkout. Keep each flag false until the corresponding site evidence is recorded. The Stripe adapter remains configured for signed callbacks and reconciliation of existing money while new checkout is paused by `PAMOFI_PAYMENTS_ENABLED` or any of these physical-service gates.
+Live **new checkout** fails closed unless all three customer-network/RADIUS/RouterOS flags above are explicitly `true`, in addition to the merchant attestation and nonempty qualified-site list. The RADIUS overlay supplies the first two flags to prepaid; the RouterOS overlay supplies the third to prepaid and enables the network reconciler with the same attestation. Applying only the Stripe overlay, or setting merchant credentials/`STRIPE_PRODUCTION_QUALIFIED` without the physical-service gates, cannot expose live checkout. Keep each flag false until the corresponding site evidence is recorded. The Stripe adapter remains configured for signed callbacks and reconciliation of existing money while new checkout is paused by `PASOFI_PAYMENTS_ENABLED` or any of these physical-service gates.
 
 The optional production overlay is
 `pasofi-backend/infra/production/stripe-payments.compose.yaml`. It reads two private
@@ -115,7 +115,7 @@ firewall. Retain the host's reviewed egress policy and qualify DNS/TLS access fr
 the actual prepaid container to `api.stripe.com:443` before any test payment. The
 Stripe SDK uses its fixed HTTPS API endpoint; no customer-selected URL is used.
 
-To pause **new** payments, set `PAMOFI_PAYMENTS_ENABLED=false` while retaining the
+To pause **new** payments, set `PASOFI_PAYMENTS_ENABLED=false` while retaining the
 configured provider, mode, qualification and secrets. Signed callbacks and
 reconciliation remain active for existing money. Do not erase the provider
 configuration as an ordinary sales pause.

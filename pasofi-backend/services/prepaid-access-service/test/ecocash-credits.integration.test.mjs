@@ -6,12 +6,12 @@ import { applySimulatedEcoCashCredit, ingestEcoCashMerchantCredit } from '../dis
 import { readEcoCashDelivery, redeemVoucher } from '../dist/vouchers.js';
 import { syntheticMerchantEnvelopes } from './fixtures/ecocash-merchant-envelope.mjs';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL;
+const url = process.env.PASOFI_TEST_DATABASE_URL;
 const iso = ms => new Date(ms).toISOString();
 const day = 86400000;
 
 function merchantSwitch(t, enabled) {
-  const key = 'PAMOFI_ECOCASH_MERCHANT_CREDITS_ENABLED';
+  const key = 'PASOFI_ECOCASH_MERCHANT_CREDITS_ENABLED';
   const previous = process.env[key];
   if (enabled) process.env[key] = 'true';
   else delete process.env[key];
@@ -71,7 +71,7 @@ test('merchant credit intake is disabled by default and requires demo mode and a
   let verificationCalls = 0;
   const verifier = { replayWindowMs: 60_000, async verify() { verificationCalls++; return null; } };
   await assert.rejects(ingestEcoCashMerchantCredit(null, null, null, null, verifier), /ecocash_merchant_credits_disabled/);
-  process.env.PAMOFI_ECOCASH_MERCHANT_CREDITS_ENABLED = 'true';
+  process.env.PASOFI_ECOCASH_MERCHANT_CREDITS_ENABLED = 'true';
   const previous = { node: process.env.NODE_ENV, app: process.env.APP_ENV };
   try {
     process.env.NODE_ENV = 'production';

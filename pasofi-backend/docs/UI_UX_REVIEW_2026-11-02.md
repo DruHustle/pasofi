@@ -1,10 +1,10 @@
-# PamoFi experience and workflow review — 2 November 2026
+# PasoFi experience and workflow review — 2 November 2026
 
 The reviewed source was subsequently deployed; see the [reviewed production release record](../local-tools/release-evidence/2026-11-02-reviewed-production/README.md) for deployed identities, live checks and remaining gates.
 
 ## Scope and baseline
 
-Review requested before implementation: benchmark the deployed PamoFi web app against Vodacom, Cell C and strong self-service experiences, test customer and staff journeys, fix confirmed gaps, and improve the vibrant visual identity.
+Review requested before implementation: benchmark the deployed PasoFi web app against Vodacom, Cell C and strong self-service experiences, test customer and staff journeys, fix confirmed gaps, and improve the vibrant visual identity.
 
 Source reviewed: `DruHustle/pamofi` main `9303afc2e62f25c9e9f1d4404ed8618ed64f099c`. Existing production release evidence records source `624ab511c1cdc8ee0750d9456d3faa5700042127` on Vercel. Live browser inspection confirms the website is reachable and reports **Service in preparation**. Bundles navigation reaches `#bundles`; no bundles are published. Live payments, SMS and physical hotspot acceptance remain unqualified. No test result below should be read as proof of those integrations.
 
@@ -33,7 +33,7 @@ Source reviewed: `DruHustle/pamofi` main `9303afc2e62f25c9e9f1d4404ed8618ed64f09
 
 ## Benchmark observations
 
-- [Vodacom](https://www.vodacom.co.za/): live rendered homepage uses a high-contrast promotional hero, prominent search/account actions and strong product imagery. Adapt the clear hierarchy and purchase visibility to PamoFi's smaller offering.
+- [Vodacom](https://www.vodacom.co.za/): live rendered homepage uses a high-contrast promotional hero, prominent search/account actions and strong product imagery. Adapt the clear hierarchy and purchase visibility to PasoFi's smaller offering.
 - [Cell C](https://www.cellc.co.za/cellc/home): live rendered page combines a bold brand accent and lifestyle photography with direct data/recharge and help routes. Its [bundle workflow](https://www.cellc.co.za/cellc/get-databundles) exposes bundle choice and purchase summary.
 - [giffgaff plans](https://www.giffgaff.com/sim-only-deals) and [app](https://www.giffgaff.com/mobile-app): comparable plan information, price/data sorting, balance, top-up and voucher actions are relevant self-service patterns.
 - [rain home WiFi](https://www.rain.co.za/5Ghomewifi): repeat the same attributes across a small plan range and state service qualifications visibly.
@@ -59,7 +59,7 @@ These are design references, not claims that every competitor journey passed tes
 | Reload or Back lost the purchase/receipt workspace and selected bundle. | Distinct checkout, receipt, staff and handoff routes; public bundle IDs survive reload; selection changes update the route. Prices and private credentials are never placed in the URL. An unpublished selection requires a deliberate replacement. | N1, B3 |
 | Failed lazy imports could remove the working application. | A screen error boundary retains the navigation shell and provides reload/catalogue recovery. Returning to the catalogue also resets a failure on that same route. | N2, R1 |
 | Plans were harder to compare than the reference experiences. | Visible result count, price/data/validity sorting, stable duration filters, readable plan attributes and currency grouping. Removed an unsupported product recommendation. | B1, B2 |
-| Muted colour and very small supporting copy weakened the visual hierarchy. | Retained PamoFi's forest-green identity and existing imagery; introduced emerald, lime, amber and lavender accents, stronger headings and readable supporting text. Selected text/accent pairs exceed 4.5:1 contrast. Desktop and 320/390/430px layouts are exercised by browser tests. | U1, U2 |
+| Muted colour and very small supporting copy weakened the visual hierarchy. | Retained PasoFi's forest-green identity and existing imagery; introduced emerald, lime, amber and lavender accents, stronger headings and readable supporting text. Selected text/accent pairs exceed 4.5:1 contrast. Desktop and 320/390/430px layouts are exercised by browser tests. | U1, U2 |
 | Administrator preparation depended on commerce already being enabled. | MFA-authorized administrators can read setup data, create sites and create/publish bundle versions while selling is paused. Agent sales, inventory allocation and customer commerce retain their enablement gates. | S1 |
 | A failed setup request hid otherwise usable administration sections. | Independent resource loading with section-specific failure/retry; approval of site-based roles is blocked while their site list is unavailable. | S3, R1 |
 | Invalid agent input could become an immutable, uncorrectable saved sale. | Validate new pairing codes and phone numbers before saving a request; normalize supported spacing and Zimbabwe phone formats. Clear legacy malformed requests only after authoritative rejection. Preserve ambiguous outcomes and their original retry keys. | C2, S2 |
@@ -98,11 +98,11 @@ The complete strict local gate passed on the application source published in com
 
 The full gate includes the 14 new navigation/recovery regressions and 8 new catalogue regressions. Focused execution also verified all 9 real-database commerce tests. Independent source review found and verified the delayed-response fixes above; tests deliberately return the old response after a newer purchase starts.
 
-[Pull request #13](https://github.com/DruHustle/pamofi/pull/13) records the candidate's source, review summary and final GitHub Actions results. Its Checks tab is the authority for the exact final head's PostgreSQL 17.11, infrastructure lab and native compile outcomes. The change does not publish a native store release or establish production deployment by itself.
+[Pull request #13](https://github.com/DruHustle/pasofi/pull/13) records the candidate's source, review summary and final GitHub Actions results. Its Checks tab is the authority for the exact final head's PostgreSQL 17.11, infrastructure lab and native compile outcomes. The change does not publish a native store release or establish production deployment by itself.
 
 ### CI runner issue found during release verification
 
-The initial iOS job on `macos-26` received no runner and executed no steps before cancellation after approximately 15 minutes. Its [job annotations](https://github.com/DruHustle/pamofi/actions/runs/41533718938/job/125580158386) explicitly reported a hosted-runner acquisition failure, an internal server error and macOS ARM capacity constraints. The full web/backend/infrastructure verification, UI package and Android build had passed on that same application source.
+The initial iOS job on `macos-26` received no runner and executed no steps before cancellation after approximately 15 minutes. Its [job annotations](https://github.com/DruHustle/pasofi/actions/runs/41533718938/job/125580158386) explicitly reported a hosted-runner acquisition failure, an internal server error and macOS ARM capacity constraints. The full web/backend/infrastructure verification, UI package and Android build had passed on that same application source.
 
 Use the supported standard `macos-26-intel` runner for the iOS job. The existing Xcode 26-or-newer check, SDK inspection, pinned dependencies, unsigned generic simulator build with `ONLY_ACTIVE_ARCH=NO`, package-resolution check and artifact provenance remain intact. This changes the build host, not the iOS deployment target or app functionality. [GitHub's runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) lists this standard host for private repositories; its [macOS 26 image](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md) documents the installed toolchain. Final acceptance still requires an actual successful iOS compilation.
 

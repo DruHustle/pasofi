@@ -159,8 +159,8 @@ paths:
                   demo: {type: boolean}
                   paymentMode: {type: string, enum: [disabled, mock]}
                   paymentCheckout: {type: boolean}
-                  ecocashCheckout: {type: boolean, description: New EcoCash checkout is open. False unless PAMOFI_ECOCASH_CHECKOUT_ENABLED and every EcoCash activation gate pass (see ECOCASH_ACTIVATION.md). Independent of the EcoCash Pay Merchant journey.}
-                  vouchers: {type: boolean, description: Voucher redemption can remain enabled during a new-sales pause only with the explicit PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED recovery flag, database and keys. Never implies payment or RADIUS access.}
+                  ecocashCheckout: {type: boolean, description: New EcoCash checkout is open. False unless PASOFI_ECOCASH_CHECKOUT_ENABLED and every EcoCash activation gate pass (see ECOCASH_ACTIVATION.md). Independent of the EcoCash Pay Merchant journey.}
+                  vouchers: {type: boolean, description: Voucher redemption can remain enabled during a new-sales pause only with the explicit PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED recovery flag, database and keys. Never implies payment or RADIUS access.}
                   receiptPairing: {type: boolean}
                   cashReceiptRecovery: {type: boolean, description: Existing paid receipts and exact agent sale retries can be recovered.}
                   staffSales: {type: boolean}
@@ -889,13 +889,13 @@ components:
     CustomerSession:
       type: apiKey
       in: cookie
-      name: __Host-pamofi_session
-      description: Same-origin opaque customer session resolved by identity; demo uses pamofi_demo_session.
+      name: __Host-pasofi_session
+      description: Same-origin opaque customer session resolved by identity; demo uses pasofi_demo_session.
     StaffSession:
       type: apiKey
       in: cookie
-      name: __Host-pamofi_staff_session
-      description: Current approved MFA-completed staff session; demo uses pamofi_demo_staff_session. Authority is resolved on every request.
+      name: __Host-pasofi_staff_session
+      description: Current approved MFA-completed staff session; demo uses pasofi_demo_staff_session. Authority is resolved on every request.
     InternalBearer:
       type: http
       scheme: bearer

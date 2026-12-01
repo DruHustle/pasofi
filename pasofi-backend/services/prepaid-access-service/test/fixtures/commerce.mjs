@@ -7,8 +7,8 @@ import {readUsageSnapshot} from '../../dist/usage.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 async function main() {
-  if (process.env.APP_ENV !== 'demo' || process.env.NODE_ENV !== 'development' || process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('isolated_demo_required');
-  const url = new URL(process.env.PAMOFI_TEST_DATABASE_URL || '');
+  if (process.env.APP_ENV !== 'demo' || process.env.NODE_ENV !== 'development' || process.env.PASOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('isolated_demo_required');
+  const url = new URL(process.env.PASOFI_TEST_DATABASE_URL || '');
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || !url.port || !url.username || url.search || url.hash) throw Error('loopback_test_database_required');
   const [action, ...args] = process.argv.slice(2), options = {};
   if (!['remove','account-usage'].includes(action) || args.length !== 6) throw Error('use_action_site_agent_customer');

@@ -5,10 +5,10 @@ services:
   # live checkout cannot be enabled while session termination is unqualified.
   prepaid-access:
     environment:
-      PAMOFI_ROUTER_CONTROL_QUALIFIED: ${PAMOFI_ROUTER_CONTROL_QUALIFIED:?Set explicit router-control qualification to true or false}
+      PASOFI_ROUTER_CONTROL_QUALIFIED: ${PASOFI_ROUTER_CONTROL_QUALIFIED:?Set explicit router-control qualification to true or false}
   network:
     environment:
-      NETWORK_RECONCILER_ENABLED: ${PAMOFI_ROUTER_CONTROL_QUALIFIED:?Set explicit router-control qualification to true or false}
+      NETWORK_RECONCILER_ENABLED: ${PASOFI_ROUTER_CONTROL_QUALIFIED:?Set explicit router-control qualification to true or false}
       ROUTEROS_ROUTERS_FILE: /run/secrets/routeros_routers
     # Split-horizon only inside the controller. Public clients must continue
     # resolving the captive-portal name to the Oracle gateway. RouterOS serves
@@ -20,8 +20,8 @@ services:
       - routeros_routers
     volumes:
       - type: bind
-        source: ${PAMOFI_ROUTER_CONTROL_DIR:?Set the protected router-control material directory}/ca
-        target: /run/pamofi/routeros-ca
+        source: ${PASOFI_ROUTER_CONTROL_DIR:?Set the protected router-control material directory}/ca
+        target: /run/pasofi/routeros-ca
         read_only: true
         bind:
           create_host_path: false
@@ -36,4 +36,4 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: 'true'
 secrets:
   routeros_routers:
-    file: ${PAMOFI_ROUTER_CONTROL_DIR:?Set the protected router-control material directory}/routers.json
+    file: ${PASOFI_ROUTER_CONTROL_DIR:?Set the protected router-control material directory}/routers.json

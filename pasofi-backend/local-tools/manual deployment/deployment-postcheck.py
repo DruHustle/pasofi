@@ -19,21 +19,22 @@ SERVICES = ("postgres", *RELEASE_SERVICES, "gateway", "internal-gateway", "radiu
 REQUIRED = set(SERVICES) - {"radius", "radius-api"}
 HEALTH_REQUIRED = {"postgres", *RELEASE_SERVICES, "radius-api"}
 LABEL = "com.docker.compose."
-RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
+RETAINED_ID = Path("/home/ubuntu/pasofi/production/cluster-system-id")
+LEGACY_RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
 FLAGS = {
-    "prepaid-access": ("PAMOFI_COMMERCE_ENABLED", "PAMOFI_CUSTOMER_NETWORK_ENABLED", "PAMOFI_RADIUS_QUALIFIED",
-                       "PAMOFI_PAYMENTS_ENABLED", "PAMOFI_ROUTER_FLEET_ENABLED", "PAMOFI_ROUTER_FLEET_WRITE_ENABLED"),
-    "network": ("PAMOFI_CUSTOMER_NETWORK_ENABLED", "PAMOFI_RADIUS_QUALIFIED", "NETWORK_RECONCILER_ENABLED",
+    "prepaid-access": ("PASOFI_COMMERCE_ENABLED", "PASOFI_CUSTOMER_NETWORK_ENABLED", "PASOFI_RADIUS_QUALIFIED",
+                       "PASOFI_PAYMENTS_ENABLED", "PASOFI_ROUTER_FLEET_ENABLED", "PASOFI_ROUTER_FLEET_WRITE_ENABLED"),
+    "network": ("PASOFI_CUSTOMER_NETWORK_ENABLED", "PASOFI_RADIUS_QUALIFIED", "NETWORK_RECONCILER_ENABLED",
                 "ROUTER_FLEET_ENABLED", "ROUTER_FLEET_WRITES_ENABLED"),
     "notification": ("DELIVERY_WORKER_ENABLED", "SENDAI_LIVE_ENABLED", "SENDAI_QUALIFIED",
                      "INVOICE_DELIVERY_WORKER_ENABLED", "INVOICE_EMAIL_QUALIFIED", "INVOICE_SMS_QUALIFIED"),
 }
 TIMER_SERVICES = {
-    "pamofi-backup-full.timer": "pamofi-backup@full.service",
-    "pamofi-backup-diff.timer": "pamofi-backup@diff.service",
-    "pamofi-backup-check.timer": "pamofi-backup@check.service",
-    "pamofi-restore-drill.timer": "pamofi-restore-drill.service",
-    "pamofi-radius-ensure.timer": "pamofi-radius-ensure.service",
+    "pasofi-backup-full.timer": "pasofi-backup@full.service",
+    "pasofi-backup-diff.timer": "pasofi-backup@diff.service",
+    "pasofi-backup-check.timer": "pasofi-backup@check.service",
+    "pasofi-restore-drill.timer": "pasofi-restore-drill.service",
+    "pasofi-radius-ensure.timer": "pasofi-radius-ensure.service",
 }
 QUEUE_QUERIES = {
     "prepaid-access": """SELECT
@@ -198,6 +199,18 @@ def inspect_project(project):
     return containers
 
 
+def reported_flags(values, keys):
+    flags = {}
+    for key in keys:
+        choices = {values[key]} if key in values else set()
+        if key.startswith("PASOFI_"):
+            previous = "PAMOFI_" + key[len("PASOFI_"):]
+            if previous in values:
+                choices.add(values[previous])
+        flags[key] = choices == {"true"} if choices in ({"true"}, {"false"}) else "unknown"
+    return flags
+
+
 def environment(container):
     values = container.get("Config", {}).get("Env", [])
     require(type(values) is list and len(values) <= 1000
@@ -226,8 +239,16 @@ def image_revisions(containers):
 
 
 def retained_record(expected):
+    states = {verify_record(path, expected) for path in (RETAINED_ID, LEGACY_RETAINED_ID)}
+    states.discard("missing")
+    if len(states) > 1:
+        return "unusable"
+    return next(iter(states), "missing")
+
+
+def verify_record(path, expected):
     try:
-        fd = os.open(RETAINED_ID, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as handle:
             info = os.fstat(handle.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > 128 or info.st_mode & 0o022 or info.st_uid not in (0, os.geteuid()):
@@ -448,7 +469,7 @@ def collect(project, expected_commit, expected_database_id, *, expected_migratio
             problems.add("database_identity_not_verified")
         for service, fields in FLAGS.items():
             env = environment(containers.get(service, {}))
-            report["flags"][service] = {key: env.get(key) == "true" if env.get(key) in ("true", "false") else "unknown" for key in fields}
+            report["flags"][service] = reported_flags(env, fields)
         if baseline_flags:
             checked, unverified, changed = 0, 0, False
             for service, fields in baseline_flags.items():

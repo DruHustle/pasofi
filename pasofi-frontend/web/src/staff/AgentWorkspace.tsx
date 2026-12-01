@@ -60,7 +60,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       if (!live.current) return;
       setSites(locations.sites); setProducts(catalogue.products); setStock(inventory.inventory); setSales(history.sales); setNextOffset(history.hasMore ? history.nextOffset : null); setLoaded(true);
       setSiteId(value => value || locations.sites[0]?.id || ''); setBundleId(value => value || catalogue.products[0]?.id || '');
-      const saved = sessionStorage.getItem(`pamofi.operation:${owner}:sale`);
+      const saved = sessionStorage.getItem(`pasofi.operation:${owner}:sale`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as SalePayload;
         savedPayload.current = draft;

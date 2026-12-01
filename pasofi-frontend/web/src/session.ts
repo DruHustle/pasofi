@@ -1,10 +1,11 @@
+import { sessionChannel } from './session-namespace';
 import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError } from './api';
 import { clearNetworkRequest } from './network-request';
 import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
-const storageKey = 'pamofi.sessionCreationRetry';
+const storageKey = 'pasofi.sessionCreationRetry';
 export type CustomerSession = { customerId: string; guest?: boolean; email?: string };
 export type CustomerSessionStatus = 'member' | 'guest' | 'signed-out';
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -99,7 +100,7 @@ export function ensureCustomerSession(): Promise<CustomerSession> {
 export async function ensureSession(): Promise<string> { return (await ensureCustomerSession()).customerId; }
 
 type SessionChange = 'signed_out' | 'recovered';
-const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
+const channel = sessionChannel('session');
 export function clearSessionSecrets() {
   ++sessionRevision; clearCustomerProfile(); creating = null;
   clearAgentCheckout();
@@ -107,7 +108,7 @@ export function clearSessionSecrets() {
   clearNetworkRequest();
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
+      if (key === storageKey || key.startsWith('pasofi.orderRetry:') || key.startsWith('pasofi.operation:customer:')) sessionStorage.removeItem(key);
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
@@ -118,7 +119,7 @@ export async function signOutCustomer(): Promise<LogoutResponse> {
   ++sessionRevision; clearCustomerProfile(); browserSessionCheck = null; creating = null;
   const result = await api<LogoutResponse>('/api/session', { method: 'DELETE', headers: onesaLogoutHeaders(), redirect: 'error' });
   clearSessionSecrets();
-  try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
+  try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pasofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
   announceSessionChange('signed_out');
   return result;
 }
@@ -126,12 +127,11 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
   const receive = (event: MessageEvent) => {
     if (event.data === 'signed_out' || event.data === 'recovered') { clearSessionSecrets(); listener(event.data); }
   };
-  channel?.addEventListener('message', receive);
-  return () => channel?.removeEventListener('message', receive);
+  return channel?.subscribe(receive) ?? (() => {});
 }
 
 type Intent = { key: string; orderId?: string };
-const intentStorageKey = (customerId: string, bundleId: string) => `pamofi.orderRetry:${customerId}:${bundleId}`;
+const intentStorageKey = (customerId: string, bundleId: string) => `pasofi.orderRetry:${customerId}:${bundleId}`;
 export function orderIntent(customerId: string, bundleId: string): Intent | null {
   const saved = sessionStorage.getItem(intentStorageKey(customerId, bundleId));
   if (!saved) return null;

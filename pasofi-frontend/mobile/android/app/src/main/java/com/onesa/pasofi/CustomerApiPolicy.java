@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 final class CustomerApiPolicy {
     static final int REQUEST_LIMIT = 32 * 1024;
     static final int RESPONSE_LIMIT = 2 * 1024 * 1024;
-    static final String COOKIE_NAME = "__Host-pamofi_session";
+    static final String COOKIE_NAME = "__Host-pasofi_session";
     static final String UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
     private static final Pattern UUID_PATTERN = Pattern.compile("^" + UUID + "$" );
     private static final Pattern TOKEN = Pattern.compile("^[A-Za-z0-9_-]{43}$");
@@ -149,6 +149,7 @@ final class CustomerApiPolicy {
         if (cookie == null || cookie.length() > 8192 || Pattern.compile("[\\x00-\\x1f\\x7f]").matcher(cookie).find()) throw new IllegalArgumentException("invalid_cookie");
         String[] parts = cookie.split(";", -1);
         String pair = parts[0].trim(), prefix = COOKIE_NAME + "=";
+        if (pair.startsWith("__Host-pamofi_session=")) prefix = "__Host-pamofi_session=";
         if (!pair.startsWith(prefix)) throw new IllegalArgumentException("invalid_cookie");
         String value = pair.substring(prefix.length());
         Map<String, String> attrs = new HashMap<>();

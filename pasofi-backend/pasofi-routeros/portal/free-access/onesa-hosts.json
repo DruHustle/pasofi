@@ -32,8 +32,7 @@
     { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer; its actual asset/authentication dependencies remain to be qualified", "evidence": "AGENTS.md" }
   ],
   "existingWebsiteAliases": [
-    { "host": "pasofi.onesa.eu", "purpose": "Existing PasoFi website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" },
-    { "host": "pamofi.onesa.eu", "purpose": "Existing historical website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" }
+    { "host": "pasofi.onesa.eu", "purpose": "Existing PasoFi website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" }
   ],
   "routerLocalHosts": [
     { "host": "login.pasofi.mobile.onesa.eu", "purpose": "Router-local HTTPS login only on the independently inspected guest network", "evidence": "docs/CANONICAL_HOSTNAME.md" },

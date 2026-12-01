@@ -6,7 +6,7 @@ import pg from 'pg';
 import { buildApp } from '/app/dist/app.js';
 const url = new URL(process.env.DATABASE_URL);
 assert.equal(url.hostname, 'postgres');
-assert.equal(url.pathname, '/pamofi_prepaid_access');
+assert.equal(url.pathname, '/pasofi_prepaid_access');
 assert.equal(process.env.APP_ENV, 'demo');
 assert.equal(process.env.NODE_ENV, 'development');
 const [customer, site, entitlementForUsage] = process.argv.slice(2);
@@ -61,14 +61,14 @@ Object.assign(process.env, {
   INTERNAL_IDENTITY_SECRET: identitySecret,
   INTERNAL_DELIVERY_SECRET: randomBytes(42).toString('hex'),
   PUBLIC_ORIGIN: origin,
-  PAMOFI_COMMERCE_ENABLED: 'true',
+  PASOFI_COMMERCE_ENABLED: 'true',
   VOUCHER_DELIVERY_ACTIVE_KEY_ID: 'v1',
   VOUCHER_DELIVERY_KEYS_JSON: JSON.stringify({ v1: randomBytes(32).toString('base64') }),
-  PAMOFI_AGENT_COMMISSION_BPS: '1000',
-  PAMOFI_PAYMENTS_ENABLED: 'false',
-  PAMOFI_PAYMENT_MODE: 'disabled',
+  PASOFI_AGENT_COMMISSION_BPS: '1000',
+  PASOFI_PAYMENTS_ENABLED: 'false',
+  PASOFI_PAYMENT_MODE: 'disabled',
   PAYMENT_RECONCILIATION_WORKER_ENABLED: 'false',
-  PAMOFI_SMS_DELIVERY_ENABLED: 'false',
+  PASOFI_SMS_DELIVERY_ENABLED: 'false',
 });
 const app = buildApp();
 const db = new pg.Pool({ connectionString: url.toString(), max: 1 });

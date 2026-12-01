@@ -22,8 +22,8 @@ async function main() {
     for (const role of ['migrate', 'runtime']) {
       const password = randomBytes(32).toString('hex');
       await write(`${name}_${role}_password`, password);
-      const url = new URL(`postgresql://postgres:5432/pamofi_${suffix}`);
-      url.username = `pamofi_${suffix}_${role}`; url.password = password;
+      const url = new URL(`postgresql://postgres:5432/pasofi_${suffix}`);
+      url.username = `pasofi_${suffix}_${role}`; url.password = password;
       await write(`${name}_${role}_url`, url.toString());
     }
   }

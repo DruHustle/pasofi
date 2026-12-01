@@ -15,13 +15,13 @@ type Configuration={enabled:boolean;mode:'disabled'|'mock'|'sandbox'|'production
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
 const object=(v:unknown):Record<string,any>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,any>:{};
 export function paymentConfiguration(demo:boolean):Configuration {
- const raw=process.env.PAMOFI_PAYMENT_MODE;
- if(process.env.PAMOFI_PAYMENTS_ENABLED!=='true')return {enabled:false,mode:'disabled'};
+ const raw=process.env.PASOFI_PAYMENT_MODE;
+ if(process.env.PASOFI_PAYMENTS_ENABLED!=='true')return {enabled:false,mode:'disabled'};
  // Refuse unsupported selections and keep the legacy mock selector demo-only.
- const provider=process.env.PAMOFI_PAYMENT_PROVIDER;
+ const provider=process.env.PASOFI_PAYMENT_PROVIDER;
  if(provider!==undefined&&provider!=='stripe'&&(provider!=='mock'||!demo))return {enabled:false,mode:'disabled'};
- // EcoCash checkout has its own switch (PAMOFI_ECOCASH_CHECKOUT_ENABLED) and
- // is never selected through PAMOFI_PAYMENT_PROVIDER, so a provider typo can
+ // EcoCash checkout has its own switch (PASOFI_ECOCASH_CHECKOUT_ENABLED) and
+ // is never selected through PASOFI_PAYMENT_PROVIDER, so a provider typo can
  // never turn it on. Its gates are evaluated in ecocashCheckoutConfiguration.
  const ecocash=ecocashCheckoutConfiguration(demo);
  const ecocashMode:Configuration|null=ecocash?.newCheckout?{enabled:true,mode:ecocash.live?'production':'sandbox'}:null;
@@ -30,7 +30,7 @@ export function paymentConfiguration(demo:boolean):Configuration {
   // These are new-sale gates only. Keep the Stripe adapter configured for
   // signed callbacks and reconciliation of money already received when a site
   // or router is paused, but never expose a new checkout without live service.
-  if(stripe.live&&(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||process.env.PAMOFI_RADIUS_QUALIFIED!=='true'||process.env.PAMOFI_ROUTER_CONTROL_QUALIFIED!=='true'))return {enabled:false,mode:'disabled'};
+  if(stripe.live&&(process.env.PASOFI_CUSTOMER_NETWORK_ENABLED!=='true'||process.env.PASOFI_RADIUS_QUALIFIED!=='true'||process.env.PASOFI_ROUTER_CONTROL_QUALIFIED!=='true'))return {enabled:false,mode:'disabled'};
   return {enabled:true,mode:stripe.live?'production':'sandbox'};
  }
  // An unset selector preserves the existing demo-only mock configuration.

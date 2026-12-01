@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { publicOrigins } from '../dist/public-origins.js';
 
 test('origin migration accepts only explicit secure origins and fails closed on invalid aliases', () => {
-  const original = 'https://pamofi.onesa.eu', next = 'https://pasofi.onesa.eu';
+  const original = 'https://pasofi.onesa.eu', next = 'https://pasofi.mobile.onesa.eu';
   const origins = publicOrigins(original, JSON.stringify([next]), false);
   assert.equal(origins.has(original), true);
   assert.equal(origins.has(next), true);

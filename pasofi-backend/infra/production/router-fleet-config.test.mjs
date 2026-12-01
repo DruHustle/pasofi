@@ -9,7 +9,7 @@ import {validateRouterFleetRows, inspectRouterFleet} from './router-fleet-config
 
 function router() {
   const nasId = randomUUID();
-  return {nasId, url: 'https://10.77.254.2/rest/', username: 'pasofi-fleet', password: 'synthetic-device-password', caFile: '/run/pamofi/router-fleet-ca/' + nasId + '.pem', expectedSerial: 'TEST12345', allowWrites: false, targets: [{key: 'identity', kind: 'identity'}, {key: 'guest', kind: 'wifi', name: 'guest-wifi'}]};
+  return {nasId, url: 'https://10.77.254.2/rest/', username: 'pasofi-fleet', password: 'synthetic-device-password', caFile: '/run/pasofi/router-fleet-ca/' + nasId + '.pem', expectedSerial: 'TEST12345', allowWrites: false, targets: [{key: 'identity', kind: 'identity'}, {key: 'guest', kind: 'wifi', name: 'guest-wifi'}]};
 }
 test('fleet enrollment requires an explicit device identity and a bounded resource allowlist', () => {
   const value = router(); assert.deepEqual(validateRouterFleetRows([value]), [value]);
@@ -48,10 +48,10 @@ test('fleet preflight validates protected files and explicit independent gates w
     const result = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=Disposable fleet trust'], {encoding: 'utf8', timeout: 15000});
     if (result.error) throw result.error; assert.equal(result.status, 0, result.stderr);
     await chmod(cert, 0o444); const registry = join(directory, 'routers.json'); await writeFile(registry, JSON.stringify([row]), {mode: 0o444});
-    const env = {PAMOFI_ROUTER_FLEET_DIR: directory, PAMOFI_ROUTER_FLEET_ENABLED: 'true', PAMOFI_ROUTER_FLEET_WRITE_ENABLED: 'false'};
+    const env = {PASOFI_ROUTER_FLEET_DIR: directory, PASOFI_ROUTER_FLEET_ENABLED: 'true', PASOFI_ROUTER_FLEET_WRITE_ENABLED: 'false'};
     const outcome = await inspectRouterFleet(env); assert.equal(outcome.routerCount, 1); assert.equal(outcome.writableRouterCount, 0); assert.equal(outcome.readsRequested, true); assert.equal(outcome.writesRequested, false);
     for (const secret of [row.password, row.username, row.expectedSerial, row.url]) assert.equal(JSON.stringify(outcome).includes(secret), false);
-    for (const patch of [{PAMOFI_ROUTER_FLEET_WRITE_ENABLED: 'yes'}, {PAMOFI_ROUTER_FLEET_ENABLED: undefined}, {PAMOFI_ROUTER_FLEET_ENABLED: 'false', PAMOFI_ROUTER_FLEET_WRITE_ENABLED: 'true'}]) await assert.rejects(inspectRouterFleet({...env, ...patch}));
+    for (const patch of [{PASOFI_ROUTER_FLEET_WRITE_ENABLED: 'yes'}, {PASOFI_ROUTER_FLEET_ENABLED: undefined}, {PASOFI_ROUTER_FLEET_ENABLED: 'false', PASOFI_ROUTER_FLEET_WRITE_ENABLED: 'true'}]) await assert.rejects(inspectRouterFleet({...env, ...patch}));
     await chmod(registry, 0o600); await assert.rejects(inspectRouterFleet(env)); await chmod(registry, 0o444);
     await writeFile(join(ca, 'unexpected'), 'private'); await assert.rejects(inspectRouterFleet(env)); await rm(join(ca, 'unexpected'));
     await rm(cert); await symlink(key, cert); await assert.rejects(inspectRouterFleet(env));

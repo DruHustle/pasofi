@@ -9,15 +9,15 @@ const dnsHostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a
 const allowedHostname = value => dnsHostname.test(value) && !value.endsWith('.local') && !value.endsWith('.localhost');
 
 export function splitOrigins(environment) {
-  const host = environment.PAMOFI_PUBLIC_HOST;
+  const host = environment.PASOFI_PUBLIC_HOST;
   let hostUrl;
   try { hostUrl = new URL('https://' + host); } catch { /* rejected below */ }
   if (typeof host !== 'string' || host.length + 8 > 253 || isIP(host) ||
       !hostUrl || hostUrl.hostname !== host ||
       !allowedHostname(host)) {
-    throw Error('Set a canonical DNS hostname for PAMOFI_PUBLIC_HOST.');
+    throw Error('Set a canonical DNS hostname for PASOFI_PUBLIC_HOST.');
   }
-  const value = environment.PAMOFI_PUBLIC_ORIGIN;
+  const value = environment.PASOFI_PUBLIC_ORIGIN;
   let browser;
   try { browser = new URL(value); } catch { throw Error('Set the exact HTTPS frontend origin.'); }
   if (typeof value !== 'string' || value.length > 253 || browser.protocol !== 'https:' || browser.origin !== value ||
@@ -59,7 +59,7 @@ export async function protectedFile(directory, name, maximum = 65536, privateOnl
 
 export async function inspectVercelConfiguration(environment = process.env) {
   const origins = splitOrigins(environment);
-  const directory = await protectedDirectory(environment.PAMOFI_SECRETS_DIR);
+  const directory = await protectedDirectory(environment.PASOFI_SECRETS_DIR);
   const token = await protectedFile(directory, 'vercel_proxy_token', 65, true);
   if (!/^[0-9a-f]{64}\n?$/.test(token)) throw Error('The Vercel proxy token must be exactly 64 lowercase hexadecimal characters.');
   const certificate = new X509Certificate(await protectedFile(directory, 'public_tls_cert', 1048576));

@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {beginProviderPayment,expireUnusedOrder} from '../dist/payments.js';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const eligibility={method:{active:true,code:'PZW211',currencies:['USD'],minimumAmount:1,maximumAmount:500},merchantEnabledCodes:new Set(['PZW211']),siteQualifiedCodes:new Set(['PZW211'])};
 async function fixture(){
  const applicationName=`quote-expiry-${randomUUID()}`,pool=new pg.Pool({connectionString:url,max:10,application_name:applicationName});

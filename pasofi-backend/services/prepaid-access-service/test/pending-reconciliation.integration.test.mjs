@@ -7,9 +7,9 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {issueGrant} from '../dist/grants.js';
 
-const database=process.env.PAMOFI_TEST_DATABASE_URL;
+const database=process.env.PASOFI_TEST_DATABASE_URL;
 test('a pending grant without Accounting-Start enters reconciliation after the stale interval',{skip:!database},async()=>{
-  const secret='test_pending_reconcile_secret_32_bytes',env={DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,PAMOFI_PAYMENTS_ENABLED:'false',PAMOFI_PESEPAY_SANDBOX_ENABLED:'false'},saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+  const secret='test_pending_reconcile_secret_32_bytes',env={DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,PASOFI_PAYMENTS_ENABLED:'false',PASOFI_PESEPAY_SANDBOX_ENABLED:'false'},saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
   const pool=new pg.Pool({connectionString:database,max:2}),app=buildApp(),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),credential=randomUUID();
   try {
     await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'mini',50,'USD',5000,604800,'payment_confirmed',now()+interval '15 minutes')",[order,customer,randomUUID()]);

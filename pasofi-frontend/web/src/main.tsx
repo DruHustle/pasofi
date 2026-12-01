@@ -1,3 +1,4 @@
+import { prepareSessionStorage } from './session-namespace';
 import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
@@ -255,7 +256,11 @@ function App() {
     </main>
   </div>;
 }
-document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
-captureAgentCheckoutLocation();
-resumeRegistration();
-createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App/></React.StrictMode>);
+if (prepareSessionStorage()) {
+  document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
+  captureAgentCheckoutLocation();
+  resumeRegistration();
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App/></React.StrictMode>);
+} else {
+  document.getElementById('root')!.textContent = 'Your pending checkout is still saved in this tab. Free browser storage, then reload to continue.';
+}

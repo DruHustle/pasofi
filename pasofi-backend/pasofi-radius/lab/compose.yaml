@@ -2,13 +2,13 @@ services:
   postgres:
     image: postgres:17.11-alpine3.23
     environment:
-      POSTGRES_USER: pamofi_bootstrap
+      POSTGRES_USER: pasofi_bootstrap
       POSTGRES_PASSWORD: lab_only_bootstrap
       POSTGRES_DB: postgres
     volumes:
-      - ../../infra/postgres/init.sql:/docker-entrypoint-initdb.d/10-pamofi.sql:ro
+      - ../../infra/postgres/init.sql:/docker-entrypoint-initdb.d/10-pasofi.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pamofi_bootstrap -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pasofi_bootstrap -d postgres"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -17,7 +17,7 @@ services:
     build: ../../services/prepaid-access-service
     command: ["node", "migrate.mjs"]
     environment:
-      DATABASE_URL: postgresql://pamofi_prepaid_access:demo_only_change_me@postgres:5432/pamofi_prepaid_access
+      DATABASE_URL: postgresql://pasofi_prepaid_access:demo_only_change_me@postgres:5432/pasofi_prepaid_access
     depends_on:
       postgres: {condition: service_healthy}
     networks: [lab]
@@ -25,19 +25,19 @@ services:
     build: ../../services/network-service
     command: ["node", "migrate.mjs"]
     environment:
-      DATABASE_URL: postgresql://pamofi_network:demo_only_change_me@postgres:5432/pamofi_network
+      DATABASE_URL: postgresql://pasofi_network:demo_only_change_me@postgres:5432/pasofi_network
     depends_on:
       postgres: {condition: service_healthy}
     networks: [lab]
   prepaid:
     build: ../../services/prepaid-access-service
     environment:
-      DATABASE_URL: postgresql://pamofi_prepaid_access:demo_only_change_me@postgres:5432/pamofi_prepaid_access
+      DATABASE_URL: postgresql://pasofi_prepaid_access:demo_only_change_me@postgres:5432/pasofi_prepaid_access
       APP_ENV: demo
       NODE_ENV: development
       INTERNAL_RADIUS_ENABLED: 'true'
       # This disposable RADIUS lab exercises customer Access-Accept; production remains explicitly disabled.
-      PAMOFI_CUSTOMER_NETWORK_ENABLED: 'true'
+      PASOFI_CUSTOMER_NETWORK_ENABLED: 'true'
       INTERNAL_NETWORK_SECRET: DEMO_ONLY_network_lab_key_0123456789abcdef
     depends_on:
       prepaid-migrate: {condition: service_completed_successfully}
@@ -46,13 +46,13 @@ services:
     build: ../../services/network-service
     command: ["node", "dist/radius-server.js"]
     environment:
-      DATABASE_URL: postgresql://pamofi_network:demo_only_change_me@postgres:5432/pamofi_network
+      DATABASE_URL: postgresql://pasofi_network:demo_only_change_me@postgres:5432/pasofi_network
       APP_ENV: demo
       NODE_ENV: development
       INTERNAL_RADIUS_ENABLED: 'true'
       # Exercise the customer Access-Accept path only inside this disposable lab.
       # Production RADIUS keeps this gate false until physical-site acceptance.
-      PAMOFI_CUSTOMER_NETWORK_ENABLED: 'true'
+      PASOFI_CUSTOMER_NETWORK_ENABLED: 'true'
       INTERNAL_NETWORK_SECRET: DEMO_ONLY_network_lab_key_0123456789abcdef
       PREPAID_URL: http://prepaid:3000
       RADIUS_CA_FILE: /lab/ca.crt

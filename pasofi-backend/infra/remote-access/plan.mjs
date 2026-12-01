@@ -5,8 +5,8 @@ import {isIP} from 'node:net';
 import {fileURLToPath} from 'node:url';
 import {object, choice, hostname, endpoint, publicKeys, listenPort, managementPorts, ipv4Networks, tunnelAddresses} from './validation.mjs';
 
-const interfaceName = 'pamofi-management';
-const tag = 'PamoFi remote:';
+const interfaceName = 'pasofi-management';
+const tag = 'PasoFi remote:';
 const sharedFields = ['mode', 'routerPublicKey', 'port', 'routerTunnelIp', 'managementPorts', 'routerNetworks'];
 const hubFields = ['serverPublicKey', 'serverHost', 'serverTunnelIp', 'adminIdentity', 'serverNetworks'];
 const directFields = ['clientPublicKey', 'routerEndpoint', 'clientTunnelIp', 'directRoute', 'wanInterface', 'clientNetworks'];
@@ -57,9 +57,10 @@ function routerPlan(p) {
   const own = `[/interface wireguard find where name="${interfaceName}"]`;
   const prefix = [
     '# REVIEW ONLY. Apply in Safe Mode with an off-device backup and local recovery.',
+    ':if ([:len [/interface find where name="pamofi-management"]] > 0) do={ :error "Previous management interface requires private migration" }',
     '# Create the dedicated interface DISABLED first; retain its private key on RouterOS.',
     '# Preflight runs before any mutation. A previous/partial configuration must be reviewed, not overwritten.',
-    `:if ([:len ${own}] != 1) do={ :error "Create exactly one disabled pamofi-management interface first and regenerate with its public key" }`,
+    `:if ([:len ${own}] != 1) do={ :error "Create exactly one disabled pasofi-management interface first and regenerate with its public key" }`,
     `:if ([/interface wireguard get ${own} public-key] != "${p.routerPublicKey}") do={ :error "Router public key does not match this reviewed plan" }`,
     `:if ([/interface wireguard get ${own} disabled] != true) do={ :error "The dedicated management interface must be disabled during preparation" }`,
     `:if ([:len [/interface wireguard peers find where interface="${interfaceName}"]] > 0) do={ :error "Management interface already has peers; inspect before continuing" }`,
@@ -70,7 +71,7 @@ function routerPlan(p) {
     `:if ([:len [/interface wireguard peers find where public-key="${p.peerPublicKey}"]] > 0) do={ :error "The peer public key already exists; use a separately reviewed device key" }`,
     `:if ([:len [/ip route find where gateway="${interfaceName}"]] > 0) do={ :error "Management interface already has routes" }`,
     `:if ([:len [/ipv6 route find where gateway="${interfaceName}"]] > 0) do={ :error "Management interface already has IPv6 routes" }`,
-    ...['/ip address', '/ip route', '/ipv6 route', '/ip firewall filter', '/ipv6 firewall filter'].map(menu => `:if ([:len [${menu} find where comment~"^${tag}"]] > 0) do={ :error "PamoFi remote configuration already exists; inspect and recover the prior plan" }`),
+    ...['/ip address', '/ip route', '/ipv6 route', '/ip firewall filter', '/ipv6 firewall filter'].map(menu => `:if ([:len [${menu} find where comment~"^(PasoFi|PamoFi) remote:"]] > 0) do={ :error "PasoFi remote configuration already exists; inspect and recover the prior plan" }`),
   ];
   if (p.mode === 'direct') prefix.push(
     `:if ([:len [/interface find where name="${p.wanInterface}"]] != 1) do={ :error "The reviewed WAN interface is absent" }`,

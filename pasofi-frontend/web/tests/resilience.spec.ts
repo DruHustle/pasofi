@@ -159,15 +159,15 @@ test('failed signout preserves the account view; successful signout clears only 
     return true;
   });
   await page.goto('/'); await page.getByRole('button', { name: 'My demo access' }).click();
-  await page.evaluate(() => { sessionStorage.setItem('pamofi.orderRetry:test', 'private'); sessionStorage.setItem('unrelated.preference', 'keep'); });
+  await page.evaluate(() => { sessionStorage.setItem('pasofi.orderRetry:test', 'private'); sessionStorage.setItem('unrelated.preference', 'keep'); });
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out of this device' }).click();
   await expect(page.getByRole('alert')).toContainText('Sign out could not be completed');
-  expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBe('private');
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.orderRetry:test'))).toBe('private');
   fail = false; await page.getByRole('button', { name: 'Sign out of this device' }).click();
   await expect(page.getByText('Signed out of this device. Use Recover to return to your saved demo account.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toHaveCount(0);
-  expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.orderRetry:test'))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem('unrelated.preference'))).toBe('keep');
 });
 

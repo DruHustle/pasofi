@@ -8,8 +8,8 @@ test('a qualified Vercel production build must publish both native link associat
   const environment = {
     VERCEL_ENV: 'production',
     VITE_PASOFI_HOTSPOT_PORTAL: '0',
-    PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true',
-    PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true',
+    PASOFI_NATIVE_CUSTOMER_ENABLED: 'true',
+    PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'true',
     PASOFI_ASSOCIATED_IOS_APP_ID: ios,
     PASOFI_ANDROID_APP_LINK_CERT_SHA256: android,
   };
@@ -34,7 +34,7 @@ test('a qualified Vercel production build must publish both native link associat
   }
   const empty = { PASOFI_ASSOCIATED_IOS_APP_ID: '', PASOFI_ANDROID_APP_LINK_CERT_SHA256: '' };
   for (const override of [{ VERCEL_ENV: 'preview' }, { VITE_PASOFI_HOTSPOT_PORTAL: '1' },
-    { PAMOFI_NATIVE_CUSTOMER_ENABLED: 'false' }, { PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'false' }]) {
+    { PASOFI_NATIVE_CUSTOMER_ENABLED: 'false' }, { PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'false' }]) {
     assert.deepEqual(files({ ...empty, ...override }), []);
   }
 });

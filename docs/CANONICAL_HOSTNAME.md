@@ -11,11 +11,13 @@ payment, customer-network, native-qualification or staff-access gates.
 
 | Boundary | Existing setting | Final reviewed public value |
 | --- | --- | --- |
-| Vercel primary browser origin | `PAMOFI_PUBLIC_ORIGIN` | `https://pasofi.mobile.onesa.eu` |
+| Vercel primary browser origin | `PASOFI_PUBLIC_ORIGIN` | `https://pasofi.mobile.onesa.eu` |
 | Vercel accepted website aliases | `PASOFI_PUBLIC_ORIGIN_ALIASES` | `["https://pasofi.onesa.eu","https://pamofi.onesa.eu"]` |
-| Vercel upstream API | `PAMOFI_ORACLE_API_ORIGIN` | `https://api.pasofi.mobile.onesa.eu` |
-| Onesa split Compose primary | `PAMOFI_PUBLIC_ORIGIN` → services' `PUBLIC_ORIGIN` | Same new canonical website |
+| Vercel upstream API | `PASOFI_ORACLE_API_ORIGIN` | `https://api.pasofi.mobile.onesa.eu` |
+| Onesa split Compose primary | `PASOFI_PUBLIC_ORIGIN` → services' `PUBLIC_ORIGIN` | Same new canonical website |
 | Onesa split Compose aliases | `PASOFI_PUBLIC_ORIGIN_ALIASES` → identity/prepaid `PUBLIC_ORIGIN_ALIASES` | Both earlier website aliases plus any existing qualified gateway HTTPS origin; reconcile the actual bounded list |
+
+Deploy the edge with canonical environment keys and fallback reads before moving existing settings. Copy the protected Vercel proxy token server-side with its original value. The edge derives both trusted client-IP and token header pairs itself. Switch the Oracle gateway after the edge emits both pairs. Keep the compatible proxy in place throughout the cookie migration. Upgrade installed native clients after the identity service accepts canonical request cookies. The registered earlier website aliases continue to redirect to the canonical site.
 
 These are public origin values, not credentials. Preserve the existing proxy
 token, secret files, app identities, persistent data, API hostname and all
@@ -63,7 +65,7 @@ public HTML declares the new canonical address. The web package has no PWA
 manifest or service-worker scope that needs moving. Hotspot form origins and
 their CSP remain the existing separately qualified hotspot hosts.
 
-For a later qualified native release, `VITE_PAMOFI_API_BASE_URL` must use the
+For a later qualified native release, `VITE_PASOFI_API_BASE_URL` must use the
 new **frontend** origin, not the private Oracle API. Capacitor sync binds this
 public value into the native plugin; the cookie store is partitioned by origin.
 An existing installed app therefore keeps its bundled host and private session
@@ -128,14 +130,14 @@ token, not by Host, and identity/prepaid check the forwarded browser `Origin`,
 not the API Host. Moving a consumer to the new name therefore needs no service
 release. Each consumer was moved and read back:
 
-1. Vercel `PAMOFI_ORACLE_API_ORIGIN` → `https://api.pasofi.mobile.onesa.eu`,
+1. Vercel `PASOFI_ORACLE_API_ORIGIN` → `https://api.pasofi.mobile.onesa.eu`,
    followed by a production redeploy (environment changes apply only to new
    deployments).
 2. Field routers' WireGuard peer endpoint → `api.pasofi.mobile.onesa.eu` (G0;
    K0 has no service tunnel and K1 connects by IP).
-3. Host monitoring (`pamofi-health-check`) and the Onesa Portal infrastructure
+3. Host monitoring (`pasofi-health-check`) and the Onesa Portal infrastructure
    monitor → `https://api.pasofi.mobile.onesa.eu/health/live`.
-4. The gateway's `PAMOFI_PUBLIC_HOST` and the identity/prepaid gateway origin
+4. The gateway's `PASOFI_PUBLIC_HOST` and the identity/prepaid gateway origin
    alias in the live Compose input now use the new name. It only selects the HTTP-redirect host; TCP 80 is opened solely for
    certificate validation.
 
@@ -168,5 +170,5 @@ the "Continue to PasoFi" link back to the router.
 - The network service's `radius_nas.login_url` uses
   `https://login.pasofi.mobile.onesa.eu/login`, the router form origin the
   mobile app accepts.
-- `pamofi-hotspot-cert-check` warns 30 days before either router certificate
+- `pasofi-hotspot-cert-check` warns 30 days before either router certificate
   expires (first expiry 2027-02-21).

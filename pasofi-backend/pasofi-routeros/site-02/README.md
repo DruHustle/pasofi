@@ -30,7 +30,7 @@ The bootstrap creates `pasofi-service`. Preserve that name and its private key
 when preparing the subsequent [site-link plan](../../infra/site-link/README.md).
 Add `"routerInterface": "pasofi-service"` to the public plan JSON alongside the
 inspected site-02 addresses, route inventories and independently generated
-public keys. The older `pamofi-service` default belongs to the existing site-01
+public keys. The originally inspected interface belongs to the existing site-01
 workflow; do not omit the interface field for this bootstrap or rename its
 interface to work around a mismatch.
 
@@ -52,7 +52,7 @@ node pasofi-backend/infra/radius-production/router-plan.mjs \
 
 Replace the address placeholders with the reviewed site-02 values; the example
 does not allocate them. Use site 2's own protected secret. Both generated
-preflights refuse ambiguous state containing `pamofi-service` and
+preflights refuse ambiguous state containing `pasofi-service` and
 `pasofi-service` together. The RADIUS client remains disabled, and neither
 generator prepares the customer bridge, DHCP, HotSpot or paid-service policy.
 

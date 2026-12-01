@@ -7,13 +7,13 @@ import { buildApp } from '../dist/app.js';
 import { encryptMfa, hashPassword, opaqueHash, totp, newTotpSecret } from '../dist/staff-crypto.js';
 import { createFirstAdministrator } from '../dist/bootstrap-staff.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL;
+const url = process.env.PASOFI_TEST_DATABASE_URL;
 const origin = 'http://localhost:5173', password = 'Synthetic staff passphrase 489!';
 const key = 'ab'.repeat(32), internalSecret = 'DEMO_ONLY_insecure_local_service_secret_123456789';
 function configure() {
   Object.assign(process.env, { DATABASE_URL: url, APP_ENV: 'demo', NODE_ENV: 'development', PUBLIC_ORIGIN: origin, STAFF_MFA_ENCRYPTION_KEY: key, INTERNAL_IDENTITY_SECRET: internalSecret });
 }
-function cookie(response, name = 'pamofi_demo_staff_session') {
+function cookie(response, name = 'pasofi_demo_staff_session') {
   const values = response.headers['set-cookie'];
   return (Array.isArray(values) ? values : [values]).find(value => value?.startsWith(`${name}=`) && !value.startsWith(`${name}=;`))?.split(';')[0];
 }
@@ -29,7 +29,7 @@ async function pending(app, pool, ids) {
   const login = await send(app, '/v1/staff/login', { email, password });
   assert.equal(login.statusCode, 200);
   assert.equal(login.json().next, 'mfa_setup');
-  const challenge = cookie(login, 'pamofi_demo_staff_challenge');
+  const challenge = cookie(login, 'pasofi_demo_staff_challenge');
   const setup = await send(app, '/v1/staff/mfa/setup', {}, challenge);
   assert.equal(setup.statusCode, 200);
   const secret = setup.json().secret;
@@ -43,7 +43,7 @@ async function approved(app, pool, ids, role = 'admin') {
   await pool.query("INSERT INTO staff_users(id,email,display_name,password_hash,status,role,site_ids,mfa_secret_ciphertext,mfa_enrolled_at) VALUES($1,$2,'Fixture staff',$3,'approved',$4,$5,$6,now())", [id, email, await hashPassword(password), role, role === 'admin' ? [] : [randomUUID()], encryptMfa(secret, Buffer.from(key, 'hex'), id)]);
   const login = await send(app, '/v1/staff/login', { email, password });
   assert.equal(login.statusCode, 200);
-  const challenge = cookie(login, 'pamofi_demo_staff_challenge');
+  const challenge = cookie(login, 'pasofi_demo_staff_challenge');
   const code = totp(secret).generate();
   const response = await send(app, '/v1/staff/mfa/verify', { code }, challenge);
   assert.equal(response.statusCode, 200);
@@ -89,7 +89,7 @@ test('admin decisions are scoped, optimistic, atomic, audited and revoke target 
   assert.deepEqual(authorized.siteIds, [siteId]);
   assert.equal((await send(app, '/v1/staff/session', {}, staff.cookie, 'GET')).statusCode, 401);
   const login = await send(app, '/v1/staff/login', { email: staff.email, password });
-  const verified = await send(app, '/v1/staff/mfa/verify', { code: totp(staff.secret).generate({ timestamp: Date.now() + 30000 }) }, cookie(login, 'pamofi_demo_staff_challenge'));
+  const verified = await send(app, '/v1/staff/mfa/verify', { code: totp(staff.secret).generate({ timestamp: Date.now() + 30000 }) }, cookie(login, 'pasofi_demo_staff_challenge'));
   assert.equal(verified.statusCode, 200);
   const approvedCookie = cookie(verified);
   assert.equal((await send(app, '/v1/staff/users', {}, approvedCookie, 'GET')).statusCode, 403);
@@ -118,14 +118,14 @@ test('admin decisions are scoped, optimistic, atomic, audited and revoke target 
 test('MFA challenge replay and concurrent code redemption issue exactly one session; consumed time steps cannot sign in again', { skip: !url }, async () => fixture(async (app, pool, ids) => {
   const staff = await approved(app, pool, ids, 'agent');
   const login = await send(app, '/v1/staff/login', { email: staff.email, password });
-  const challenge = cookie(login, 'pamofi_demo_staff_challenge');
+  const challenge = cookie(login, 'pasofi_demo_staff_challenge');
   const code = totp(staff.secret).generate({ timestamp: Date.now() + 30000 });
   const before = Number((await pool.query('SELECT count(*) FROM staff_sessions WHERE staff_id=$1', [staff.id])).rows[0].count);
   const race = await Promise.all([send(app, '/v1/staff/mfa/verify', { code }, challenge), send(app, '/v1/staff/mfa/verify', { code }, challenge)]);
   assert.deepEqual(race.map(value => value.statusCode).sort(), [200, 401]);
   assert.equal(Number((await pool.query('SELECT count(*) FROM staff_sessions WHERE staff_id=$1', [staff.id])).rows[0].count), before + 1);
   const next = await send(app, '/v1/staff/login', { email: staff.email, password });
-  const replayChallenge = cookie(next, 'pamofi_demo_staff_challenge');
+  const replayChallenge = cookie(next, 'pasofi_demo_staff_challenge');
   const replay = await send(app, '/v1/staff/mfa/verify', { code }, replayChallenge);
   assert.equal(replay.statusCode, 401);
   assert.equal(replay.json().error, 'invalid_mfa_code');
@@ -142,7 +142,7 @@ test('persistent password and MFA attempt limits survive replacing a challenge',
   await pool.query("UPDATE staff_users SET locked_until=now()-interval '1 second',failed_passwords=0 WHERE id=$1", [staff.id]);
   for (let ceremony = 0; ceremony < 2; ceremony++) {
     const login = await send(app, '/v1/staff/login', { email: staff.email, password });
-    const challenge = cookie(login, 'pamofi_demo_staff_challenge');
+    const challenge = cookie(login, 'pasofi_demo_staff_challenge');
     const oldCode = staff.code;
     for (let attempt = 0; attempt < 5; attempt++) assert.equal((await send(app, '/v1/staff/mfa/verify', { code: oldCode }, challenge)).statusCode, 401);
     assert.equal((await send(app, '/v1/staff/mfa/verify', { code: oldCode }, challenge)).json().error, 'challenge_expired');
@@ -155,7 +155,7 @@ test('persistent password and MFA attempt limits survive replacing a challenge',
 test('staff logout is CSRF-protected, revokes only the presented session and never returns success on storage failure', { skip: !url }, async () => fixture(async (app, pool, ids) => {
   const staff = await approved(app, pool, ids);
   const login = await send(app, '/v1/staff/login', { email: staff.email, password });
-  const verification = await send(app, '/v1/staff/mfa/verify', { code: totp(staff.secret).generate({ timestamp: Date.now() + 30000 }) }, cookie(login, 'pamofi_demo_staff_challenge'));
+  const verification = await send(app, '/v1/staff/mfa/verify', { code: totp(staff.secret).generate({ timestamp: Date.now() + 30000 }) }, cookie(login, 'pasofi_demo_staff_challenge'));
   assert.equal(verification.statusCode, 200);
   const otherSession = cookie(verification);
   const missingOrigin = await app.inject({ method: 'DELETE', url: '/v1/staff/session', headers: { cookie: staff.cookie } });
@@ -230,7 +230,7 @@ test('lost authenticator recovery requires another administrator, revokes all ac
   assert.equal(wrongPassword.statusCode, 401);
   const login = await send(app, '/v1/staff/login', { email: target.email, password });
   assert.equal(login.json().next, 'mfa_setup');
-  const challenge = cookie(login, 'pamofi_demo_staff_challenge');
+  const challenge = cookie(login, 'pasofi_demo_staff_challenge');
   const setup = await send(app, '/v1/staff/mfa/setup', {}, challenge);
   assert.equal(setup.statusCode, 200); assert.notEqual(setup.json().secret, target.secret);
   const confirmed = await send(app, '/v1/staff/mfa/confirm', { code: totp(setup.json().secret).generate() }, challenge);

@@ -184,8 +184,8 @@ const savedOrder = { id: orderId, bundle_id: 'retired', price_minor: 100, curren
 async function savedCheckout(page: Page, checkoutEnabled: boolean, exactLookup = true) {
   const mutations = await guest(page, { paymentCheckout: checkoutEnabled });
   await page.addInitScript(({ customerId, key }) => {
-    sessionStorage.setItem(`pamofi.operation:customer:${customerId}:purchase-details`, JSON.stringify({ key: '61111111-1111-4111-8111-111111111111', payload: JSON.stringify({ bundleId: 'retired', siteId: 'test-site', methodCode: 'mock' }) }));
-    sessionStorage.setItem(`pamofi.operation:customer:${customerId}:order:retired`, JSON.stringify({ key, payload: JSON.stringify({ bundleId: 'retired', mode: 'checkout' }) }));
+    sessionStorage.setItem(`pasofi.operation:customer:${customerId}:purchase-details`, JSON.stringify({ key: '61111111-1111-4111-8111-111111111111', payload: JSON.stringify({ bundleId: 'retired', siteId: 'test-site', methodCode: 'mock' }) }));
+    sessionStorage.setItem(`pasofi.operation:customer:${customerId}:order:retired`, JSON.stringify({ key, payload: JSON.stringify({ bundleId: 'retired', mode: 'checkout' }) }));
   }, { customerId: owner, key: requestKey });
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
@@ -287,8 +287,8 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
     await page.getByRole('button', { name: 'Check verified payment status', exact: true }).click();
     await expect(page.getByText('Payment not confirmed. pending', { exact: true })).toBeVisible();
     const saved = await page.evaluate(({ customerId, bundle }) => ({
-      details: sessionStorage.getItem(`pamofi.operation:customer:${customerId}:purchase-details`),
-      order: sessionStorage.getItem(`pamofi.operation:customer:${customerId}:order:${bundle}`),
+      details: sessionStorage.getItem(`pasofi.operation:customer:${customerId}:purchase-details`),
+      order: sessionStorage.getItem(`pasofi.operation:customer:${customerId}:order:${bundle}`),
     }), { customerId: owner, bundle: nextBundle });
     expect(saved.details).not.toBeNull(); expect(saved.order).not.toBeNull();
     expect(JSON.parse(JSON.parse(saved.details!).payload).bundleId).toBe(nextBundle);

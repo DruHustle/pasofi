@@ -24,7 +24,7 @@ import time
 
 ROOT = Path("/var/lib/onesa/pasofi-invoice-delivery/notification")
 ROOT_UID = 0
-PROJECT = "pamofi-production"
+PROJECT = "pasofi-production"
 SERVICE = "notification"
 LABEL = "com.docker.compose."
 NETWORKS = {PROJECT + "_database", PROJECT + "_services", PROJECT + "_invoice_egress"}

@@ -41,7 +41,7 @@ export default function CashShifts({staff,selling}:{staff:Staff;selling:boolean}
   }
   finally{if(live.current)setBusy(false);}
  }
- async function load() { setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pamofi.operation:${owner}:cash-shift`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setShifts([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);} }
+ async function load() { setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pasofi.operation:${owner}:cash-shift`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setShifts([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);} }
  useEffect(()=>{live.current=true;void load();return()=>{live.current=false;};},[staff.staffId,staff.version]);
  async function submit(event:React.FormEvent) {
   event.preventDefault();if(busy||!confirmed)return;

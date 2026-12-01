@@ -38,7 +38,7 @@ export default {Client: class {
         self.fixture = self.root / 'fixture.json'
         self.queries = self.root / 'queries.json'
         url = self.root / 'database-url'
-        url.write_text('postgresql://fixture:PRIVATE-TEST-PASSWORD@invalid/pamofi')
+        url.write_text('postgresql://fixture:PRIVATE-TEST-PASSWORD@invalid/pasofi')
         self.env = dict(os.environ, DATABASE_URL_FILE=str(url), PASOFI_TEST_FIXTURE=str(self.fixture), PASOFI_TEST_QUERIES=str(self.queries))
         self.fixture.write_text('{"rows":[]}')
 

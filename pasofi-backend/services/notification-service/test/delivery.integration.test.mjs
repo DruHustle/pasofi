@@ -4,7 +4,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { sendOnce, pollAttempt, markStaleSubmissionsUnknown } from '../dist/delivery.js';
 import { SendaiAdapter } from '../dist/sendai.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const message={to:'263771000000',from:'Test',message:'Example'};
 const sent=id=>({state:'submitted',providerId:id,providerStatus:'enqueued',deliveredAt:null,cost:{amount:'450',scale:4,currency:'USD'}});
 async function fixture(pool){const event=randomUUID(),job=randomUUID(),ref=randomUUID();await pool.query("INSERT INTO event_inbox(id,producer,event_type,aggregate_id,aggregate_version,payload_hash) VALUES ($1,'test','test',$2,1,$3)",[event,ref,randomBytes(32)]);await pool.query("INSERT INTO delivery_jobs(id,event_id,delivery_reference,state) VALUES ($1,$2,$3,'ready')",[job,event,ref]);return {event,job};}

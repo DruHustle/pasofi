@@ -1,0 +1,422 @@
+[
+  {
+    "path": "docs/CANONICAL_HOSTNAME.md",
+    "matchesSha256": "55d8f038dae407853142d7941da77f372cd56cd251e29a2fe479f2fe3d291136",
+    "reason": "Redirects or records existing website aliases while old links remain in circulation. The canonical website uses PasoFi."
+  },
+  {
+    "path": "pasofi-backend/docs/HOSTING.md",
+    "matchesSha256": "162df3ff48edbd9cad758c753f0cea78f05322c540c8f04fd0ae16915aef9801",
+    "reason": "Redirects or records existing website aliases while old links remain in circulation. The canonical website uses PasoFi."
+  },
+  {
+    "path": "pasofi-backend/docs/INDEPENDENT_BACKEND_REVIEW_20261105.md",
+    "matchesSha256": "9c686399ac21c34d9e744b5ed10bb1e3315685dbd1b54a6a4681456ee9b0cb78",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/docs/PAYMENT_INTEGRATION_RESEARCH_2026-11-02.md",
+    "matchesSha256": "c9b7ce61f3984f79cb0ebe6a10faac4e33e9957a088033c7eaaa0eba398a5f58",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/docs/PRODUCTION_RECOVERY_STATUS_2026-11-03.md",
+    "matchesSha256": "0e9d278c616c435f6c70b6be26947901b495ce6fe7b8cd7ee7723a23f0da0b22",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/docs/REVIEW_2026-11-02.md",
+    "matchesSha256": "81a91724e66707d45caadbc2acbebfb538ef80330a4ddbf45db1c7f4c6c4906e",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/docs/UI_UX_REVIEW_2026-11-02.md",
+    "matchesSha256": "e556212efcd58a2347a530f68c3065ea3f0746cf23e77765e43f6a9fcea7bd7f",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/infra/backup-production/backup.sh",
+    "matchesSha256": "22486a0fb7f8bb6fd3809d949fdc5fd0d406baa17414f738e39c39b2abd14dc2",
+    "reason": "Accepts the explicitly selected retained backup stanza until its successor has an independently verified restore."
+  },
+  {
+    "path": "pasofi-backend/infra/backup-production/config.test.mjs",
+    "matchesSha256": "93729e6085f9befdb98e4aa39ed3cd58e14e4edf9473b66a01512ac6462ad00d",
+    "reason": "Exercises recovery from an existing backup repository and verifies isolation of its historical credentials or scheduler."
+  },
+  {
+    "path": "pasofi-backend/infra/backup-production/render-config.sh",
+    "matchesSha256": "3f8cfb918377500c46970bab909b42d6f9212c56a615de14ec859c7d400a2b19",
+    "reason": "Accepts the explicitly selected retained backup stanza until its successor has an independently verified restore."
+  },
+  {
+    "path": "pasofi-backend/infra/operations/check.mjs",
+    "matchesSha256": "5907023bd40fd63b3148f3448a865942ab0c668b0c6a338b8be9e95fffe4e4d6",
+    "reason": "Accepts the explicitly selected retained backup stanza until its successor has an independently verified restore."
+  },
+  {
+    "path": "pasofi-backend/infra/pilot-isolation/plan.mjs",
+    "matchesSha256": "72e0b1ea068bdd4356ffe7ec7514ee1bcffeeacd9c168f813f4ff485f32933b6",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/infra/production/CATALOG_RENAME.md",
+    "matchesSha256": "d4760a50d6709f843ed8c965a89855fdca94df82f5314727fcd1715e40e4db21",
+    "reason": "Identifies the prior PostgreSQL catalog for safe cutover, readiness checks and reversible role or database migration."
+  },
+  {
+    "path": "pasofi-backend/infra/production/entrypoint.mjs",
+    "matchesSha256": "0b6ac8af4d8a8b08b971ef0be5ad79772e094f57cdad079a4c42bbad6c8d1b74",
+    "reason": "Reads deployed configuration with its prior prefix until the corresponding services, catalog and protected environment migrate."
+  },
+  {
+    "path": "pasofi-backend/infra/production/gateway/hotspot-portal.conf",
+    "matchesSha256": "e65ee250268d571ef2fda1928ed010368a2423a5986811dc6b7a6745b4c206fe",
+    "reason": "Strips untrusted copies of both generations of proxy headers at the origin boundary."
+  },
+  {
+    "path": "pasofi-backend/infra/production/gateway/vercel.conf.template",
+    "matchesSha256": "8e71553d4d3b2e7e71b03eb492ee9de011b0eeef79f32d9eedd536f1cf29d17e",
+    "reason": "Strips untrusted copies of both generations of proxy headers at the origin boundary."
+  },
+  {
+    "path": "pasofi-backend/infra/production/init.sh",
+    "matchesSha256": "9081103f2ab039d139949b6733354a157810ba3eea39e151237a105c98a2f98e",
+    "reason": "Identifies the prior PostgreSQL catalog for safe cutover, readiness checks and reversible role or database migration."
+  },
+  {
+    "path": "pasofi-backend/infra/production/postgres-ready.sh",
+    "matchesSha256": "6d46d0456968844b5bb23fa8608cda4db54aa16faebf5f86ba7477473fca1825",
+    "reason": "Identifies the prior PostgreSQL catalog for safe cutover, readiness checks and reversible role or database migration."
+  },
+  {
+    "path": "pasofi-backend/infra/production/rename-catalog.sql",
+    "matchesSha256": "3a13bed9a4deadda114b6505ddd105f9253e8346b327c7c835cf699b59c79d11",
+    "reason": "Identifies the prior PostgreSQL catalog for safe cutover, readiness checks and reversible role or database migration."
+  },
+  {
+    "path": "pasofi-backend/infra/radius-production/config.test.mjs",
+    "matchesSha256": "bf8f9eff7b5b45339f6334573c132ff3c0897afb9a367d2b94871952244a4b3c",
+    "reason": "Verifies that pre-existing network deployments migrate or refuse a conflicting live interface."
+  },
+  {
+    "path": "pasofi-backend/infra/radius-production/router-plan.mjs",
+    "matchesSha256": "919d198e18b9c7e44438324cb160328349256e9e5870f8bb3c025abde131d015",
+    "reason": "Accepts the previously provisioned router interface only through explicit operator selection and a uniqueness check."
+  },
+  {
+    "path": "pasofi-backend/infra/radius-production/router-plan.test.mjs",
+    "matchesSha256": "2f4e9e22605fb35a87a2510146ca2b79a37d0ec1f87b08610b72420b0fc67b7d",
+    "reason": "Verifies that pre-existing network deployments migrate or refuse a conflicting live interface."
+  },
+  {
+    "path": "pasofi-backend/infra/radius-production/start-authority.mjs",
+    "matchesSha256": "0b6ac8af4d8a8b08b971ef0be5ad79772e094f57cdad079a4c42bbad6c8d1b74",
+    "reason": "Reads deployed configuration with its prior prefix until the corresponding services, catalog and protected environment migrate."
+  },
+  {
+    "path": "pasofi-backend/infra/remote-access/network/schema.mjs",
+    "matchesSha256": "38cd09cd99c769068fec65007ff8e9383e1daaef03e248d4546b4fac405f4568",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/infra/remote-access/plan.mjs",
+    "matchesSha256": "a5b677231b9c44e7bcddfe27718cdf05ab4aac966840f7bef82362cd3ef28cda",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/infra/site-link/plan.mjs",
+    "matchesSha256": "c46cb2d965e2bfa59bf588fc9a4b5c69a9847b64a88ed9f3e0133d0a3d1d4be5",
+    "reason": "Accepts the previously provisioned router interface only through explicit operator selection and a uniqueness check."
+  },
+  {
+    "path": "pasofi-backend/infra/site-link/plan.test.mjs",
+    "matchesSha256": "7552f3561b98dde16a6007fcdcd6d94c214a0e9773a6f46281bcaa346a1f993b",
+    "reason": "Verifies that pre-existing network deployments migrate or refuse a conflicting live interface."
+  },
+  {
+    "path": "pasofi-backend/infra/site-link/site01-firewall.sh",
+    "matchesSha256": "ff9039841e786a4deb8fea74cb99a7f824a0f637fae53842aed46aa4c90fd585",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/deployment-backup.py",
+    "matchesSha256": "202aab3376e2ac0577bcc593cec176dc07aa9b521c7c6bb608c0141ef9f4a07d",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/deployment-postcheck.py",
+    "matchesSha256": "9ff2995be065a8aa042c505f945fdeb7dfa74bcbfdc8e8df70b3f716a54b41f0",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/deployment-restore.py",
+    "matchesSha256": "a426b93d27f5a90df820293b2322a5b3885f637d696a91b63039c567b074059f",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/hotspot-readiness.py",
+    "matchesSha256": "dcdd9ea420eb1ca63bb8ac6cbeb6a2cebe21a998b9bff63da9c2a87e7cf634db",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh",
+    "matchesSha256": "833f6987e41f4cf840c58c1d0430a842d4057322ab74d1d45408bb6c19e81698",
+    "reason": "Recognizes the previous units and locks during scheduler or firewall handover to avoid duplicate operations."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/install-backup-timers.sh",
+    "matchesSha256": "f5c4d77dea1a0cce790ee59052e1ed278d303f0bd9f06adc8977d7a1bc723289",
+    "reason": "Recognizes the previous units and locks during scheduler or firewall handover to avoid duplicate operations."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/install-https-operations.sh",
+    "matchesSha256": "e9fae1a6de408a801c0519b510e306b2a860063906b7a9cef61f6a1c89b717ee",
+    "reason": "Recognizes the previous units and locks during scheduler or firewall handover to avoid duplicate operations."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/install-restore-timer.sh",
+    "matchesSha256": "823696f259ab9a9f7e0bda7a3c8719ec2d89fd3716d3d532ed73951922e7c424",
+    "reason": "Recognizes the previous units and locks during scheduler or firewall handover to avoid duplicate operations."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/scheduled-backup.py",
+    "matchesSha256": "e459fb2d679e4147c005970ce6d441d09da4eceaa414a079d2001f5faf942cae",
+    "reason": "Recognizes the previous units and locks during scheduler or firewall handover to avoid duplicate operations."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/prepare-runtime-env.py",
+    "matchesSha256": "c105b9f9c7ab71b849840cc742f64084af8ada97f086532ff7f421ee816a6f9a",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/release-deploy.py",
+    "matchesSha256": "eba7bbef1406881c1bd9f2d0f821e324a47cc0a1db13d3915e2736fe303fcfe7",
+    "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/test_deployment_backup.py",
+    "matchesSha256": "64da7855de742a988433d1d5c027a896ea3ce9260031fa949beefb2cc860eb0c",
+    "reason": "Exercises recovery from an existing backup repository and verifies isolation of its historical credentials or scheduler."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/test_deployment_restore.py",
+    "matchesSha256": "1d4ac6e3f3fe8fc3e4b6b7f1bf71e0d21d7ae405586193f415a4eadc602e9387",
+    "reason": "Exercises recovery from an existing backup repository and verifies isolation of its historical credentials or scheduler."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/test_prepare_runtime_env.py",
+    "matchesSha256": "ddf6acb207cb45983d15f4009bf4b82c90cedabfe5ef85fdb105ba866879cc9b",
+    "reason": "Tests migration of already provisioned environment settings, including invalid or conflicting mixed configuration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/test_scheduled_backup.py",
+    "matchesSha256": "ab19588d1a2c3fed333d4a8b8228c3009702337f790f2de38584e7194a026cd6",
+    "reason": "Exercises recovery from an existing backup repository and verifies isolation of its historical credentials or scheduler."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-02-availability-release/README.md",
+    "matchesSha256": "b2239b82696bbe56b669129985944df3715f1238267ddf8bf7445d9dc7ff254b",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-02-cash-rollout/README.md",
+    "matchesSha256": "f10f2c66fc0ff05db19fbb7e5b3d5d2b81bc28c36d0452855e433ecad71c5c09",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-02-mobile-first-release/README.md",
+    "matchesSha256": "d32d733ac2886387f1a2deccd5f9f4c1a4696c0fdb2bdf24e549b604a905bf65",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-02-onesa-production/README.md",
+    "matchesSha256": "809e5b3395f1ab28eab10d003c87baea151cc6ff484c619cb94a2eeaa6fa8301",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-02-reviewed-production/README.md",
+    "matchesSha256": "f9f632565539b6b0862dc7f68182d7a191ca04b1aa719275ff35a1e47f4d3c4a",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/local-tools/release-evidence/2026-11-04-pasofi-transition/README.md",
+    "matchesSha256": "3ff6fb3e415604de38e1c62c3f59046349649d768a45b66df98772d58a44466f",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/pasofi-routeros/commissioning/prepare.mjs",
+    "matchesSha256": "47b9fbf679bb5b3855ed9279c753eb27d2ab1b40cb1c336e441fd3358b6edd18",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/pasofi-routeros/site-01/INSPECTION.md",
+    "matchesSha256": "6b1c20bd25252d0bcb72110fb724280f673815174e6bb47f0935453d75c4362a",
+    "reason": "Preserves the original resource names in dated deployment, field or review evidence."
+  },
+  {
+    "path": "pasofi-backend/pasofi-routeros/site-01/pasofi-kuwadzana-pilot-v2.rsc",
+    "matchesSha256": "d4520f4870c9d665deff44a1071924f6b174cffa065ed21bbef262c96e5bb2f9",
+    "reason": "Validates the old hotspot certificate and its exact fingerprint before switching the site to the reviewed replacement."
+  },
+  {
+    "path": "pasofi-backend/pasofi-routeros/site-02/lawfield-prepare.rsc",
+    "matchesSha256": "87fa14bac36ddcf818848f83a4e9e765b7575077bdb4cd4f6cbbae1d6f29bea3",
+    "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."
+  },
+  {
+    "path": "pasofi-backend/pasofi-routeros/site-02/lawfield-prepare.test.mjs",
+    "matchesSha256": "97f2b0d243475767c5162ea7b3d9edf20db09a9e77eba7d1c08dea88c795e4d5",
+    "reason": "Verifies that pre-existing network deployments migrate or refuse a conflicting live interface."
+  },
+  {
+    "path": "pasofi-backend/services/identity-service/src/identity-compatibility.ts",
+    "matchesSha256": "33ff905d07bd9dab4846b426cf0e61b2d79b951236bf66c5b2428bdeec1bd423",
+    "reason": "Decodes or tests existing identity sessions, credentials and idempotent retries created before the namespace changed."
+  },
+  {
+    "path": "pasofi-backend/services/identity-service/test/identity-compatibility.test.mjs",
+    "matchesSha256": "c0ce1414548487e6837387eb8075060a496b9792889fd42d973c1e56433ef30a",
+    "reason": "Decodes or tests existing identity sessions, credentials and idempotent retries created before the namespace changed."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/migrations/004_network_operations.sql",
+    "matchesSha256": "47ec6da0fef963426e081f69540c6080fbe1ee5b79b6cdaee7bfb8eb2b5d4b5b",
+    "reason": "Preserves the checksum of a database migration already applied in production."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/migrations/008_pasofi_default_site_name.sql",
+    "matchesSha256": "5ec20a3091e04dff56be6328c094e70bbf68605baded29e18ffb4a54288bcf0e",
+    "reason": "Converts the former stored default site name to the current product name."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/src/credentials.ts",
+    "matchesSha256": "040584e5e8c4aadc24ccb093d27ef5bf4a75e0a1cd72db0e99126fb2be6ba801",
+    "reason": "Decodes and verifies credentials or accounting messages from existing RADIUS sessions and installed NAS clients."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/src/radius-app.ts",
+    "matchesSha256": "a4ad0d39ed6ee485017e347edeeddd9f24810cab8df7daa840077c0e0aaed35c",
+    "reason": "Decodes and verifies credentials or accounting messages from existing RADIUS sessions and installed NAS clients."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/test/credentials.integration.test.mjs",
+    "matchesSha256": "059553edc8b25cfe266c544db0b734071d05f2f905d57faea1c2fee13e1e742e",
+    "reason": "Decodes and verifies credentials or accounting messages from existing RADIUS sessions and installed NAS clients."
+  },
+  {
+    "path": "pasofi-backend/services/network-service/test/radius.integration.test.mjs",
+    "matchesSha256": "82bdb19b6c05ed95c7abc37ca4d5c6a16393e04c9487a24f95225af304308b85",
+    "reason": "Decodes and verifies credentials or accounting messages from existing RADIUS sessions and installed NAS clients."
+  },
+  {
+    "path": "pasofi-backend/services/prepaid-access-service/migrations/036_ecocash_checkout.sql",
+    "matchesSha256": "e49f8f873858ba7995eaaf3a672882bec3693330002bd9f21f57042bb7b9ff00",
+    "reason": "Preserves the checksum of a database migration already applied in production."
+  },
+  {
+    "path": "pasofi-frontend/mobile/android/app/src/main/java/com/onesa/pasofi/CustomerApiPolicy.java",
+    "matchesSha256": "89d6508e4d72ccf18e6c1f671d57c972c5652c184366084d12fa843c404b380d",
+    "reason": "Reads or tests a session cookie issued before the mobile authentication namespace changed."
+  },
+  {
+    "path": "pasofi-frontend/mobile/android/app/src/test/java/com/onesa/pasofi/CustomerApiPolicyTest.java",
+    "matchesSha256": "ebac425d55cdde8480499bc33641b804f1a2149ae89da56cd4b543b745c87f27",
+    "reason": "Reads or tests a session cookie issued before the mobile authentication namespace changed."
+  },
+  {
+    "path": "pasofi-frontend/mobile/capacitor.config.ts",
+    "matchesSha256": "9f417173c191f73c1d71f216940cb8ea491166229f3083917c2a6d2338bb3bbf",
+    "reason": "Recognizes protected build settings from prior releases until all native and web release environments switch."
+  },
+  {
+    "path": "pasofi-frontend/mobile/ios/App/App/CustomerApiPolicy.swift",
+    "matchesSha256": "2c634ae66247e6c31ca1039f83df2d44734a2f92b049ec061d44ce5539d1a566",
+    "reason": "Reads or tests a session cookie issued before the mobile authentication namespace changed."
+  },
+  {
+    "path": "pasofi-frontend/mobile/ios/Tests/CustomerApiPolicyTests.swift",
+    "matchesSha256": "baaaade2c4a9e58f1884d557d6460d3a442a8257e9b7ef26ed4ff417ec71b050",
+    "reason": "Reads or tests a session cookie issued before the mobile authentication namespace changed."
+  },
+  {
+    "path": "pasofi-frontend/mobile/src/NetworkAccess.tsx",
+    "matchesSha256": "40418086ad343a727cb5296922bb231d218689e3e18880d8f91f90438745bbcc",
+    "reason": "Reads earlier router-form configuration while denying retired captive origins as login destinations."
+  },
+  {
+    "path": "pasofi-frontend/mobile/src/api.ts",
+    "matchesSha256": "bc42e66a571a0a83f2154202bf4e0a8d48d8c75ec7f2ca56b57588df2825ee65",
+    "reason": "Recognizes protected build settings from prior releases until all native and web release environments switch."
+  },
+  {
+    "path": "pasofi-frontend/mobile/src/session-namespace.ts",
+    "matchesSha256": "02b575a3e531dda20f1416ddc31825e2aa17a1cee8b650cc18f240aaa70842c1",
+    "reason": "Migrates browser retry and session state and supports old tabs during the running-client transition."
+  },
+  {
+    "path": "pasofi-frontend/mobile/test/session-namespace.test.mjs",
+    "matchesSha256": "c2d1cf6314a106cb1bc50b646f18cb6bb042e50aa8298b34914e97eda009145d",
+    "reason": "Migrates browser retry and session state and supports old tabs during the running-client transition."
+  },
+  {
+    "path": "pasofi-frontend/mobile/vite.config.ts",
+    "matchesSha256": "df68487b59025b1c167df3a27f290711793eb960845f30a024435cf24acafcf3",
+    "reason": "Recognizes protected build settings from prior releases until all native and web release environments switch."
+  },
+  {
+    "path": "pasofi-frontend/web/server/canonical-origin.test.mjs",
+    "matchesSha256": "4e3250f156fbe5a0e687da54aaf10cfdd358c7e6ff700a0c4d4ad96b04687ce6",
+    "reason": "Supports and tests previously shipped native sessions, origin headers, and retired or redirect-only aliases during deployment."
+  },
+  {
+    "path": "pasofi-frontend/web/server/native-customer-proxy.test.mjs",
+    "matchesSha256": "f6d4bc7415992b5276892d5fd7fed568b4bd53b07a33300565d4ef475739ccb5",
+    "reason": "Supports and tests previously shipped native sessions, origin headers, and retired or redirect-only aliases during deployment."
+  },
+  {
+    "path": "pasofi-frontend/web/server/oracle-proxy.mjs",
+    "matchesSha256": "255cfd16cf689a054d14f8d84db79316fd1d8e24175c8d3111212f868d0de8f5",
+    "reason": "Supports and tests previously shipped native sessions, origin headers, and retired or redirect-only aliases during deployment."
+  },
+  {
+    "path": "pasofi-frontend/web/server/oracle-proxy.test.mjs",
+    "matchesSha256": "c2a03883d793484baf9a817a2f958ff764b027bbe05388ad6904688f6969bf1d",
+    "reason": "Supports and tests previously shipped native sessions, origin headers, and retired or redirect-only aliases during deployment."
+  },
+  {
+    "path": "pasofi-frontend/web/src/NetworkAccess.tsx",
+    "matchesSha256": "40418086ad343a727cb5296922bb231d218689e3e18880d8f91f90438745bbcc",
+    "reason": "Reads earlier router-form configuration while denying retired captive origins as login destinations."
+  },
+  {
+    "path": "pasofi-frontend/web/src/session-namespace.ts",
+    "matchesSha256": "02b575a3e531dda20f1416ddc31825e2aa17a1cee8b650cc18f240aaa70842c1",
+    "reason": "Migrates browser retry and session state and supports old tabs during the running-client transition."
+  },
+  {
+    "path": "pasofi-frontend/web/test/session-namespace.test.mjs",
+    "matchesSha256": "c2d1cf6314a106cb1bc50b646f18cb6bb042e50aa8298b34914e97eda009145d",
+    "reason": "Migrates browser retry and session state and supports old tabs during the running-client transition."
+  },
+  {
+    "path": "pasofi-frontend/web/vercel.json",
+    "matchesSha256": "ca8421594fded3dbeeb2f561e49407bce65c45d0dd20dadaaa5cf2bdb3b4f137",
+    "reason": "Redirects or records existing website aliases while old links remain in circulation. The canonical website uses PasoFi."
+  },
+  {
+    "path": "pasofi-frontend/web/vite.config.ts",
+    "matchesSha256": "e36e1049495ff1ab80a64695ccdd182e041830f9fa859fb520c28cef4bf59df1",
+    "reason": "Recognizes protected build settings from prior releases until all native and web release environments switch."
+  },
+  {
+    "path": "scripts/check-product-name.mjs",
+    "matchesSha256": "cf695e00781562e61028e706dd329872813f57c31fb3de359b761b16a390514f",
+    "reason": "Defines and exercises the exact spelling rejected for new files and new active product references."
+  },
+  {
+    "path": "scripts/check-product-name.test.mjs",
+    "matchesSha256": "f389adaca7113423868f1babcb13794deb3ffb43151b2cca47d42a497df7e954",
+    "reason": "Defines and exercises the exact spelling rejected for new files and new active product references."
+  }
+]

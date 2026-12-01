@@ -34,7 +34,7 @@ export function ecocashCheckoutConfiguration(demo:boolean):EcoCashCheckoutConfig
  const env=process.env,environment=env.ECOCASH_ENVIRONMENT;
  const live=environment==='production';
  if(live){
-  if(demo||env.APP_ENV!=='production'||env.NODE_ENV!=='production'||env.PAMOFI_PAYMENT_MODE!=='production'||env.ECOCASH_PRODUCTION_QUALIFIED!=='true')return null;
+  if(demo||env.APP_ENV!=='production'||env.NODE_ENV!=='production'||env.PASOFI_PAYMENT_MODE!=='production'||env.ECOCASH_PRODUCTION_QUALIFIED!=='true')return null;
  } else if(environment!=='sandbox'||!demo)return null;
  const keys=loadDeliveryKeys();if(!keys)return null;
  const username=field('ECOCASH_API_USERNAME'),password=field('ECOCASH_API_PASSWORD',1024),merchantCode=field('ECOCASH_MERCHANT_CODE',64),
@@ -49,8 +49,8 @@ export function ecocashCheckoutConfiguration(demo:boolean):EcoCashCheckoutConfig
  if(!Array.isArray(sites)||sites.length>1000||!sites.every(id=>typeof id==='string'&&uuid.test(id))||new Set(sites).size!==sites.length)return null;
  // The journey's own switch plus the global new-payment switch. Live checkout
  // additionally needs the same physical customer-network gates as Stripe.
- const physical=!live||(env.PAMOFI_CUSTOMER_NETWORK_ENABLED==='true'&&env.PAMOFI_RADIUS_QUALIFIED==='true'&&env.PAMOFI_ROUTER_CONTROL_QUALIFIED==='true');
- const newCheckout=env.PAMOFI_ECOCASH_CHECKOUT_ENABLED==='true'&&env.PAMOFI_PAYMENTS_ENABLED==='true'&&sites.length>0&&physical;
+ const physical=!live||(env.PASOFI_CUSTOMER_NETWORK_ENABLED==='true'&&env.PASOFI_RADIUS_QUALIFIED==='true'&&env.PASOFI_ROUTER_CONTROL_QUALIFIED==='true');
+ const newCheckout=env.PASOFI_ECOCASH_CHECKOUT_ENABLED==='true'&&env.PASOFI_PAYMENTS_ENABLED==='true'&&sites.length>0&&physical;
  return {client,live,siteIds:new Set(sites.map(id=>id.toLowerCase())),newCheckout,keys};
 }
 

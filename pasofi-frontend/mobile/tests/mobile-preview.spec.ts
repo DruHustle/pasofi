@@ -87,7 +87,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.locator('.pf-catalogue--preview .pf-bundle-card')).toHaveCount(5);
     await expectTimedBundles(page);
     await page.context().setOffline(true);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-home.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-home.png`),fullPage:true});
 
     await page.getByRole('button',{name:'Browse bundles'}).click();
     await expect(page.getByRole('heading',{name:'Find your fit.', level: 1})).toBeVisible();
@@ -120,7 +120,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     for (const button of await buy.all()) await expect(button).toBeDisabled();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(page.locator('button:enabled').filter({ hasText: /buy|purchase|pay|recover|choose/i })).toHaveCount(0);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-bundles.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-bundles.png`),fullPage:true});
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     await nav.getByRole('button', { name: 'History', exact: true }).click();
@@ -143,6 +143,6 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.getByLabel('Find a quick answer').clear();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(calls).toEqual([]);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-preview.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-preview.png`),fullPage:true});
   });
 }

@@ -265,7 +265,7 @@ test('private pairing delivers a receipt and voucher redemption queues access wi
   await openCustomer(page); await page.goto('/#receipt'); await page.getByRole('button', { name: 'Create private pairing code' }).click(); await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code); expect(paired).toBe(true);
   const saved = await page.evaluate(() => ({ ...sessionStorage }));
   expect(JSON.stringify(saved)).not.toContain(receipt.voucher.code);
-  expect(saved[`pamofi.operation:customer:${customerId}:paid-receipt`]).toBe(saleId);
+  expect(saved[`pasofi.operation:customer:${customerId}:paid-receipt`]).toBe(saleId);
   await page.reload();
   await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code);
   await page.getByRole('button', { name: "Redeem this receipt's voucher" }).click(); await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible(); await expect(page.getByLabel('Private voucher')).toHaveCount(0);
@@ -357,7 +357,7 @@ for (const phase of ['initial session', 'MFA confirmation'] as const) {
       await page.getByLabel('Email', { exact: true }).fill('agent@staff.invalid'); await page.getByLabel('Password', { exact: true }).fill('long unique password here'); await page.getByRole('button', { name: 'Continue to verification' }).click(); await page.getByRole('button', { name: 'Create authenticator setup key' }).click(); await expect(page.getByTestId('mfa-setup-key')).toBeVisible(); await expect(page.getByRole('img', { name: 'Authenticator setup QR code' })).toBeVisible(); await page.getByLabel('Authenticator code').fill('123456'); await page.getByRole('button', { name: 'Verify authenticator' }).click();
     }
     await held;
-    await page.evaluate(() => { const channel = new BroadcastChannel('pamofi.staff-session'); channel.postMessage({ kind: 'signed_out' }); channel.close(); });
+    await page.evaluate(() => { const channel = new BroadcastChannel('pasofi.staff-session'); channel.postMessage({ kind: 'signed_out' }); channel.close(); });
     await expect(page.getByText('The staff account changed in another tab.', { exact: false })).toBeVisible();
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/staff/session' && result.status() === 200); release(); await (await response).finished();
     await page.getByLabel('Email', { exact: true }).fill('still-signed-out@staff.invalid');
@@ -493,7 +493,7 @@ test('an agent can switch from a paused cash site to an approved site without en
 
 test('a legacy committed sale retries its exact saved body without inventing cash evidence', async ({ page }) => {
   const key = '12345678-1234-4123-8123-123456789abc', legacy = { siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567' };
-  await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(`pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { staffId, key, legacy });
+  await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(`pasofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { staffId, key, legacy });
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
     if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 0 }] }); return true; }
@@ -587,7 +587,7 @@ for (const delivery of ['receipt', 'sms'] as const) {
 
 test('an old malformed pending sale is editable after its authoritative validation rejection', async ({ page }) => {
   const key = '12345678-1234-4123-8123-123456789abc', invalid = { siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABC' };
-  await page.addInitScript(({ staffId, key, invalid }) => sessionStorage.setItem(`pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(invalid) })), { staffId, key, invalid });
+  await page.addInitScript(({ staffId, key, invalid }) => sessionStorage.setItem(`pasofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(invalid) })), { staffId, key, invalid });
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
     if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }

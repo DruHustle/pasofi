@@ -23,7 +23,7 @@ Use Node 24 and each package's lockfile. Read
 and runs unit checks; its skipped database tests are not acceptance.
 The critical local gate is `node pasofi-backend/local-tools/verify.mjs
 --integration --browser` with five explicitly disposable loopback PostgreSQL
-URLs and `PAMOFI_TEST_CONFIRM_ISOLATED=1`. Never point these tests at runtime data.
+URLs and `PASOFI_TEST_CONFIRM_ISOLATED=1`. Never point these tests at runtime data.
 Run `npm --prefix pasofi-frontend/web run test:proxy` after proxy changes.
 On macOS keep distinct module basenames; casing alone must not distinguish modules.
 

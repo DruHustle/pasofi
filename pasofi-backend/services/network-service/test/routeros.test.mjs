@@ -8,7 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {RouterOS,configuredRouters} from '../dist/routeros.js';
 
 test('RouterOS requires validated HTTPS and independently confirms removal',{timeout:30000},async()=>{
- const dir=mkdtempSync(join(tmpdir(),'pamofi-router-rest-'));let server;
+ const dir=mkdtempSync(join(tmpdir(),'pasofi-router-rest-'));let server;
  try {
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'key'),'-out',join(dir,'cert'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:router.invalid,IP:127.0.0.1'],{stdio:'ignore'});
   chmodSync(join(dir,'cert'),0o444);
@@ -59,7 +59,7 @@ test('RouterOS requires validated HTTPS and independently confirms removal',{tim
  } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 test('router registry requires an absolute read-only file and validates entries',()=>{
- const dir=mkdtempSync(join(tmpdir(),'pamofi-router-registry-')),path=join(dir,'routers.json'),link=join(dir,'routers-link.json'),caDirectory=join(dir,'ca'),saved=process.env.ROUTEROS_ROUTERS_FILE;
+ const dir=mkdtempSync(join(tmpdir(),'pasofi-router-registry-')),path=join(dir,'routers.json'),link=join(dir,'routers-link.json'),caDirectory=join(dir,'ca'),saved=process.env.ROUTEROS_ROUTERS_FILE;
  mkdirSync(caDirectory,{mode:0o755});
  process.env.ROUTEROS_ROUTERS_FILE=path;
  const nasId='abcdefab-cdef-4abc-8abc-abcdefabcdef',caFile=join(caDirectory,nasId+'.pem');

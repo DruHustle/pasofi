@@ -27,12 +27,12 @@ The existing production overlay maps the following inputs into the identity serv
 
 | Production Compose input | Identity-service variable | Selected example |
 | --- | --- | --- |
-| `PAMOFI_STAFF_RESET_ENABLED` | `STAFF_RESET_DELIVERY_ENABLED` | `false` |
-| `PAMOFI_STAFF_RESET_QUALIFIED` | `STAFF_RESET_DELIVERY_QUALIFIED` | `false` |
-| `PAMOFI_STAFF_RESET_SMTP_HOST` | `STAFF_RESET_SMTP_HOST` | `smtp.resend.com` |
-| `PAMOFI_STAFF_RESET_SMTP_PORT` | `STAFF_RESET_SMTP_PORT` | `465` |
-| `PAMOFI_STAFF_RESET_SMTP_USER` | `STAFF_RESET_SMTP_USER` | `resend` |
-| `PAMOFI_STAFF_RESET_EMAIL_FROM` | `STAFF_RESET_EMAIL_FROM` | `notifications-pasofi@onesa.eu` |
+| `PASOFI_STAFF_RESET_ENABLED` | `STAFF_RESET_DELIVERY_ENABLED` | `false` |
+| `PASOFI_STAFF_RESET_QUALIFIED` | `STAFF_RESET_DELIVERY_QUALIFIED` | `false` |
+| `PASOFI_STAFF_RESET_SMTP_HOST` | `STAFF_RESET_SMTP_HOST` | `smtp.resend.com` |
+| `PASOFI_STAFF_RESET_SMTP_PORT` | `STAFF_RESET_SMTP_PORT` | `465` |
+| `PASOFI_STAFF_RESET_SMTP_USER` | `STAFF_RESET_SMTP_USER` | `resend` |
+| `PASOFI_STAFF_RESET_EMAIL_FROM` | `STAFF_RESET_EMAIL_FROM` | `notifications-pasofi@onesa.eu` |
 
 The sender must be a bare address; this transport does not accept a display name
 in that field. Resend's documented SMTP password is an API key. Keep an independently

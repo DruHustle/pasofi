@@ -9,7 +9,7 @@ public class CustomerApiPolicyTest {
     private static final String ID = "17c4d8af-3950-44e1-84a0-f8b4d38c0862";
     private static final String TOKEN = repeat('T', 43);
     private static final long NOW = 1_700_000_000_000L;
-    private static final String COOKIE = "__Host-pamofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000";
+    private static final String COOKIE = "__Host-pasofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000";
     private static String repeat(char character, int count) { char[] value = new char[count]; Arrays.fill(value, character); return new String(value); }
     private static CustomerApiPolicy.Options request(String method, String path) {
         String kind = path.endsWith("/pdf") || path.equals("/api/invoice-downloads") ? "pdf" : "json";
@@ -114,8 +114,8 @@ public class CustomerApiPolicyTest {
     @Test public void rejectsStaffInternalRedirectAndTraversalTargetsBeforeNetworking() {
         for (String path : new String[]{"/api/staff/session", "/api/staff/invoices/" + ID + "/pdf", "/api/admin/routers", "/api/internal/v1/session",
             "/api/callbacks/stripe", "https://elsewhere.test/api/session", "//elsewhere.test/api/session", "/api/../api/session", "/api/%2e%2e/session",
-            "/api/%73ession", "/api/session#fragment", "/api/session\\extra", "/api//session", "/api/session\n", "/api/session?__pamofi_path=session",
-            "/api/session?path=session", "/api/gateway?__pamofi_path=session"}) assertNull(path, request("GET", path));
+            "/api/%73ession", "/api/session#fragment", "/api/session\\extra", "/api//session", "/api/session\n", "/api/session?__pasofi_path=session",
+            "/api/session?path=session", "/api/gateway?__pasofi_path=session"}) assertNull(path, request("GET", path));
         assertNull(request("GET", "/api/session?"));
         assertNull(request("POST", "/api/orders/" + ID + "/demo-confirm"));
         assertNull(request("POST", "/api/staff/login"));
@@ -179,12 +179,14 @@ public class CustomerApiPolicyTest {
         rejectsCookie(COOKIE, request("POST", "/api/recovery"), 401);
         rejectsCookie(COOKIE, request("POST", "/api/handoff"), 200);
         rejectsCookie(COOKIE, request("DELETE", "/api/session"), 204);
+        assertEquals(TOKEN, CustomerApiPolicy.cookieUpdate(Collections.singletonList(COOKIE.replace("__Host-pasofi_session=", "__Host-pamofi_session=")),
+            request("POST", "/api/session"), 201, NOW).token);
         assertNull(CustomerApiPolicy.cookieUpdate(Collections.<String>emptyList(), request("GET", "/api/session"), 200, NOW));
     }
 
     @Test public void rejectsForeignDuplicateCrossDomainInsecureAndOverscopedCookies() {
         CustomerApiPolicy.Options create = request("POST", "/api/session");
-        for (String cookie : new String[]{COOKIE.replace("__Host-pamofi_session", "__Host-pamofi_staff_session"), COOKIE + "; Domain=api.pasofi.test",
+        for (String cookie : new String[]{COOKIE.replace("__Host-pasofi_session", "__Host-pasofi_staff_session"), COOKIE + "; Domain=api.pasofi.test",
             COOKIE.replace("Secure; ", ""), COOKIE.replace("HttpOnly; ", ""), COOKIE.replace("Path=/", "Path=/api"), COOKIE.replace("SameSite=Lax", "SameSite=None"),
             COOKIE + "; Path=/", COOKIE + "; Priority=High", COOKIE.replace(TOKEN, "invalid"), COOKIE.replace("2592000", "2592001"),
             COOKIE.replace("; Max-Age=2592000", ""), COOKIE.replace("2592000", "0"), COOKIE + "; Expires=not-a-date", COOKIE + "\r\n"}) rejectsCookie(cookie, create, 201);
@@ -193,7 +195,7 @@ public class CustomerApiPolicyTest {
     }
 
     @Test public void onlyConfirmedLogoutCanClearTheHostCookie() {
-        String clear = "__Host-pamofi_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+        String clear = "__Host-pasofi_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
         CustomerApiPolicy.Options logout = request("DELETE", "/api/session");
         CustomerApiPolicy.CookieUpdate value = CustomerApiPolicy.cookieUpdate(Collections.singletonList(clear), logout, 204, NOW);
         assertNull(value.token); assertEquals(0, value.expiresAt);

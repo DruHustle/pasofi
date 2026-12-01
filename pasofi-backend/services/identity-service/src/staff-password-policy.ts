@@ -8,5 +8,5 @@ const estimator = new ZxcvbnFactory({ dictionary: { ...common.dictionary, ...eng
 export function strongStaffPassword(password: string, email: string, name = ''): boolean {
   const length = [...password].length;
   if (length < 18 || length > 128 || !/\S/.test(password) || /[\r\n]/.test(password)) return false;
-  return estimator.check(password, [email, email.split('@')[0], name, 'pamofi', 'onesa']).score >= 3;
+  return estimator.check(password, [email, email.split('@')[0], name, 'pasofi', 'onesa']).score >= 3;
 }

@@ -72,7 +72,7 @@ test('a confirmed minimum-charge rejection explains that no payment started and 
  await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeEnabled();
  expect(f.checkoutKeys).toHaveLength(1);
  expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(0);
- expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('pamofi.operation:')))).toEqual([]);
+ expect(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('pasofi.operation:')))).toEqual([]);
 });
 
 for(const state of ['unknown','mixed'] as const)test(`${state} payment status retains safe retry without claiming no payment was created`,async({page})=>{

@@ -42,7 +42,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "/api/gateway?__pamofi_path=:path*"
+      "destination": "/api/gateway?__pasofi_path=:path*"
     },
     {
       "source": "/handoff",

@@ -96,8 +96,8 @@ export async function checkOnesaSigningKeys({configuration,fetcher=fetch}){
   return {status:'current',pinnedCount:pinned.size,liveCount:live.size};
  }catch{return {status:'unavailable',problem:'onesa:signing_keys_unavailable'};}
 }
-export function checkBackup(rows,{now=Date.now()/1000,maxAgeHours=30}={}){
- const stanza=rows.find(row=>row.name==='pamofi');
+export function checkBackup(rows,{now=Date.now()/1000,maxAgeHours=30,stanzaName='pasofi'}={}){
+ const stanza=rows.find(row=>row.name===stanzaName);
  if(!stanza||stanza.status?.code!==0||!Array.isArray(stanza.backup))return {ok:false,problem:'backup:repository_unavailable_or_empty'};
  const successful=stanza.backup.filter(item=>item.error!==true&&Number.isFinite(item.timestamp?.stop));
  const latest=Math.max(0,...successful.map(item=>item.timestamp.stop)),ageSeconds=now-latest;
@@ -145,16 +145,16 @@ async function main(){
  const args=process.argv.slice(2);if(args.some(arg=>!['--with-backups','--queues'].includes(arg)))throw Error('Usage: node check.mjs [--with-backups] [--queues]');
  const backup=args.includes('--with-backups'),queues=args.includes('--queues');
  const cwd=resolve(dirname(fileURLToPath(import.meta.url)),'../production');
- const file=process.env.PAMOFI_OPERATIONS_COMPOSE_FILE,project=process.env.PAMOFI_OPERATIONS_PROJECT;
- if(file&&!isAbsolute(file))throw Error('PAMOFI_OPERATIONS_COMPOSE_FILE must be an absolute rendered configuration path');
- if(project&&!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(project))throw Error('Invalid PAMOFI_OPERATIONS_PROJECT');
+ const file=process.env.PASOFI_OPERATIONS_COMPOSE_FILE,project=process.env.PASOFI_OPERATIONS_PROJECT;
+ if(file&&!isAbsolute(file))throw Error('PASOFI_OPERATIONS_COMPOSE_FILE must be an absolute rendered configuration path');
+ if(project&&!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(project))throw Error('Invalid PASOFI_OPERATIONS_PROJECT');
  const compose=['compose',...(project?['--project-name',project]:[]),'-f',file||'compose.yaml',...(backup&&!file?['-f','../backup-production/compose.yaml']:[])];
  function docker(command,timeout=15000){
   const result=spawnSync('docker',[...compose,...command],{cwd,encoding:'utf8',timeout,maxBuffer:1024*1024});
   if(result.error||result.status!==0)throw Error('docker_diagnostic_unavailable');return result.stdout;
  }
- const report={checkedAt:new Date().toISOString(),...checkContainers(parseRecords(docker(['ps','--all','--format','json'])),{radiusBind:process.env.PAMOFI_OPERATIONS_RADIUS_BIND||undefined}),publicHttps:false,queues:queues?{}:'not_checked',backup:backup?{}:'not_checked'};
- const https=await checkHttpsOrigins({gatewayOrigin:process.env.PAMOFI_MONITOR_ORIGIN||`https://${process.env.PAMOFI_PUBLIC_HOST||''}`,frontendOrigin:process.env.PAMOFI_MONITOR_FRONTEND_ORIGIN});
+ const report={checkedAt:new Date().toISOString(),...checkContainers(parseRecords(docker(['ps','--all','--format','json'])),{radiusBind:process.env.PASOFI_OPERATIONS_RADIUS_BIND||undefined}),publicHttps:false,queues:queues?{}:'not_checked',backup:backup?{}:'not_checked'};
+ const https=await checkHttpsOrigins({gatewayOrigin:process.env.PASOFI_MONITOR_ORIGIN||`https://${process.env.PASOFI_PUBLIC_HOST||''}`,frontendOrigin:process.env.PASOFI_MONITOR_FRONTEND_ORIGIN});
  report.publicHttps=https.ok;report.splitFrontend=https.split;if(!https.ok)report.problems.push(https.problem);
  try{
   const program="process.stdout.write(JSON.stringify({mode:process.env.PASOFI_ONESA_MODE,issuer:process.env.PASOFI_ONESA_ISSUER,pinned:process.env.PASOFI_ONESA_PUBLIC_JWKS}))";
@@ -174,8 +174,10 @@ async function main(){
  }
  if(backup){
   try{
-   const maxAgeHours=Number(process.env.PAMOFI_BACKUP_MAX_AGE_HOURS||30);if(!Number.isFinite(maxAgeHours)||maxAgeHours<1||maxAgeHours>168)throw Error();
-   report.backup=checkBackup(parseRecords(docker(['exec','-T','--user','postgres','postgres','pgbackrest','--stanza=pamofi','--output=json','info'],45000)),{maxAgeHours});
+   const maxAgeHours=Number(process.env.PASOFI_BACKUP_MAX_AGE_HOURS||30);if(!Number.isFinite(maxAgeHours)||maxAgeHours<1||maxAgeHours>168)throw Error();
+   const stanzaName=process.env.PASOFI_BACKUP_STANZA||'pasofi';
+   if(!['pasofi','pamofi'].includes(stanzaName))throw Error('Invalid backup stanza');
+   report.backup=checkBackup(parseRecords(docker(['exec','-T','--user','postgres','postgres','pgbackrest',`--stanza=${stanzaName}`,'--output=json','info'],45000)),{maxAgeHours,stanzaName});
    if(!report.backup.ok)report.problems.push(report.backup.problem);
   }catch{report.problems.push('backup:check_unavailable');}
  }

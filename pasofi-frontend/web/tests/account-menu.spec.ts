@@ -211,7 +211,7 @@ test('a delayed account-menu response cannot restore the previous email after an
   state.customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   state.email = 'another.member@example.invalid';
   await page.evaluate(() => {
-    const channel = new BroadcastChannel('pamofi.session');
+    const channel = new BroadcastChannel('pasofi.session');
     channel.postMessage('recovered');
     channel.close();
   });

@@ -15,7 +15,7 @@ import { checkHttpsOrigins } from '../operations/check.mjs';
 
 const [tlsPort, plainPort, secrets] = process.argv.slice(2);
 assert.ok(/^\d+$/.test(tlsPort) && /^\d+$/.test(plainPort) && secrets, 'Use the disposable split-host lab runner.');
-const frontendHost = 'pamofi.test', oracleHost = 'api.pamofi.test';
+const frontendHost = 'pasofi.test', oracleHost = 'api.pasofi.test';
 const frontendOrigin = 'https://' + frontendHost, oracleOrigin = 'https://' + oracleHost;
 const ca = await readFile(join(secrets, 'internal_ca'));
 const proxyToken = (await readFile(join(secrets, 'vercel_proxy_token'), 'utf8')).trim();
@@ -24,7 +24,7 @@ const forwarded = [];
 let checks = 0, frontendPort;
 function check(actual, expected, message) { assert.equal(actual, expected, message); checks++; }
 const handler = createProxyHandler({
-  env: { VERCEL: '1', NODEJS_HELPERS: '0', PAMOFI_PUBLIC_ORIGIN: frontendOrigin, PAMOFI_ORACLE_API_ORIGIN: oracleOrigin, PAMOFI_VERCEL_PROXY_TOKEN: proxyToken },
+  env: { VERCEL: '1', NODEJS_HELPERS: '0', PASOFI_PUBLIC_ORIGIN: frontendOrigin, PASOFI_ORACLE_API_ORIGIN: oracleOrigin, PASOFI_VERCEL_PROXY_TOKEN: proxyToken },
   request(url, options, callback) {
     assert.equal(url.origin, oracleOrigin);
     assert.equal(options.rejectUnauthorized, true);
@@ -48,7 +48,7 @@ function request(path, {
     const headers = {
       host, ...(requestOrigin ? { origin: requestOrigin } : {}), ...(cookie ? { cookie } : {}),
       ...(retrySecret ? { 'idempotency-key': retrySecret } : {}),
-      ...(direct ? { 'x-pamofi-client-ip': ip, ...(authorized ? { 'x-pamofi-proxy-token': proxyToken } : {}) } : { 'x-vercel-forwarded-for': ip }),
+      ...(direct ? { 'x-pasofi-client-ip': ip, ...(authorized ? { 'x-pasofi-proxy-token': proxyToken } : {}) } : { 'x-vercel-forwarded-for': ip }),
       ...(payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }),
       ...extraHeaders,
     };
@@ -79,7 +79,7 @@ function secureCookies(response) {
 }
 function privateResponse(response) {
   assert.match(response.headers['cache-control'], /no-store/);
-  check(response.headers['x-pamofi-proxy-token'], undefined); check(response.headers['x-pamofi-client-ip'], undefined);
+  check(response.headers['x-pasofi-proxy-token'], undefined); check(response.headers['x-pasofi-client-ip'], undefined);
   check(response.text.includes(proxyToken), false); checks++;
 }
 try {
@@ -97,7 +97,7 @@ try {
   for (const path of ['/', '/handoff', '/internal/v1/session', '/v1/session']) check((await request(path, { direct: true, authorized: true })).status, 404);
   for (const path of ['/api/session', '/api/capabilities', '/api/internal/v1/session']) check((await request(path, { direct: true })).status, 403);
   for (const token of ['f'.repeat(63), proxyToken.toUpperCase(), proxyToken + ', ' + proxyToken]) {
-    check((await request('/api/capabilities', { direct: true, extraHeaders: { 'x-pamofi-proxy-token': token } })).status, 403);
+    check((await request('/api/capabilities', { direct: true, extraHeaders: { 'x-pasofi-proxy-token': token } })).status, 403);
   }
   for (const ip of ['', 'not-an-ip', '999.1.1.1', '203.0.113.10, 203.0.113.11', '203.0.113.10:123', '2001:DB8::1', '2001:0db8::1', 'fe80::1%eth0', '::ffff:192.0.2.1']) {
     check((await request('/api/capabilities', { direct: true, authorized: true, ip })).status, 400, 'Oracle must reject malformed or noncanonical client identity');
@@ -121,7 +121,7 @@ try {
   const retrySecret = randomBytes(32).toString('base64url');
   response = await request('/api/session', { method: 'POST', rawBody: '{  }', retrySecret }); check(response.status, 201);
   privateResponse(response); secureCookies(response);
-  let customerCookie = cookie(response, '__Host-pamofi_session');
+  let customerCookie = cookie(response, '__Host-pasofi_session');
   const customerId = JSON.parse(response.text).customerId; assert.ok(customerCookie); checks++;
   check(forwarded.at(-1).headers['content-length'], '4');
   response = await request('/api/session', { method: 'POST', body: {}, retrySecret });
@@ -133,18 +133,18 @@ try {
   const handoff = JSON.parse(response.text); check(handoff.continueUrl, frontendOrigin + '/handoff'); check(handoff.continueUrl.includes(handoff.handoffCode), false);
   response = await request('/api/handoff/redeem', { method: 'POST', body: { handoffCode: handoff.handoffCode } }); check(response.status, 200);
   check(JSON.parse(response.text).customerId, customerId);
-  customerCookie = cookie(response, '__Host-pamofi_session');
+  customerCookie = cookie(response, '__Host-pasofi_session');
   check((await request('/api/handoff/redeem', { method: 'POST', body: { handoffCode: handoff.handoffCode } })).status, 401);
 
   response = await request('/api/staff/password-reset/availability'); check(response.status, 200); check(JSON.parse(response.text).enabled, false);
-  response = await request('/api/staff/password-reset/request', { method: 'POST', body: { email: 'operator@pamofi.invalid' } }); check(response.status, 403);
+  response = await request('/api/staff/password-reset/request', { method: 'POST', body: { email: 'operator@pasofi.invalid' } }); check(response.status, 403);
   check(JSON.parse(response.text).error,'portal_sign_in_required');
   const admin = await signIn(request,'admin'); secureCookies(admin.response);
   check(admin.data.role, 'admin'); check(admin.data.mfaVerified, true);
   response = await request('/api/staff/users', { cookie: admin.cookie }); check(response.status, 200); check(JSON.parse(response.text).users.length, 2);
-  response = await request('/api/gateway?__pamofi_path=staff%2Fusers&path=staff%2Fusers', { cookie: admin.cookie }); check(response.status, 200); check(JSON.parse(response.text).users.length, 2);
+  response = await request('/api/gateway?__pasofi_path=staff%2Fusers&path=staff%2Fusers', { cookie: admin.cookie }); check(response.status, 200); check(JSON.parse(response.text).users.length, 2);
   check(forwarded.at(-1).target, '/api/staff/users');
-  response = await request('/api/gateway?__pamofi_path=staff%2Faudit&path=staff%2Fusers', { cookie: admin.cookie }); check(response.status, 400);
+  response = await request('/api/gateway?__pasofi_path=staff%2Faudit&path=staff%2Fusers', { cookie: admin.cookie }); check(response.status, 400);
   response = await request('/api/staff/audit', { cookie: admin.cookie }); check(response.status, 200); check(JSON.parse(response.text).events[0].action, 'bootstrap');
   response = await request('/api/staff/users/' + admin.data.staffId + '/recover-mfa', { method: 'POST', cookie: admin.cookie, body: { expectedVersion: admin.data.version, reason: 'Verify self recovery remains forbidden' } }); check(response.status, 409); check(JSON.parse(response.text).error, 'self_recovery_rejected');
   check((await request('/api/admin/bundles', { cookie: admin.cookie })).status, 200);
@@ -153,7 +153,7 @@ try {
   response = await request('/api/admin/bundles/' + bundleId, { method: 'PATCH', cookie: admin.cookie, body: { published: true, reason: 'Disposable split-host publication qualification' } }); check(response.status, 200);
   response = await request('/api/bundles'); check(response.status, 200); check(JSON.parse(response.text).products.some(product => product.id === bundleId), true);
   response = await request('/api/admin/sites', { method: 'POST', cookie: admin.cookie, body: { id: siteId, name: 'Isolated split-host lab site' } }); check(response.status, 201);
-  const agentEmail = 'agent@pamofi.invalid';
+  const agentEmail = 'agent@pasofi.invalid';
   response = await request('/api/staff/register', { method:'POST', body:{email:agentEmail,password,displayName:'Disposable agent'} });
   check(response.status,403); check(JSON.parse(response.text).error,'portal_sign_in_required');
   await signIn(request,'agent',401);
@@ -235,7 +235,7 @@ try {
   // Two callers share this proxy listener but keep independent real API limits.
   // Ordinary forwarded headers and spoofed trust headers never select a bucket.
   for (let attempt = 0; attempt < 11; attempt++) {
-    response = await request('/api/handoff', { method: 'POST', body: {}, ip: '198.51.100.20', extraHeaders: { 'x-forwarded-for': '192.0.2.' + (attempt + 1), 'x-real-ip': '192.0.2.' + (attempt + 1), 'x-pamofi-proxy-token': 'attacker', 'x-pamofi-client-ip': '192.0.2.' + (attempt + 1) } });
+    response = await request('/api/handoff', { method: 'POST', body: {}, ip: '198.51.100.20', extraHeaders: { 'x-forwarded-for': '192.0.2.' + (attempt + 1), 'x-real-ip': '192.0.2.' + (attempt + 1), 'x-pasofi-proxy-token': 'attacker', 'x-pasofi-client-ip': '192.0.2.' + (attempt + 1) } });
     check(response.status, attempt < 10 ? 401 : 429, 'rate limit follows the Vercel-owned caller address');
   }
   assert.ok(Number(response.headers['retry-after']) > 0); checks++;

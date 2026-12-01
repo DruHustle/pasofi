@@ -69,8 +69,8 @@ Use [direct-plan.example.json](direct-plan.example.json) for IPv4 or [direct-ipv
 3. With the exact interface creation approved and local recovery available, create a fresh **disabled** router interface. RouterOS generates and retains its key. For the example port only:
 
    ```routeros
-   /interface wireguard add name=pamofi-management listen-port=51820 disabled=yes
-   :put [/interface wireguard get [find where name="pamofi-management"] public-key]
+   /interface wireguard add name=pasofi-management listen-port=51820 disabled=yes
+   :put [/interface wireguard get [find where name="pasofi-management"] public-key]
    ```
 
    Read only the public key and insert it into the plan. Do not export private keys or paste them into chat/Git. If this interface already exists, inspect it instead of creating a duplicate. The generated preflight rejects existing peers, addresses, routes, interface-list/bridge membership and prior tagged configuration. A rejection requires review of the existing state, not removal of safeguards.
@@ -81,7 +81,7 @@ Use [direct-plan.example.json](direct-plan.example.json) for IPv4 or [direct-ipv
 Then generate a new private review directory:
 
 ```sh
-node pasofi-backend/infra/remote-access/plan.mjs /private/direct-plan.json /private/pamofi-direct-review
+node pasofi-backend/infra/remote-access/plan.mjs /private/direct-plan.json /private/pasofi-direct-review
 ```
 
 Outputs are `router-management.rsc.review`, `client-wireguard.conf.review` and `review.json`. The directory is mode `0700`; files are `0600`; existing paths are never overwritten. Unknown input fields, private-key fields, malformed/noncanonical keys, reserved endpoints, injected commands and network overlaps are rejected before output is created. Public-key formatting cannot establish key ownership; compare against the actual devices.
@@ -120,7 +120,7 @@ The MikroTik initiates an outbound WireGuard peer connection to the selected Lin
 Inspect the hub's existing interfaces, routes, firewall manager, UDP listeners, advertised routes and service dependencies. Preserve all existing applications and SSH recovery restrictions. Generate the server WireGuard key locally with restricted permissions; the private key stays on the server. Authenticate Tailscale interactively and verify the exact account. Prepare the router interface disabled as above, with a distinct unused local listen port if needed. The hub's `port` field is its **server** UDP endpoint, not a command to change the router listen port.
 
 ```sh
-node pasofi-backend/infra/remote-access/plan.mjs /private/public-plan.json /private/pamofi-hub-review
+node pasofi-backend/infra/remote-access/plan.mjs /private/public-plan.json /private/pasofi-hub-review
 ```
 
 The hub plan adds `server-wireguard.conf.review`, `tailscale-policy-fragment.json` and `route-command.txt`. Substitute the server private key only on that server. Retain Tailscale's default subnet SNAT so the router sees only the approved hub tunnel source. With the host's existing firewall manager, allow only the chosen TCP traffic from `tailscale0` to the router `/32`, allow established return traffic and deny all other forwarding on this management path. The router guards do not replace the hub firewall or tailnet policy.

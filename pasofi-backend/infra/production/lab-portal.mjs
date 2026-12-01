@@ -7,9 +7,9 @@ import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const issuer = 'https://portal.pamofi.test:8443/api/v1/identity';
+export const issuer = 'https://portal.pasofi.test:8443/api/v1/identity';
 export const clientId = 'synthetic_pasofi_production_lab';
-export const callback = 'https://pamofi.test/onesa-callback.html';
+export const callback = 'https://pasofi.test/onesa-callback.html';
 export const agentSubject = '546af9ce-4491-4c60-97cf-32b117efc47a';
 const subjects = { admin:'31a7df94-a5a9-41d1-99a5-3a9dab083a2c', agent:agentSubject };
 const opaque = () => randomBytes(32).toString('base64url');
@@ -39,7 +39,7 @@ export async function signIn(request, profile, expectedStatus = 200) {
   assert.equal(response.status,expectedStatus,response.text);
   assert.equal((await request('/api/staff/onesa/complete',complete)).status,401);
   if (expectedStatus !== 200) return;
-  const session = response.headers['set-cookie'].find(value => value.startsWith('__Host-pamofi_staff_session='));
+  const session = response.headers['set-cookie'].find(value => value.startsWith('__Host-pasofi_staff_session='));
   assert.match(session,/; Secure/i);
   assert.match(session,/; HttpOnly/i);
   const cookie = session.split(';')[0];
@@ -92,7 +92,7 @@ export function portalServer({ key, cert, secret, selection, issuerUrl = issuer 
         const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
         const input = part({alg:'RS256',kid:'fixture'}) + '.' + part({...claims,nonce:flow.nonce});
         const token = opaque();
-        tokens.set(token,{...claims,active:true,email_verified:true,email:flow.profile+'@pamofi.invalid',name:'Lab '+flow.profile,
+        tokens.set(token,{...claims,active:true,email_verified:true,email:flow.profile+'@pasofi.invalid',name:'Lab '+flow.profile,
           amr:['pwd','otp'],onesa_applications:['pasofi'],onesa_roles:[admin?'global_admin':'member'],onesa_product_roles:{pasofi:admin?'admin':'customer'}});
         return json(200,{access_token:token,token_type:'Bearer',expires_in:600,id_token:input+'.'+sign('sha256',Buffer.from(input),privateKey).toString('base64url')});
       }

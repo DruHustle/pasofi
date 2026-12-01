@@ -33,7 +33,7 @@ function parseClass(body:RadiusInput) {
   decoded=Buffer.from(v.slice(2),'hex').toString('utf8');
  }
  const parts=decoded.split(':');
- if(parts.length!==3 || parts[0]!=='pamofi' || !uuid.test(parts[1]) || !uuid.test(parts[2])) throw new RadiusInvalid();
+ if(parts.length!==3 || !['pasofi','pamofi'].includes(parts[0]) || !uuid.test(parts[1]) || !uuid.test(parts[2])) throw new RadiusInvalid();
  return {grantId:parts[1],generation:parts[2]};
 }
 export function paidRateReply(policy='5M/15M'):Record<string,string> {
@@ -60,13 +60,13 @@ export function grantRadiusReply(grant:Record<string,unknown>,version:AccessCont
  }
  const deadline=Date.parse(grant.deadline),remaining=Math.floor((deadline-now)/1000)-30;
  if(!Number.isFinite(deadline)||!Number.isSafeInteger(remaining)||remaining<=0||remaining>86400)throw new RadiusInvalid();
- const correlation=Buffer.from(`pamofi:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
+ const correlation=Buffer.from(`pasofi:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
  return {'reply:Class':{value:[`0x${correlation}`],do_xlat:false},'reply:Session-Timeout':remaining,'reply:Acct-Interim-Interval':60,
    ...(bytes===null?{}:{'reply:Mikrotik-Total-Limit':Number(bytes&0xffffffffn),'reply:Mikrotik-Total-Limit-Gigawords':Number(bytes>>32n)})};
 }
 export function buildRadiusApp(options:Options) {
  const demo=process.env.APP_ENV==='demo'&&process.env.NODE_ENV==='development';
- if(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PAMOFI_RADIUS_QUALIFIED!=='true') throw new Error('radius_not_qualified');
+ if(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PASOFI_RADIUS_QUALIFIED!=='true') throw new Error('radius_not_qualified');
  const upstream=new URL(options.prepaidUrl);
  if((upstream.protocol!=='https:'&&!(demo&&upstream.protocol==='http:')) || upstream.username || upstream.password || upstream.pathname!=='/' || upstream.search || upstream.hash || Buffer.byteLength(options.networkSecret)<32 || (!demo&&options.networkSecret.startsWith('DEMO_ONLY'))) throw new Error('invalid_radius_configuration');
  const normalized=options.clientFingerprint.replaceAll(':','').toLowerCase();
@@ -80,7 +80,10 @@ export function buildRadiusApp(options:Options) {
   const peer=socket.getPeerCertificate();
   const fingerprint=peer.fingerprint256?.replaceAll(':','').toLowerCase();
   if(!fingerprint || !/^[a-f0-9]{64}$/.test(fingerprint) || !timingSafeEqual(expectedFingerprint,Buffer.from(fingerprint,'hex'))) throw new RadiusInvalid();
-  const name=request.headers['x-pamofi-nas'];
+  // Old FreeRADIUS transports may still be delivering accounting during a rolling update.
+  const canonical=request.headers['x-pasofi-nas'],legacy=request.headers['x-pamofi-nas'];
+  if(canonical!==undefined && legacy!==undefined && canonical!==legacy) throw new RadiusInvalid();
+  const name=canonical??legacy;
   if(typeof name!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) throw new RadiusInvalid();
   const result=await options.pool.query('SELECT id,site_id,client_name FROM radius_nas WHERE client_name=$1 AND enabled=true',[name]);
   if(result.rowCount!==1) throw new RadiusInvalid();
@@ -97,7 +100,7 @@ export function buildRadiusApp(options:Options) {
   try {
    // Pausing customer service must reject new Access-Accepts while leaving the
    // accounting endpoint live so existing sessions can still be settled.
-   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
+   if(process.env.PASOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    const nas=await registeredNas(request),body=request.body;
    const name=value(body,'User-Name'),password=value(body,'User-Password'),sessionId=value(body,'Acct-Session-Id');
    if(!/^[A-Za-z0-9_-]{16,128}$/.test(name) || !/^[A-Za-z0-9_-]{32,128}$/.test(password) || !session.test(sessionId)) throw new RadiusInvalid();
@@ -109,7 +112,7 @@ export function buildRadiusApp(options:Options) {
    const version:AccessContractVersion=credential.access_contract_version;
    if(version!==1&&version!==2)throw new RadiusInvalid();
    const grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId});
-   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
+   if(process.env.PASOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    // Revocation, expiry or a NAS registry change can occur while the ledger
    // request is in flight. Recheck the live local authority before emitting
    // Access-Accept; a stale successful grant response is not sufficient.

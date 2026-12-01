@@ -4,14 +4,14 @@
 # container's own filesystem before invoking the selected image's entrypoint.
 # The official entrypoint runs it only when initializing an empty cluster.
 set -eu
-cp /opt/pamofi/init.sh /docker-entrypoint-initdb.d/10-pamofi.sh
-chmod 755 /docker-entrypoint-initdb.d/10-pamofi.sh
+cp /opt/pasofi/init.sh /docker-entrypoint-initdb.d/10-pasofi.sh
+chmod 755 /docker-entrypoint-initdb.d/10-pasofi.sh
 # The production backup image must render its private pgBackRest configuration
 # before PostgreSQL starts. Do not silently bypass that wrapper: WAL archiving
 # would fail while PostgreSQL could otherwise appear healthy.
-if [ -e /usr/local/bin/pamofi-backup-entrypoint ]; then
-  [ -x /usr/local/bin/pamofi-backup-entrypoint ] || { echo 'Backup entrypoint is not executable.' >&2; exit 1; }
-  exec /usr/local/bin/pamofi-backup-entrypoint "$@"
+if [ -e /usr/local/bin/pasofi-backup-entrypoint ]; then
+  [ -x /usr/local/bin/pasofi-backup-entrypoint ] || { echo 'Backup entrypoint is not executable.' >&2; exit 1; }
+  exec /usr/local/bin/pasofi-backup-entrypoint "$@"
 fi
 if [ -n "${PGBACKREST_CONFIG:-}" ]; then
   echo 'Backup configuration is set but the backup entrypoint is missing.' >&2

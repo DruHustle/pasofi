@@ -11,7 +11,7 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {sellVoucher} from '../dist/vouchers.js';
 import {loadDeliveryKeys} from '../dist/delivery-crypto.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const identitySecret='test_identity_secret_at_least_32_bytes',deliverySecret='test_delivery_secret_at_least_32_bytes';
 const origin='http://localhost:5173';
 async function setup(options={}){
@@ -32,11 +32,11 @@ async function setup(options={}){
   res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));
  }catch{res.writeHead(401);res.end('{}');}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:`http://127.0.0.1:${server.address().port}`,INTERNAL_IDENTITY_SECRET:identitySecret,INTERNAL_DELIVERY_SECRET:deliverySecret,PUBLIC_ORIGIN:origin,PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:'false',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PAMOFI_AGENT_COMMISSION_BPS:'1000',PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_MODE:'mock',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_SMS_DELIVERY_ENABLED:'false',...(options.env??{})};
+ const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:`http://127.0.0.1:${server.address().port}`,INTERNAL_IDENTITY_SECRET:identitySecret,INTERNAL_DELIVERY_SECRET:deliverySecret,PUBLIC_ORIGIN:origin,PASOFI_COMMERCE_ENABLED:'true',PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:'false',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PASOFI_AGENT_COMMISSION_BPS:'1000',PASOFI_PAYMENTS_ENABLED:'true',PASOFI_PAYMENT_MODE:'mock',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PASOFI_SMS_DELIVERY_ENABLED:'false',...(options.env??{})};
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);const app=buildApp();
  const call=(method,path,body,who='admin',key=randomUUID())=>app.inject({method,url:path,headers:{origin,cookie:who.startsWith('customer')?`customer=${who==='customer2'?'other':'main'}`:`staff=${who}`,'idempotency-key':key},...(body===undefined?{}:{payload:body})});
  async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[site,otherSite]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
- await call('POST','/v1/admin/sites',{id:site,name:options.siteName??'Test site one'});await call('POST','/v1/admin/sites',{id:otherSite,name:'Test site two'});if(options.shifts!==false&&env.PAMOFI_COMMERCE_ENABLED==='true'){for(const who of ['agent','other'])for(const siteId of staff[who].siteIds){const opened=await call('POST','/v1/staff/cash-shifts',{siteId,currency:'USD',openingMinor:0},who);assert.equal(opened.statusCode,201);}}return {pool,app,call,cleanup,site,otherSite,customer,otherCustomer,admin,agent,otherAgent,support,staff,targetIdentity};
+ await call('POST','/v1/admin/sites',{id:site,name:options.siteName??'Test site one'});await call('POST','/v1/admin/sites',{id:otherSite,name:'Test site two'});if(options.shifts!==false&&env.PASOFI_COMMERCE_ENABLED==='true'){for(const who of ['agent','other'])for(const siteId of staff[who].siteIds){const opened=await call('POST','/v1/staff/cash-shifts',{siteId,currency:'USD',openingMinor:0},who);assert.equal(opened.statusCode,201);}}return {pool,app,call,cleanup,site,otherSite,customer,otherCustomer,admin,agent,otherAgent,support,staff,targetIdentity};
 }
 test('a global sales pause preserves exact retries and private paid receipts without issuing new vouchers',{skip:!url},async()=>{
  const f=await setup(),key=randomUUID();
@@ -50,7 +50,7 @@ test('a global sales pause preserves exact retries and private paid receipts wit
   const receiptPath=`/v1/staff/sales/${sale.id}/receipt`,pairPath=`/v1/receipt-pairings/${pairing.id}`;
   const receipt=(await f.call('GET',receiptPath,undefined,'agent')).json().receipt;
   assert.ok(receipt.voucher.code);
-  process.env.PAMOFI_COMMERCE_ENABLED='false';
+  process.env.PASOFI_COMMERCE_ENABLED='false';
   paused=buildApp();
   const read=(path,cookie)=>paused.inject({url:path,headers:{cookie}});
   const retry=(attemptKey,body=payload)=>paused.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,cookie:'staff=agent','idempotency-key':attemptKey},payload:body});
@@ -70,7 +70,7 @@ test('a global sales pause preserves exact retries and private paid receipts wit
 
   // A separately approved voucher recovery gate does not reopen sales, stock,
   // payment collection or receipt pairing while global commerce remains paused.
-  process.env.PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED='true';
+  process.env.PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED='true';
   const recovery=buildApp();
   try{
     const recoveredCaps=(await recovery.inject({url:'/v1/capabilities'})).json();
@@ -110,7 +110,7 @@ test('configured migration origin reaches the authenticated guard and foreign or
  }finally{await f.cleanup();}
 });
 test('sales location status requires current approved admin MFA and origin even while commerce is disabled',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false',PAMOFI_PAYMENTS_ENABLED:'false',VOUCHER_DELIVERY_KEYS_JSON:''}});
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false',PASOFI_PAYMENTS_ENABLED:'false',VOUCHER_DELIVERY_KEYS_JSON:''}});
  try{
   const capabilities=(await f.call('GET','/v1/capabilities')).json();assert.equal(capabilities.salesLocationStatus,true);assert.equal(capabilities.staffSales,false);assert.equal(capabilities.networkAccess,false);
   const path=`/v1/admin/sites/${f.site}`,body={enabled:false,expectedVersion:'1',reason:'Pause new sales during commissioning'};
@@ -126,7 +126,7 @@ test('sales location status requires current approved admin MFA and origin even 
  }finally{await f.cleanup();}
 });
 test('sales location status validates the exact reviewed request without changing or auditing rejected input',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false'}});
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false'}});
  try{
   const path=`/v1/admin/sites/${f.site}`,body={enabled:false,expectedVersion:'1',reason:'Pause this sales location for review'};
   for(const changed of [{enabled:'false'},{enabled:null},{expectedVersion:1},{expectedVersion:'0'},{expectedVersion:'01'},{expectedVersion:'9223372036854775808'},{reason:'short'},{reason:' '.repeat(10)},{reason:'r'.repeat(501)},{networkAccess:false}]){
@@ -140,7 +140,7 @@ test('sales location status validates the exact reviewed request without changin
  }finally{await f.cleanup();}
 });
 test('sales location status audits once, detects stale versions and recovers an older decision without undoing a newer one',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false'}});
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false'}});
  try{
   const path=`/v1/admin/sites/${f.site}`,key=randomUUID(),pause={enabled:false,expectedVersion:'1',reason:'Pause the reviewed location for commissioning'};
   const first=await f.call('PATCH',path,pause,'admin',key);assert.equal(first.statusCode,200);assert.equal(first.json().replayed,false);assert.equal(first.json().changed,true);
@@ -239,7 +239,7 @@ test('withdrawing a bundle blocks a concurrent cash sale and preserves paid rece
 });
 
 test('administrators can onboard agents and allocate scoped stock while commerce stays closed',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false',PAMOFI_PAYMENTS_ENABLED:'false',VOUCHER_DELIVERY_KEYS_JSON:''}}),bundleId=`setup-${randomUUID().slice(0,8)}`;
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false',PASOFI_PAYMENTS_ENABLED:'false',VOUCHER_DELIVERY_KEYS_JSON:''}}),bundleId=`setup-${randomUUID().slice(0,8)}`;
  try{
   const capabilities=(await f.app.inject({url:'/v1/capabilities'})).json();
   for(const capability of ['staffSales','vouchers','receiptPairing','paymentCheckout'])assert.equal(capabilities[capability],false);
@@ -285,7 +285,7 @@ test('administrators can onboard agents and allocate scoped stock while commerce
  }finally{await f.pool.query('DELETE FROM bundle_versions WHERE id=$1',[bundleId]);await f.cleanup();}
 });
 test('guarded publication validates prerequisites and records only a committed withdrawal',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false'}}),prefix=`guard-${randomUUID().slice(0,8)}`,target=`${prefix}-old`,first=`${prefix}-a`,second=`${prefix}-b`,ids=[target,first,second];
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false'}}),prefix=`guard-${randomUUID().slice(0,8)}`,target=`${prefix}-old`,first=`${prefix}-a`,second=`${prefix}-b`,ids=[target,first,second];
  const reason='Reviewed isolated guarded catalogue withdrawal';
  try{
   await f.pool.query("INSERT INTO bundle_versions(id,price_minor,currency,byte_limit,validity_seconds,published) SELECT id,100,'USD',1000000000,86400,true FROM unnest($1::text[]) AS id",[ids]);
@@ -313,7 +313,7 @@ test('guarded publication validates prerequisites and records only a committed w
  }finally{await f.pool.query('DELETE FROM bundle_versions WHERE id=ANY($1::text[])',[ids]);await f.cleanup();}
 });
 test('guarded withdrawal waits for a replacement transaction and rejects its committed unpublication',{skip:!url,timeout:15000},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false'}}),prefix=`race-${randomUUID().slice(0,8)}`,target=`${prefix}-old`,replacement=`${prefix}-replacement`,ids=[target,replacement],blocker=await f.pool.connect();
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false'}}),prefix=`race-${randomUUID().slice(0,8)}`,target=`${prefix}-old`,replacement=`${prefix}-replacement`,ids=[target,replacement],blocker=await f.pool.connect();
  let pending;
  try{
   await f.pool.query("INSERT INTO bundle_versions(id,price_minor,currency,byte_limit,validity_seconds,published) SELECT id,100,'USD',1000000000,86400,true FROM unnest($1::text[]) AS id",[ids]);
@@ -339,7 +339,7 @@ test('guarded withdrawal waits for a replacement transaction and rejects its com
  }
 });
 test('reciprocal guarded withdrawals serialize without deadlock and retain one published offer',{skip:!url,timeout:15000},async()=>{
- const f=await setup({env:{PAMOFI_COMMERCE_ENABLED:'false'}}),prefix=`pair-${randomUUID().slice(0,8)}`,first=`${prefix}-a`,second=`${prefix}-b`,ids=[first,second];
+ const f=await setup({env:{PASOFI_COMMERCE_ENABLED:'false'}}),prefix=`pair-${randomUUID().slice(0,8)}`,first=`${prefix}-a`,second=`${prefix}-b`,ids=[first,second];
  try{
   await f.pool.query("INSERT INTO bundle_versions(id,price_minor,currency,byte_limit,validity_seconds,published) SELECT id,100,'USD',1000000000,86400,true FROM unnest($1::text[]) AS id",[ids]);
   const responses=await Promise.all([
@@ -354,7 +354,7 @@ test('reciprocal guarded withdrawals serialize without deadlock and retain one p
  }finally{await f.pool.query('DELETE FROM bundle_versions WHERE id=ANY($1::text[])',[ids]);await f.cleanup();}
 });
 test('operator-configured cash currency is enforced through sale and redemption',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_CASH_CURRENCIES:JSON.stringify(['USD','ZWG'])}}),bundleId=`cash-${randomUUID().slice(0,8)}`;
+ const f=await setup({env:{PASOFI_CASH_CURRENCIES:JSON.stringify(['USD','ZWG'])}}),bundleId=`cash-${randomUUID().slice(0,8)}`;
  try{
   assert.deepEqual((await f.call('GET','/v1/admin/bundles')).json().currencies,['USD','ZWG']);
   assert.equal((await f.call('POST','/v1/staff/cash-shifts',{siteId:f.site,currency:'ZWG',openingMinor:0},'agent')).statusCode,201);
@@ -376,7 +376,7 @@ test('operator-configured cash currency is enforced through sale and redemption'
  }
 });
 test('invalid cash currency configuration fails closed for new bundles',{skip:!url},async()=>{
- const f=await setup({shifts:false,env:{PAMOFI_CASH_CURRENCIES:JSON.stringify(['USD','JPY'])}});
+ const f=await setup({shifts:false,env:{PASOFI_CASH_CURRENCIES:JSON.stringify(['USD','JPY'])}});
  try{
   assert.deepEqual((await f.call('GET','/v1/admin/bundles')).json().currencies,[]);
   const draft={id:`bad-${randomUUID().slice(0,8)}`,priceMinor:100,currency:'USD',byteLimit:'1000000',validitySeconds:86400,published:false,reason:'Malformed currency configuration test'};
@@ -432,7 +432,7 @@ test('allocation identity outages never claim ineligibility and committed retrie
  }finally{await f.cleanup();}
 });
 test('saved order lookup is exact, owner-scoped and read-only while checkout and its bundle are unavailable',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_PAYMENTS_ENABLED:'false',PAMOFI_COMMERCE_ENABLED:'false'}}),bundleId=`lookup-${randomUUID().slice(0,8)}`;
+ const f=await setup({env:{PASOFI_PAYMENTS_ENABLED:'false',PASOFI_COMMERCE_ENABLED:'false'}}),bundleId=`lookup-${randomUUID().slice(0,8)}`;
  try{
   const draft={id:bundleId,priceMinor:150,currency:'USD',byteLimit:'3000000000',validitySeconds:86400,published:false,reason:'Unpublished historical quote lookup test'};
   assert.equal((await f.call('POST','/v1/admin/bundles',draft)).statusCode,201);
@@ -561,7 +561,7 @@ test('recorded cash issues one immutable private invoice and encrypted delivery 
   await f.pool.query('UPDATE sales_locations SET name=$2 WHERE id=$1',[f.site,'Renamed location after payment']);
   assert.deepEqual((await f.call('GET',`${staffPath}/pdf`,undefined,'admin')).rawPayload,pdf.rawPayload);
   // Reads are independent of the public selling gate, including the staff path.
-  process.env.PAMOFI_COMMERCE_ENABLED='false';const paused=buildApp();
+  process.env.PASOFI_COMMERCE_ENABLED='false';const paused=buildApp();
   try{assert.equal((await paused.inject({url:customerPath,headers:{cookie:'customer=main'}})).statusCode,200);assert.equal((await paused.inject({url:staffPath,headers:{cookie:'staff=agent'}})).statusCode,200);}finally{await paused.close();}
  }finally{await f.cleanup();}
 });
@@ -672,7 +672,7 @@ test('cash sales require immutable exact agent attestation while historical comm
 test('guarded browser usage fixture accounts the redeemed sale once and cleans only its synthetic grant',{skip:!url},async()=>{
  const f=await setup({shifts:false,siteName:`Browser fixture ${randomUUID()}`});
  const fixturePath=fileURLToPath(new URL('./fixtures/commerce.mjs',import.meta.url));
- const command=(action,agent=f.agent)=>promisify(execFile)(process.execPath,[fixturePath,action,'--site',f.site,'--agent',agent,'--customer',f.customer],{env:{...process.env,PAMOFI_TEST_DATABASE_URL:url,PAMOFI_TEST_CONFIRM_ISOLATED:'1'},timeout:10000});
+ const command=(action,agent=f.agent)=>promisify(execFile)(process.execPath,[fixturePath,action,'--site',f.site,'--agent',agent,'--customer',f.customer],{env:{...process.env,PASOFI_TEST_DATABASE_URL:url,PASOFI_TEST_CONFIRM_ISOLATED:'1'},timeout:10000});
  try{
   await f.call('POST','/v1/staff/cash-shifts',{siteId:f.site,currency:'USD',openingMinor:0},'agent');
   await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,siteId:f.site,bundleId:'mini',quantity:1,reason:'Browser synthetic usage fixture'});
@@ -966,7 +966,7 @@ test('paused sales allow the issuing agent to settle approved refunds without re
   assert.equal((await f.call('POST',shifts,refundShift,'agent')).statusCode,403);
   f.staff.agent.siteIds=[f.site];
 
-  process.env.PAMOFI_COMMERCE_ENABLED='false';
+  process.env.PASOFI_COMMERCE_ENABLED='false';
   paused=buildApp();
   const key=randomUUID(),open=(body)=>paused.inject({method:'POST',url:shifts,headers:{origin,cookie:'staff=agent','idempotency-key':key},payload:body});
   assert.equal((await open(normal)).json().error,'commerce_disabled');
@@ -1047,7 +1047,7 @@ test('explicit paper cash receipt needs no customer app, keeps cash/stock guards
   const redeemed=await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.equal(redeemed.statusCode,200,redeemed.body);
   const again=await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer');assert.equal(again.statusCode,200);assert.equal(again.json().entitlementId,redeemed.json().entitlementId);
   assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer2')).statusCode,409);
-  process.env.PAMOFI_COMMERCE_ENABLED='false';paused=buildApp();
+  process.env.PASOFI_COMMERCE_ENABLED='false';paused=buildApp();
   const recovered=await paused.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,cookie:'staff=agent','idempotency-key':key},payload});
   assert.equal(recovered.statusCode,200);assert.equal(recovered.json().sale.id,sale.id);
   const refused=await paused.inject({method:'POST',url:'/v1/staff/sales',headers:{origin,cookie:'staff=agent','idempotency-key':randomUUID()},payload});
@@ -1057,7 +1057,7 @@ test('explicit paper cash receipt needs no customer app, keeps cash/stock guards
 
 
 test('time-only commercial terms require v2 and exact qualification, while paid cash recovery remains available',{skip:!url},async()=>{
- const f=await setup({env:{PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'false',PAMOFI_TIME_ONLY_SALES_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'}});
+ const f=await setup({env:{PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'false',PASOFI_TIME_ONLY_SALES_ENABLED:'false',PASOFI_TIME_ONLY_NETWORK_ENABLED:'false',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'}});
  const bundleId='timed-'+randomUUID().slice(0,8),reason='Qualify explicit time-only commercial terms',key=randomUUID();
  try{
   const planned=(await f.pool.query("SELECT id,price_minor,currency,byte_limit,validity_seconds,published,allowance_type FROM bundle_versions WHERE id LIKE 'unlimited-%-v1' ORDER BY validity_seconds")).rows;
@@ -1069,10 +1069,10 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   const draft=await f.call('POST','/v2/admin/bundles',body);assert.equal(draft.statusCode,201,draft.body);
   assert.equal(draft.json().product.allowance_type,'time_only');assert.equal(draft.json().product.byte_limit,null);
   assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).json().error,'time_only_unavailable');
-  process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([f.site]);
+  process.env.PASOFI_TIME_ONLY_SALES_ENABLED='true';process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([f.site]);
   assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).json().error,'time_only_unavailable');
   assert.equal((await f.pool.query('SELECT published FROM bundle_versions WHERE id=$1',[bundleId])).rows[0].published,false);
-  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
+  process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
   assert.equal((await f.call('GET','/v1/capabilities')).json().allowanceContractVersion,2);
   assert.equal((await f.call('PATCH',`/v2/admin/bundles/${bundleId}`,{published:true,reason})).statusCode,200);
   const modern=(await f.call('GET','/v2/bundles')).json(),legacy=(await f.call('GET','/v1/bundles')).json();
@@ -1087,7 +1087,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   const stock=await f.call('POST','/v2/admin/inventory/allocations',allocate);assert.equal(stock.statusCode,201,stock.body);
   // An explicit v2 URL cannot bypass a paused rollout, even for an existing
   // published offer with allocated stock. No order, pairing or sale may start.
-  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
+  process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
   assert.equal((await f.call('GET','/v1/capabilities')).json().allowanceContractVersion,1);
   assert.ok(!(await f.call('GET','/v2/bundles')).json().products.some(p=>p.id===bundleId));
   assert.equal((await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer')).json().error,'time_only_unavailable');
@@ -1097,7 +1097,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   assert.equal((await f.pool.query('SELECT id FROM receipt_pairings WHERE customer_id=$1',[f.customer])).rowCount,0);
   assert.equal((await f.pool.query('SELECT id FROM agent_sales WHERE agent_id=$1',[f.agent])).rowCount,0);
   assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);
-  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
+  process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
   assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.otherSite},'customer')).json().error,'time_only_site_unavailable');
   const cancellable=(await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer')).json().pairing;
   assert.equal((await f.call('POST',`/v1/receipt-pairings/${cancellable.id}/cancel`,{},'customer')).statusCode,426);
@@ -1115,7 +1115,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   assert.equal((await f.call('GET',`/v2/receipt-pairings/${pairing.id}`,undefined,'customer2')).statusCode,404);
   assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:receipt.voucher.code},'customer')).statusCode,426);
   assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE customer_id=$1',[f.customer])).rowCount,0);
-  process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='false';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+  process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';process.env.PASOFI_TIME_ONLY_SALES_ENABLED='false';process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
   assert.ok(!(await f.call('GET','/v2/bundles')).json().products.some(p=>p.id===bundleId));
   const orderReplay=await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer',key);assert.equal(orderReplay.statusCode,200);assert.equal(orderReplay.json().order.id,order.json().order.id);
   assert.equal((await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer')).json().error,'time_only_unavailable');

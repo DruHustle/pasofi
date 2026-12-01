@@ -27,7 +27,7 @@ jobs:
         shell: bash
         working-directory: pasofi-frontend/mobile
     env:
-      VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+      VITE_PASOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
       PASOFI_REQUIRE_NATIVE_CONNECTION: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -107,7 +107,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Require the enabled public native protocol
         if: env.PASOFI_REQUIRE_NATIVE_CONNECTION == 'true'
-        run: python3 scripts/check-native-connection.py --origin "$VITE_PAMOFI_API_BASE_URL"
+        run: python3 scripts/check-native-connection.py --origin "$VITE_PASOFI_API_BASE_URL"
       - name: Observe the published checkout state in the installed application
         id: installed
         env:

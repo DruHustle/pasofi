@@ -23,7 +23,7 @@ and [firewall matchers](https://help.mikrotik.com/docs/spaces/ROS/pages/25070806
 
 ```sh
 node --test pasofi-backend/infra/pilot-isolation/torrent-plan.test.mjs
-node pasofi-backend/infra/pilot-isolation/torrent-plan.mjs /private/tmp/pamofi-guest-torrent-policy.rsc
+node pasofi-backend/infra/pilot-isolation/torrent-plan.mjs /private/tmp/pasofi-guest-torrent-policy.rsc
 ```
 
 Review the generated file, check RouterOS syntax and import in Safe Mode with

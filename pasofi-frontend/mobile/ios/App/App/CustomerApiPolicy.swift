@@ -138,8 +138,8 @@ struct CustomerSessionCookie {
     static func parse(_ raw: String, clearing: Bool, now: Date) throws -> CustomerSessionCookie {
         guard raw.utf8.count <= 2048, raw.range(of: "[\\x00-\\x1f\\x7f]", options: .regularExpression) == nil else { throw CustomerApiFailure.response }
         let parts = raw.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let first = parts.first, first.hasPrefix("__Host-pamofi_session=") else { throw CustomerApiFailure.response }
-        let token = String(first.dropFirst("__Host-pamofi_session=".count))
+        guard let first = parts.first, let prefix = ["__Host-pasofi_session=", "__Host-pamofi_session="].first(where: { first.hasPrefix($0) }) else { throw CustomerApiFailure.response }
+        let token = String(first.dropFirst(prefix.count))
         var attributes: [String: String] = [:]
         for part in parts.dropFirst() {
             let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
@@ -179,7 +179,7 @@ struct CustomerSessionState: Codable, Equatable {
     }
     func cookieHeader(now: Date) -> String? {
         guard let token, let expiresAt, expiresAt > now.timeIntervalSince1970 else { return nil }
-        return "__Host-pamofi_session=" + token
+        return "__Host-pasofi_session=" + token
     }
     mutating func clear() { token = nil; expiresAt = nil; creationRetry = nil; creationCustomerId = nil; logoutPending = false }
     func shouldResumeLogout(_ request: CustomerApiRequest) -> Bool { logoutPending && request.path == "/api/session" && request.method == "GET" }

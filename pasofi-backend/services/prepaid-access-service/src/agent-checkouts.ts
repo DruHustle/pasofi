@@ -24,8 +24,8 @@ export const agentCheckoutSourceSchema={
 } as const;
 
 export function agentCheckoutConfiguration(demo:boolean,paymentsEnabled:boolean):AgentCheckoutConfiguration|null {
- const keys=loadDeliveryKeys(),commission=Number(process.env.PAMOFI_AGENT_COMMISSION_BPS??0),stripe=stripeConfiguration(demo);
- if(!paymentsEnabled||process.env.PAMOFI_COMMERCE_ENABLED!=='true'||!keys||!stripe||!Number.isInteger(commission)||commission<0||commission>10000)return null;
+ const keys=loadDeliveryKeys(),commission=Number(process.env.PASOFI_AGENT_COMMISSION_BPS??0),stripe=stripeConfiguration(demo);
+ if(!paymentsEnabled||process.env.PASOFI_COMMERCE_ENABLED!=='true'||!keys||!stripe||!Number.isInteger(commission)||commission<0||commission>10000)return null;
  return {keys,commission,stripe,simulation:demo};
 }
 

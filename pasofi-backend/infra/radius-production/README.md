@@ -85,7 +85,7 @@ node pasofi-backend/infra/radius-production/router-plan.mjs \
 node --test pasofi-backend/infra/radius-production/router-plan.test.mjs
 ```
 
-The default service interface is `pamofi-service`, preserving the existing
+The default service interface is `pasofi-service`, preserving the existing
 site-01 workflow. If the inspected router uses the Lawfield bootstrap's
 `pasofi-service`, append `pasofi-service` after the output filename. Use the
 same interface selected in the site-link plan. The generator accepts only
@@ -116,11 +116,11 @@ docker compose \
 Combine with the Vercel/Oracle overlay when deploying that hosting split. Review
 the rendered configuration before starting it. The exact Oracle VM, network
 addresses, certificates, NAS identity and private files are deployment inputs;
-no existing Onesa VM is assumed to belong to PamoFi.
+no existing Onesa VM is assumed to belong to PasoFi.
 
 Both new services use the `radius-qualified` profile and require an explicit
-`PAMOFI_RADIUS_QUALIFIED=true` for controlled activation. Applying the overlay
-with false does not turn the service on. `PAMOFI_CUSTOMER_NETWORK_ENABLED`
+`PASOFI_RADIUS_QUALIFIED=true` for controlled activation. Applying the overlay
+with false does not turn the service on. `PASOFI_CUSTOMER_NETWORK_ENABLED`
 defaults to false, even when the RADIUS transport is enabled. It is passed to the
 prepaid, network and RADIUS-authority processes: false blocks new credential
 issuance and new RADIUS Access-Accepts, while accounting, Stop, NAS restart and
@@ -153,7 +153,7 @@ Qualify disconnect/re-query/accounting behavior with the actual per-NAS
 restricted credentials and trusted device certificates. These overlays do not
 create or weaken router accounts or certificates.
 
-For operations checks, set `PAMOFI_OPERATIONS_RADIUS_BIND` to the same inspected
+For operations checks, set `PASOFI_OPERATIONS_RADIUS_BIND` to the same inspected
 private address. The checker can then require `radius` and `radius-api`, a
 healthy authority, the exact UDP1812/1813 host binding and no exposed authority
 port. A running TCP listener is only process readiness; accounting/credit
@@ -189,7 +189,20 @@ Docker networks and tunnel. The check refuses changed definitions, requires
 the site guard and WireGuard services, checks the private RADIUS certificates
 for 30 days' remaining life, starts stopped reviewed containers and confirms
 the authority's health and exact UDP listeners. Failures use the existing
-Pasofi alert service. It does not test a NAS packet or customer access.
+PasoFi alert service. It does not test a NAS packet or customer access.
+
+Before installing the canonical unit, provision a root-owned, non-group-writable
+`/etc/pasofi/radius-runtime.json` through the host's protected configuration.
+Use the exact canonical container names as the two top-level keys. For each
+container set `image` to its independently verified full Docker image ID,
+`source_dir` to its exact absolute release directory, and `sha256` to a map of
+reviewed filename-to-SHA-256 values. The RADIUS service requires `entrypoint.sh`,
+`default.conf` and `rest.conf`. The authority requires `start-authority.mjs`.
+Reconcile both against the pinned source release and the observed read-only mounts;
+the two services may have different release directories. The helper requires
+the canonical project, secret paths, private networks and tunnel settings. Leave
+the previously verified timer in place until the replacement host meets these
+conditions. Never run two recovery timers against the same services.
 
 The timer intentionally restarts those exact stopped containers every five
 minutes. Disable and stop the timer before planned RADIUS shutdown or rollback.

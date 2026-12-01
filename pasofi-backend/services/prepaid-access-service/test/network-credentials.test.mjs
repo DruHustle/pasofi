@@ -6,7 +6,7 @@ import {jwtVerify} from 'jose';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
 
 async function fixture(t,work){
- const env={PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:'test_network_secret_at_least_32_bytes',NETWORK_URL:'http://network.example.test',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'};
+ const env={PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:'test_network_secret_at_least_32_bytes',NETWORK_URL:'http://network.example.test',PASOFI_TIME_ONLY_NETWORK_ENABLED:'false',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
  Object.assign(process.env,env);
  const customerId=randomUUID(),siteId=randomUUID(),nasId=randomUUID(),requestKey=randomUUID(),entitlementId=randomUUID(),origin='https://pasofi.example.test';
@@ -179,10 +179,10 @@ test('time-only issuance requires v2 plus exact site qualification before contac
  state.allowanceType='time_only';state.nasId=nasId;state.status=200;state.body=JSON.stringify({...credential,accessContractVersion:2});
  const legacy=await send({},{nasId});assert.equal(legacy.statusCode,426);assert.equal(legacy.json().error,'upgrade_required');
  const paused=await send({},{nasId},2);assert.equal(paused.statusCode,409);assert.equal(paused.json().error,'time_only_unavailable');
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([randomUUID()]);
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='true';process.env.PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([randomUUID()]);
  assert.equal((await send({},{nasId},2)).json().error,'time_only_unavailable');
  assert.equal(state.upstreamCalls,0);
- process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([siteId]);
+ process.env.PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([siteId]);
  const allowed=await send({},{nasId},2);assert.equal(allowed.statusCode,200);assert.deepEqual(allowed.json(),{...credential,accessContractVersion:2});
  assert.equal(state.upstreamCalls,1);
  state.body=JSON.stringify(credential);

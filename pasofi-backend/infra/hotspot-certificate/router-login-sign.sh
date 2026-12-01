@@ -3,13 +3,13 @@
 set -euo pipefail
 umask 022
 site=${1:-}; case "$site" in g0|k0) ;; *) echo 'Usage: pasofi-router-login-sign g0|k0' >&2; exit 2;; esac
-root=/home/ubuntu/pamofi/production; d=$root/acme/router-login/$site; image=pamofi-certbot:5.9.0-arm64
+root=/home/ubuntu/pasofi/production; d=$root/acme/router-login/$site; image=pasofi-certbot:5.9.0-arm64
 [ -r "$d/$site.csr" ] || { echo "Missing $d/$site.csr" >&2; exit 1; }
 [ -z "$(ss -H -ltn 'sport = :80')" ] || { echo 'Port 80 is in use.' >&2; exit 1; }
 opened=false
-cleanup() { r=$?; trap - EXIT; if [ "$opened" = true ]; then iptables -D ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pamofi-acme-temporary -j ACCEPT || true; fi; exit $r; }
+cleanup() { r=$?; trap - EXIT; if [ "$opened" = true ]; then iptables -D ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pasofi-acme-temporary -j ACCEPT || true; fi; exit $r; }
 trap cleanup EXIT
-iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p tcp --dport 80 -m comment --comment pamofi-acme-temporary -j ACCEPT; opened=true
+iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p tcp --dport 80 -m comment --comment pasofi-acme-temporary -j ACCEPT; opened=true
 stamp=$(date +%Y%m%dT%H%M%S); mkdir -p "$d/$stamp"
 docker run --rm --network host --memory 256m --pids-limit 100 \
   --mount "type=bind,source=$root/acme/config,target=/etc/letsencrypt" --mount "type=bind,source=$root/acme/log,target=/var/log/letsencrypt" \

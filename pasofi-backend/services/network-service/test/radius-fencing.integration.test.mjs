@@ -12,7 +12,7 @@ import {jwtVerify} from 'jose';
 import {buildRadiusApp} from '../dist/radius-app.js';
 import {issueRadiusCredential} from '../dist/credentials.js';
 
-const database=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL;
+const database=process.env.PASOFI_TEST_NETWORK_DATABASE_URL;
 const attr=value=>({value:[value]});
 function certificates(dir){
   const file=name=>join(dir,name),run=args=>execFileSync('openssl',args,{stdio:'ignore'});
@@ -26,14 +26,14 @@ function certificates(dir){
 }
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
 function authorize(endpoint,c,body,clientName){return new Promise((resolve,reject)=>{
-  const request=https.request(endpoint,{method:'POST',ca:c['ca.crt'],cert:c['radius.crt'],key:c['radius.key'],headers:{'content-type':'application/json','x-pamofi-nas':clientName}},response=>{let raw='';response.setEncoding('utf8');response.on('data',part=>{raw+=part;});response.on('end',()=>resolve({status:response.statusCode,body:JSON.parse(raw)}));});
+  const request=https.request(endpoint,{method:'POST',ca:c['ca.crt'],cert:c['radius.crt'],key:c['radius.key'],headers:{'content-type':'application/json','x-pasofi-nas':clientName}},response=>{let raw='';response.setEncoding('utf8');response.on('data',part=>{raw+=part;});response.on('end',()=>resolve({status:response.statusCode,body:JSON.parse(raw)}));});
   request.on('error',reject);request.end(JSON.stringify(body));
 });}
 test('credential revocation, expiry, NAS disablement and time-only pause during grant lookup prevent Access-Accept',{skip:!database,timeout:30000},async()=>{
-  const env={APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'},saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
-  const dir=mkdtempSync(join(tmpdir(),'pamofi-radius-fencing-')),c=certificates(dir),pool=new pg.Pool({connectionString:database,max:3});
+  const env={APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'},saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+  const dir=mkdtempSync(join(tmpdir(),'pasofi-radius-fencing-')),c=certificates(dir),pool=new pg.Pool({connectionString:database,max:3});
   const customer=randomUUID(),nas=randomUUID(),site=randomUUID(),clientName=`fence_${randomUUID().replaceAll('-','')}`;
-  process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([site]);
+  process.env.PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([site]);
   let barrier,server,app;
   try {
     await pool.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nas,site,clientName]);
@@ -50,7 +50,7 @@ test('credential revocation, expiry, NAS disablement and time-only pause during 
     app=buildRadiusApp({pool,tls:{ca:c['ca.crt'],cert:c['server.crt'],key:c['server.key']},clientFingerprint:new X509Certificate(c['radius.crt']).fingerprint256,prepaidUrl:`http://127.0.0.1:${server.address().port}`,networkSecret:'test_fencing_key_at_least_32_bytes'});
     const endpoint=(await app.listen({host:'127.0.0.1',port:0}))+'/radius/authorize';
     for(const version of [1,2])for(const change of ['unchanged','revoked','expired','disabled_nas',...(version===2?['paused_time_only']:[])]){
-      process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';
+      process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='true';
       await pool.query('UPDATE radius_nas SET enabled=true WHERE id=$1',[nas]);
       const credential=await issueRadiusCredential(pool,{customerId:customer,nasId:nas,requestKey:randomUUID(),accessContractVersion:version},{version:1,key:randomBytes(32)});
       barrier={arrived:deferred(),release:deferred(),version};
@@ -59,7 +59,7 @@ test('credential revocation, expiry, NAS disablement and time-only pause during 
       if(change==='revoked')await pool.query('UPDATE radius_credentials SET revoked_at=now() WHERE username=$1',[credential.username]);
       if(change==='expired')await pool.query("UPDATE radius_credentials SET expires_at=now()-interval '1 second' WHERE username=$1",[credential.username]);
       if(change==='disabled_nas')await pool.query('UPDATE radius_nas SET enabled=false WHERE id=$1',[nas]);
-      if(change==='paused_time_only')process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+      if(change==='paused_time_only')process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
       barrier.release.resolve();const result=await pending;
       assert.equal(result.status,change==='unchanged'?200:401,change);
       if(change!=='unchanged')assert.equal(result.body['reply:Class'],undefined);

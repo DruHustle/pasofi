@@ -189,7 +189,7 @@ test('cross-tab sign-out returns private History to usable Home without silently
   await expect(page.locator('.customer-workspace')).toBeVisible();
   await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible();
   await page.evaluate(() => {
-    const channel = new BroadcastChannel('pamofi.session');
+    const channel = new BroadcastChannel('pasofi.session');
     channel.postMessage('signed_out'); channel.close();
   });
   await expect(page.getByText('Signed out in another tab. Account details have been cleared from this view.', { exact: true })).toBeVisible();
@@ -210,7 +210,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   const state = await fixture(page, { guest: true, queued: true });
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/connect');
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
-  await expect(page.locator('img[src*="pamofi-everyday-connection"]')).toHaveCount(0);
+  await expect(page.locator('img[src*="pasofi-everyday-connection"]')).toHaveCount(0);
   expect(state.sessionCreates).toBe(0); await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('captive-390.png'), fullPage: true });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();

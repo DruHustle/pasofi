@@ -25,7 +25,7 @@ Actual UDP availability and reconnect behavior remain physical acceptance work.
    connection. Allocate a private address pair that overlaps neither inventory.
 3. Generate WireGuard keys on their originating devices. The router needs one
    fresh **disabled** service interface; retain its private key there. The
-   default is the existing `pamofi-service` name. For the Lawfield bootstrap's
+   default is the existing `pasofi-service` name. For the Lawfield bootstrap's
    `pasofi-service`, set `"routerInterface": "pasofi-service"` in the public
    plan. Only these two dedicated names are accepted. The generated preflight
    refuses a router containing both names, a selected non-WireGuard interface,
@@ -115,11 +115,11 @@ also refuses if interface inventory cannot be read. It closes its transport
 rule before removing its table. A partially installed or
 unexpected state requires operator inspection rather than automatic adoption.
 
-The `pamofi-site01-guard.service` and `wg-quick-site01-guard.conf` files define
+The `pasofi-site01-guard.service` and `wg-quick-site01-guard.conf` files define
 the intended dependency and ordering: the guard follows the existing persistent
 firewall and precedes `wg-quick@pfi-site01`. The guard script expects the
-reviewed batch at `/etc/pamofi/site01/guard.nft` and its installed script at
-`/usr/local/lib/pamofi/site01-firewall.sh`. Those files and their parent
+reviewed batch at `/etc/pasofi/site01/guard.nft` and its installed script at
+`/usr/local/lib/pasofi/site01-firewall.sh`. Those files and their parent
 directories must be root-controlled; the WireGuard configuration and private
 key must also be root-protected. Merely checking in these files does not install,
 enable or start the service. Inspect the current host and cloud state again,

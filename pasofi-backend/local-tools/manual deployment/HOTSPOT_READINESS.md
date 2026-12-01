@@ -23,7 +23,7 @@ Python 3.9+, OpenSSH, an available SSH key/agent and trusted server host records
 | NAS registry | Aggregate gateway/site counts through a read-only query, with no router credentials or customer data |
 | Remaining work | Missing records and actual device/customer acceptance still required |
 
-The retained identifier is read from `/home/ubuntu/pamofi/production/cluster-system-id`. A missing, symlinked, writable-by-others, malformed or mismatched record stays unresolved; the collector never adopts the currently running database as an unverified expected identity. The historical `compose.env` path is a candidate reference only and is not substituted for the recorded complete environment-file order.
+The collector checks the independently retained cluster identifier in the current production directory and the original installation directory. If both records exist, they must agree. A missing, symlinked, writable-by-others, malformed or mismatched record stays unresolved; the collector never adopts the currently running database as an unverified expected identity. The historical `compose.env` path is a candidate reference only and is not substituted for the recorded complete environment-file order.
 
 The collector streams fixed Python through SSH and creates no remote staging files. Commands are read-only, bounded by time/output limits and restricted to the required observations. It does not fetch secret files, render/export environment values, deploy applications, send a message, create a transaction or configure a router.
 

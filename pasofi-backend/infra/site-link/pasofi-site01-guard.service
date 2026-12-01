@@ -7,5 +7,5 @@ Before=wg-quick@pfi-site01.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/bash /usr/local/lib/pamofi/site01-firewall.sh start
-ExecStop=/usr/bin/bash /usr/local/lib/pamofi/site01-firewall.sh stop
+ExecStart=/usr/bin/bash /usr/local/lib/pasofi/site01-firewall.sh start
+ExecStop=/usr/bin/bash /usr/local/lib/pasofi/site01-firewall.sh stop

@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pamofi-verify-${{ github.ref }}
+  group: pasofi-verify-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -21,24 +21,24 @@ jobs:
       postgres:
         image: postgres:17.11-alpine3.23
         env:
-          POSTGRES_USER: pamofi_test_bootstrap
+          POSTGRES_USER: pasofi_test_bootstrap
           POSTGRES_PASSWORD: disposable_ci_only
           POSTGRES_DB: postgres
         ports:
           - 127.0.0.1:5432:5432
         options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U pamofi_test_bootstrap -d postgres"
+          --health-cmd "pg_isready -h 127.0.0.1 -U pasofi_test_bootstrap -d postgres"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
     env:
-      PAMOFI_TEST_CONFIRM_ISOLATED: '1'
-      PAMOFI_TEST_BOOTSTRAP_DATABASE_URL: postgresql://pamofi_test_bootstrap:disposable_ci_only@127.0.0.1:5432/postgres
-      PAMOFI_TEST_IDENTITY_DATABASE_URL: postgresql://pamofi_identity:demo_only_change_me@127.0.0.1:5432/pamofi_identity
-      PAMOFI_TEST_PREPAID_DATABASE_URL: postgresql://pamofi_prepaid_access:demo_only_change_me@127.0.0.1:5432/pamofi_prepaid_access
-      PAMOFI_TEST_NETWORK_DATABASE_URL: postgresql://pamofi_network:demo_only_change_me@127.0.0.1:5432/pamofi_network
-      PAMOFI_TEST_NOTIFICATION_DATABASE_URL: postgresql://pamofi_notification:demo_only_change_me@127.0.0.1:5432/pamofi_notification
-      PAMOFI_TEST_ASSISTANT_DATABASE_URL: postgresql://pamofi_assistant:demo_only_change_me@127.0.0.1:5432/pamofi_assistant
+      PASOFI_TEST_CONFIRM_ISOLATED: '1'
+      PASOFI_TEST_BOOTSTRAP_DATABASE_URL: postgresql://pasofi_test_bootstrap:disposable_ci_only@127.0.0.1:5432/postgres
+      PASOFI_TEST_IDENTITY_DATABASE_URL: postgresql://pasofi_identity:demo_only_change_me@127.0.0.1:5432/pasofi_identity
+      PASOFI_TEST_PREPAID_DATABASE_URL: postgresql://pasofi_prepaid_access:demo_only_change_me@127.0.0.1:5432/pasofi_prepaid_access
+      PASOFI_TEST_NETWORK_DATABASE_URL: postgresql://pasofi_network:demo_only_change_me@127.0.0.1:5432/pasofi_network
+      PASOFI_TEST_NOTIFICATION_DATABASE_URL: postgresql://pasofi_notification:demo_only_change_me@127.0.0.1:5432/pasofi_notification
+      PASOFI_TEST_ASSISTANT_DATABASE_URL: postgresql://pasofi_assistant:demo_only_change_me@127.0.0.1:5432/pasofi_assistant
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -55,8 +55,12 @@ jobs:
             pasofi-backend/services/*/package-lock.json
             pasofi-frontend/web/package-lock.json
             pasofi-frontend/mobile/package-lock.json
+      - name: Check product naming and reviewed migration exceptions
+        run: |
+          node --test scripts/check-product-name.test.mjs
+          node scripts/check-product-name.mjs
       - name: Initialize the five disposable databases
-        run: docker exec -i '${{ job.services.postgres.id }}' psql -v ON_ERROR_STOP=1 -U pamofi_test_bootstrap -d postgres < pasofi-backend/infra/postgres/init.sql
+        run: docker exec -i '${{ job.services.postgres.id }}' psql -v ON_ERROR_STOP=1 -U pasofi_test_bootstrap -d postgres < pasofi-backend/infra/postgres/init.sql
       - name: Install independent locked dependencies
         run: |
           for project in pasofi-backend/services/*-service pasofi-frontend/web pasofi-frontend/mobile; do

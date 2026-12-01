@@ -16,13 +16,14 @@ import time
 
 LABEL = "com.docker.compose."
 HISTORICAL_ENV = Path("/home/ubuntu/pamofi/production/compose.env")
-RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
+RETAINED_ID = Path("/home/ubuntu/pasofi/production/cluster-system-id")
+LEGACY_RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
 SERVICES = ("postgres", "identity", "prepaid-access", "network", "notification", "assistant", "web",
             "gateway", "internal-gateway", "radius", "radius-api")
 FLAGS = {
-    "prepaid-access": ("PAMOFI_COMMERCE_ENABLED", "PAMOFI_CUSTOMER_NETWORK_ENABLED", "PAMOFI_RADIUS_QUALIFIED",
-                       "PAMOFI_PAYMENTS_ENABLED", "PAMOFI_ROUTER_FLEET_ENABLED", "PAMOFI_ROUTER_FLEET_WRITE_ENABLED"),
-    "network": ("PAMOFI_CUSTOMER_NETWORK_ENABLED", "PAMOFI_RADIUS_QUALIFIED", "NETWORK_RECONCILER_ENABLED",
+    "prepaid-access": ("PASOFI_COMMERCE_ENABLED", "PASOFI_CUSTOMER_NETWORK_ENABLED", "PASOFI_RADIUS_QUALIFIED",
+                       "PASOFI_PAYMENTS_ENABLED", "PASOFI_ROUTER_FLEET_ENABLED", "PASOFI_ROUTER_FLEET_WRITE_ENABLED"),
+    "network": ("PASOFI_CUSTOMER_NETWORK_ENABLED", "PASOFI_RADIUS_QUALIFIED", "NETWORK_RECONCILER_ENABLED",
                 "ROUTER_FLEET_ENABLED", "ROUTER_FLEET_WRITES_ENABLED"),
     "notification": ("DELIVERY_WORKER_ENABLED", "SENDAI_LIVE_ENABLED", "SENDAI_QUALIFIED",
                      "INVOICE_DELIVERY_WORKER_ENABLED", "INVOICE_EMAIL_QUALIFIED", "INVOICE_SMS_QUALIFIED"),
@@ -328,6 +329,18 @@ def inspect_filtered(filter_value):
     return [row for row in rows if row.get("Config", {}).get("Labels", {}).get(LABEL + "oneoff", "false").lower() != "true"]
 
 
+def reported_flags(values, keys):
+    flags = {}
+    for key in keys:
+        choices = {values[key]} if key in values else set()
+        if key.startswith("PASOFI_"):
+            previous = "PAMOFI_" + key[len("PASOFI_"):]
+            if previous in values:
+                choices.add(values[previous])
+        flags[key] = choices == {"true"} if choices in ({"true"}, {"false"}) else "unknown"
+    return flags
+
+
 def environment(container):
     return dict(item.split("=", 1) for item in container.get("Config", {}).get("Env", []) if "=" in item)
 
@@ -373,19 +386,28 @@ def stack_metadata(rows):
 
 def database_identity(container):
     result = {"record_path": str(RETAINED_ID), "provenance": "checked_in_onesa_restore_drill_record", "status": "not_checked"}
-    try:
-        fd = os.open(RETAINED_ID, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 128 or info.st_mode & 0o022 or info.st_uid not in (0, os.geteuid()):
-                raise ValueError()
-            retained = handle.read(129).decode("ascii").strip()
-            if not re.fullmatch(r"[0-9]{10,30}", retained):
-                raise ValueError()
-    except FileNotFoundError:
+    observed = {}
+    for path in (RETAINED_ID, LEGACY_RETAINED_ID):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 128 or info.st_mode & 0o022 or info.st_uid not in (0, os.geteuid()):
+                    raise ValueError()
+                value = handle.read(129).decode("ascii").strip()
+                if not re.fullmatch(r"[0-9]{10,30}", value):
+                    raise ValueError()
+                observed[path] = value
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, UnicodeError):
+            return {**result, "record_path": str(path), "status": "retained_record_unusable"}
+    if not observed:
         return {**result, "status": "retained_record_missing"}
-    except (OSError, ValueError, UnicodeError):
+    if len(set(observed.values())) != 1:
         return {**result, "status": "retained_record_unusable"}
+    path, retained = next(iter(observed.items()))
+    result["record_path"] = str(path)
     result["retained_system_identifier"] = retained
     if not container:
         return result
@@ -446,7 +468,7 @@ def collect(project=None):
                                       "source_revision": revision if re.fullmatch(r"[0-9a-f]{40}", revision) else "unknown"})
         for name, keys in FLAGS.items():
             values = environment(containers.get(name, {}))
-            report["flags"][name] = {key: values.get(key) == "true" if values.get(key) in ("true", "false") else "unknown" for key in keys}
+            report["flags"][name] = reported_flags(values, keys)
         if "network" in containers:
             try:
                 counts = json.loads(command(["docker", "exec", containers["network"]["Id"], "node", "--input-type=module", "-e", NAS_PROGRAM]))
@@ -546,9 +568,9 @@ def validate_report(value, selected_project=None):
         if database:
             keys(database, ("record_path", "provenance", "status"), ("retained_system_identifier",))
             status = choice(database["status"], {"not_checked", "retained_record_missing", "retained_record_unusable", "postgres_layout_unexpected", "match", "mismatch"})
-            require(database["record_path"] == str(RETAINED_ID) and database["provenance"] == "checked_in_onesa_restore_drill_record")
+            require(database["record_path"] in (str(RETAINED_ID), str(LEGACY_RETAINED_ID)) and database["provenance"] == "checked_in_onesa_restore_drill_record")
             require(("retained_system_identifier" in database) == (status not in ("retained_record_missing", "retained_record_unusable")))
-            result["database_identity"] = {"record_path": str(RETAINED_ID), "provenance": "checked_in_onesa_restore_drill_record", "status": status}
+            result["database_identity"] = {"record_path": database["record_path"], "provenance": "checked_in_onesa_restore_drill_record", "status": status}
             if "retained_system_identifier" in database:
                 identifier = database["retained_system_identifier"]
                 require(type(identifier) is str and re.fullmatch(r"[0-9]{10,30}", identifier))

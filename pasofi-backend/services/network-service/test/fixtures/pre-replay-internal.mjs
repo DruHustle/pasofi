@@ -32,7 +32,7 @@ function deliveryKeys() {
 export function registerNetworkInternal(app, pool) {
     async function authorize(request, reply, scope) {
         const demo = process.env.APP_ENV === 'demo' && process.env.NODE_ENV === 'development';
-        if (process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED !== 'true' || (demo ? process.env.INTERNAL_RADIUS_ENABLED !== 'true' : process.env.PAMOFI_RADIUS_QUALIFIED !== 'true')) {
+        if (process.env.PASOFI_CUSTOMER_NETWORK_ENABLED !== 'true' || (demo ? process.env.INTERNAL_RADIUS_ENABLED !== 'true' : process.env.PASOFI_RADIUS_QUALIFIED !== 'true')) {
             await reply.code(404).send({ error: 'not_found' });
             return false;
         }

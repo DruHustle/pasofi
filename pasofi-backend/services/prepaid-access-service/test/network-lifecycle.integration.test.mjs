@@ -7,7 +7,7 @@ import Fastify from 'fastify';
 import {issueGrant,recordAccounting,reconcileGrant,markNasRestart} from '../dist/grants.js';
 import {resolveNetworkReview} from '../dist/network-admin.js';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 async function fixture(work){
  const pool=new pg.Pool({connectionString:url,max:8}),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),site=randomUUID(),nas=randomUUID();
  try {
@@ -189,8 +189,8 @@ test('contradictory traffic after closure fences a newer grant and blocks furthe
 }));
 
 test('paused network issuance still permits only the owning customer to inspect and request session termination',{skip:!url},async()=>fixture(async own=>fixture(async other=>{
- const saved=process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED;
- process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';
+ const saved=process.env.PASOFI_CUSTOMER_NETWORK_ENABLED;
+ process.env.PASOFI_CUSTOMER_NETWORK_ENABLED='false';
  const app=Fastify(),origin='https://pasofi.example.test';
  registerCustomerNetwork(app,own.pool,false,async request=>request.headers.authorization==='owner'?own.customer:null,request=>request.headers.origin===origin);
  const send=(method,path,payload,auth='owner',requestOrigin=origin)=>app.inject({method,url:path,payload,headers:{authorization:auth,origin:requestOrigin}});
@@ -211,6 +211,6 @@ test('paused network issuance still permits only the owning customer to inspect 
   const issued=await send('POST','/v1/network/credentials',{siteId:own.site,requestKey:randomUUID()});
   assert.equal(issued.statusCode,404);assert.equal(issued.json().error,'network_disabled');
  }finally{
-  await app.close();if(saved===undefined)delete process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED;else process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED=saved;
+  await app.close();if(saved===undefined)delete process.env.PASOFI_CUSTOMER_NETWORK_ENABLED;else process.env.PASOFI_CUSTOMER_NETWORK_ENABLED=saved;
  }
 })));

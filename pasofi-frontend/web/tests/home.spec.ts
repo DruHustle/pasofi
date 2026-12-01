@@ -494,7 +494,7 @@ test('the Account icon leaves a saved checkout and cash reference pending until 
   const state = await fixture(page);
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   await page.addInitScript(id => {
-    const prefix = 'pamofi.operation:customer:' + id;
+    const prefix = 'pasofi.operation:customer:' + id;
     sessionStorage.setItem(prefix + ':purchase-details', JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex' }) }));
     sessionStorage.setItem(prefix + ':receipt-pairing', JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex', siteId: 'fixture' }) }));
   }, id);

@@ -27,12 +27,12 @@ For Android, use Android Studio, a compatible JDK 21 for Gradle and Android SDK 
 A qualified deployment can build its public gateway origin into the customer client:
 
 ```sh
-VITE_PAMOFI_API_BASE_URL=https://api.example.invalid npm run mobile:sync
+VITE_PASOFI_API_BASE_URL=https://api.example.invalid npm run mobile:sync
 ```
 
 Only an HTTPS origin is accepted: no username, password, non-root path, query string or fragment. The setting is public build metadata, not a secret. Do not put service tokens, signing keys, router credentials or provider keys in any `VITE_` variable.
 
-The selected public deployment is Vercel with an authenticated Oracle gateway behind it. Set the app's origin to the public Vercel/custom-domain origin. The Oracle endpoint accepts only the server-side Vercel proxy; it is not a direct native-app endpoint. Never put `PAMOFI_VERCEL_PROXY_TOKEN` into the app. Native requests use the same public proxy through its default-disabled, customer-only protocol; they send their bundled origin and the public `X-PasoFi-Native-Customer: 1` marker. That marker is not authentication. The native proxy still requires the private customer session for account operations and never grants staff or router authority. See [the connection deployment guide](../../NATIVE_CUSTOMER_CONNECTION.md).
+The selected public deployment is Vercel with an authenticated Oracle gateway behind it. Set the app's origin to the public Vercel/custom-domain origin. The Oracle endpoint accepts only the server-side Vercel proxy; it is not a direct native-app endpoint. Never put `PASOFI_VERCEL_PROXY_TOKEN` into the app. Native requests use the same public proxy through its default-disabled, customer-only protocol; they send their bundled origin and the public `X-PasoFi-Native-Customer: 1` marker. That marker is not authentication. The native proxy still requires the private customer session for account operations and never grants staff or router authority. See [the connection deployment guide](../../NATIVE_CUSTOMER_CONNECTION.md).
 
 With a valid origin, the preview shows **My Pasofi**. That entry loads `/api/capabilities`. On native platforms, the bridge must also confirm that its installed origin matches the web bundle and its protocol is version1. Missing native code, a mismatched build, a disabled service or another protocol fails closed with retry and the offline preview. A true capability permits only the individual features that the service also advertises; it is the operator's configured qualification gate, not device-test evidence by itself.
 
@@ -58,7 +58,7 @@ The balance panel reads one owner-bound `/api/usage` snapshot every five seconds
 
 Hidden/offline views pause requests. Reconnect/focus and redemption/payment trigger immediate checks; failures back off, retain the last good balance and label it stale. A 401 or owner changes clear private state and stop polling. A single snapshot also drives the connection panel. The app remains an offline preview when the cookie capability is false; installing a configured build does not enable the poll or bypass that gate.
 
-Optional hotspot form submission uses the same exact `VITE_PAMOFI_ROUTER_FORM_ORIGINS` JSON origin array as the web app. The defaults allow direct HTTPS POST to `https://login.pasofi.mobile.onesa.eu` and `https://wifi.pasofi.mobile.onesa.eu`. Technical details remain in a collapsed manual fallback. Other configured origins still require an explicit allowlist entry. The production mobile build emits a CSP limited to bundled scripts/styles, the configured API origin and any explicitly allowed router form origins. Hotspot admission still depends on the router and service policy.
+Optional hotspot form submission uses the same exact `VITE_PASOFI_ROUTER_FORM_ORIGINS` JSON origin array as the web app. The defaults allow direct HTTPS POST to `https://login.pasofi.mobile.onesa.eu` and `https://wifi.pasofi.mobile.onesa.eu`. Technical details remain in a collapsed manual fallback. Other configured origins still require an explicit allowlist entry. The production mobile build emits a CSP limited to bundled scripts/styles, the configured API origin and any explicitly allowed router form origins. Hotspot admission still depends on the router and service policy.
 
 The selected HotSpot login page must use verified HTTPS and the PAP/User-Password RADIUS contract over the encrypted site tunnel. The current authority does not implement CHAP, MSCHAP or EAP. Manual copying into a default CHAP login page does not satisfy that contract; qualify the actual RouterOS login profile and packet attributes during physical acceptance.
 
@@ -71,10 +71,10 @@ The customer modules `CustomerAccess`, `LiveUsage`, `NetworkAccess`, `Recovery`,
 Start the normal unconfigured mobile Vite server and run:
 
 ```sh
-PAMOFI_CHROME_PATH=/path/to/chrome npm run test:browser
+PASOFI_CHROME_PATH=/path/to/chrome npm run test:browser
 ```
 
-Set `PAMOFI_BASE_URL` if that preview is not at `http://localhost:5173`. The suite preserves two offline phone-layout journeys. Six additional tests start and stop their own local Vite fixture with a public `https://api.pamofi.test` configuration and intercepted synthetic API responses. They check capability refusal, credentialed transport and redemption, blocked-cookie refusal, gateway failure with offline fallback, preservation of a saved quote when an existing provider attempt prevents safe closure, and automatic remaining/used updates with offline retention, immediate reconnect and owner-change cleanup. They do not contact a commercial gateway.
+Set `PASOFI_BASE_URL` if that preview is not at `http://localhost:5173`. The suite preserves two offline phone-layout journeys. Six additional tests start and stop their own local Vite fixture with a public `https://api.pasofi.test` configuration and intercepted synthetic API responses. They check capability refusal, credentialed transport and redemption, blocked-cookie refusal, gateway failure with offline fallback, preservation of a saved quote when an existing provider attempt prevents safe closure, and automatic remaining/used updates with offline retention, immediate reconnect and owner-change cleanup. They do not contact a commercial gateway.
 
 The repository's strict `local-tools/verify.mjs --integration --browser` runs both frontend suites with no skipped/flaky tests and owns its local service processes. It remains separate from native build/device acceptance. Capacitor Android/iOS sync can also be checked in disposable copies of the native projects without changing tracked native assets. The completed [native CI checkpoint 41382739635](https://github.com/DruHustle/pasofi/actions/runs/41382739635) for source head `147fd7f25eaeb9e124e6e81e89e87cac8bfe2861` succeeded for both an API-unconfigured Android debug APK and an unsigned iOS simulator app, using merge source `bd4ef83322f1e86cc373207e468a184dc59c2e20`. See `NATIVE_BUILDS.md` for the earlier detailed artifact record and reproduction commands, and the pull request/Actions for subsequent exact-source results. Production signing, store release, physical-device behavior and native gateway qualification remain separate external acceptance steps.
 

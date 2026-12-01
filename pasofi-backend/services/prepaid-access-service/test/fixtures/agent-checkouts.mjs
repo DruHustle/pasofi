@@ -3,7 +3,7 @@ import {cleanupInvoiceEvidence} from './invoices.mjs';
 // Owner-only cleanup for explicitly identified disposable digital fixtures.
 // Never change runtime DELETE privileges or production FK behavior for tests.
 export async function cleanupAgentPaymentEvidence(client,{agentIds=[],customerIds=[],orderIds=[]}={}){
- if(process.env.PAMOFI_TEST_CONFIRM_ISOLATED!=='1'||process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development')throw Error('Agent payment cleanup requires an explicitly isolated demo');
+ if(process.env.PASOFI_TEST_CONFIRM_ISOLATED!=='1'||process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development')throw Error('Agent payment cleanup requires an explicitly isolated demo');
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
  if([...agentIds,...customerIds,...orderIds].some(id=>typeof id!=='string'||!uuid.test(id)))throw Error('Invalid fixture ownership');
  if(!agentIds.length&&!orderIds.length)return {orderIds:[],checkoutIds:[]};

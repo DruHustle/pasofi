@@ -56,7 +56,7 @@ subsequent live revocation require the separate device/paired-service acceptance
 
 # Pasofi native build previews
 
-The mobile source is `pasofi-frontend/mobile`. The checked-in native projects are `android` and `ios`; the Capacitor application ID is `com.onesa.pasofi`. There is no separate `pamofi-mobile` source folder.
+The mobile source is `pasofi-frontend/mobile`. The checked-in native projects are `android` and `ios`; the Capacitor application ID is `com.onesa.pasofi`.
 
 The `Build PasoFi native previews` workflow compiles fresh web assets, runs the pinned Capacitor 8.6.0 synchronization, then independently builds Android and iOS. Each successful build checks the output on its runner and records its checksum in the job summary. Relevant main-branch pushes and manual runs also upload the binaries, source commit, toolchain version and archive checksums for three days. Run the workflow manually on a review branch when an installable preview is needed. A workflow definition or successful web build alone does not mean a native binary has been built: inspect the native job result and its artifact.
 
@@ -64,7 +64,7 @@ The `Build PasoFi native previews` workflow compiles fresh web assets, runs the 
 
 The local `PasoFiCustomerApi` plugin connects installed iOS/Android apps to the public Vercel API through a customer-only protocol. It is separate from Stripe's PaymentSheet: a compiled payment UI also needs an authenticated customer, owned order and backend checkout response before it can present a payment. The default CI builds leave the API origin empty and both server native flags remain off.
 
-Build and sync with the same public HTTPS setting, for example `VITE_PAMOFI_API_BASE_URL=https://public.example.invalid npm run mobile:sync`. `capacitor.config.ts` embeds that origin in the native plugin configuration. JavaScript must match the installed origin and protocol1; missing/mismatched configuration never falls back to browser HTTP. No Oracle proxy token or signing secret belongs in this setting. [The connection guide](../../NATIVE_CUSTOMER_CONNECTION.md) specifies server enablement, qualification and rollback.
+Build and sync with the same public HTTPS setting, for example `VITE_PASOFI_API_BASE_URL=https://public.example.invalid npm run mobile:sync`. `capacitor.config.ts` embeds that origin in the native plugin configuration. JavaScript must match the installed origin and protocol1; missing/mismatched configuration never falls back to browser HTTP. No Oracle proxy token or signing secret belongs in this setting. [The connection guide](../../NATIVE_CUSTOMER_CONNECTION.md) specifies server enablement, qualification and rollback.
 
 The bridge exposes `availability`, `request` and `cancel`. Requests accept an exact customer path/method, bounded JSON body, operation idempotency key and response type. The native code fixes the HTTPS origin, Origin header and public protocol marker. It refuses staff/admin/internal routes, duplicate or unexpected query keys, redirects and arbitrary request headers. Only validated JSON or bounded PDF data, HTTP status and retry timing are returned. Set-Cookie, Cookie and the private account-creation retry key never cross the JavaScript bridge.
 
@@ -155,23 +155,23 @@ The recorded artifacts below predate this Stripe bridge. Their success does not 
 
 ## Recorded native checkpoints
 
-Both jobs succeeded in [workflow run 41378312413](https://github.com/DruHustle/pamofi/actions/runs/41378312413) for published head `64277e5e6d5442d3d4e335259a8da816f3ce621f`. GitHub compiled merge source `84a44994c025e625aa3c7ba5b40f8ddfa6a54225`, which is recorded with the artifacts. This checkpoint includes the cash-first customer flow and live usage display.
+Both jobs succeeded in [workflow run 41378312413](https://github.com/DruHustle/pasofi/actions/runs/41378312413) for published head `64277e5e6d5442d3d4e335259a8da816f3ce621f`. GitHub compiled merge source `84a44994c025e625aa3c7ba5b40f8ddfa6a54225`, which is recorded with the artifacts. This checkpoint includes the cash-first customer flow and live usage display.
 
 | Output | Artifact | Uploaded archive size | Uploaded archive SHA-256 |
 | --- | --- | --- | --- |
-| API-unconfigured Android debug APK | [13112510744](https://github.com/DruHustle/pamofi/actions/runs/41378312413/artifacts/13112510744) | 3,958,288 bytes | `2cfd6587d12d2397396b266b861194ad1cee99fcf9e2eb024b3c320601af58e2` |
-| Unsigned iOS simulator app | [13112361645](https://github.com/DruHustle/pamofi/actions/runs/41378312413/artifacts/13112361645) | 1,507,604 bytes | `9e2c7a70a001874efd1a678bbe100a61f73ffcfab9ddff6367f7003fe8ef4be0` |
+| API-unconfigured Android debug APK | [13112510744](https://github.com/DruHustle/pasofi/actions/runs/41378312413/artifacts/13112510744) | 3,958,288 bytes | `2cfd6587d12d2397396b266b861194ad1cee99fcf9e2eb024b3c320601af58e2` |
+| Unsigned iOS simulator app | [13112361645](https://github.com/DruHustle/pasofi/actions/runs/41378312413/artifacts/13112361645) | 1,507,604 bytes | `9e2c7a70a001874efd1a678bbe100a61f73ffcfab9ddff6367f7003fe8ef4be0` |
 
-These artifacts expire on **16 November 2026**. Xcode 26.6 built the iOS preview for arm64 and x86_64 simulator. The earlier [run 41375913293](https://github.com/DruHustle/pamofi/actions/runs/41375913293), for source checkpoint `cd7399af`, also passed both jobs. Consult the pull request and Actions for subsequent exact-source results; artifact names and bundled source metadata identify each actual compiled revision. Native builds remain separate from cookie/device qualification and production signing.
+These artifacts expire on **16 November 2026**. Xcode 26.6 built the iOS preview for arm64 and x86_64 simulator. The earlier [run 41375913293](https://github.com/DruHustle/pasofi/actions/runs/41375913293), for source checkpoint `cd7399af`, also passed both jobs. Consult the pull request and Actions for subsequent exact-source results; artifact names and bundled source metadata identify each actual compiled revision. Native builds remain separate from cookie/device qualification and production signing.
 
 ### Earlier verified artifact record
 
-Both native compilation jobs succeeded on **2026-11-02** in [workflow run 41373579356](https://github.com/DruHustle/pamofi/actions/runs/41373579356). The branch head was `649a5625dec4ec69715aa0225ae4a022ad407ddd`; the pull-request workflow compiled GitHub's merge commit `443cab073457bfdf238788daf08e38202c6af279`, which appears in the artifact names and source metadata.
+Both native compilation jobs succeeded on **2026-11-02** in [workflow run 41373579356](https://github.com/DruHustle/pasofi/actions/runs/41373579356). The branch head was `649a5625dec4ec69715aa0225ae4a022ad407ddd`; the pull-request workflow compiled GitHub's merge commit `443cab073457bfdf238788daf08e38202c6af279`, which appears in the artifact names and source metadata.
 
 | Output | Artifact | Uploaded archive size | Evidence |
 | --- | --- | --- | --- |
-| Android debug APK | [13110367862](https://github.com/DruHustle/pamofi/actions/runs/41373579356/artifacts/13110367862) | 3,949,802 bytes | Gradle 8.14.3 reported BUILD SUCCESSFUL; artifact upload completed. |
-| Unsigned iOS simulator app | [13110560776](https://github.com/DruHustle/pamofi/actions/runs/41373579356/artifacts/13110560776) | 1,501,207 bytes | Xcode 26.6 reported BUILD SUCCEEDED for arm64 and x86_64 simulator; artifact upload completed. |
+| Android debug APK | [13110367862](https://github.com/DruHustle/pasofi/actions/runs/41373579356/artifacts/13110367862) | 3,949,802 bytes | Gradle 8.14.3 reported BUILD SUCCESSFUL; artifact upload completed. |
+| Unsigned iOS simulator app | [13110560776](https://github.com/DruHustle/pasofi/actions/runs/41373579356/artifacts/13110560776) | 1,501,207 bytes | Xcode 26.6 reported BUILD SUCCEEDED for arm64 and x86_64 simulator; artifact upload completed. |
 
 These GitHub artifacts expire on **2026-11-16**. The uploaded archive SHA-256 digests are `ada54f0961f0aa292fc2715bf21a1452da6eb7d06992e75052cc2b60bbc62f13` (Android) and `826e780d46dff3a61825ab95570b4ec453e1d16dcbfb8d89c79c0452b2c8e332` (iOS). Each archive also contains a checksum for its enclosed native binary/archive. The limitations below still apply: this run proves native compilation and packaging, not device behavior or connected production service acceptance.
 
@@ -179,7 +179,7 @@ These GitHub artifacts expire on **2026-11-16**. The uploaded archive SHA-256 di
 
 - Android: a debug APK signed with the disposable Android debug key. It is not a release-signed APK/AAB or a Google Play submission.
 - iOS: an unsigned Release simulator `App.app` inside a tar archive, preserving executable permissions. It is not a device-installable IPA, TestFlight build or App Store submission. Use an iOS simulator compatible with the artifact's architecture and SDK. New artifacts record the build configuration explicitly; older checkpoints above used the previous simulator configuration.
-- Both are **API-unconfigured previews**. The workflow explicitly leaves `VITE_PAMOFI_API_BASE_URL` empty, so the app cannot submit credentials, perform purchases, send SMS or connect through a backend. No provider or signing secrets are used.
+- Both are **API-unconfigured previews**. The workflow explicitly leaves `VITE_PASOFI_API_BASE_URL` empty, so the app cannot submit credentials, perform purchases, send SMS or connect through a backend. No provider or signing secrets are used.
 
 The customer interface supports the private native HTTPS transport above. Configuration alone does not qualify physical-device storage, relaunch, session recovery, network transitions or accessibility. The server keeps `mobileCookies` false until both native flags are explicitly enabled; physical-device acceptance must be recorded separately from that configured gate and from native compilation.
 

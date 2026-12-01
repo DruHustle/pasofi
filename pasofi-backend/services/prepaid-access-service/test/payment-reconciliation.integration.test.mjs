@@ -7,7 +7,7 @@ import rateLimit from '@fastify/rate-limit';
 import pg from 'pg';
 import {beginProviderPayment} from '../dist/payments.js';
 import {registerPesepayCallback,enqueuePaymentReference,claimPaymentReconciliation,finishPaymentReconciliation,processPaymentReconciliation} from '../dist/payment-reconciliation.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const method={active:true,code:'PZW211',currencies:['USD'],minimumAmount:1,maximumAmount:500};
 const eligibility={method,merchantEnabledCodes:new Set(['PZW211']),siteQualifiedCodes:new Set(['PZW211'])};
 

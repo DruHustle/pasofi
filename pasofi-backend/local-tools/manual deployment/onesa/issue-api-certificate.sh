@@ -1,18 +1,18 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-root=/home/ubuntu/pamofi/production
-image=pamofi-certbot:5.9.0-arm64
+root=/home/ubuntu/pasofi/production
+image=pasofi-certbot:5.9.0-arm64
 for hostname in api.pasofi.mobile.onesa.eu hotspot.pasofi.mobile.onesa.eu; do
  [ "$(getent ahostsv4 "$hostname" | awk '{print $1}' | sort -u)" = 92.5.170.138 ] || { echo "Unexpected DNS for $hostname" >&2; exit 1; }
 done
-[ "$(systemctl is-active pamofi-cert-renew.service || true)" = inactive ] || { echo 'Certificate renewal is already running.' >&2; exit 1; }
+[ "$(systemctl is-active pasofi-cert-renew.service || true)" = inactive ] || { echo 'Certificate renewal is already running.' >&2; exit 1; }
 [ -z "$(ss -H -ltn 'sport = :80')" ] || { echo 'Port 80 is occupied.' >&2; exit 1; }
-iptables -C ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pamofi-acme-temporary -j ACCEPT >/dev/null 2>&1 && { echo 'Validation firewall rule already exists.' >&2; exit 1; }
+iptables -C ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pasofi-acme-temporary -j ACCEPT >/dev/null 2>&1 && { echo 'Validation firewall rule already exists.' >&2; exit 1; }
 opened=false
-cleanup() { result=$?; trap - EXIT; if [ "$opened" = true ]; then iptables -D ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pamofi-acme-temporary -j ACCEPT || true; fi; exit "$result"; }
+cleanup() { result=$?; trap - EXIT; if [ "$opened" = true ]; then iptables -D ONESA_WORKER_INPUT -i enp0s6 -p tcp --dport 80 -m comment --comment pasofi-acme-temporary -j ACCEPT || true; fi; exit "$result"; }
 trap cleanup EXIT
-iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p tcp --dport 80 -m comment --comment pamofi-acme-temporary -j ACCEPT
+iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p tcp --dport 80 -m comment --comment pasofi-acme-temporary -j ACCEPT
 opened=true
 docker run --label eu.onesa.product=pasofi --rm --network host --memory 256m --pids-limit 100 --mount "type=bind,source=$root/acme/config,target=/etc/letsencrypt" --mount "type=bind,source=$root/acme/log,target=/var/log/letsencrypt" --mount "type=bind,source=$root/acme/work,target=/var/lib/letsencrypt" "$image" certonly --expand --standalone --non-interactive --agree-tos --no-eff-email --email andrewgotora@yahoo.com --preferred-challenges http --cert-name pasofi-public -d hotspot.pasofi.mobile.onesa.eu -d api.pasofi.mobile.onesa.eu
 cert="$root/acme/config/live/pasofi-public/fullchain.pem"
