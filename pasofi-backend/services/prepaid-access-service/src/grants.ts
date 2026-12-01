@@ -161,6 +161,8 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     // A Stop remains reserved until independent router absence is recorded.
     const state=uncertain || event.kind==='stop'?'uncertain':event.kind==='start'?'active':grant.state;
     const updated=await client.query(`UPDATE access_grants SET upload_high=$2,download_high=$3,charged_bytes=charged_bytes+$4,state=$5,
+      disconnect_requested_at=CASE WHEN reserved_bytes IS NOT NULL AND charged_bytes+$4>=reserved_bytes
+        THEN COALESCE(disconnect_requested_at,now()) ELSE disconnect_requested_at END,
       last_accounting_at=now(),accounting_anomaly=accounting_anomaly OR $6,
       stop_received_at=CASE WHEN $7 THEN COALESCE(stop_received_at,now()) ELSE stop_received_at END,
       stop_upload=CASE WHEN $7 AND stop_received_at IS NULL THEN $2 ELSE stop_upload END,

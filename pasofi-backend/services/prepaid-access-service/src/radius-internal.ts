@@ -49,9 +49,10 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
  app.post('/internal/v1/radius/reconcile/pending',async(request,reply)=>{
   if(!await authorize(request,reply,'radius:reconcile'))return;
   try {
+   // Include previously exhausted metered grants recorded before cutoff requests were persisted.
    const rows=await pool!.query(`UPDATE access_grants SET reconcile_attempted_at=now() WHERE id IN (
      SELECT id FROM access_grants WHERE (state<>'closed' AND (disconnect_requested_at IS NOT NULL OR stop_received_at IS NOT NULL OR
-       accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) OR id IN (SELECT grant_id FROM network_account_holds)
+       charged_bytes>=reserved_bytes OR accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) OR id IN (SELECT grant_id FROM network_account_holds)
      ORDER BY reconcile_attempted_at NULLS FIRST,issued_at LIMIT 50 FOR UPDATE SKIP LOCKED)
      RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId"`);
    return {grants:rows.rows};

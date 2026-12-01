@@ -73,8 +73,8 @@ test('time-only accounting measures the full uint64 counter sum once and can set
  const usage={...start,kind:'interim',upload:maximum,download:maximum};
  assert.deepEqual(await recordAccounting(f.pool,usage),{state:'active',chargedBytes:total});
  assert.deepEqual(await recordAccounting(f.pool,usage),{state:'active',chargedBytes:total});
- const stored=(await f.pool.query('SELECT charged_bytes::text,accounting_anomaly FROM access_grants WHERE id=$1',[grant.id])).rows[0];
- assert.deepEqual(stored,{charged_bytes:total,accounting_anomaly:false});
+ const stored=(await f.pool.query('SELECT charged_bytes::text,accounting_anomaly,disconnect_requested_at FROM access_grants WHERE id=$1',[grant.id])).rows[0];
+ assert.deepEqual(stored,{charged_bytes:total,accounting_anomaly:false,disconnect_requested_at:null});
  assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,total);
  assert.equal((await recordAccounting(f.pool,{...usage,kind:'stop'})).state,'uncertain');
  assert.equal((await reconcileGrant(f.pool,f.evidence(grant))).closed,true);
