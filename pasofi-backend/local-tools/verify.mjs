@@ -74,7 +74,11 @@ function sanitizedEnvironment() {
   // Do not inherit a real service's database, credentials, feature flags, or
   // provider configuration into a test process. npm/browser runtime settings stay.
   for (const key of Object.keys(env)) {
-    if (/^(?:DATABASE_URL$|PG[A-Z_]|APP_ENV$|NODE_ENV$|NODE_OPTIONS$|PUBLIC_ORIGIN(?:_ALIASES)?$|HOST$|PORT$|IDENTITY_URL$|NOTIFICATION_URL$|NOTIFICATION_DELIVERY_|PREPAID_URL$|NETWORK_URL$|NETWORK_RECONCILER_|ROUTER_FLEET_|ROUTEROS_|STAFF_|SESSION_CREATION_SECRET$|VOUCHER_|DELIVERY_|INVOICE_|RESEND_|VITE_PASOFI_|OUTBOX_|INTERNAL_|PESEPAY_|ECOCASH_|SENDAI_|STRIPE_|RADIUS_|PASOFI_|PASOFI_)/.test(key)) delete env[key];
+    if (key.startsWith('PAMOFI_') || key.startsWith('VITE_PAMOFI_')) {
+      delete env[key];
+      continue;
+    }
+    if (/^(?:DATABASE_URL$|PG[A-Z_]|APP_ENV$|NODE_ENV$|NODE_OPTIONS$|PUBLIC_ORIGIN(?:_ALIASES)?$|HOST$|PORT$|IDENTITY_URL$|NOTIFICATION_URL$|NOTIFICATION_DELIVERY_|PREPAID_URL$|NETWORK_URL$|NETWORK_RECONCILER_|ROUTER_FLEET_|ROUTEROS_|STAFF_|SESSION_CREATION_SECRET$|VOUCHER_|DELIVERY_|INVOICE_|RESEND_|VITE_PASOFI_|OUTBOX_|INTERNAL_|PESEPAY_|ECOCASH_|SENDAI_|STRIPE_|RADIUS_|PASOFI_)/.test(key)) delete env[key];
   }
   return { ...env, APP_ENV: 'demo', NODE_ENV: 'development', OUTBOX_DISPATCH_ENABLED: 'false' };
 }

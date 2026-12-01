@@ -245,6 +245,11 @@
     "reason": "Preserves the original resource names in dated deployment, field or review evidence."
   },
   {
+    "path": "pasofi-backend/local-tools/verify.mjs",
+    "matchesSha256": "5f6023f8a6387a82157e8e021ed2ad276833758a7cac27d9432aea6cb93770da",
+    "reason": "Removes inherited previous-generation service and browser configuration before running isolated tests."
+  },
+  {
     "path": "pasofi-backend/pasofi-routeros/commissioning/prepare.mjs",
     "matchesSha256": "47b9fbf679bb5b3855ed9279c753eb27d2ab1b40cb1c336e441fd3358b6edd18",
     "reason": "Recognizes pre-existing network rules and interfaces to prevent collisions or access through a management path."

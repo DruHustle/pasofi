@@ -128,7 +128,7 @@ class Fixture:
                 'The actual fixture configuration is not the inspected encrypted pasofi POSIX configuration.')
         version = self.real(['docker', 'exec', row['Id'], 'pgbackrest', 'version']).strip()
         require(re.fullmatch(r'pgBackRest 2\.57(?:\.0)?', version), 'The lab must exercise pgBackRest 2.57 metadata.')
-        return row['Image'], FIXTURE_BUCKET, dict(root=self.restore.ROOT, prefix='/pasofi-production',
+        return row['Image'], FIXTURE_BUCKET, dict(root=str(self.backup.PRODUCTION_ROOT), prefix='/pasofi-production',
                                                  stanza='pasofi', bootstrap='pasofi_bootstrap')
 
     def pgbackrest(self, *args):
@@ -178,7 +178,12 @@ class Fixture:
         output, dropped_mounts, dropped_env = [], set(), set()
         production_mounts = {'type=bind,src=' + self.restore.ROOT + '/secrets/' + secret + ',dst=/run/secrets/' + secret + ',readonly'
                              for secret in ('b2_key_id', 'b2_application_key', 'backup_cipher')}
-        production_env = {'B2_BUCKET', 'B2_REGION', 'BACKUP_REPOSITORY_PREFIX', 'B2_KEY_ID_FILE', 'B2_APPLICATION_KEY_FILE', 'BACKUP_CIPHER_FILE', 'PASOFI_BACKUP_STANZA', 'POSTGRES_USER'}
+        production_env = {
+            'B2_BUCKET': FIXTURE_BUCKET, 'B2_REGION': 'eu-central-003',
+            'BACKUP_REPOSITORY_PREFIX': '/pasofi-production', 'PASOFI_BACKUP_STANZA': 'pasofi',
+            'POSTGRES_USER': 'pasofi_bootstrap',
+            **{key: self.backup.KNOWN_CONFIG[key] for key in ('B2_KEY_ID_FILE', 'B2_APPLICATION_KEY_FILE', 'BACKUP_CIPHER_FILE')},
+        }
         index = 0
         while index < len(options):
             option = options[index]
@@ -196,8 +201,7 @@ class Fixture:
                 value = options[index + 1]
                 key, _, setting = value.partition('=')
                 if key in production_env:
-                    expected = FIXTURE_BUCKET if key == 'B2_BUCKET' else self.backup.KNOWN_CONFIG[key]
-                    require(setting == expected and key not in dropped_env, 'Unexpected production repository environment in fixture adapter.')
+                    require(setting == production_env[key] and key not in dropped_env, 'Unexpected production repository environment in fixture adapter.')
                     dropped_env.add(key)
                 else:
                     require((key, setting) in {('PGDATA', PGDATA), ('PGBACKREST_CONFIG', CONFIG)}, 'Unexpected restore environment in fixture adapter.')
@@ -207,7 +211,7 @@ class Fixture:
                 output.append(option)
                 index += 1
         if match[2] != 'init':
-            require(dropped_mounts == production_mounts and dropped_env == production_env, 'Production fixture substitutions were incomplete.')
+            require(dropped_mounts == production_mounts and dropped_env == production_env.keys(), 'Production fixture substitutions were incomplete.')
             output.extend(['--mount', 'type=volume,src=' + self.repo + ',dst=/var/lib/pgbackrest,readonly',
                            '--env', 'PGBACKREST_REPO1_CIPHER_PASS=' + self.cipher])
         else:
