@@ -89,7 +89,7 @@ export async function startNativeSignIn(
     redirect_uri: flow.callback!,
     response_type: 'code',
     ...(options.reauthenticate ? {prompt:'login'} : {}),
-    scope: registration.renewal === true ? 'openid offline_access' : 'openid',
+    scope: registration.renewal === true ? 'openid email offline_access' : 'openid email',
     state: flow.state,
     nonce: flow.nonce,
     audience: registration.audience,
