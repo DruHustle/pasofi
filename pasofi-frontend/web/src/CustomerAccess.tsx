@@ -3,7 +3,7 @@ import { allowanceDataLabel, isTimeOnly, validProduct, type AllowanceTerms, type
 import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, parseAgentCheckout, readAgentCheckout, rememberAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, hotspotPortal } from './api';
-import { inspectBrowserSession, readCustomerSession, ensureSession, clearSessionSecrets, signOutCustomer, type CustomerSessionStatus } from './session';
+import { inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { RecoverySetup } from './Recovery';
 import NetworkAccess from './NetworkAccess';
@@ -73,6 +73,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const [memberSignInRequired, setMemberSignInRequired] = useState(false);
   const [guestSession, setGuestSession] = useState(false);
+  const [memberEmail, setMemberEmail] = useState<string | null>(null);
   const [savedCheckout, setSavedCheckout] = useState(false), [savedCashReference, setSavedCashReference] = useState(false);
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -104,6 +105,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [signout, setSignout] = useState(false), [agreed, setAgreed] = useState(false), [leaving, setLeaving] = useState(false);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null);
+  const profileRequest = useRef(0);
+  useEffect(() => onCustomerProfileCleared(() => { ++profileRequest.current; if (live.current) setMemberEmail(null); }), []);
   const previousInitialTab = useRef(initialTab), previousBundle = useRef(selectedBundle?.id ?? requestedBundleId ?? null);
   const purchaseSiteLocked = agentMode || referencePending || !!order || checkoutPending || !!savedPurchase;
   const purchaseContext = usePurchaseContext({ owner, sessionLoading: loading, active: !purchaseSiteLocked && (tab === 'receipt' || tab === 'purchase'), channel: tab === 'receipt' ? 'cash' : 'online', publicContext: publicPurchaseContext, attempt: catalogueAttempt, invalid: invalidateAccount });
@@ -196,7 +199,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     onSessionStatus('signed-out');
     orderRecord.current = null; clearAgentPurchase();
     ++generation.current; ownerRef.current = null; lastUsage.current = null; invoiceChoiceExplicit.current = false; clearSessionSecrets();
-    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery(defaultInvoiceDelivery(capabilities)); setRecoveryReminder(false); setAgreed(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
+    if (live.current) { setUpgradeRequired(false); setOwner(null); setMemberEmail(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery(defaultInvoiceDelivery(capabilities)); setRecoveryReminder(false); setAgreed(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
   }
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
@@ -205,22 +208,24 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
   useEffect(() => { if (usage.upgradeRequired) setUpgradeRequired(true); }, [usage.upgradeRequired]);
-  function remember(session: { customerId: string; guest?: boolean }) {
+  function remember(session: CustomerSession, profile: number) {
     ownerRef.current = session.customerId;
     if (live.current) {
       onSessionStatus(session.guest === true ? 'guest' : 'member');
       setOwner(session.customerId); setGuestSession(session.guest === true); setMemberSignInRequired(false);
+      if (profile === profileRequest.current) setMemberEmail(session.guest === false ? session.email ?? null : null);
     }
   }
   async function identity(create = false) {
     const revision = generation.current;
+    const profile = ++profileRequest.current;
     const creating = create && !ownerRef.current;
     try {
-      const session = creating ? { customerId: await ensureSession(), guest: true } : await readCustomerSession();
+      const session = creating ? await ensureCustomerSession() : await readCustomerSession();
       const id = session.customerId;
       if (!isCurrent(revision)) throw new ApiError(401, 'session_changed');
       if (ownerRef.current && ownerRef.current !== id) throw new ApiError(401, 'session_changed');
-      remember(session); return id;
+      remember(session, profile); return id;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'onesa_sign_in_required' && isCurrent(revision)) setMemberSignInRequired(true);
       if (error instanceof ApiError && error.status === 401 && isCurrent(revision) && (!creating || ownerRef.current)) invalidateAccount();
@@ -240,9 +245,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   useEffect(() => {
     live.current = true; const revision = generation.current; heading.current?.focus();
+    const profile = ++profileRequest.current;
     (async () => {
       try {
-        const session = await inspectBrowserSession(); if (!isCurrent(revision)) return; remember(session);
+        const session = await inspectBrowserSession(); if (!isCurrent(revision)) return;
+        if (ownerRef.current && ownerRef.current !== session.customerId) throw new ApiError(401, 'session_changed');
+        remember(session, profile);
         const id = session.customerId;
         if (initialTab === 'recovery') {
           try {
@@ -276,7 +284,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       finally { if (isCurrent(revision)) setLoading(false); }
     })();
     const timer = setInterval(() => setNow(Date.now()), 5_000);
-    return () => { live.current = false; ++generation.current; clearInterval(timer); };
+    return () => { live.current = false; ++generation.current; ++profileRequest.current; clearInterval(timer); };
   }, []);
   useEffect(() => {
     if (tab === 'recovery') return;
@@ -539,7 +547,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function logout() {
-    if (busy) return; const revision = generation.current; setBusy(true); setLeaving(true);
+    if (busy) return; const revision = generation.current; ++profileRequest.current; setMemberEmail(null); setBusy(true); setLeaving(true);
     try {
       const result = await signOutCustomer();
       if (isCurrent(revision)) { invalidateAccount(); close(); followOnesaLogout(result); }
@@ -714,11 +722,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {owner ? <>
         <section className="customer-profile-card">
           <span className="customer-profile-avatar"><CustomerGlyph name="user" /></span>
-          <div><h3>PasoFi</h3><p>{guestSession ? 'Guest session' : 'Signed in'}</p></div>
+          <div className="customer-profile-identity"><h3>PasoFi</h3><p>{guestSession ? 'Guest session' : 'Signed in'}</p>{!guestSession && memberEmail && <p className="customer-profile-email">{memberEmail}</p>}</div>
           {!guestSession && <button className="secondary" disabled={busy} onClick={logout}>Sign out</button>}
         </section>
-        {!guestSession && <RecoverySetup />}
-        {guestSession && <><RecoverySetup />{signout
+        {!guestSession && <RecoverySetup verifySession={identity} />}
+        {guestSession && <><RecoverySetup verifySession={identity} />{signout
           ? <div className="notice"><p>Save your recovery details before signing out of a guest session.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of guest session</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></div>
           : <button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Sign out</button>}</>}
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">

@@ -5,12 +5,48 @@ import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout'
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
 const storageKey = 'pamofi.sessionCreationRetry';
-type Session = { customerId: string; guest?: boolean };
+export type CustomerSession = { customerId: string; guest?: boolean; email?: string };
 export type CustomerSessionStatus = 'member' | 'guest' | 'signed-out';
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function validSession(value: Session): string {
+function validSession(value: CustomerSession): string {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
   return value.customerId;
+}
+function sessionProfile(value: CustomerSession): CustomerSession {
+  const customerId = validSession(value);
+  const email = value.guest === false && typeof value.email === 'string' ? value.email.trim() : '';
+  // Only a confirmed member's server-provided profile can supply this detail.
+  return { customerId, ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}), ...(email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? { email } : {}) };
+}
+let sessionRevision = 0, profileRevision = 0;
+const profileListeners = new Set<() => void>();
+function clearCustomerProfile() {
+  ++profileRevision;
+  for (const listener of profileListeners) listener();
+}
+// Profile details live only in mounted views, never in browser storage.
+export function onCustomerProfileCleared(listener: () => void): () => void {
+  profileListeners.add(listener);
+  return () => { profileListeners.delete(listener); };
+}
+function assertSessionRevision(revision: number) {
+  if (sessionRevision !== revision) throw new ApiError(401, 'session_changed');
+}
+async function readProfile(path: string): Promise<CustomerSession | null> {
+  const revision = sessionRevision, profile = profileRevision;
+  try {
+    const value = await api<CustomerSession | undefined>(path);
+    assertSessionRevision(revision);
+    if (value === undefined) { clearCustomerProfile(); return null; }
+    const session = sessionProfile(value);
+    if (!session.email) clearCustomerProfile();
+    // A later failed check must not be undone by an earlier successful response.
+    if (profile !== profileRevision) delete session.email;
+    return session;
+  } catch (error) {
+    if (sessionRevision === revision) clearCustomerProfile();
+    throw error;
+  }
 }
 function retryKey(): string {
   const existing = sessionStorage.getItem(storageKey);
@@ -26,14 +62,14 @@ function retryKey(): string {
 }
 function clearCreationKey() { try { sessionStorage.removeItem(storageKey); } catch { /* An existing cookie still works without storage. */ } }
 
-export async function readCustomerSession(): Promise<Session> {
-  const session = await api<Session>('/api/session');
-  validSession(session);
+export async function readCustomerSession(): Promise<CustomerSession> {
+  const session = await readProfile('/api/session');
+  if (!session) throw Error('invalid_session');
   return session;
 }
 export async function currentSession(): Promise<string> { return (await readCustomerSession()).customerId; }
-let browserSessionCheck: Promise<Session> | null = null;
-export function inspectBrowserSession(): Promise<Session> {
+let browserSessionCheck: Promise<CustomerSession> | null = null;
+export function inspectBrowserSession(): Promise<CustomerSession> {
   if (browserSessionCheck) return browserSessionCheck;
   const request = readCustomerSession().finally(() => { if (browserSessionCheck === request) browserSessionCheck = null; });
   browserSessionCheck = request;
@@ -41,30 +77,31 @@ export function inspectBrowserSession(): Promise<Session> {
 }
 // A quiet check for optional UI such as the account menu: no session is an
 // empty answer rather than an error. Older services still answer 401.
-export async function peekCustomerSession(): Promise<Session | null> {
-  const session = await api<Session | undefined>('/api/session?restore=1');
-  if (session === undefined) return null;
-  validSession(session);
-  return session;
-}
-let creating: Promise<string> | null = null;
-export function ensureSession(): Promise<string> {
+export function peekCustomerSession(): Promise<CustomerSession | null> { return readProfile('/api/session?restore=1'); }
+let creating: Promise<CustomerSession> | null = null;
+export function ensureCustomerSession(): Promise<CustomerSession> {
   if (creating) return creating;
-  creating = (async () => {
-    try { const id = await currentSession(); clearCreationKey(); return id; }
-    catch (error) { if (!(error instanceof ApiError) || error.status !== 401 || error.code === 'onesa_sign_in_required') throw error; }
-    const created = validSession(await api<Session>('/api/session', { method: 'POST', headers: { 'Idempotency-Key': retryKey() } }));
-    const confirmed = await currentSession();
-    if (confirmed !== created) throw Error('session_changed');
+  const revision = sessionRevision;
+  const request = (async () => {
+    try { const session = await readCustomerSession(); assertSessionRevision(revision); clearCreationKey(); return session; }
+    catch (error) { assertSessionRevision(revision); if (!(error instanceof ApiError) || error.status !== 401 || error.code === 'onesa_sign_in_required') throw error; }
+    const created = validSession(await api<CustomerSession>('/api/session', { method: 'POST', headers: { 'Idempotency-Key': retryKey() } }));
+    assertSessionRevision(revision);
+    const confirmed = await readCustomerSession();
+    assertSessionRevision(revision);
+    if (confirmed.customerId !== created) throw Error('session_changed');
     clearCreationKey();
     return confirmed;
-  })().finally(() => { creating = null; });
-  return creating;
+  })().finally(() => { if (creating === request) creating = null; });
+  creating = request;
+  return request;
 }
+export async function ensureSession(): Promise<string> { return (await ensureCustomerSession()).customerId; }
 
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {
+  ++sessionRevision; clearCustomerProfile(); creating = null;
   clearAgentCheckout();
   browserSessionCheck = null;
   clearNetworkRequest();
@@ -78,6 +115,7 @@ export function announceSessionChange(change: SessionChange) { channel?.postMess
 // Revoke this browser's customer session, clear its private retry records and
 // tell other tabs. The caller follows the returned provider logout, if any.
 export async function signOutCustomer(): Promise<LogoutResponse> {
+  ++sessionRevision; clearCustomerProfile(); browserSessionCheck = null; creating = null;
   const result = await api<LogoutResponse>('/api/session', { method: 'DELETE', headers: onesaLogoutHeaders(), redirect: 'error' });
   clearSessionSecrets();
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }

@@ -1,4 +1,4 @@
-import { configureOnesaCustomer, registerCustomerOnesa } from './onesa-customer.js';
+import { configureOnesaCustomer, registerCustomerOnesa, type CustomerSession } from './onesa-customer.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
@@ -42,14 +42,30 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     catch { return reply.code(503).send({ status: 'not_ready' }); }
   });
   async function current(request: FastifyRequest) {
+    return (await currentSession(request))?.customerId ?? null;
+  }
+  async function currentSession(request: FastifyRequest, includeEmail = false): Promise<CustomerSession | null> {
     const token = request.cookies[cookieName];
     if (!pool || !token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     const result = await pool.query('SELECT customer_id FROM customer_onesa_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() UNION ALL SELECT customer_id FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() LIMIT 1', [tokenHash(token)]);
     const id = result.rows[0]?.customer_id as string | undefined;
     if (!id) return null;
-    if (onesaCustomer) return onesaCustomer.customer(pool, token, id);
+    if (onesaCustomer) {
+      if (includeEmail) return onesaCustomer.customerSession(pool, token, id);
+      const customerId = await onesaCustomer.customer(pool, token, id);
+      return customerId ? { customerId } : null;
+    }
     const federated = await pool.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[id]);
-    return federated.rowCount ? null : id;
+    return federated.rowCount ? null : { customerId: id };
+  }
+  async function sessionGuest(token: string, customerId: string): Promise<boolean | null> {
+    const classification = await pool!.query(`SELECT false AS guest FROM customer_onesa_sessions
+      WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()
+      UNION ALL SELECT true AS guest FROM customer_sessions s
+      WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+       AND NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)
+      LIMIT 1`, [tokenHash(token), customerId]);
+    return classification.rows[0]?.guest ?? null;
   }
   async function previousOnesaSession(token: string | undefined) {
     return !!token && /^[A-Za-z0-9_-]{43}$/.test(token) && !!(await pool!.query(
@@ -77,23 +93,21 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       // Downstream usage history is scoped by this verified session, never by
       // a client-supplied guest/member flag. Do not expose the opaque cookie.
       if(!customerId)return reply.code(401).send({error:'not_authenticated'});
-      const classification=await pool.query(`SELECT false AS guest FROM customer_onesa_sessions
-        WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()
-        UNION ALL SELECT true AS guest FROM customer_sessions s
-        WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
-         AND NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)
-        LIMIT 1`,[tokenHash(request.cookies[cookieName]!),customerId]);
+      const guest = await sessionGuest(request.cookies[cookieName]!,customerId);
       // Recheck the token after external identity verification. A guest being
       // claimed or revoked concurrently must not turn into a member lookup.
-      return classification.rowCount?{customerId,guest:classification.rows[0].guest}:reply.code(401).send({error:'not_authenticated'});
+      return guest !== null ? {customerId,guest} : reply.code(401).send({error:'not_authenticated'});
     } catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
   app.get<{ Querystring: { restore?: string } }>('/v1/session', async (request, reply) => {
     reply.header('Cache-Control','no-store');
     if (!pool || !validOrigin) return reply.code(503).send({ error: 'identity_unavailable' });
     try {
-      const customerId = await current(request);
-      if (customerId) return { customerId, guest: !await previousOnesaSession(request.cookies[cookieName]) };
+      const session = await currentSession(request,true);
+      if (session) {
+        const guest = await sessionGuest(request.cookies[cookieName]!,session.customerId);
+        if (guest !== null) return { customerId: session.customerId, guest, ...(!guest && session.email ? {email:session.email} : {}) };
+      }
       const previous = await previousOnesaSession(request.cookies[cookieName]);
       // An optional check (restore=1) answers "no session" without an error.
       // A member whose Onesa sign-in lapsed still needs to sign in again.

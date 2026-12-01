@@ -6,6 +6,20 @@ Apply owned migrations as a separate release step with `DATABASE_URL=... npm run
 
 `POST /v1/session` creates a customer session after validating `PUBLIC_ORIGIN`; `GET /v1/session` resolves the opaque cookie. New sessions require a 32-byte cryptographically random, unpadded base64url `Idempotency-Key`. A retry without the cookie returns the original cookie and identity for 24 hours; expired or revoked sessions cannot be resurrected. The retry key is a short-lived credential: protect it, never log it, and clear it after the cookie is confirmed. The database stores only hashes of the retry key and session token.
 
+`GET /v1/session` returns `{customerId,guest,email?}` with `Cache-Control: no-store`.
+The optional email is display metadata for the signed-in customer. Legacy sessions
+reuse their verified introspection email. Managed sessions use the current verified
+access token to request OIDC UserInfo on the configured issuer origin; UserInfo must
+match the token's provider subject and explicitly verify the email. Discovery and
+profile requests each retain the five-second OIDC timeout and reject redirects.
+Missing, invalid or unavailable profile information omits email without changing
+session authorization. The service rechecks the active session, owner and original
+issuer/stable UUID binding after the lookup. Guests never receive email, and internal
+session resolution and handoff authorization do not request or return it. Clients
+must support older responses without email. This addition needs an identity-service
+deployment but no migration, new secret or provider configuration change; email
+never selects, links or merges an account.
+
 Configure a distinct, secret, persistent `SESSION_CREATION_SECRET` of at least 32 bytes for each environment; do not reuse the demo value. The server derives the cookie using HMAC so it can reissue it without retaining plaintext. Changing that secret while requests are in flight makes their retries unavailable; already issued cookies continue to work. Coordinate rotation after the 24-hour retry period or implement a versioned key ring before production. Set `APP_ENV=demo` only locally. Production requires an HTTPS origin and rejects the demo secret.
 
 `DELETE /v1/session` requires the configured `Origin`, revokes only the current device's session, and clears its cookie after the database update succeeds. The response is idempotent `204` and is not cached. Other sessions and recovery credentials remain valid; a retained creation retry secret cannot revive the revoked session. Before offering sign-out to an anonymous customer, explain that they need their saved recovery reference and key to return to the same account. Clients must clear temporary retry credentials only after logout is confirmed and keep their state intact when the API is unavailable.

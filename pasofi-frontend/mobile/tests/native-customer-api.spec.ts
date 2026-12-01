@@ -176,12 +176,15 @@ test('failed Android return setup offers web sign-in without a code transfer', a
 });
 
 for (const platform of ['ios', 'android'] as const) {
-  test(`${platform} managed browser callback returns to protected history with the existing entitlement`, async ({page,configuredBaseURL})=>{
+  test(`${platform} managed browser callback returns to protected history and the verified account email`, async ({page,configuredBaseURL})=>{
     const issuer='https://id.pasofi.test/', callback='com.onesa.pasofi.identity://login/callback';
+    const email='registered.customer.with.a.long.account.address@a-long-customer-identity-subdomain.example.test';
+    await page.setViewportSize({ width: 360, height: 780 });
     const registrations={issuer,audience:'https://api.pasofi.test',ios:'pasofi_apple_test_client',android:'pasofi_android_test_client',renewal:true};
     const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
     const encode=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url');
-    let authorization: URLSearchParams | undefined, established=false, readHistory=false, authorizations=0;
+    let authorization: URLSearchParams | undefined, established=false, readHistory=false, authorizations=0, sessionUnavailable=false;
+    const logoutResult = delayedCatalogueReply();
     let releaseAuthorization!: () => void;
     const authorizationReturn = new Promise<void>(resolve => { releaseAuthorization = resolve; });
     await page.route(issuer+'**',async route=>{
@@ -212,7 +215,11 @@ for (const platform of ['ios', 'android'] as const) {
         });
         established=true;return reply({customerId});
       }
-      if(req.path==='/api/session')return established?reply({customerId}):reply({error:'not_authenticated'},401);
+      if(req.path==='/api/session') {
+        if(req.method==='DELETE') { established=false; return logoutResult.promise; }
+        if(sessionUnavailable) return reply({error:'temporarily_unavailable'},503);
+        return established?reply({customerId,guest:false,email}):reply({error:'not_authenticated'},401);
+      }
       if(req.path==='/api/access' && established){
         readHistory=true;
         return reply({customerId,entitlements:[{id:orderId,bundle_id:'flex',byte_limit:'1000000000',consumed_bytes:'0',
@@ -254,8 +261,32 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(page.getByRole('heading',{name:'Your activity'})).toBeVisible();
     expect(readHistory).toBe(true);expect(established).toBe(true);
     expect(authorizations).toBe(1);
+    await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    const profile = page.locator('.customer-profile-card');
+    await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
+    await expect(profile.getByText(email, { exact: true })).toBeVisible();
+    const signedInBox = (await profile.getByText('Signed in', { exact: true }).boundingBox())!;
+    const emailBox = (await profile.getByText(email, { exact: true }).boundingBox())!;
+    expect(emailBox.y).toBeGreaterThanOrEqual(signedInBox.y + signedInBox.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-customer-token');
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-rotating-token');
+    expect(await page.evaluate(()=>JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(email);
+    // A failed session recheck clears the address until another successful check.
+    sessionUnavailable=true;
+    await page.getByRole('button', { name: 'Load recovery status', exact: true }).click();
+    await expect(profile.locator('.customer-profile-email')).toHaveCount(0);
+    sessionUnavailable=false;
+    await page.getByRole('button', { name: 'Load recovery status', exact: true }).click();
+    await expect(profile.getByText(email, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign out of customer account', exact: true }).click();
+    await expect(profile.locator('.customer-profile-email')).toHaveCount(0);
+    logoutResult.resolve(reply(null,204));
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(page.getByText(email, { exact: true })).toHaveCount(0);
     expect(await page.evaluate(()=>(window as any).browserApiFetches)).toBe(0);
   });
 }
@@ -493,6 +524,8 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
     await compactOwnedAccount();
     await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
+    await expect(page.locator('.customer-profile-card').getByText('Your account is available in this app.', { exact: true })).toBeVisible();
     await stableHeader();
     await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
@@ -1513,10 +1546,13 @@ test('rapid Account reentry cannot display a late response from an earlier custo
   phase = 'signed-out';
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
-  oldSession.resolve(reply({ customerId }));
+  const previousEmail = 'previous.customer@example.test';
+  oldSession.resolve(reply({ customerId, guest: false, email: previousEmail }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await expect(page.getByText('Your account is available in this app.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(previousEmail, { exact: true })).toHaveCount(0);
+  await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
