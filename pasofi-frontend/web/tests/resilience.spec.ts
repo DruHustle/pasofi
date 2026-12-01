@@ -31,7 +31,7 @@ test('malformed catalogue recovers with Retry and an unpublished catalogue has a
   await expect(page.getByRole('button', { name: 'Retry bundles' })).toBeVisible();
   broken = false;
   await page.getByRole('button', { name: 'Retry bundles' }).click();
-  await expect(page.getByRole('button', { name: 'Try flex demo bundle' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' })).toBeEnabled();
   empty = true; await page.reload();
   await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.')).toBeVisible();
   expect(errors).toEqual([]);
@@ -63,11 +63,11 @@ test('a lost create-order response keeps the same idempotency key across reload'
     return true;
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Create demo order' }).click();
   await expect(page.getByRole('alert')).toContainText('response could not be verified');
   await page.reload();
-  await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Resume demo order' }).click();
   await expect(page.getByRole('heading', { name: 'Awaiting simulated payment' })).toBeVisible();
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);
@@ -88,7 +88,7 @@ test('ambiguous recovery rotation hides the invalid old key and reloads the curr
     }
     return false;
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Create recovery key' }).click();
   await expect(page.getByTestId('recovery-key')).toHaveText(first);
   await page.getByRole('button', { name: 'Replace recovery key' }).click();
@@ -178,14 +178,14 @@ test('a lost confirmation can be checked without trapping future purchases on th
     if (path.endsWith('/demo-confirm')) { current = { ...current, status: 'payment_confirmed' }; await route.abort('failed'); return true; }
     return false;
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Create demo order' }).click();
   await page.getByRole('button', { name: 'Confirm simulation' }).click();
   await expect(page.getByRole('alert')).toContainText('Confirmation could not be verified');
   await page.getByRole('button', { name: 'Check order' }).click();
   await expect(page.getByRole('heading', { name: 'Simulated payment confirmed' })).toBeVisible();
   await page.getByRole('button', { name: 'Close demo purchase' }).click();
-  await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await expect(page.getByRole('button', { name: 'Create demo order' })).toBeVisible();
 });
 
@@ -198,7 +198,7 @@ test('recovery setup refuses to rotate a different account when cross-tab messag
     if (path === '/api/recovery/rotate') { mutations++; await json(route, { accountReference: 'R'.repeat(14), recoveryKey: 'K'.repeat(43) }); return true; }
     return false;
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Replace recovery key' }).click();
   changed = true;
   await page.getByRole('button', { name: 'Create replacement key' }).click();
@@ -225,7 +225,7 @@ test('catalogue and session requests work without newer AbortSignal static metho
     Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true });
   });
   await mockApi(page); await page.goto('/');
-  await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await expect(page.getByRole('button', { name: 'Create demo order' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create recovery key' })).toBeEnabled();
 });

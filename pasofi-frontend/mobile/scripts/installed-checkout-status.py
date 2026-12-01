@@ -393,8 +393,8 @@ if __name__ == "__main__":
             if not opened_checkout and locate("Purchases paused", nodes=nodes):
                 print("Installed app displayed the live catalogue with purchases paused; no payment was attempted", flush=True)
                 break
-            if not opened_checkout and locate("Buy flex bundle", exact=True, nodes=nodes):
-                tap_content("Buy flex bundle")
+            if not opened_checkout and locate("Buy 5 GB for 7 days", exact=True, nodes=nodes):
+                tap_content("Buy 5 GB for 7 days")
                 opened_checkout = True
                 print("Installed app selected the published Flex bundle; no checkout was submitted", flush=True)
                 continue

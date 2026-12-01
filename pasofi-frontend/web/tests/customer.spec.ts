@@ -4,7 +4,7 @@ for (const width of [320, 360, 1280]) {
     await page.setViewportSize({width,height:850});
     await page.goto('/');
     await expect(page.locator('.demo').getByText('DEMONSTRATION')).toBeVisible();
-    await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+    await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
     await expect(page.getByRole('heading',{name:'Try a bundle'})).toBeVisible();
     await page.getByRole('button',{name:'Create demo order'}).click();
     await expect(page.getByRole('heading',{name:'Awaiting simulated payment'})).toBeVisible();
@@ -22,7 +22,7 @@ for (const width of [320, 360, 1280]) {
 test('recovery key restores a demo purchase in a separate browser context', async ({browser, baseURL}) => {
   const first=await browser.newContext(), page=await first.newPage();
   await page.goto(baseURL!);
-  await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+  await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
   await page.getByRole('button',{name:'Create recovery key'}).click();
   const reference=await page.getByTestId('account-reference').innerText();
   const key=await page.getByTestId('recovery-key').innerText();
@@ -52,12 +52,12 @@ test('a lost first response retries the same customer session', async ({page}, t
     if(drop){await page.context().clearCookies();await route.abort('failed');}else await route.fulfill({response});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+  await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
   await expect(page.getByRole('alert')).toContainText('could not reach');
   expect(customers.length).toBeGreaterThan(0);
   drop=false;
   await page.getByRole('button',{name:'Close demo purchase'}).click();
-  await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+  await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
   await expect(page.getByRole('button',{name:'Create demo order'})).toBeVisible();
   expect(customers.length).toBeGreaterThan(1);
   expect(new Set(customers).size).toBe(1);
@@ -81,13 +81,13 @@ test('a rejected cookie keeps the retry secret until the session is confirmed', 
     await route.fulfill({response,headers});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+  await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
   await expect(page.getByRole('alert')).toContainText('could not reach');
   expect(await page.evaluate(()=>sessionStorage.getItem('pamofi.sessionCreationRetry'))).not.toBeNull();
   stripCookie=false;
   await page.context().clearCookies();
   await page.getByRole('button',{name:'Close demo purchase'}).click();
-  await page.getByRole('button',{name:'Try flex demo bundle'}).click();
+  await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
   await expect(page.getByRole('button',{name:'Create demo order'})).toBeVisible();
   expect(customers.length).toBeGreaterThan(1);
   expect(new Set(customers).size).toBe(1);expect(new Set(keys).size).toBe(1);
@@ -95,7 +95,7 @@ test('a rejected cookie keeps the retry secret until the session is confirmed', 
 });
 
 test('signing out revokes this browser session and saved recovery restores its purchase', async ({ page }) => {
-  await page.goto('/'); await page.getByRole('button', { name: 'Try flex demo bundle' }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
   await page.getByRole('button', { name: 'Create recovery key' }).click();
   const reference = await page.getByTestId('account-reference').innerText();
   const key = await page.getByTestId('recovery-key').innerText();
