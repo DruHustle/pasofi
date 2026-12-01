@@ -9,10 +9,10 @@ import { processPaymentReconciliation } from './dist/payment-reconciliation.js';
 import { StripeAdapter, stripeConfiguration } from './dist/stripe.js';
 
 const database = new URL(process.env.DATABASE_URL);
-assert.equal(process.env.PAMOFI_TEST_CONFIRM_ISOLATED, '1');
+assert.equal(process.env.PASOFI_TEST_CONFIRM_ISOLATED, '1');
 assert(['postgres', '127.0.0.1'].includes(database.hostname));
-assert.equal(database.pathname, '/pamofi_prepaid_access');
-assert.equal(database.username, 'pamofi_prepaid_access');
+assert.equal(database.pathname, '/pasofi_prepaid_access');
+assert.equal(database.username, 'pasofi_prepaid_access');
 assert.equal(database.password, 'demo_only_change_me');
 assert(!database.search && !database.hash);
 assert.equal(process.env.APP_ENV, 'demo');
@@ -51,9 +51,9 @@ Object.assign(process.env, {
   IDENTITY_URL: 'http://127.0.0.1:' + identity.address().port,
   INTERNAL_IDENTITY_SECRET: identitySecret,
   PUBLIC_ORIGIN: origin,
-  PAMOFI_PAYMENTS_ENABLED: 'true',
-  PAMOFI_PAYMENT_MODE: 'sandbox',
-  PAMOFI_PAYMENT_PROVIDER: 'stripe',
+  PASOFI_PAYMENTS_ENABLED: 'true',
+  PASOFI_PAYMENT_MODE: 'sandbox',
+  PASOFI_PAYMENT_PROVIDER: 'stripe',
   STRIPE_SECRET_KEY: secretKey,
   STRIPE_PUBLISHABLE_KEY: syntheticKey('pk', 'test'),
   STRIPE_WEBHOOK_SECRET: webhookSecret,

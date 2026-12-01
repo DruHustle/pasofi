@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { issueRadiusCredential } from '../dist/credentials.js';
-const url=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL;
+const url=process.env.PASOFI_TEST_NETWORK_DATABASE_URL;
 test('credential retries return one encrypted, NAS-bound secret without extending expiry',{skip:!url},async()=>{
  const pool=new pg.Pool({connectionString:url,max:10}), customerId=randomUUID(),nasId=randomUUID(),otherNas=randomUUID(),requestKey=randomUUID(),site=randomUUID();
  const key={version:1,key:randomBytes(32)},input={customerId,nasId,requestKey};
@@ -16,6 +16,12 @@ test('credential retries return one encrypted, NAS-bound secret without extendin
   assert.equal(saved.rowCount,1);assert.equal(saved.rows[0].secret_key_version,1);
   assert.deepEqual(saved.rows[0].secret_hash,createHash('sha256').update(rows[0].password).digest());
   assert.equal(saved.rows[0].encrypted_secret.includes(Buffer.from(rows[0].password)),false);
+  // Recreate the ciphertext format issued by the previous binary and replay its original delivery.
+  const nonce=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key.key,nonce);
+  cipher.setAAD(Buffer.from(`pamofi-radius-credential:${saved.rows[0].id}:${customerId}:${nasId}:${key.version}`));
+  const ciphertext=Buffer.concat([cipher.update(rows[0].password,'utf8'),cipher.final()]);
+  await pool.query('UPDATE radius_credentials SET encrypted_secret=$1 WHERE id=$2',[Buffer.concat([nonce,cipher.getAuthTag(),ciphertext]),saved.rows[0].id]);
+  const restored=await issueRadiusCredential(pool,input,key);assert.deepEqual(restored,rows[0]);
   await assert.rejects(issueRadiusCredential(pool,{...input,nasId:otherNas},key),{code:'idempotency_conflict'});
   await assert.rejects(issueRadiusCredential(pool,input,{version:2,key:key.key}),{code:'credential_key_unavailable'});
   await assert.rejects(issueRadiusCredential(pool,input,{version:1,key:randomBytes(32)}),{code:'credential_unavailable'});

@@ -11,12 +11,12 @@ test('staff SMTP delivery is disabled unless every qualification and strict tran
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   try {
     for (const key of keys) delete process.env[key];
-    assert.equal(configuredStaffResetDelivery('https://pamofi.example.test'), null);
+    assert.equal(configuredStaffResetDelivery('https://pasofi.example.test'), null);
     Object.assign(process.env, { STAFF_RESET_DELIVERY_ENABLED:'true', STAFF_RESET_DELIVERY_QUALIFIED:'true', STAFF_RESET_SMTP_HOST:'smtp.example.test', STAFF_RESET_SMTP_PORT:'587', STAFF_RESET_SMTP_USER:'fixture', STAFF_RESET_SMTP_PASSWORD:'synthetic-password', STAFF_RESET_EMAIL_FROM:'staff@example.test' });
     for (const [key, value] of [['STAFF_RESET_DELIVERY_QUALIFIED','false'],['STAFF_RESET_SMTP_HOST','127.0.0.1'],['STAFF_RESET_SMTP_PORT','25'],['STAFF_RESET_EMAIL_FROM','one,two@example.test'],['STAFF_RESET_SMTP_USER','unsafe\nvalue']]) {
-      const previous = process.env[key]; process.env[key] = value; assert.equal(configuredStaffResetDelivery('https://pamofi.example.test'), null); process.env[key] = previous;
+      const previous = process.env[key]; process.env[key] = value; assert.equal(configuredStaffResetDelivery('https://pasofi.example.test'), null); process.env[key] = previous;
     }
-    const delivery = configuredStaffResetDelivery('https://pamofi.example.test'); assert.ok(delivery);
+    const delivery = configuredStaffResetDelivery('https://pasofi.example.test'); assert.ok(delivery);
     assert.equal(JSON.stringify(delivery).includes('synthetic-password'), false);
     await assert.rejects(delivery.send('one,two@example.test','A'.repeat(43)), /invalid_delivery/);
     await assert.rejects(delivery.send('staff@example.test','not-a-valid-code'), /invalid_delivery/);
@@ -30,9 +30,9 @@ test('Onesa sender examples remain disabled and preserve the existing qualified 
   const local = parse(await readFile(new URL('../.env.example', import.meta.url), 'utf8'));
   const production = parse(await readFile(new URL('../../../infra/production/staff-reset-mail.env.example', import.meta.url), 'utf8'));
   assert.equal(local.STAFF_RESET_EMAIL_FROM, 'notifications-pasofi@onesa.eu');
-  assert.equal(production.PAMOFI_STAFF_RESET_EMAIL_FROM, local.STAFF_RESET_EMAIL_FROM);
-  assert.equal(production.PAMOFI_STAFF_RESET_ENABLED, 'false');
-  assert.equal(production.PAMOFI_STAFF_RESET_QUALIFIED, 'false');
+  assert.equal(production.PASOFI_STAFF_RESET_EMAIL_FROM, local.STAFF_RESET_EMAIL_FROM);
+  assert.equal(production.PASOFI_STAFF_RESET_ENABLED, 'false');
+  assert.equal(production.PASOFI_STAFF_RESET_QUALIFIED, 'false');
   assert.equal(local.STAFF_RESET_DELIVERY_ENABLED, 'false');
   assert.equal(local.STAFF_RESET_DELIVERY_QUALIFIED, 'false');
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));

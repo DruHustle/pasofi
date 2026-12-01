@@ -1,7 +1,10 @@
 {
 # Temporary pilot only: permit RouterOS captive HTTP detection.
 # Import in the same Safe Mode session that started the isolated pilot.
-:if ([:len [/interface wireguard find where name="pamofi-service"]] != 1 || [/interface wireguard get [find where name="pamofi-service"] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
+:local siteLinks [/interface wireguard find where public-key="AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE="]
+:if ([:len $siteLinks] != 1) do={ :error "Wrong router: expected the reviewed Kuwadzana service key" }
+:local siteLink [/interface wireguard get [:pick $siteLinks 0] name]
+:if ([:len [/interface wireguard find where name=$siteLink]] != 1 || [/interface wireguard get [find where name=$siteLink] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
 :if ([:len [/ip hotspot walled-garden find]] != 0 || [:len [/ip hotspot walled-garden ip find]] != 0) do={ :error "Review walled-garden entries before enabling the captive proxy" }
 :if ([:len [/ip firewall filter find where comment="PasoFi test: deny forward in" and chain=forward and action=drop and in-interface="pfi-pilot-br"]] != 1 || [:len [/ip firewall filter find where comment="PasoFi test: deny forward out" and chain=forward and action=drop and out-interface="pfi-pilot-br"]] != 1) do={ :error "Expected IPv4 pilot forwarding isolation missing" }
 :if ([:len [/ipv6 firewall filter find where comment="PasoFi test: deny forward in" and chain=forward and action=drop and in-interface="pfi-pilot-br"]] != 1 || [:len [/ipv6 firewall filter find where comment="PasoFi test: deny forward out" and chain=forward and action=drop and out-interface="pfi-pilot-br"]] != 1) do={ :error "Expected IPv6 pilot forwarding isolation missing" }

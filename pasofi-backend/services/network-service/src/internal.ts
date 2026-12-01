@@ -16,7 +16,7 @@ function deliveryKeys() {
 export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
  async function authorize(request:FastifyRequest,reply:FastifyReply,scope:string) {
   const demo=process.env.APP_ENV==='demo'&&process.env.NODE_ENV==='development';
-  if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PAMOFI_RADIUS_QUALIFIED!=='true')){await reply.code(404).send({error:'not_found'});return false;}
+  if(process.env.PASOFI_CUSTOMER_NETWORK_ENABLED!=='true'||(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PASOFI_RADIUS_QUALIFIED!=='true')){await reply.code(404).send({error:'not_found'});return false;}
   const secret=process.env.INTERNAL_NETWORK_SECRET;
   if(!pool||!secret||Buffer.byteLength(secret)<32){await reply.code(503).send({error:'unavailable'});return false;}
   try {

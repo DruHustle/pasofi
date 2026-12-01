@@ -21,7 +21,7 @@ function selectedContext(row:{nas_id:string;site_id:string;login_url:unknown},si
  if(!loginUrl)throw new CredentialError('nas_unavailable');
  return {nasId:row.nas_id,siteId:row.site_id,loginUrl};
 }
-function aad(id:string,customerId:string,nasId:string,version:number,accessContractVersion:AccessContractVersion=1) {return Buffer.from(`pamofi-radius-credential:${id}:${customerId}:${nasId}:${version}${accessContractVersion===2?':access-contract:2':''}`,'utf8');}
+function aad(id:string,customerId:string,nasId:string,version:number,accessContractVersion:AccessContractVersion=1,prefix:'pasofi'|'pamofi'='pasofi') {return Buffer.from(`${prefix}-radius-credential:${id}:${customerId}:${nasId}:${version}${accessContractVersion===2?':access-contract:2':''}`,'utf8');}
 function encrypt(secret:string,key:DeliveryKey,associated:Buffer):Buffer {
  const nonce=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key.key,nonce);cipher.setAAD(associated);
  const ciphertext=Buffer.concat([cipher.update(secret,'utf8'),cipher.final()]);return Buffer.concat([nonce,cipher.getAuthTag(),ciphertext]);
@@ -51,7 +51,14 @@ export async function issueRadiusCredential(pool:Pool,input:{customerId:string;n
    if(row.access_contract_version!==accessContractVersion)throw new CredentialError('credential_contract_conflict');
    const context=selectedContext(row,siteId);
    if(row.secret_key_version!==key.version)throw new CredentialError('credential_key_unavailable');
-   return {username:row.username,password:decrypt(row.encrypted_secret,key,aad(row.id,customerId,nasId,key.version,accessContractVersion)),expiresAt:row.expires_at as Date,...context,...(accessContractVersion===2?{accessContractVersion}: {})};
+   let password:string;
+   try { password=decrypt(row.encrypted_secret,key,aad(row.id,customerId,nasId,key.version,accessContractVersion)); }
+   catch(error) {
+     if(!(error instanceof CredentialError)||error.code!=='credential_unavailable')throw error;
+     // A credential issued by the previous release remains replayable until its original expiry.
+     password=decrypt(row.encrypted_secret,key,aad(row.id,customerId,nasId,key.version,accessContractVersion,'pamofi'));
+   }
+   return {username:row.username,password,expiresAt:row.expires_at as Date,...context,...(accessContractVersion===2?{accessContractVersion}: {})};
   }
   // A pending reservation permits delivery of its exact existing credential
   // only. A missing browser request can never fall through to fresh issuance.

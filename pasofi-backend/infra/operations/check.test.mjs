@@ -13,13 +13,13 @@ test('monitor accepts current JSON Lines and older arrays, and fails missing, un
 });
 
 test('backup diagnostic rejects missing, failed, stale and future evidence',()=>{
- const now=1800000000,stanza=stop=>[{name:'pamofi',status:{code:0},backup:[{timestamp:{stop}}]}];
+ const now=1800000000,stanza=stop=>[{name:'pasofi',status:{code:0},backup:[{timestamp:{stop}}]}];
  assert.equal(checkBackup(stanza(now-3600),{now}).ok,true);
  assert.equal(checkBackup(stanza(now-31*3600),{now}).ok,false);
  assert.equal(checkBackup(stanza(now+120),{now}).ok,false);
  assert.equal(checkBackup([],{now}).ok,false);
- assert.equal(checkBackup([{name:'pamofi',status:{code:2},backup:[{timestamp:{stop:now}}]}],{now}).ok,false);
- assert.equal(checkBackup([{name:'pamofi',status:{code:0},backup:[{error:true,timestamp:{stop:now}}]}],{now}).ok,false);
+ assert.equal(checkBackup([{name:'pasofi',status:{code:2},backup:[{timestamp:{stop:now}}]}],{now}).ok,false);
+ assert.equal(checkBackup([{name:'pasofi',status:{code:0},backup:[{error:true,timestamp:{stop:now}}]}],{now}).ok,false);
 });
 
 test('aggregate programs enforce read-only bounded queries and never select customer payloads',()=>{
@@ -57,7 +57,7 @@ function httpsFixture({split=true,change}={}){
  return {calls,fetcher:async(url,options)=>{
   calls.push({url:String(url),options});
   assert.equal(options.redirect,'error');assert.ok(options.signal);assert.equal(options.headers,undefined);
-  const status=url.pathname==='/health/live'?200:url.pathname==='/api/session'?(split&&url.hostname==='api.pamofi.test'?403:401):404;
+  const status=url.pathname==='/health/live'?200:url.pathname==='/api/session'?(split&&url.hostname==='api.pasofi.test'?403:401):404;
   const headers={'content-type':'application/json; charset=utf-8'};
   const result={status,headers};change?.(url,result);
   return new Response(JSON.stringify({error:'fixture'}),result);
@@ -66,32 +66,32 @@ function httpsFixture({split=true,change}={}){
 
 test('split HTTPS diagnostic separately proves Oracle rejection and frontend anonymous privacy',async()=>{
  const fixture=httpsFixture();
- assert.deepEqual(await checkHttpsOrigins({gatewayOrigin:'https://api.pamofi.test',frontendOrigin:'https://pamofi.test',fetcher:fixture.fetcher}),{ok:true,split:true});
+ assert.deepEqual(await checkHttpsOrigins({gatewayOrigin:'https://api.pasofi.test',frontendOrigin:'https://pasofi.test',fetcher:fixture.fetcher}),{ok:true,split:true});
  assert.equal(fixture.calls.length,6);
- assert.equal(fixture.calls.filter(call=>new URL(call.url).hostname==='api.pamofi.test').length,4);
- assert.equal(fixture.calls.filter(call=>new URL(call.url).hostname==='pamofi.test').length,2);
+ assert.equal(fixture.calls.filter(call=>new URL(call.url).hostname==='api.pasofi.test').length,4);
+ assert.equal(fixture.calls.filter(call=>new URL(call.url).hostname==='pasofi.test').length,2);
  const old=httpsFixture({split:false});
- assert.deepEqual(await checkHttpsOrigins({gatewayOrigin:'https://pamofi.test',fetcher:old.fetcher}),{ok:true,split:false});
+ assert.deepEqual(await checkHttpsOrigins({gatewayOrigin:'https://pasofi.test',fetcher:old.fetcher}),{ok:true,split:false});
  assert.equal(old.calls.length,4);
 });
 
 test('HTTPS diagnostic rejects accidental direct access, SPA fallback and manufactured cookies',async()=>{
  const mutations=[
-  (url,result)=>{if(url.hostname==='api.pamofi.test'&&url.pathname==='/api/session')result.status=401;},
-  (url,result)=>{if(url.hostname==='pamofi.test'&&url.pathname==='/api/session')result.status=200;},
-  (url,result)=>{if(url.hostname==='pamofi.test')result.headers['content-type']='text/html';},
-  (url,result)=>{if(url.pathname==='/api/session')result.headers['set-cookie']='__Host-pamofi_session=unexpected; Secure; Path=/';},
+  (url,result)=>{if(url.hostname==='api.pasofi.test'&&url.pathname==='/api/session')result.status=401;},
+  (url,result)=>{if(url.hostname==='pasofi.test'&&url.pathname==='/api/session')result.status=200;},
+  (url,result)=>{if(url.hostname==='pasofi.test')result.headers['content-type']='text/html';},
+  (url,result)=>{if(url.pathname==='/api/session')result.headers['set-cookie']='__Host-pasofi_session=unexpected; Secure; Path=/';},
  ];
- for(const change of mutations){const fixture=httpsFixture({change});assert.equal((await checkHttpsOrigins({gatewayOrigin:'https://api.pamofi.test',frontendOrigin:'https://pamofi.test',fetcher:fixture.fetcher})).ok,false);}
- const failed=await checkHttpsOrigins({gatewayOrigin:'https://api.pamofi.test',frontendOrigin:'https://pamofi.test',fetcher:async()=>{throw Error('fixture_tls_failure');}});
+ for(const change of mutations){const fixture=httpsFixture({change});assert.equal((await checkHttpsOrigins({gatewayOrigin:'https://api.pasofi.test',frontendOrigin:'https://pasofi.test',fetcher:fixture.fetcher})).ok,false);}
+ const failed=await checkHttpsOrigins({gatewayOrigin:'https://api.pasofi.test',frontendOrigin:'https://pasofi.test',fetcher:async()=>{throw Error('fixture_tls_failure');}});
  assert.equal(failed.problem,'public_https:contract_unavailable');
 });
 
 test('monitor refuses credentialed, insecure or non-origin URLs before network access',async()=>{
  let calls=0;const fetcher=async()=>{calls++;throw Error('unexpected');};
- for(const value of ['http://api.pamofi.test','https://user:secret@api.pamofi.test','https://api.pamofi.test/api','https://api.pamofi.test/?key=secret','https://api.pamofi.test/#secret']){
+ for(const value of ['http://api.pasofi.test','https://user:secret@api.pasofi.test','https://api.pasofi.test/api','https://api.pasofi.test/?key=secret','https://api.pasofi.test/#secret']){
   await assert.rejects(checkHttpsOrigins({gatewayOrigin:value,fetcher}));
-  await assert.rejects(checkHttpsOrigins({gatewayOrigin:'https://api.pamofi.test',frontendOrigin:value,fetcher}));
+  await assert.rejects(checkHttpsOrigins({gatewayOrigin:'https://api.pasofi.test',frontendOrigin:value,fetcher}));
  }
  assert.equal(calls,0);
 });

@@ -1,3 +1,4 @@
+import { installCookieCompatibility, presentedCredentials, previousSessionToken, sessionRequestHash } from './identity-compatibility.js';
 import { configureOnesaCustomer, registerCustomerOnesa, type CustomerSession } from './onesa-customer.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -20,9 +21,9 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // service alive so readiness and later requests can recover. Never log DSNs.
   pool?.on('error', () => console.error('identity: database idle connection lost'));
   const demo = process.env.APP_ENV === 'demo' && process.env.NODE_ENV === 'development';
-  if (options.staffResetDelivery && (!demo || process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1')) throw Error('Injected recovery delivery requires isolated demo tests.');
+  if (options.staffResetDelivery && (!demo || process.env.PASOFI_TEST_CONFIRM_ISOLATED !== '1')) throw Error('Injected recovery delivery requires isolated demo tests.');
   const staffResetJobs = new Set<Promise<void>>();
-  const cookieName = demo ? 'pamofi_demo_session' : '__Host-pamofi_session';
+  const cookieName = demo ? 'pasofi_demo_session' : '__Host-pasofi_session';
   const origin = process.env.PUBLIC_ORIGIN;
   const origins = publicOrigins(origin, process.env.PUBLIC_ORIGIN_ALIASES, demo);
   const validOrigin = origins !== null;
@@ -34,6 +35,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // for that hook to exist before registering any routes in this sync builder.
   app.after(error => {
   if (error) throw error;
+  installCookieCompatibility(app, demo);
   app.addHook('onClose', async () => { await Promise.allSettled([...staffResetJobs]); if (pool) await pool.end(); });
   app.get('/health/live', async () => ({ status: 'ok', service: 'identity' }));
   app.get('/health/ready', async (_request, reply) => {
@@ -121,9 +123,9 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!pool || !validOrigin) return reply.code(503).send({ error: 'identity_unavailable' });
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({ error: 'origin_rejected' });
     try {
-      const token = request.cookies[cookieName];
       let revokedManagedSession = false;
-      if (token && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+      for (const token of presentedCredentials(request, cookieName)) {
+        if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) continue;
         // Retain the creation record and its revoked session. Removing either
         // would let a retained first-response retry secret create an account
         // again after the user explicitly signed out.
@@ -131,7 +133,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
         const revoked = await pool.query(`UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now())
           WHERE token_hash=$1
           RETURNING left(access_ciphertext,8)='managed.' AS managed`, [tokenHash(token)]);
-        revokedManagedSession = revoked.rows[0]?.managed === true;
+        revokedManagedSession ||= revoked.rows[0]?.managed === true;
       }
       reply.clearCookie(cookieName, { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax' });
       const endSessionUrl = managedBrowserLogoutUrl(onesaCustomer?.config, {
@@ -215,8 +217,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key) || Buffer.from(key,'base64url').toString('base64url') !== key) return reply.code(400).send({error:'invalid_idempotency_key'});
       const secret=process.env.SESSION_CREATION_SECRET;
       if (!secret || Buffer.byteLength(secret)<32 || (!demo && secret.startsWith('DEMO_ONLY_'))) return reply.code(503).send({error:'identity_unavailable'});
-      const requestHash=createHash('sha256').update('pamofi-session-request\0').update(key).digest();
-      const token=createHmac('sha256',secret).update('pamofi-session-token\0').update(key).digest('base64url');
+      const requestHash=sessionRequestHash(key);
+      let token=createHmac('sha256',secret).update('pasofi-session-token\0').update(key).digest('base64url');
       const hashedToken=tokenHash(token);
       const client = await pool.connect();
       try {
@@ -227,7 +229,10 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
         if(previous.rowCount){
           const row=previous.rows[0];
           if(row.revoked_at || !row.session_valid || !row.retry_valid){await client.query('ROLLBACK');return reply.code(409).send({error:'session_retry_expired'});}
-          if(!timingSafeEqual(hashedToken,row.token_hash)){await client.query('ROLLBACK');return reply.code(503).send({error:'identity_unavailable'});}
+          if (!timingSafeEqual(hashedToken, row.token_hash)) {
+            token = previousSessionToken(key, secret);
+            if (!timingSafeEqual(tokenHash(token), row.token_hash)) { await client.query('ROLLBACK'); return reply.code(503).send({error:'identity_unavailable'}); }
+          }
           await client.query('COMMIT');
           reply.setCookie(cookieName,token,{path:'/',httpOnly:true,secure:!demo,sameSite:'lax',maxAge:30*86400});
           return {customerId:row.customer_id};

@@ -7,15 +7,15 @@ import {buildApp} from '../../dist/app.js';
 import {createAgentStripeFixture} from './agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './agent-checkouts.mjs';
 
-const site=process.env.PAMOFI_TEST_AGENT_STRIPE_SITE_ID;
-const token=process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_SECRET;
-const port=Number(process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_PORT);
+const site=process.env.PASOFI_TEST_AGENT_STRIPE_SITE_ID;
+const token=process.env.PASOFI_TEST_AGENT_STRIPE_CONTROL_SECRET;
+const port=Number(process.env.PASOFI_TEST_AGENT_STRIPE_CONTROL_PORT);
 const database=new URL(process.env.DATABASE_URL||'');
 // The repository's documented disposable Compose/CI initializer uses the
 // exact legacy name; separately provisioned local databases use *_test.
 const disposableName=/^\/[A-Za-z0-9_-]+_test$/.test(database.pathname)
- ||database.pathname==='/pamofi_prepaid_access';
-if(process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development'||process.env.PAMOFI_TEST_CONFIRM_ISOLATED!=='1'
+ ||database.pathname==='/pasofi_prepaid_access';
+if(process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development'||process.env.PASOFI_TEST_CONFIRM_ISOLATED!=='1'
  ||process.env.HOST!=='127.0.0.1'||!['postgres:','postgresql:'].includes(database.protocol)
  ||!['127.0.0.1','localhost','[::1]'].includes(database.hostname)||!disposableName
  ||!database.port||!database.username||database.search||database.hash

@@ -12,7 +12,8 @@ import stat
 import subprocess
 import time
 
-PRODUCTION_ROOT = Path('/home/ubuntu/pamofi/production')
+PRODUCTION_ROOT = Path('/home/ubuntu/pasofi/production')
+RETAINED_ROOT = Path('/home/ubuntu/pamofi/production')
 BACKUP_CONFIG = '/run/pgbackrest/pgbackrest.conf'
 HELPER_PATH = 'pasofi-backend/local-tools/manual deployment/'
 MAX_OUTPUT = 2 * 1024 * 1024
@@ -22,7 +23,7 @@ MAX_OUTPUT = 2 * 1024 * 1024
 BUCKET_SHA256 = 'bb211da03962e46e1e2597137b4fb176aca1ce71668088dea69bc7a95eefd869'
 KNOWN_CONFIG = {
     'B2_REGION': 'eu-central-003',
-    'BACKUP_REPOSITORY_PREFIX': '/pamofi-production', 'PGDATA': '/var/lib/postgresql/data/pgdata',
+    'PGDATA': '/var/lib/postgresql/data/pgdata',
     'PGBACKREST_CONFIG': BACKUP_CONFIG, 'B2_KEY_ID_FILE': '/run/secrets/b2_key_id',
     'B2_APPLICATION_KEY_FILE': '/run/secrets/b2_application_key', 'BACKUP_CIPHER_FILE': '/run/secrets/backup_cipher',
 }
@@ -86,23 +87,23 @@ BEGIN {
   expect["repo1-type"]="s3"; expect["repo1-s3-bucket"]=ENVIRON["B2_BUCKET"];
   expect["repo1-s3-endpoint"]="s3.eu-central-003.backblazeb2.com";
   expect["repo1-s3-region"]="eu-central-003"; expect["repo1-s3-uri-style"]="path";
-  expect["repo1-storage-verify-tls"]="y"; expect["repo1-path"]="/pamofi-production";
+  expect["repo1-storage-verify-tls"]="y"; expect["repo1-path"]=ENVIRON["BACKUP_REPOSITORY_PREFIX"];
   expect["repo1-cipher-type"]="aes-256-cbc"; expect["repo1-bundle"]="y";
   expect["repo1-retention-full"]="4"; expect["repo1-retention-diff"]="14";
   expect["archive-check"]="y"; expect["archive-copy"]="y"; expect["start-fast"]="y";
   expect["process-max"]="2"; expect["log-level-console"]="warn"; expect["log-level-file"]="off";
   expect["pg1-path"]="/var/lib/postgresql/data/pgdata";
-  expect["pg1-socket-path"]="/var/run/postgresql"; expect["pg1-user"]="pamofi_bootstrap";
+  expect["pg1-socket-path"]="/var/run/postgresql"; expect["pg1-user"]=ENVIRON["POSTGRES_USER"];
   secret["repo1-s3-key"]=8; secret["repo1-s3-key-secret"]=20; secret["repo1-cipher-pass"]=32;
 }
 $0=="" {next}
 $0=="[global]" {if(section!="" || global++) bad=1; section="global"; next}
-$0=="[pamofi]" {if(section!="global" || stanza++) bad=1; section="pamofi"; next}
+$0==("[" ENVIRON["PASOFI_EXPECTED_STANZA"] "]") {if(section!="global" || stanza++) bad=1; section="database"; next}
 {
   splitAt=index($0,"="); if(!splitAt) {bad=1; next}
   key=substr($0,1,splitAt-1); value=substr($0,splitAt+1);
   if(seen[key]++) bad=1;
-  if((key ~ /^pg1-/ && section!="pamofi") || (key !~ /^pg1-/ && section!="global")) bad=1;
+  if((key ~ /^pg1-/ && section!="database") || (key !~ /^pg1-/ && section!="global")) bad=1;
   if(key in expect) {if(value!=expect[key]) bad=1}
   else if(key in secret) {if(length(value)<secret[key] || length(value)>512 || value !~ /^[A-Za-z0-9+\/=_.-]+$/) bad=1}
   else bad=1;
@@ -139,24 +140,36 @@ def configuration(container):
             'The existing backup bucket differs from the retained approved repository; deployment has not started.')
     mounts = container.get('Mounts')
     require(type(mounts) is list and len(mounts) <= 100, 'The protected backup credential mounts are invalid.')
+    prefix = values.get('BACKUP_REPOSITORY_PREFIX')
+    bootstrap = values.get('POSTGRES_USER')
+    # Unversioned retained images predate the stanza setting. Verify the actual
+    # rendered file, repo metadata, cluster ID and restored ledgers independently.
+    retained = prefix == '/pamofi-production' and bootstrap == 'pamofi_bootstrap' and 'PASOFI_ROLE_PREFIX' not in values
+    stanza = values.get('PASOFI_BACKUP_STANZA', 'pamofi' if retained else 'pasofi')
+    require(prefix in ('/pasofi-production', '/pamofi-production') and bootstrap in ('pasofi_bootstrap', 'pamofi_bootstrap')
+            and stanza in ('pasofi', 'pamofi'), 'Unknown backup repository, stanza or bootstrap role.')
+    root = None
     for secret in ('b2_key_id', 'b2_application_key', 'backup_cipher'):
         matches = [mount for mount in mounts if type(mount) is dict and mount.get('Destination') == '/run/secrets/' + secret]
-        require(len(matches) == 1 and matches[0].get('Type') == 'bind' and matches[0].get('RW') is False
-                and matches[0].get('Source') == str(PRODUCTION_ROOT / 'secrets' / secret),
+        roots = [path for path in (PRODUCTION_ROOT, RETAINED_ROOT) if len(matches) == 1
+                 and matches[0].get('Source') == str(path / 'secrets' / secret)]
+        require(len(roots) == 1 and (root is None or root == roots[0])
+                and matches[0].get('Type') == 'bind' and matches[0].get('RW') is False,
                 'The protected backup credential mounts differ from the qualified restore procedure; deployment has not started.')
+        root = roots[0]
     require(container.get('State', {}).get('Running') is True, 'The selected database is not running; deployment has not started.')
     # Explicit --config on every pgBackRest call excludes implicit include files.
     # The exact supported sections/keys below exclude stanza/command overrides.
-    require(command(['docker', 'exec', '--user', 'postgres', container['Id'], 'sh', '-c', CONFIGURATION_CHECK]).strip()
+    require(command(['docker', 'exec', '--user', 'postgres', '--env', 'PASOFI_EXPECTED_STANZA=' + stanza, container['Id'], 'sh', '-c', CONFIGURATION_CHECK]).strip()
             == 'qualified-encrypted-backup', 'The encrypted backup configuration could not be verified.')
-    return image, bucket
+    return image, bucket, dict(root=str(root), prefix=prefix, stanza=stanza, bootstrap=bootstrap)
 
 
-def backup_info(raw, expected_id, *, now=None, exact_label=None):
+def backup_info(raw, expected_id, *, now=None, exact_label=None, expected_stanza='pasofi'):
     """Read pgBackRest 2.57 metadata with exact integers, including repo1 status."""
     try:
         data = json.loads(raw)
-        require(type(data) is list and len(data) == 1 and type(data[0]) is dict and data[0].get('name') == 'pamofi',
+        require(type(data) is list and len(data) == 1 and type(data[0]) is dict and expected_stanza in ('pasofi', 'pamofi') and data[0].get('name') == expected_stanza,
                 'The expected backup stanza is missing or ambiguous.')
         stanza = data[0]
         status = stanza.get('status', {})
@@ -225,29 +238,29 @@ def prepare_backup(container, expected_database_id, source, release):
             'An independently retained database identity is required before backup qualification.')
     restore, program_hash = restore_module(source)
     require(restore.BUCKET_SHA256 == BUCKET_SHA256, 'The backup and restore repository identities differ.')
-    image, bucket = configuration(container)
+    image, bucket, profile = configuration(container)
     postgres = container['Id']
-    base = ['docker', 'exec', '--user', 'postgres', postgres, 'pgbackrest', '--config=' + BACKUP_CONFIG, '--stanza=pamofi']
+    base = ['docker', 'exec', '--user', 'postgres', postgres, 'pgbackrest', '--config=' + BACKUP_CONFIG, '--stanza=' + profile['stanza']]
     selected_repo = base + ['--repo=1']
     info = ['--output=json', '--detail-level=full', 'info']
-    before = backup_info(command(selected_repo + info, timeout=90), expected_database_id)
+    before = backup_info(command(selected_repo + info, timeout=90), expected_database_id, expected_stanza=profile['stanza'])
     try:
-        ledgers = restore.capture_ledgers(command, postgres)
+        ledgers = restore.capture_ledgers(command, postgres, profile['bootstrap'])
         started = int(time.time())
         print('Creating a fresh encrypted backup using the existing protected repository.', flush=True)
         command(selected_repo + ['--type=diff', '--no-expire-auto', 'backup'], timeout=4 * 3600)
         # pgBackRest 2.57 permits --repo for check's remote role only, not its
         # local main role. The validated config/env above permits only repo1.
         command(base + ['check'], timeout=300)
-        fresh = backup_info(command(selected_repo + info, timeout=90), expected_database_id)
+        fresh = backup_info(command(selected_repo + info, timeout=90), expected_database_id, expected_stanza=profile['stanza'])
         require(fresh['label'] != before['label'] and fresh['completed'] >= started - 5,
                 'A newly completed backup was not established; deployment has not started.')
-        require(configuration(container) == (image, bucket), 'The immutable restore image or approved repository changed during backup qualification.')
+        require(configuration(container) == (image, bucket, profile), 'The immutable restore image or approved repository changed during backup qualification.')
         print('Restoring the captured backup label into a separate volume and checking all five migration ledgers.', flush=True)
         restored = restore.restore_exact(command, image=image, backup_label=fresh['label'],
-                                         expected_id=expected_database_id, expected_ledgers=ledgers, bucket=bucket)
+                                         expected_id=expected_database_id, expected_ledgers=ledgers, bucket=bucket, **profile)
         # Do not silently accept a replacement latest backup or a disappeared set.
-        require(backup_info(command(selected_repo + info, timeout=90), expected_database_id, exact_label=fresh['label']) == fresh,
+        require(backup_info(command(selected_repo + info, timeout=90), expected_database_id, exact_label=fresh['label'], expected_stanza=profile['stanza']) == fresh,
                 'The captured backup metadata changed during restore qualification.')
     except restore.RestoreError as error:
         raise BackupError(str(error)) from None

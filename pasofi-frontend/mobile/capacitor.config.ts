@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 // This is a public origin, never the server-only Oracle proxy credential. It is
 // copied into the installed native bundle during sync, outside JavaScript control.
-const configured = process.env.VITE_PAMOFI_API_BASE_URL?.trim();
+const configured = (process.env.VITE_PASOFI_API_BASE_URL ?? process.env.VITE_PAMOFI_API_BASE_URL)?.trim();
 let customerOrigin = '';
 if (configured) {
   const url = new URL(configured);

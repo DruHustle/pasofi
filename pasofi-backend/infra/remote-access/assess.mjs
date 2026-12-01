@@ -84,7 +84,7 @@ export function assess(p) {
       backToHome: backToHomeSupported ? 'Architecture/version meet published requirements; relay configuration still needs qualification.' : 'The reported architecture/version does not establish Back To Home support; SMIPS hAP lite is unsupported.',
       publicHub: 'Router-initiated WireGuard to a selected public hub remains a fallback; no server or tailnet has been selected by this assessment.',
     },
-    managementOnly: 'An owner management tunnel does not supply the separate backend/RADIUS/payment service connectivity required by PamoFi.',
+    managementOnly: 'An owner management tunnel does not supply the separate backend/RADIUS/payment service connectivity required by PasoFi.',
   };
 }
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=PasoFi hotspot certificate expiry check (Oracle host copy)
+After=network-online.target
+OnFailure=pasofi-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pasofi-hotspot-cert-check
+TimeoutStartSec=2m
+NoNewPrivileges=yes

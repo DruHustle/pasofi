@@ -6,7 +6,7 @@ import { freshOpaque, isOpaque, opaqueHash } from './staff-crypto.js';
 
 export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.Pool | null; onesa?: OnesaCustomer | null; demo: boolean; validOrigin: boolean; originAllowed: (value: string | undefined) => boolean }) {
   const { pool, demo, validOrigin, originAllowed, onesa } = options;
-  const cookieName = demo ? 'pamofi_demo_session' : '__Host-pamofi_session';
+  const cookieName = demo ? 'pasofi_demo_session' : '__Host-pasofi_session';
   async function guard(request: FastifyRequest, reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (!pool || !validOrigin) return reply.code(503).send({ error: 'identity_unavailable' });

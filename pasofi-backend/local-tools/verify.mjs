@@ -13,11 +13,11 @@ const backend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repository = resolve(backend, '..');
 const services = ['identity', 'prepaid-access', 'network', 'notification', 'assistant'];
 const variables = {
-  identity: 'PAMOFI_TEST_IDENTITY_DATABASE_URL',
-  'prepaid-access': 'PAMOFI_TEST_PREPAID_DATABASE_URL',
-  network: 'PAMOFI_TEST_NETWORK_DATABASE_URL',
-  notification: 'PAMOFI_TEST_NOTIFICATION_DATABASE_URL',
-  assistant: 'PAMOFI_TEST_ASSISTANT_DATABASE_URL',
+  identity: 'PASOFI_TEST_IDENTITY_DATABASE_URL',
+  'prepaid-access': 'PASOFI_TEST_PREPAID_DATABASE_URL',
+  network: 'PASOFI_TEST_NETWORK_DATABASE_URL',
+  notification: 'PASOFI_TEST_NOTIFICATION_DATABASE_URL',
+  assistant: 'PASOFI_TEST_ASSISTANT_DATABASE_URL',
 };
 const serviceDirectory = name => join(backend, 'services', `${name}-service`);
 const frontendDirectory = name => join(repository, 'pasofi-frontend', name);
@@ -74,12 +74,16 @@ function sanitizedEnvironment() {
   // Do not inherit a real service's database, credentials, feature flags, or
   // provider configuration into a test process. npm/browser runtime settings stay.
   for (const key of Object.keys(env)) {
-    if (/^(?:DATABASE_URL$|PG[A-Z_]|APP_ENV$|NODE_ENV$|NODE_OPTIONS$|PUBLIC_ORIGIN(?:_ALIASES)?$|HOST$|PORT$|IDENTITY_URL$|NOTIFICATION_URL$|NOTIFICATION_DELIVERY_|PREPAID_URL$|NETWORK_URL$|NETWORK_RECONCILER_|ROUTER_FLEET_|ROUTEROS_|STAFF_|SESSION_CREATION_SECRET$|VOUCHER_|DELIVERY_|INVOICE_|RESEND_|VITE_PAMOFI_|OUTBOX_|INTERNAL_|PESEPAY_|ECOCASH_|SENDAI_|STRIPE_|RADIUS_|PAMOFI_|PASOFI_)/.test(key)) delete env[key];
+    if (key.startsWith('PAMOFI_') || key.startsWith('VITE_PAMOFI_')) {
+      delete env[key];
+      continue;
+    }
+    if (/^(?:DATABASE_URL$|PG[A-Z_]|APP_ENV$|NODE_ENV$|NODE_OPTIONS$|PUBLIC_ORIGIN(?:_ALIASES)?$|HOST$|PORT$|IDENTITY_URL$|NOTIFICATION_URL$|NOTIFICATION_DELIVERY_|PREPAID_URL$|NETWORK_URL$|NETWORK_RECONCILER_|ROUTER_FLEET_|ROUTEROS_|STAFF_|SESSION_CREATION_SECRET$|VOUCHER_|DELIVERY_|INVOICE_|RESEND_|VITE_PASOFI_|OUTBOX_|INTERNAL_|PESEPAY_|ECOCASH_|SENDAI_|STRIPE_|RADIUS_|PASOFI_)/.test(key)) delete env[key];
   }
   return { ...env, APP_ENV: 'demo', NODE_ENV: 'development', OUTBOX_DISPATCH_ENABLED: 'false' };
 }
 function databaseConfiguration() {
-  if (process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('Integration requires PAMOFI_TEST_CONFIRM_ISOLATED=1 and dedicated disposable databases');
+  if (process.env.PASOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('Integration requires PASOFI_TEST_CONFIRM_ISOLATED=1 and dedicated disposable databases');
   const result = {}, databases = new Set();
   for (const name of services) {
     const variable = variables[name], value = process.env[variable];
@@ -204,7 +208,7 @@ async function nodeTests(name, env) {
 async function main() {
   if ([...args].some(arg => !known.has(arg))) throw Error('Unknown option; use --help');
   if (args.has('--help')) {
-    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PAMOFI_TEST_*_DATABASE_URL values and PAMOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PAMOFI_CHROME_PATH).\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
+    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PASOFI_TEST_*_DATABASE_URL values and PASOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PASOFI_CHROME_PATH).\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
     return;
   }
   if (browser && !integration) throw Error('--browser requires --integration so customer flows use real test services');
@@ -240,11 +244,11 @@ async function main() {
     INTERNAL_NETWORK_SECRET: 'DEMO_ONLY_network_lab_key_0123456789abcdef',
     INTERNAL_DELIVERY_SECRET: 'DEMO_ONLY_delivery_worker_secret_0123456789abcdef',
     STAFF_MFA_ENCRYPTION_KEY: '11'.repeat(32),
-    PAMOFI_COMMERCE_ENABLED: 'true',
+    PASOFI_COMMERCE_ENABLED: 'true',
     VOUCHER_DELIVERY_ACTIVE_KEY_ID: 'v1',
     VOUCHER_DELIVERY_KEYS_JSON: JSON.stringify({v1:Buffer.alloc(32,17).toString('base64')}),
-    PAMOFI_SMS_DELIVERY_ENABLED: 'true',
-    PAMOFI_PAYMENTS_ENABLED: 'true', PAMOFI_PAYMENT_MODE: 'mock',
+    PASOFI_SMS_DELIVERY_ENABLED: 'true',
+    PASOFI_PAYMENTS_ENABLED: 'true', PASOFI_PAYMENT_MODE: 'mock',
     DELIVERY_WORKER_ENABLED: 'false', NOTIFICATION_DELIVERY_MODE: 'mock',
     INTERNAL_RADIUS_ENABLED: 'true',
     IDENTITY_URL: address('identity'), NOTIFICATION_URL: address('notification'), PREPAID_URL: address('prepaid-access'), NETWORK_URL: address('network'),
@@ -256,8 +260,8 @@ async function main() {
     // prepaid service. Enable its customer-network gate only in this disposable
     // demo server; production defaults and the later browser server stay disabled.
     servers.push(launch(`${name}: isolated demo server`, process.execPath, ['dist/server.js'], serviceDirectory(name), {
-      ...demoEnv, PAMOFI_PAYMENTS_ENABLED:'false',
-      ...(name === 'prepaid-access' ? { PAMOFI_CUSTOMER_NETWORK_ENABLED:'true' } : {}),
+      ...demoEnv, PASOFI_PAYMENTS_ENABLED:'false',
+      ...(name === 'prepaid-access' ? { PASOFI_CUSTOMER_NETWORK_ENABLED:'true' } : {}),
       DATABASE_URL: databases[name], PORT: String(ports[name].port)
     }));
   }
@@ -266,16 +270,16 @@ async function main() {
     checkChildren(servers);
     const testEnv = {
       ...demoEnv,
-      PAMOFI_PAYMENTS_ENABLED:'false',
+      PASOFI_PAYMENTS_ENABLED:'false',
       DATABASE_URL: databases[name],
       // The network RADIUS suite also checks the prepaid ledger; its credentials
       // suite receives the separate network URL explicitly.
-      PAMOFI_TEST_DATABASE_URL: name === 'network' ? databases['prepaid-access'] : databases[name],
-      ...(name === 'identity' ? { PAMOFI_TEST_PREPAID_DATABASE_URL: databases['prepaid-access'] } : {}),
-      PAMOFI_TEST_NETWORK_DATABASE_URL: databases.network,
-      PAMOFI_TEST_NOTIFICATION_DATABASE_URL: databases.notification,
-      PAMOFI_TEST_PREPAID_URL: address('prepaid-access'),
-      PAMOFI_TEST_NOTIFICATION_URL: address('notification'),
+      PASOFI_TEST_DATABASE_URL: name === 'network' ? databases['prepaid-access'] : databases[name],
+      ...(name === 'identity' ? { PASOFI_TEST_PREPAID_DATABASE_URL: databases['prepaid-access'] } : {}),
+      PASOFI_TEST_NETWORK_DATABASE_URL: databases.network,
+      PASOFI_TEST_NOTIFICATION_DATABASE_URL: databases.notification,
+      PASOFI_TEST_PREPAID_URL: address('prepaid-access'),
+      PASOFI_TEST_NOTIFICATION_URL: address('notification'),
     };
     await nodeTests(name, testEnv);
   }
@@ -294,8 +298,8 @@ async function main() {
     if (!catalogue.ok || catalogueBody.candidate !== true || !Array.isArray(catalogueBody.products) || !catalogueBody.products.some(product => product.id === 'flex')) throw Error('Browser tests require the disposable candidate catalogue from infra/postgres/init.sql');
     for (const name of ['web', 'mobile']) {
       const cwd = frontendDirectory(name);
-      const uiEnv = { ...demoEnv, PAMOFI_BASE_URL: address(name), PAMOFI_IDENTITY_URL: address('identity'), PAMOFI_PREPAID_URL: address('prepaid-access'), PAMOFI_ASSISTANT_URL: address('assistant') };
-      if (process.env.PAMOFI_CHROME_PATH) uiEnv.PAMOFI_CHROME_PATH = process.env.PAMOFI_CHROME_PATH;
+      const uiEnv = { ...demoEnv, PASOFI_BASE_URL: address(name), PASOFI_IDENTITY_URL: address('identity'), PASOFI_PREPAID_URL: address('prepaid-access'), PASOFI_ASSISTANT_URL: address('assistant') };
+      if (process.env.PASOFI_CHROME_PATH) uiEnv.PASOFI_CHROME_PATH = process.env.PASOFI_CHROME_PATH;
       await ports[name].release();
       const vite = launch(`${name}: isolated Vite server`, process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(ports[name].port), '--strictPort'], cwd, uiEnv);
       servers.push(vite);
@@ -303,7 +307,7 @@ async function main() {
       const report = join(cwd, 'test-results', 'verification-summary.json');
       await mkdir(dirname(report), { recursive: true });
       await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json'], cwd, { ...uiEnv,
-        PAMOFI_TEST_CONFIRM_ISOLATED:'1', PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity, PAMOFI_TEST_PREPAID_DATABASE_URL:databases['prepaid-access'],
+        PASOFI_TEST_CONFIRM_ISOLATED:'1', PASOFI_TEST_IDENTITY_DATABASE_URL:databases.identity, PASOFI_TEST_PREPAID_DATABASE_URL:databases['prepaid-access'],
         PLAYWRIGHT_JSON_OUTPUT_FILE: report });
       const stats = JSON.parse(await readFile(report, 'utf8')).stats;
       if (!stats || !['expected', 'unexpected', 'skipped', 'flaky'].every(field => Number.isInteger(stats[field])) || stats.expected < 1 || stats.unexpected || stats.skipped || stats.flaky) throw Error(`${name}: browser gate requires passing tests with no skipped, flaky, or unexpected cases`);
@@ -318,18 +322,18 @@ async function main() {
     const control=await reservePort();
     const stripeFixtureEnv={
       ...demoEnv,DATABASE_URL:databases['prepaid-access'],PORT:String(ports['prepaid-access'].port),
-      PAMOFI_TEST_CONFIRM_ISOLATED:'1',PAMOFI_TEST_AGENT_STRIPE_SITE_ID:randomUUID(),
-      PAMOFI_TEST_AGENT_STRIPE_CONTROL_PORT:String(control.port),
-      PAMOFI_TEST_AGENT_STRIPE_CONTROL_URL:`http://127.0.0.1:${control.port}`,
-      PAMOFI_TEST_AGENT_STRIPE_CONTROL_SECRET:randomBytes(32).toString('hex'),PAMOFI_AGENT_COMMISSION_BPS:'1000',
+      PASOFI_TEST_CONFIRM_ISOLATED:'1',PASOFI_TEST_AGENT_STRIPE_SITE_ID:randomUUID(),
+      PASOFI_TEST_AGENT_STRIPE_CONTROL_PORT:String(control.port),
+      PASOFI_TEST_AGENT_STRIPE_CONTROL_URL:`http://127.0.0.1:${control.port}`,
+      PASOFI_TEST_AGENT_STRIPE_CONTROL_SECRET:randomBytes(32).toString('hex'),PASOFI_AGENT_COMMISSION_BPS:'1000',
     };
     await control.release();
     servers[prepaidIndex]=launch('prepaid-access: isolated Stripe browser fixture',process.execPath,['test/fixtures/agent-payment-browser.mjs'],serviceDirectory('prepaid-access'),stripeFixtureEnv);
     await ready(servers[prepaidIndex],`${address('prepaid-access')}/health/ready`,'prepaid-access');
     const paymentReport=join(frontendDirectory('web'),'test-results','payment-verification-summary.json');
     await run('web: real-service Stripe payment journeys',process.execPath,['node_modules/@playwright/test/cli.js','test','--config=playwright.payment.config.ts','--reporter=line,json'],frontendDirectory('web'),{
-      ...stripeFixtureEnv,PAMOFI_BASE_URL:address('web'),PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity,
-      PAMOFI_CHROME_PATH:process.env.PAMOFI_CHROME_PATH,PLAYWRIGHT_JSON_OUTPUT_FILE:paymentReport,
+      ...stripeFixtureEnv,PASOFI_BASE_URL:address('web'),PASOFI_TEST_IDENTITY_DATABASE_URL:databases.identity,
+      PASOFI_CHROME_PATH:process.env.PASOFI_CHROME_PATH,PLAYWRIGHT_JSON_OUTPUT_FILE:paymentReport,
     });
     const paymentStats=JSON.parse(await readFile(paymentReport,'utf8')).stats;
     if(!paymentStats||!['expected','unexpected','skipped','flaky'].every(field=>Number.isInteger(paymentStats[field]))||paymentStats.expected<1||paymentStats.unexpected||paymentStats.skipped||paymentStats.flaky)throw Error('Stripe service browser gate requires passing tests with no skipped or flaky cases');

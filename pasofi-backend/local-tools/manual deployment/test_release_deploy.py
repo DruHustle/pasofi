@@ -56,10 +56,10 @@ class ReleaseSafetyTests(unittest.TestCase):
                 service["tmpfs"].append("/run/secrets:mode=0700")
             if name in ("network", "prepaid-access", "notification") or name.endswith("-migrate"):
                 service["volumes"] = [{"type": "bind", "source": str(self.production / "entrypoint.mjs"),
-                                       "target": "/opt/pamofi/entrypoint.mjs", "read_only": True}]
+                                       "target": "/opt/pasofi/entrypoint.mjs", "read_only": True}]
             if name.endswith("-migrate"):
                 service["volumes"] += [{"type": "bind", "source": str(self.production / filename),
-                                         "target": "/opt/pamofi/" + filename, "read_only": True}
+                                         "target": "/opt/pasofi/" + filename, "read_only": True}
                                         for filename in ("apply-grants.mjs", "role-policies.json")]
             if name == "postgres":
                 service["environment"]["PGDATA"] = "/var/lib/postgresql/data/pgdata"
@@ -261,7 +261,7 @@ class ReleaseSafetyTests(unittest.TestCase):
     def test_hosted_onesa_overlay_keeps_all_existing_gates_and_aliases(self):
         source = DEPLOY.extract_source(self.archive, self.root / "source", COMMIT)
         gateway = self.model["services"]["gateway"]
-        gateway["environment"].update(PASOFI_HOTSPOT_PORTAL="true", PAMOFI_PUBLIC_HOST="oracle.example.com")
+        gateway["environment"].update(PASOFI_HOTSPOT_PORTAL="true", PASOFI_PUBLIC_HOST="oracle.example.com")
         gateway["volumes"].append({"type": "bind", "source": str(self.root / "old-hotspot-web"),
                                     "target": "/opt/pasofi/hotspot-web", "read_only": True})
         identity = copy.deepcopy(self.model["services"]["notification"])
@@ -496,6 +496,39 @@ process.stdout.write(JSON.stringify(results));
         self.containers["radius"]["Config"]["Labels"][DEPLOY.LABEL + "project.environment_file"] = str(other) + "," + original
         with self.assertRaisesRegex(DEPLOY.Refusal, "without guessing"):
             DEPLOY.discover_existing_inputs(self.containers)
+
+    def test_retained_record_relocations_must_agree_and_neither_may_be_unsafe(self):
+        previous = self.root / "previous-record"
+        original = self.retained_id.read_text()
+        with patch.object(DEPLOY, "RETAINED_ID", self.retained_id), patch.object(DEPLOY, "PREVIOUS_RETAINED_ID", previous):
+            self.retained_id.rename(previous)
+            self.assertEqual(DEPLOY.retained_database_identity(), original.strip())
+            self.retained_id.write_text(original)
+            self.assertEqual(DEPLOY.retained_database_identity(), original.strip())
+            previous.write_text("2234567890123456789")
+            with self.assertRaisesRegex(DEPLOY.Refusal, "disagree"):
+                DEPLOY.retained_database_identity()
+            previous.unlink()
+            previous.symlink_to(self.retained_id)
+            with self.assertRaisesRegex(DEPLOY.Refusal, "unsafe"):
+                DEPLOY.retained_database_identity()
+
+    def test_partial_namespace_cutover_refuses_before_service_updates(self):
+        old = DEPLOY.PREVIOUS_NAMESPACE
+        canonical = self.model["services"]
+        for name, changes in (
+                ("network", {"environment": {old.upper() + "_SERVICE": "network"}}),
+                ("network", {"environment": {"PASOFI_SERVICE": "network", "PASOFI_ROLE_PREFIX": old}}),
+                ("network", {"entrypoint": ["node", "/opt/" + old + "/entrypoint.mjs"]}),
+                ("gateway", {"environment": {"NGINX_ENVSUBST_FILTER": "^(" + old.upper() + "_.*)"}}),
+                ("internal-gateway", {"volumes": [{"type": "bind", "source": "/source",
+                                                   "target": "/etc/nginx/" + old + "/internal-common.conf",
+                                                   "read_only": True}]})):
+            with self.subTest(name=name, changes=changes), patch.dict(canonical[name], changes):
+                with self.assertRaisesRegex(DEPLOY.Refusal, "recapture the baseline"):
+                    self.run_plan(apply=True)
+                self.build_mock.assert_not_called()
+                self.backup_mock.assert_not_called()
 
     def test_missing_retained_id_is_never_replaced_with_live_database_identity(self):
         self.automatic_args()

@@ -50,8 +50,8 @@ class ReadinessTests(unittest.TestCase):
                     READINESS.LABEL + "project.environment_file": str(self.env) + "," + str(self.extra_env),
                     "org.opencontainers.image.revision": "a" * 40, "private.label": SECRET},
                     "Env": ["DATABASE_URL=" + SECRET, "DATABASE_URL_FILE=/run/secrets/database_url",
-                            "PAMOFI_COMMERCE_ENABLED=false", "PAMOFI_CUSTOMER_NETWORK_ENABLED=false",
-                            "PAMOFI_RADIUS_QUALIFIED=false", "ROUTER_FLEET_ENABLED=" + SECRET,
+                            "PASOFI_COMMERCE_ENABLED=false", "PASOFI_CUSTOMER_NETWORK_ENABLED=false",
+                            "PASOFI_RADIUS_QUALIFIED=false", "ROUTER_FLEET_ENABLED=" + SECRET,
                             "PGDATA=/var/lib/postgresql/data/pgdata"]}, "private_inspection_data": SECRET})
         self.calls = []
         self.current_id = RETAINED

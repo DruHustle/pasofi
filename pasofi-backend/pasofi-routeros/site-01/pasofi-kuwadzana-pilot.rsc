@@ -3,8 +3,11 @@
 # Kuwadzana router. Internet forwarding and cash sales remain unavailable.
 # Stop and roll back on an error; never retry after a disconnect without review.
 :if ([/system device-mode get hotspot] != true) do={ :error "HotSpot is disabled by device mode; enable the hotspot feature and confirm physically" }
-:if ([:len [/interface wireguard find where name="pamofi-service" and disabled=no]] != 1) do={ :error "Expected active Kuwadzana tunnel" }
-:if ([/interface wireguard get [find where name="pamofi-service"] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
+:local siteLinks [/interface wireguard find where public-key="AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE="]
+:if ([:len $siteLinks] != 1) do={ :error "Wrong router: expected the reviewed Kuwadzana service key" }
+:local siteLink [/interface wireguard get [:pick $siteLinks 0] name]
+:if ([:len [/interface wireguard find where name=$siteLink and disabled=no]] != 1) do={ :error "Expected active Kuwadzana tunnel" }
+:if ([/interface wireguard get [find where name=$siteLink] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
 :if ([:len [/interface bridge find where name="pfi-pilot-br" and disabled=yes]] != 1 || [:len [/interface wireless find where name="pfi-pilot-wifi" and disabled=yes]] != 1) do={ :error "Pilot bridge and radio must be disabled" }
 :if ([:len [/interface bridge port find where bridge="pfi-pilot-br"]] != 1 || [:len [/interface bridge port find where bridge="pfi-pilot-br" and interface="pfi-pilot-wifi"]] != 1) do={ :error "Unexpected pilot bridge membership" }
 :if ([:len [/interface list member find where interface="pfi-pilot-br" or interface="pfi-pilot-wifi"]] != 0) do={ :error "Pilot must not belong to a trusted interface list" }
@@ -14,16 +17,19 @@
 :if ([:len [/ip hotspot find where name="pfi-pilot-hotspot" and interface="pfi-pilot-br" and disabled=yes]] != 1) do={ :error "Expected disabled pilot HotSpot" }
 :if ([:tostr [/ip hotspot get [find where name="pfi-pilot-hotspot"] profile]] != "pfi-pilot-https") do={ :error "Pilot HotSpot profile differs" }
 :if ([:tostr [/ip hotspot profile get [find where name="pfi-pilot-https"] login-by]] != "https" || [/ip hotspot profile get [find where name="pfi-pilot-https"] use-radius] != true || [/ip hotspot profile get [find where name="pfi-pilot-https"] radius-accounting] != true) do={ :error "Pilot HTTPS or accounting profile differs" }
-:if ([:tostr [/ip hotspot profile get [find where name="pfi-pilot-https"] ssl-certificate]] != "pamofi-hotspot-onesaeu.p12_0" || [/ip hotspot profile get [find where name="pfi-pilot-https"] dns-name] != "hotspot.pamofi.onesa.eu") do={ :error "Pilot certificate binding or hostname differs" }
-:if ([:len [/certificate find where name="pamofi-hotspot-onesaeu.p12_0" and trusted=yes]] != 1 || [/certificate get [find where name="pamofi-hotspot-onesaeu.p12_0"] fingerprint] != "985a06a8afa387bdad5b174bc88dbe592902f0b7fb01e1a1897a18fe46ef1551") do={ :error "Expected pilot certificate missing or changed" }
-:if ([:len [/radius find where comment="PamoFi site: radius site01" and disabled=yes]] != 1) do={ :error "Expected disabled site RADIUS client" }
-:if ([/radius get [find where comment="PamoFi site: radius site01"] address] != 10.77.254.1 || [/radius get [find where comment="PamoFi site: radius site01"] src-address] != 10.77.254.2 || [/radius get [find where comment="PamoFi site: radius site01"] require-message-auth] != "yes-for-request-resp") do={ :error "RADIUS endpoints or protection differ" }
-:if ([:tostr [/radius get [find where comment="PamoFi site: radius site01"] service]] != "hotspot" || [/radius get [find where comment="PamoFi site: radius site01"] authentication-port] != 1812 || [/radius get [find where comment="PamoFi site: radius site01"] accounting-port] != 1813) do={ :error "RADIUS service or ports differ" }
+:local boundCert [/ip hotspot profile get [find where name="pfi-pilot-https"] ssl-certificate]
+:if ([:len [/certificate find where name=$boundCert and trusted=yes and fingerprint="0b82c568ec209746a1be140b9d84124af8c46e1450257144230b68b62364e564"]] != 1 || [/ip hotspot profile get [find where name="pfi-pilot-https"] dns-name] != "login.pasofi.mobile.onesa.eu") do={ :error "Pilot certificate binding or hostname differs" }
+:local canonicalSan false
+:foreach alt in=[:toarray [/certificate get [find where name=$boundCert] subject-alt-name]] do={ :if ($alt = "DNS:login.pasofi.mobile.onesa.eu") do={ :set canonicalSan true } }
+:if (!$canonicalSan) do={ :error "Expected pilot certificate must cover the router login hostname" }
+:if ([:len [/radius find where comment="PasoFi site: radius site01" and disabled=yes]] != 1) do={ :error "Expected disabled site RADIUS client" }
+:if ([/radius get [find where comment="PasoFi site: radius site01"] address] != 10.77.254.1 || [/radius get [find where comment="PasoFi site: radius site01"] src-address] != 10.77.254.2 || [/radius get [find where comment="PasoFi site: radius site01"] require-message-auth] != "yes-for-request-resp") do={ :error "RADIUS endpoints or protection differ" }
+:if ([:tostr [/radius get [find where comment="PasoFi site: radius site01"] service]] != "hotspot" || [/radius get [find where comment="PasoFi site: radius site01"] authentication-port] != 1812 || [/radius get [find where comment="PasoFi site: radius site01"] accounting-port] != 1813) do={ :error "RADIUS service or ports differ" }
 :if ([:len [/ip hotspot user find where name!="default-trial"]] != 0) do={ :error "Review local HotSpot users" }
 :if ([:len [/ip hotspot walled-garden find]] != 0 || [:len [/ip hotspot walled-garden ip find]] != 0) do={ :error "Review existing walled-garden entries before this isolated test" }
 :if ([/ip dns get allow-remote-requests] != true) do={ :error "Router DNS is not available to pilot clients" }
 :if ([:len [/ip firewall filter find where comment~"PasoFi test:"]] != 0 || [:len [/ipv6 firewall filter find where comment~"PasoFi test:"]] != 0) do={ :error "Prior PasoFi test rules exist; inspect before retrying" }
-:if ([:len [/ip firewall filter find where comment~"PamoFi pilot:" and action=drop]] != 4 || [:len [/ipv6 firewall filter find where comment~"PamoFi pilot:" and action=drop]] != 4) do={ :error "Existing pilot isolation differs" }
+:if ([:len [/ip firewall filter find where comment~"PasoFi pilot:" and action=drop]] != 4 || [:len [/ipv6 firewall filter find where comment~"PasoFi pilot:" and action=drop]] != 4) do={ :error "Existing pilot isolation differs" }
 # Insert new isolation rules before all existing rules, including FastTrack.
 /ip firewall filter add chain=input action=drop in-interface="pfi-pilot-br" comment="PasoFi test: deny input" place-before=([/ip firewall filter find where chain=input]->0)
 /ip firewall filter add chain=output action=drop out-interface="pfi-pilot-br" comment="PasoFi test: deny output" place-before=([/ip firewall filter find where chain=output]->0)
@@ -43,7 +49,7 @@
 # Activate the isolated pilot last. Keep Safe Mode open while testing.
 /interface wireless set [find where name="pfi-pilot-wifi"] ssid="PasoFi Pilot"
 /interface bridge enable [find where name="pfi-pilot-br"]
-/radius enable [find where comment="PamoFi site: radius site01"]
+/radius enable [find where comment="PasoFi site: radius site01"]
 /ip hotspot enable [find where name="pfi-pilot-hotspot"]
 /ip dhcp-server enable [find where name="pfi-pilot-dhcp"]
 /interface wireless enable [find where name="pfi-pilot-wifi"]

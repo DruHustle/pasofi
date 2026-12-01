@@ -9,14 +9,14 @@ import { SignJWT } from 'jose';
 import pg from 'pg';
 import { dispatchOnce } from '../dist/outbox.js';
 
-const { PAMOFI_TEST_DATABASE_URL: prepaidDb, PAMOFI_TEST_NOTIFICATION_DATABASE_URL: notificationDb,
-  PAMOFI_TEST_PREPAID_URL: prepaid, PAMOFI_TEST_NOTIFICATION_URL: notification,
+const { PASOFI_TEST_DATABASE_URL: prepaidDb, PASOFI_TEST_NOTIFICATION_DATABASE_URL: notificationDb,
+  PASOFI_TEST_PREPAID_URL: prepaid, PASOFI_TEST_NOTIFICATION_URL: notification,
   IDENTITY_URL: identity, PUBLIC_ORIGIN: origin } = process.env;
 
 async function simulate(config, observation) {
   const path = fileURLToPath(new URL('./fixtures/ecocash-credit.mjs', import.meta.url));
   const child = spawn(process.execPath, [path], { env: { ...process.env,
-    PAMOFI_TEST_CONFIRM_ISOLATED: '1', PAMOFI_TEST_PREPAID_DATABASE_URL: prepaidDb } });
+    PASOFI_TEST_CONFIRM_ISOLATED: '1', PASOFI_TEST_PREPAID_DATABASE_URL: prepaidDb } });
   const exited = once(child, 'close');
   child.stdin.end(JSON.stringify({ config, observation }));
   let output = '';

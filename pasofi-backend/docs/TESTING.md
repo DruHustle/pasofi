@@ -14,7 +14,7 @@ The repository has seven independent Node projects: five backend services, the w
 | `npm --prefix pasofi-frontend/web run test:proxy` | Actual HTTP/TLS requests through the server-only Vercel handler, strict origins and routes, client-IP metadata, cookies, timeouts and error handling | No Vercel edge deployment or public Oracle certificate qualification |
 | The Vercel, site-link, RADIUS-production and operations checks below | Split-host configuration, private RADIUS binding, outbound site-link scope, production transport and monitoring contracts | No physical NAS, Starlink tunnel handshake or public production deployment |
 
-Add `--install` to either integration command when dependencies have not yet been installed. Node.js 22 or later is required; CI uses Node 24.22.1. The integration tests require OpenSSL for their temporary TLS certificates. The browser gate needs Playwright Chromium or an explicit `PAMOFI_CHROME_PATH` to an installed compatible Chrome executable.
+Add `--install` to either integration command when dependencies have not yet been installed. Node.js 22 or later is required; CI uses Node 24.22.1. The integration tests require OpenSSL for their temporary TLS certificates. The browser gate needs Playwright Chromium or an explicit `PASOFI_CHROME_PATH` to an installed compatible Chrome executable.
 
 **Integration mode fails if a database variable is missing, a database URL is not loopback, any service test is skipped or marked pending, or a service exits unexpectedly.** The browser gate also rejects skipped and flaky cases. A successful unit-only run is not a substitute for either gate.
 
@@ -25,17 +25,17 @@ Use a separate local PostgreSQL cluster that contains only synthetic Pasofi test
 One example with Docker, from the repository root:
 
 ```sh
-PAMOFI_VERIFY_CONTAINER="pamofi-verification-$(date +%s)"
-docker run --rm --detach --name "$PAMOFI_VERIFY_CONTAINER" \
+PASOFI_VERIFY_CONTAINER="pasofi-verification-$(date +%s)"
+docker run --rm --detach --name "$PASOFI_VERIFY_CONTAINER" \
   --publish 127.0.0.1:55439:5432 \
   --env POSTGRES_PASSWORD=disposable_test_only \
   postgres:17.11-alpine3.23
 
 for attempt in $(seq 1 30); do
-  if docker exec "$PAMOFI_VERIFY_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d postgres; then break; fi
+  if docker exec "$PASOFI_VERIFY_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d postgres; then break; fi
   sleep 1
 done
-docker exec -i "$PAMOFI_VERIFY_CONTAINER" \
+docker exec -i "$PASOFI_VERIFY_CONTAINER" \
   psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
   < pasofi-backend/infra/postgres/init.sql
 ```
@@ -45,17 +45,17 @@ The initializer creates five databases with separate roles and inserts the candi
 Set all five connection URLs explicitly:
 
 ```sh
-export PAMOFI_TEST_CONFIRM_ISOLATED=1
-export PAMOFI_TEST_IDENTITY_DATABASE_URL='postgresql://pamofi_identity:demo_only_change_me@127.0.0.1:55439/pamofi_identity'
-export PAMOFI_TEST_PREPAID_DATABASE_URL='postgresql://pamofi_prepaid_access:demo_only_change_me@127.0.0.1:55439/pamofi_prepaid_access'
-export PAMOFI_TEST_NETWORK_DATABASE_URL='postgresql://pamofi_network:demo_only_change_me@127.0.0.1:55439/pamofi_network'
-export PAMOFI_TEST_NOTIFICATION_DATABASE_URL='postgresql://pamofi_notification:demo_only_change_me@127.0.0.1:55439/pamofi_notification'
-export PAMOFI_TEST_ASSISTANT_DATABASE_URL='postgresql://pamofi_assistant:demo_only_change_me@127.0.0.1:55439/pamofi_assistant'
+export PASOFI_TEST_CONFIRM_ISOLATED=1
+export PASOFI_TEST_IDENTITY_DATABASE_URL='postgresql://pasofi_identity:demo_only_change_me@127.0.0.1:55439/pasofi_identity'
+export PASOFI_TEST_PREPAID_DATABASE_URL='postgresql://pasofi_prepaid_access:demo_only_change_me@127.0.0.1:55439/pasofi_prepaid_access'
+export PASOFI_TEST_NETWORK_DATABASE_URL='postgresql://pasofi_network:demo_only_change_me@127.0.0.1:55439/pasofi_network'
+export PASOFI_TEST_NOTIFICATION_DATABASE_URL='postgresql://pasofi_notification:demo_only_change_me@127.0.0.1:55439/pasofi_notification'
+export PASOFI_TEST_ASSISTANT_DATABASE_URL='postgresql://pasofi_assistant:demo_only_change_me@127.0.0.1:55439/pasofi_assistant'
 
 node pasofi-backend/local-tools/verify.mjs --install --integration
 ```
 
-Use an explicit local port and a separate database for each URL. The runner accepts `127.0.0.1`, `localhost`, or `::1`, and rejects connection URL parameters and fragments so a parameter cannot replace the loopback host. `PAMOFI_TEST_CONFIRM_ISOLATED=1` is your assertion that these are disposable databases; a local address alone cannot identify a forwarded production database.
+Use an explicit local port and a separate database for each URL. The runner accepts `127.0.0.1`, `localhost`, or `::1`, and rejects connection URL parameters and fragments so a parameter cannot replace the loopback host. `PASOFI_TEST_CONFIRM_ISOLATED=1` is your assertion that these are disposable databases; a local address alone cannot identify a forwarded production database.
 
 For browser verification, install Chromium once, then run the complete gate:
 
@@ -64,18 +64,18 @@ For browser verification, install Chromium once, then run the complete gate:
 node pasofi-backend/local-tools/verify.mjs --integration --browser
 ```
 
-On Linux, Playwright may also need system libraries: use `npx --no-install playwright install --with-deps chromium` on a disposable CI runner or another machine where installing those packages is appropriate. To reuse a compatible installed Chrome, set `PAMOFI_CHROME_PATH` instead.
+On Linux, Playwright may also need system libraries: use `npx --no-install playwright install --with-deps chromium` on a disposable CI runner or another machine where installing those packages is appropriate. To reuse a compatible installed Chrome, set `PASOFI_CHROME_PATH` instead.
 
 The runner assigns temporary loopback ports, sets the matching frontend proxies and identity origin, and checks the readiness of the processes it started. It strips inherited provider credentials and service configuration, keeps live digital providers disabled and disables the background outbox dispatcher, and uses synthetic service keys. Provider tests use local fakes; they do not initiate actual payments or send SMS. The RADIUS adapter tests use temporary TLS certificates and simulated NAS contexts.
 
-Web and mobile browser results are written to each project's ignored `test-results/verification-summary.json`; Playwright also keeps failure traces or screenshots requested by the suites there. The terminal prints per-project results and the final number of passing tests. The web suite includes an actual three-context MFA/approval/allocation/cash-sale/private-receipt/redemption journey. It then invokes a service-owned synthetic accounting fixture and waits for the visible balance to update automatically, without clicking Refresh. Unique disposable staff identities use the reserved `staff.pamofi.test` domain; no mailbox or live email is used. Guarded service-owned fixture CLIs receive isolated database settings only in the test process; test code does not import backend implementation. The mobile suite covers two offline layouts and six configured HTTPS API mocks, including cookie refusal, capability gating, saved-quote protection, automatic usage updates, offline retention/reconnect and owner change. Web mocks additionally cover whole-account totals beyond paged history, malformed data, expired/exhausted allowance, failure backoff, hidden-view pauses and delayed sensitive responses. Its additional Vite fixture is temporary and owned by that suite. Browser tests do not compile native packages or qualify real native cookies.
+Web and mobile browser results are written to each project's ignored `test-results/verification-summary.json`; Playwright also keeps failure traces or screenshots requested by the suites there. The terminal prints per-project results and the final number of passing tests. The web suite includes an actual three-context MFA/approval/allocation/cash-sale/private-receipt/redemption journey. It then invokes a service-owned synthetic accounting fixture and waits for the visible balance to update automatically, without clicking Refresh. Unique disposable staff identities use the reserved `staff.pasofi.test` domain; no mailbox or live email is used. Guarded service-owned fixture CLIs receive isolated database settings only in the test process; test code does not import backend implementation. The mobile suite covers two offline layouts and six configured HTTPS API mocks, including cookie refusal, capability gating, saved-quote protection, automatic usage updates, offline retention/reconnect and owner change. Web mocks additionally cover whole-account totals beyond paged history, malformed data, expired/exhausted allowance, failure backoff, hidden-view pauses and delayed sensitive responses. Its additional Vite fixture is temporary and owned by that suite. Browser tests do not compile native packages or qualify real native cookies.
 
 On completion, failure, `SIGINT`, or `SIGTERM`, the runner stops only the child process groups and temporary port reservations that it created. It first requests graceful shutdown and then enforces a bounded timeout. It does not stop a process discovered on a port, stop another Compose project, delete database files, or change an external environment.
 
 Stop the disposable example database when finished:
 
 ```sh
-docker stop "$PAMOFI_VERIFY_CONTAINER"
+docker stop "$PASOFI_VERIFY_CONTAINER"
 ```
 
 Because that example container was created with `--rm` and no named or host-mounted database volume, stopping it removes that disposable container and its anonymous data volume. Do not adapt this cleanup command to a persistent application database.

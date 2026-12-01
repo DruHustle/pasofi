@@ -6,7 +6,7 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, public retryAfterMs?: number) { super(code); }
 }
 export const mobileApiOrigin = (() => {
-  const configured = import.meta.env.VITE_PAMOFI_API_BASE_URL?.trim();
+  const configured = (import.meta.env.VITE_PASOFI_API_BASE_URL ?? import.meta.env.VITE_PAMOFI_API_BASE_URL)?.trim();
   if (!configured) return null;
   try {
     const parsed = new URL(configured);

@@ -2,7 +2,7 @@
 import { inspectVercelConfiguration } from './vercel-config.mjs';
 
 if (process.argv.length !== 2) {
-  console.error('Configure PAMOFI_PUBLIC_HOST, PAMOFI_PUBLIC_ORIGIN and PAMOFI_SECRETS_DIR; this preflight accepts no arguments.');
+  console.error('Configure PASOFI_PUBLIC_HOST, PASOFI_PUBLIC_ORIGIN and PASOFI_SECRETS_DIR; this preflight accepts no arguments.');
   process.exitCode = 1;
 } else {
   try {

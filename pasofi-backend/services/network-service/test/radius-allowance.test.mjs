@@ -7,7 +7,7 @@ const other='22222222-2222-4222-8222-222222222222';
 const now=Date.parse('2026-11-30T00:00:00Z');
 const base={grantId:'33333333-3333-4333-8333-333333333333',generation:'44444444-4444-4444-8444-444444444444',deadline:new Date(now+3600000).toISOString()};
 function qualification(t){
- const env={PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site])};
+ const env={PASOFI_TIME_ONLY_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site])};
  const old=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
  Object.assign(process.env,env);
  t.after(()=>{for(const[key,value]of Object.entries(old)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
@@ -20,7 +20,7 @@ test('metered v1 and v2 retain both exact byte-limit words and the existing sess
  assert.equal(legacy['reply:Mikrotik-Total-Limit-Gigawords'],1);
  assert.equal(legacy['reply:Session-Timeout'],3570);
  assert.equal(legacy['reply:Acct-Interim-Interval'],60);
- assert.equal(Buffer.from(legacy['reply:Class'].value[0].slice(2),'hex').toString(),`pamofi:${base.grantId}:${base.generation}`);
+ assert.equal(Buffer.from(legacy['reply:Class'].value[0].slice(2),'hex').toString(),`pasofi:${base.grantId}:${base.generation}`);
  assert.deepEqual(paidRateReply(),{'reply:Mikrotik-Rate-Limit':'5M/15M'});
 });
 test('qualified v2 time-only access omits both byte caps while retaining correlation, timeout and interim accounting',t=>{
@@ -33,7 +33,7 @@ test('qualified v2 time-only access omits both byte caps while retaining correla
  assert.deepEqual(reply['reply:Class'],grantRadiusReply({...base,reservedBytes:'1'},1,site,now)['reply:Class']);
  assert.equal(grantRadiusReply(grant,2,site,now+15000)['reply:Session-Timeout'],3555,'a retry never resets the absolute deadline');
  assert.throws(()=>grantRadiusReply(grant,2,other,now));
- process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
+ process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';
  assert.throws(()=>grantRadiusReply(grant,2,site,now));
  assert.equal(grantRadiusReply({...base,reservedBytes:'1'},1,site,now)['reply:Mikrotik-Total-Limit'],1,'pausing time-only does not pause metered');
 });

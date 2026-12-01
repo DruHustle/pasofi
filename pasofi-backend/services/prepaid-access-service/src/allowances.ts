@@ -29,10 +29,10 @@ export function assertAllowanceContract(row:{allowance_type?:unknown;allowanceTy
 // RADIUS authority support v2. Keep public clients on v1 until that path is
 // explicitly qualified. This does not gate v2 owned reads, replay or settlement.
 export function advertisedAllowanceContractVersion(env:NodeJS.ProcessEnv=process.env):AllowanceContractVersion {
- return env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED==='true'?2:1;
+ return env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED==='true'?2:1;
 }
 // New sales can be paused independently of owned purchases and settlement.
-export function timeOnlySalesEnabled(env:NodeJS.ProcessEnv=process.env){return advertisedAllowanceContractVersion(env)===2&&env.PAMOFI_TIME_ONLY_SALES_ENABLED==='true'&&timeOnlyNetworkReady(env);}
+export function timeOnlySalesEnabled(env:NodeJS.ProcessEnv=process.env){return advertisedAllowanceContractVersion(env)===2&&env.PASOFI_TIME_ONLY_SALES_ENABLED==='true'&&timeOnlyNetworkReady(env);}
 export function allowanceSaleAvailable(row:{allowance_type?:unknown;allowanceType?:unknown},siteId?:string){return allowanceType(row)==='metered'||(timeOnlySalesEnabled()&&(siteId===undefined||timeOnlyNetworkSiteEnabled(siteId)));}
 export function assertAllowanceSale(row:{allowance_type?:unknown;allowanceType?:unknown},version:AllowanceContractVersion,siteId?:string){
  assertAllowanceContract(row,version);

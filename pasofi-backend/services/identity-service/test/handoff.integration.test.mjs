@@ -5,7 +5,7 @@ import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { opaqueHash } from '../dist/staff-crypto.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL, origin = 'http://localhost:5173';
+const url = process.env.PASOFI_TEST_DATABASE_URL, origin = 'http://localhost:5173';
 async function fixture(run, aliases) {
   const oldAliases = process.env.PUBLIC_ORIGIN_ALIASES;
   if (aliases === undefined) delete process.env.PUBLIC_ORIGIN_ALIASES;

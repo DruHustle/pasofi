@@ -39,7 +39,7 @@ class AutomaticTests(unittest.TestCase):
             (self.package / name).write_text('{}')
         (self.package / 'deployment-target.json').write_text(json.dumps(TARGET))
         self.flags = {service: {key: False for key in gates} for service, gates in post.FLAGS.items()}
-        self.baseline = {'project': 'pamofi', 'blockers': [], 'stack': {'compose_files': ['/existing/compose.yml'],
+        self.baseline = {'project': 'pasofi', 'blockers': [], 'stack': {'compose_files': ['/existing/compose.yml'],
                          'environment_files': ['/existing/live.env']}, 'flags': copy.deepcopy(self.flags),
                          'database_identity': {'status': 'match', 'retained_system_identifier': DATABASE_ID}}
         self.connection = {'selected_alias': 'onesa-portal-worker', 'attempts': [{'alias': 'onesa-portal-worker', 'status': 'connected'}]}

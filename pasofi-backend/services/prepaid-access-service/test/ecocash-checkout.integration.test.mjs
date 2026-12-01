@@ -7,7 +7,7 @@ import {beginProviderPayment,reconcileProviderPayment} from '../dist/payments.js
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const merchant={environment:'sandbox',username:'synthetic-user',password:'synthetic-password',merchantCode:'001535',merchantPin:'0000',merchantNumber:'263788732685',terminalID:'UAT00003',location:'Synthetic site',superMerchantName:'ECOCASH',merchantName:'Pasofi sandbox fixture'};
 const eligibility={method:ECOCASH_METHOD,merchantEnabledCodes:new Set(['ECOCASH']),siteQualifiedCodes:new Set(['ECOCASH'])};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});

@@ -25,7 +25,7 @@ npm run dev
 
 Open <http://localhost:5173>. Vite proxies the explicitly allowed customer/staff/admin APIs to their owning services. Each service has its own manifest, lockfile, Dockerfile, migrations and API contract; there are no frontend imports of backend code.
 
-The demo seeds five candidate bundles, uses public test credentials, and enables simulated purchases only with both `APP_ENV=demo` and `NODE_ENV=development`. Keep this configuration local. Services bind to host loopback ports 18081–18085 and PostgreSQL to 55432. Data persists in the development-only `pamofi-demo-db` volume.
+The demo seeds five candidate bundles, uses public test credentials, and enables simulated purchases only with both `APP_ENV=demo` and `NODE_ENV=development`. Keep this configuration local. Services bind to host loopback ports 18081–18085 and PostgreSQL to 55432. Data persists in the development-only `pasofi-demo-db` volume.
 
 ```sh
 node local-tools/check-demo.mjs

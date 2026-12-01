@@ -5,7 +5,7 @@ import { SignJWT, exportJWK } from 'jose';
 import { buildApp } from '../dist/app.js';
 
 test('a configured hotspot customer flow retains its own callback and host-only session', {
-  skip: !process.env.PAMOFI_TEST_DATABASE_URL,
+  skip: !process.env.PASOFI_TEST_DATABASE_URL,
 }, async t => {
   const issuer = 'https://auth.onesa.eu/';
   const origin = 'https://pasofi.example.invalid';
@@ -20,7 +20,7 @@ test('a configured hotspot customer flow retains its own callback and host-only 
   Object.assign(process.env, {
     APP_ENV: 'production', NODE_ENV: 'production', PUBLIC_ORIGIN: origin,
     PUBLIC_ORIGIN_ALIASES: JSON.stringify([unboundAlias, 'https://legacy.pasofi.example.invalid', 'https://api.pasofi.example.invalid', hotspot]),
-    DATABASE_URL: process.env.PAMOFI_TEST_DATABASE_URL,
+    DATABASE_URL: process.env.PASOFI_TEST_DATABASE_URL,
     STAFF_MFA_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
     PASOFI_ONESA_MODE: 'managed', PASOFI_ONESA_ISSUER: issuer,
     PASOFI_ONESA_RECORD_ISSUER: 'https://portal.example.invalid/api/v1/identity',
@@ -95,7 +95,7 @@ test('a configured hotspot customer flow retains its own callback and host-only 
   assert.equal(complete.statusCode, 200, complete.body);
   assert.equal(complete.json().returnTo, '/connect');
   assert.equal(exchanges, 1);
-  const session = cookieValue(complete, '__Host-pamofi_session');
+  const session = cookieValue(complete, '__Host-pasofi_session');
   assert.equal((await request(hotspot, 'GET', 'session', undefined, session)).json().customerId, complete.json().customerId);
   assert.equal((await request(hotspot, 'POST', 'onesa/complete', callback, flow)).statusCode, 401);
 

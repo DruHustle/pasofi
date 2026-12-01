@@ -1,5 +1,5 @@
 # Private staging only: no mock payments, published bundles, public ports, or live RADIUS.
-name: pamofi-staging
+name: pasofi-staging
 x-app: &app
   restart: unless-stopped
   mem_limit: 96m
@@ -22,7 +22,7 @@ services:
     pids_limit: 100
     command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
     environment:
-      POSTGRES_USER: pamofi_bootstrap
+      POSTGRES_USER: ${PASOFI_ROLE_PREFIX:-pasofi}_bootstrap
       POSTGRES_DB: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?required}
@@ -32,9 +32,9 @@ services:
       ASSISTANT_DB_PASSWORD: ${ASSISTANT_DB_PASSWORD:?required}
     volumes:
       - database:/var/lib/postgresql/data
-      - ./init.sh:/docker-entrypoint-initdb.d/10-pamofi.sh:ro
+      - ./init.sh:/docker-entrypoint-initdb.d/10-pasofi.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pamofi_bootstrap -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${PASOFI_ROLE_PREFIX:-pasofi}_bootstrap -d postgres"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -43,12 +43,12 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *app
-    image: pamofi-staging-identity:${PAMOFI_RELEASE:?required}
+    image: pasofi-staging-identity:${PASOFI_RELEASE:?required}
     environment:
-      DATABASE_URL: postgresql://pamofi_identity:${IDENTITY_DB_PASSWORD}@postgres:5432/pamofi_identity
+      DATABASE_URL: postgresql://${PASOFI_ROLE_PREFIX:-pasofi}_identity:${IDENTITY_DB_PASSWORD}@postgres:5432/${PASOFI_ROLE_PREFIX:-pasofi}_identity
       APP_ENV: staging
       NODE_ENV: production
-      PUBLIC_ORIGIN: https://pamofi.vercel.app
+      PUBLIC_ORIGIN: ${PASOFI_PUBLIC_ORIGIN:?Set the deployed staging web origin}
       INTERNAL_IDENTITY_SECRET: ${INTERNAL_IDENTITY_SECRET:?required}
       SESSION_CREATION_SECRET: ${SESSION_CREATION_SECRET:?required}
     depends_on:
@@ -57,12 +57,12 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *app
-    image: pamofi-staging-prepaid-access:${PAMOFI_RELEASE:?required}
+    image: pasofi-staging-prepaid-access:${PASOFI_RELEASE:?required}
     environment:
-      DATABASE_URL: postgresql://pamofi_prepaid_access:${PREPAID_DB_PASSWORD}@postgres:5432/pamofi_prepaid_access
+      DATABASE_URL: postgresql://${PASOFI_ROLE_PREFIX:-pasofi}_prepaid_access:${PREPAID_DB_PASSWORD}@postgres:5432/${PASOFI_ROLE_PREFIX:-pasofi}_prepaid_access
       APP_ENV: staging
       NODE_ENV: production
-      PUBLIC_ORIGIN: https://pamofi.vercel.app
+      PUBLIC_ORIGIN: ${PASOFI_PUBLIC_ORIGIN:?Set the deployed staging web origin}
       INTERNAL_IDENTITY_SECRET: ${INTERNAL_IDENTITY_SECRET:?required}
     depends_on:
       postgres: {condition: service_healthy}
@@ -70,9 +70,9 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *app
-    image: pamofi-staging-network:${PAMOFI_RELEASE:?required}
+    image: pasofi-staging-network:${PASOFI_RELEASE:?required}
     environment:
-      DATABASE_URL: postgresql://pamofi_network:${NETWORK_DB_PASSWORD}@postgres:5432/pamofi_network
+      DATABASE_URL: postgresql://${PASOFI_ROLE_PREFIX:-pasofi}_network:${NETWORK_DB_PASSWORD}@postgres:5432/${PASOFI_ROLE_PREFIX:-pasofi}_network
       APP_ENV: staging
       NODE_ENV: production
     depends_on:
@@ -81,9 +81,9 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *app
-    image: pamofi-staging-notification:${PAMOFI_RELEASE:?required}
+    image: pasofi-staging-notification:${PASOFI_RELEASE:?required}
     environment:
-      DATABASE_URL: postgresql://pamofi_notification:${NOTIFICATION_DB_PASSWORD}@postgres:5432/pamofi_notification
+      DATABASE_URL: postgresql://${PASOFI_ROLE_PREFIX:-pasofi}_notification:${NOTIFICATION_DB_PASSWORD}@postgres:5432/${PASOFI_ROLE_PREFIX:-pasofi}_notification
       APP_ENV: staging
       NODE_ENV: production
       INTERNAL_EVENTS_SECRET: ${INTERNAL_EVENTS_SECRET:?required}
@@ -93,9 +93,9 @@ services:
     labels:
       eu.onesa.product: pasofi
     <<: *app
-    image: pamofi-staging-assistant:${PAMOFI_RELEASE:?required}
+    image: pasofi-staging-assistant:${PASOFI_RELEASE:?required}
     environment:
-      DATABASE_URL: postgresql://pamofi_assistant:${ASSISTANT_DB_PASSWORD}@postgres:5432/pamofi_assistant
+      DATABASE_URL: postgresql://${PASOFI_ROLE_PREFIX:-pasofi}_assistant:${ASSISTANT_DB_PASSWORD}@postgres:5432/${PASOFI_ROLE_PREFIX:-pasofi}_assistant
       APP_ENV: staging
       NODE_ENV: production
     depends_on:
@@ -107,5 +107,6 @@ networks:
     internal: true
 volumes:
   database:
+    name: ${PASOFI_STAGING_DATABASE_VOLUME:-${COMPOSE_PROJECT_NAME:-pasofi-staging}_database}
     labels:
       eu.onesa.product: pasofi

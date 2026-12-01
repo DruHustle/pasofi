@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { usageSnapshot } from './usage-fixture';
 import {readFile} from 'node:fs/promises';
 
-const apiOrigin = 'https://api.pamofi.test';
+const apiOrigin = 'https://api.pasofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const entitlementId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const capabilities = { demo: true, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: true };
@@ -14,7 +14,7 @@ const test = base.extend<{}, { configuredBaseURL: string }>({
   configuredBaseURL: [async ({}, use) => {
     const port = await new Promise<number>((resolve, reject) => { const socket = createServer(); socket.once('error', reject); socket.listen(0, '127.0.0.1', () => { const address = socket.address(); if (!address || typeof address === 'string') return reject(Error('No loopback address')); const port = address.port; socket.close(error => error ? reject(error) : resolve(port)); }); });
     const directory = fileURLToPath(new URL('../', import.meta.url));
-    const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: directory, env: { ...process.env, VITE_PAMOFI_API_BASE_URL: apiOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: directory, env: { ...process.env, VITE_PASOFI_API_BASE_URL: apiOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = ''; server.stdout.on('data', data => { output = (output + data).slice(-4000); }); server.stderr.on('data', data => { output = (output + data).slice(-4000); });
     const origin = `http://127.0.0.1:${port}`;
     try {
@@ -53,7 +53,7 @@ async function open(page: Page, origin: string) { await page.goto(origin); await
 async function openCheckout(page: Page, origin: string) {
   await page.goto(origin);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   const options = page.getByRole('navigation', { name: 'Payment options' });
   await expect(page.getByRole('heading', { name: /^(Checkout|Buy with an agent)$/ })).toBeVisible();
   if (await options.count()) await options.getByRole('button', { name: 'Online payment', exact: true }).click();
@@ -266,7 +266,7 @@ test('a configured HTTPS gateway still fails closed until native cookie access i
 test('qualified mobile API session and voucher redemption use credentialed HTTPS and remain disconnected', async ({ page, configuredBaseURL }, testInfo) => {
   let hasSession = false, redeemed = false;
   const networkRequests: string[] = [];
-  await page.addInitScript(() => { const original = window.fetch; (window as any).apiTransport = []; window.fetch = (input, init) => { if (String(input).startsWith('https://api.pamofi.test')) (window as any).apiTransport.push({ credentials: init?.credentials, mode: init?.mode, redirect: init?.redirect }); return original(input, init); }; });
+  await page.addInitScript(() => { const original = window.fetch; (window as any).apiTransport = []; window.fetch = (input, init) => { if (String(input).startsWith('https://api.pasofi.test')) (window as any).apiTransport.push({ credentials: init?.credentials, mode: init?.mode, redirect: init?.redirect }); return original(input, init); }; });
   await mock(page, async (route, path, method, reply) => {
     if (path.startsWith('/api/network/')) networkRequests.push(`${method} ${path}`);
     if (path === '/api/session') { if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toMatch(/^[A-Za-z0-9_-]{43}$/); hasSession = true; } await reply(hasSession ? { customerId } : { error: 'not_authenticated' }, hasSession ? 200 : 401); return true; }
@@ -421,7 +421,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   const main = page.getByRole('navigation', { name: 'Main navigation' });
   // Like the website: choose a live bundle, then pay in My PasoFi.
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
   await page.getByRole('button', { name: 'Prepare checkout' }).click();
@@ -438,7 +438,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await expect(page.locator('.purchase-location')).toContainText('Configured test site');
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
@@ -621,7 +621,7 @@ test('mobile hides credentials returned for another router and keeps the selecte
   await expect(page.getByRole('link', { name: /registered hotspot sign-in/ })).toHaveCount(0);
 });
 
-const preparedRequestStorage = 'pamofi.networkRequest.v1';
+const preparedRequestStorage = 'pasofi.networkRequest.v1';
 const recoverySiteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const recoveryNasId = '22222222-2222-4222-8222-222222222222';
 type RecoveryRequest = { siteId: string; nasId: string; requestKey: string };
@@ -731,7 +731,7 @@ for (const change of ['signed_out', 'recovered'] as const) {
     const state = await mockNetworkRecovery(page); await open(page, configuredBaseURL); await prepareRecoveryRequest(page);
     const firstKey = state.requests[0].requestKey;
     state.owner = '99999999-9999-4999-8999-999999999999';
-    await page.evaluate(change => { const channel = new BroadcastChannel('pamofi.session'); channel.postMessage(change); channel.close(); }, change);
+    await page.evaluate(change => { const channel = new BroadcastChannel('pasofi.session'); channel.postMessage(change); channel.close(); }, change);
     await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
     // The session-change listener remounts the customer workspace and clears
     // its selected router. The refresh message is intentionally transient:

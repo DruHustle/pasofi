@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PesepayAdapter, encryptPesepay, decryptPesepay, eligibleMethod } from '../dist/pesepay.js';
 const key='0123456789abcdef0123456789abcdef';
-const config={environment:'sandbox',integrationKey:'test-integration-key',encryptionKey:key,applicationId:1234,resultUrl:'https://pamofi.example/result',returnUrl:'https://pamofi.example/return',allowedCheckoutOrigins:['https://checkout.pesepay.com']};
+const config={environment:'sandbox',integrationKey:'test-integration-key',encryptionKey:key,applicationId:1234,resultUrl:'https://pasofi.example/result',returnUrl:'https://pasofi.example/return',allowedCheckoutOrigins:['https://checkout.pesepay.com']};
 const method={active:true,code:'PZW211',currencies:['USD'],minimumAmount:1,maximumAmount:500};
 const eligibility={method,merchantEnabledCodes:new Set(['PZW211']),siteQualifiedCodes:new Set(['PZW211'])};
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});

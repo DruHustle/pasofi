@@ -183,7 +183,7 @@ handoff record; it is not a standalone application or a deployment command.
 | Tool | Use with the selected device values | Required review |
 | --- | --- | --- |
 | `infra/site-link/plan.mjs` | `site-link.public.json` and a new output directory | Fresh dedicated router interface/public key; existing hub, host firewall, listener and source routing integration; this generator is not an incremental repair tool |
-| `infra/radius-production/router-plan.mjs` | `SITE_SLUG SERVER_IP ROUTER_IP PROTECTED_SECRET_FILE NEW_REVIEW.rsc ROUTER_INTERFACE` | Independently generated per-NAS secret, correct source `/32`, actual selected `pasofi-service` or `pamofi-service`; output creates a disabled client |
+| `infra/radius-production/router-plan.mjs` | `SITE_SLUG SERVER_IP ROUTER_IP PROTECTED_SECRET_FILE NEW_REVIEW.rsc ROUTER_INTERFACE` | Independently generated per-NAS secret, correct source `/32`, actual selected `pasofi-service` or `pasofi-service`; output creates a disabled client |
 | `pasofi-routeros/portal/welcome/build-install.mjs` | `SOURCE_DIRECTORY NEW_DIRECTORY HOTSPOT_PROFILE NEW_REVIEW.rsc welcome-site.json` | Existing selected profile, matching DNS/certificate, source files, empty target and qualified application origin |
 | `infra/production/preflight-router-control.mjs` | Protected runtime registry and per-NAS public CA files | Separate reconciler account, exact private REST endpoint and live disconnect/requery proof |
 
@@ -235,8 +235,8 @@ expiry/revocation/outage tests and the accepted policy for free/exempt access.
 
 Fleet administration and paid-session termination are separate integrations.
 Do not enable sales or issuance because a router appears in the fleet. Preserve
-electronic-payment settings `PAMOFI_PAYMENTS_ENABLED=false` and
-`PAMOFI_PAYMENT_MODE=disabled`. Qualify one real site and one controlled customer
+electronic-payment settings `PASOFI_PAYMENTS_ENABLED=false` and
+`PASOFI_PAYMENT_MODE=disabled`. Qualify one real site and one controlled customer
 path before opening it publicly.
 
 ## Local verification

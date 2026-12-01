@@ -9,6 +9,12 @@ async function expectTimedBundles(page: Page) {
   await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true })).toHaveCount(0);
   await expect(fixed).toHaveAttribute('aria-selected', 'true');
   const fixedCard = (await catalogue.locator('.pf-bundle-card').first().boundingBox())!;
+  const quantityStyle = (element: Element) => [element, element.querySelector('span')!].map(part => {
+    const style = getComputedStyle(part);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
+  });
+  const fixedType = await catalogue.locator('.pf-bundle-card h3').first().evaluate(quantityStyle);
+  await expect(catalogue.locator('.pf-duration-pill')).toHaveCount(0);
   const tabBoxes = await tabs.getByRole('tab').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect(); return { width: box.width, height: box.height };
   }));
@@ -25,7 +31,9 @@ async function expectTimedBundles(page: Page) {
   await expect(catalogue.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
   await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(0);
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
-  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(section.getByText('Unlimited data at your fingertips.', { exact: true })).toBeVisible();
+  expect(await row.locator('h3').first().evaluate(quantityStyle)).toEqual(fixedType);
+  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
   await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
   await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
@@ -45,6 +53,19 @@ async function expectTimedBundles(page: Page) {
       rows: new Set([...element.children].map(card => Math.round(card.getBoundingClientRect().top))).size,
       scrollable: element.scrollWidth > element.clientWidth,
     }))).toEqual({ rows: 1, scrollable: true });
+    await row.scrollIntoViewIfNeeded();
+    const bounds = (await row.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    try {
+      await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      const y = bounds.y + bounds.height / 2;
+      for (let step = 0; step < 6; step++) {
+        const x = bounds.x + bounds.width * (0.8 - step * 0.12);
+        await touch.send('Input.dispatchTouchEvent', { type: step === 0 ? 'touchStart' : 'touchMove', touchPoints: [{ x, y }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    } finally { await touch.detach(); }
     await row.getByRole('listitem').last().scrollIntoViewIfNeeded();
     await expect.poll(() => row.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
     await expect(row.getByRole('listitem').last()).toBeInViewport();
@@ -87,7 +108,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.locator('.pf-catalogue--preview .pf-bundle-card')).toHaveCount(5);
     await expectTimedBundles(page);
     await page.context().setOffline(true);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-home.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-home.png`),fullPage:true});
 
     await page.getByRole('button',{name:'Browse bundles'}).click();
     await expect(page.getByRole('heading',{name:'Find your fit.', level: 1})).toBeVisible();
@@ -103,15 +124,15 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     expect(new Set(await cards.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))).size).toBe(1);
     await filters.getByRole('button', { name: 'Weekly', exact: true }).click();
     await expect(cards).toHaveCount(2);
-    await expect(page.locator('.pf-plan-name')).toHaveText(['flex', 'week']);
+    await expect(page.locator('.pf-plan-name')).toHaveText(['7 days', '7 days']);
     await filters.getByRole('button', { name: 'Longer', exact: true }).click();
-    await expect(page.locator('.pf-plan-name')).toHaveText(['fortnight']);
+    await expect(page.locator('.pf-plan-name')).toHaveText(['14 days']);
     await filters.getByRole('button', { name: 'Monthly', exact: true }).click();
-    await expect(page.locator('.pf-plan-name')).toHaveText(['month']);
+    await expect(page.locator('.pf-plan-name')).toHaveText(['30 days']);
     await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
     await expect(timedBundles.getByRole('listitem')).toHaveCount(6);
     await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
-    await expect(page.locator('.pf-plan-name')).toHaveText(['month']);
+    await expect(page.locator('.pf-plan-name')).toHaveText(['30 days']);
     await expect(filters.getByRole('button', { name: 'Daily', exact: true })).toHaveCount(0);
     await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
     // Same Buy button as the website, but disabled: the preview cannot start a purchase.
@@ -120,7 +141,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     for (const button of await buy.all()) await expect(button).toBeDisabled();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(page.locator('button:enabled').filter({ hasText: /buy|purchase|pay|recover|choose/i })).toHaveCount(0);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-bundles.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-bundles.png`),fullPage:true});
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     await nav.getByRole('button', { name: 'History', exact: true }).click();
@@ -143,6 +164,6 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.getByLabel('Find a quick answer').clear();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(calls).toEqual([]);
-    await page.screenshot({path:testInfo.outputPath(`pamofi-${platform}-preview.png`),fullPage:true});
+    await page.screenshot({path:testInfo.outputPath(`pasofi-${platform}-preview.png`),fullPage:true});
   });
 }

@@ -41,7 +41,7 @@ function firewallModel(script) {
 }
 
 function ownerPacket(overrides = {}) {
-  return {'in-interface': 'pamofi-management', 'out-interface': 'bridge', 'src-address': direct.clientTunnelIp, 'dst-address': direct.routerTunnelIp, protocol: 'tcp', 'dst-port': 443, ...overrides};
+  return {'in-interface': 'pasofi-management', 'out-interface': 'bridge', 'src-address': direct.clientTunnelIp, 'dst-address': direct.routerTunnelIp, protocol: 'tcp', 'dst-port': 443, ...overrides};
 }
 
 test('legacy and explicit hub plans retain owner-only policy and warn before replacing advertised routes', () => {
@@ -76,9 +76,9 @@ test('direct IPv4 produces one owner peer, router-only route, and no Tailscale o
     assert.match(client, /AllowedIPs = 10\.77\.255\.2\/32/);
     assert.doesNotMatch(client, /0\.0\.0\.0\/0|::\/0|^DNS\s*=/m);
     const router = files['router-management.rsc.review'];
-    assert.match(router, /allowed-address=10\.77\.255\.1\/32 comment="PamoFi remote: owner device"/);
+    assert.match(router, /allowed-address=10\.77\.255\.1\/32 comment="PasoFi remote: owner device"/);
     assert.doesNotMatch(router, /endpoint-address=|private-key=|masquerade|\/ip service set|interface list member add/);
-    assert.match(router, /dst-address=10\.77\.255\.1\/32 gateway="pamofi-management"/);
+    assert.match(router, /dst-address=10\.77\.255\.1\/32 gateway="pasofi-management"/);
     const review = JSON.parse(files['review.json']);
     assert.equal(review.status, 'prepared-only');
     assert.ok(review.checks.some(check => check.includes('A/AAAA')));
@@ -121,7 +121,7 @@ test('management guards deny other router addresses, ports, spoofed sources and 
   ]) assert.equal(decide('ip', 'input', packet), 'drop', JSON.stringify(packet));
   assert.equal(decide('ip', 'input', ownerPacket({protocol: 'icmp', 'icmp-options': '8:0'})), 'accept');
   assert.equal(decide('ip', 'forward', ownerPacket({'dst-address': '192.168.88.20', 'connection-state': 'established'})), 'drop');
-  assert.equal(decide('ip', 'forward', ownerPacket({'in-interface': 'bridge', 'out-interface': 'pamofi-management'})), 'drop');
+  assert.equal(decide('ip', 'forward', ownerPacket({'in-interface': 'bridge', 'out-interface': 'pasofi-management'})), 'drop');
   assert.equal(decide('ip', 'forward', ownerPacket({'in-interface': 'bridge', 'out-interface': 'ether1'})), 'accept');
   assert.equal(decide('ip', 'input', ownerPacket({'in-interface': 'bridge'})), 'accept');
 });
@@ -138,13 +138,13 @@ test('all dedicated-interface checks precede changes and interface enablement is
 });
 
 test('plans reject scope expansion, nonpublic endpoints, overlap, injection and noncanonical keys before writing files', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'pamofi-remote-reject-'));
+  const root = await mkdtemp(join(tmpdir(), 'pasofi-remote-reject-'));
   try {
     const invalid = [
       {...hub, privateKey: 'never-accepted'}, {...hub, serverHost: '127.0.0.1'}, {...hub, serverHost: '100.64.0.1'}, {...hub, serverHost: '192.168.88.1'}, {...hub, serverHost: '224.0.0.1'}, {...hub, serverHost: '203.0.113.1'},
       {...hub, serverHost: 'host.invalid'}, {...hub, serverHost: 'hub..example.com'}, {...hub, serverHost: '999.1.1.1'}, {...hub, serverHost: '127.000.0.1'}, {...hub, serverHost: 'hub.example.com;echo unsafe'},
       {...hub, routerTunnelIp: '0.0.0.0/0'}, {...hub, routerTunnelIp: hub.serverTunnelIp}, {...hub, port: 0}, {...hub, adminIdentity: 'owner@example.com\n*'}, {...hub, routerPublicKey: peerPublicKey},
-      {...direct, directRoute: 'unknown'}, {...direct, mode: 'auto'}, {...hub, mode: null}, {...direct, serverHost: 'hub.example.com'}, {...direct, wanInterface: 'ether1";:error x'}, {...direct, wanInterface: 'pamofi-management'},
+      {...direct, directRoute: 'unknown'}, {...direct, mode: 'auto'}, {...hub, mode: null}, {...direct, serverHost: 'hub.example.com'}, {...direct, wanInterface: 'ether1";:error x'}, {...direct, wanInterface: 'pasofi-management'},
       {...direct, routerNetworks: []}, {...direct, clientNetworks: undefined}, {...direct, clientNetworks: ['10.77.255.0/24']}, {...direct, routerNetworks: ['10.0.0.0/8']}, {...direct, clientNetworks: ['0.0.0.0/0']}, {...direct, clientNetworks: ['192.168.1.9/24']},
       {...direct, managementPorts: []}, {...direct, managementPorts: [443, 443]}, {...direct, managementPorts: [22]}, {...direct, managementPorts: ['443']},
       {...direct, routerPublicKey: Buffer.alloc(32).toString('base64')}, {...direct, clientPublicKey: `${peerPublicKey.slice(0, 42)}F=`},
@@ -163,7 +163,7 @@ test('plans reject scope expansion, nonpublic endpoints, overlap, injection and 
 });
 
 test('CLI outputs are private and exclusive, and a repeat invocation preserves all prior review files', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'pamofi-remote-plan-'));
+  const root = await mkdtemp(join(tmpdir(), 'pasofi-remote-plan-'));
   try {
     for (const [name, sample] of [['hub', hub], ['direct', direct]]) {
       const input = join(root, `${name}.json`), output = join(root, name);

@@ -52,26 +52,26 @@ export function approvedCashSiteIds(raw:string|undefined):Set<string> {
 function saleDto(row:Record<string,any>,version:AllowanceContractVersion=1){const cash=row.payment_method==='cash';return {id:row.id,shiftId:row.shift_id,agentId:row.agent_id,siteId:row.site_id,siteName:row.site_name,bundleId:row.bundle_id,priceMinor:row.price_minor,commissionMinor:row.commission_minor,commissionBps:row.commission_bps,currency:row.currency,...quoteAllowance(row,version),validitySeconds:row.validity_seconds,soldAt:row.sold_at,startBy:row.start_by,delivery:row.delivery,simulation:row.simulation,payment:{method:cash?'cash':'unrecorded',evidence:cash?'agent_attestation':'unrecorded',receivedMinor:cash?row.cash_received_minor:null,currency:cash?row.currency:null,confirmedAt:cash?row.cash_confirmed_at:null,confirmedBy:cash?row.agent_id:null}};}
 async function boundedJson(response:Response){if(!response.body)throw Error('unavailable');const chunks:Buffer[]=[];let size=0;for await(const part of response.body as unknown as AsyncIterable<Uint8Array>){size+=part.length;if(size>16384)throw Error('unavailable');chunks.push(Buffer.from(part));}return record(JSON.parse(Buffer.concat(chunks).toString('utf8')));}
 export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:Customer,originAllowed:(request:FastifyRequest)=>boolean){
- const keys=loadDeliveryKeys(),commission=Number(process.env.PAMOFI_AGENT_COMMISSION_BPS??0),cashCurrencies=configuredCashCurrencies(process.env.PAMOFI_CASH_CURRENCIES);
- const enabled=process.env.PAMOFI_COMMERCE_ENABLED==='true'&&!!keys&&Number.isInteger(commission)&&commission>=0&&commission<=10000;
+ const keys=loadDeliveryKeys(),commission=Number(process.env.PASOFI_AGENT_COMMISSION_BPS??0),cashCurrencies=configuredCashCurrencies(process.env.PASOFI_CASH_CURRENCIES);
+ const enabled=process.env.PASOFI_COMMERCE_ENABLED==='true'&&!!keys&&Number.isInteger(commission)&&commission>=0&&commission<=10000;
  // Only an explicit, site-accepted production launch may issue NEW cash sales.
  // Demo fixtures can still exercise the full workflow. Recovery of an existing
  // committed sale remains separate from the new-sale gate.
- const acceptedCashSites=demo?new Set<string>():approvedCashSiteIds(process.env.PAMOFI_CASH_APPROVED_SITE_IDS_JSON);
- const liveCashReady=demo||(process.env.PAMOFI_CASH_CUSTOMER_GO==='true'&&customerNetworkEnabled(demo)&&acceptedCashSites.size>0);
+ const acceptedCashSites=demo?new Set<string>():approvedCashSiteIds(process.env.PASOFI_CASH_APPROVED_SITE_IDS_JSON);
+ const liveCashReady=demo||(process.env.PASOFI_CASH_CUSTOMER_GO==='true'&&customerNetworkEnabled(demo)&&acceptedCashSites.size>0);
  const newCashSalesEnabled=enabled&&liveCashReady;
  const siteQualification={cash:(id:string)=>newCashSalesEnabled&&(demo||acceptedCashSites.has(id)),online:paymentSiteQualifier(demo)};
  const customerSites=(customerId:string|null=null)=>{if(!pool)throw Error('unavailable');return readCustomerSites(pool,siteQualification,customerId);};
  // Existing paid vouchers may be redeemed during a sales outage only via an
  // independently approved recovery switch. No new sale or pairing is unlocked.
- const redemptionEnabled=!!pool&&!!keys&&(enabled||process.env.PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED==='true');
+ const redemptionEnabled=!!pool&&!!keys&&(enabled||process.env.PASOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED==='true');
  const redemptionAccounts=new WeakMap<FastifyRequest,string>();
  let checkRedemptionRate:ReturnType<typeof app.createRateLimit>;
  app.addHook('onReady',async()=>{
   checkRedemptionRate=app.createRateLimit({max:10,timeWindow:'1 minute',keyGenerator:request=>redemptionAccounts.get(request)!});
  });
  const eventSecret=process.env.INTERNAL_EVENTS_SECRET??'';
- const deliverySms=enabled&&process.env.PAMOFI_SMS_DELIVERY_ENABLED==='true'&&process.env.OUTBOX_DISPATCH_ENABLED==='true'&&Buffer.byteLength(eventSecret)>=32&&(demo||!eventSecret.startsWith('DEMO_ONLY_'))&&!!process.env.NOTIFICATION_URL&&Buffer.byteLength(process.env.INTERNAL_DELIVERY_SECRET??'')>=32;
+ const deliverySms=enabled&&process.env.PASOFI_SMS_DELIVERY_ENABLED==='true'&&process.env.OUTBOX_DISPATCH_ENABLED==='true'&&Buffer.byteLength(eventSecret)>=32&&(demo||!eventSecret.startsWith('DEMO_ONLY_'))&&!!process.env.NOTIFICATION_URL&&Buffer.byteLength(process.env.INTERNAL_DELIVERY_SECRET??'')>=32;
  const allowedSite=(staff:Staff,id:string)=>staff.role==='admin'||staff.siteIds.includes(id);
  async function staff(request:FastifyRequest,reply:FastifyReply,roles:Staff['role'][]=['admin','agent','support'],requireCommerce=true,requireRecentMfa=false):Promise<Staff|null>{
   if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}

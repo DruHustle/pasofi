@@ -24,12 +24,12 @@ import time
 
 ROOT = Path("/var/lib/onesa/pasofi-invoice-delivery/notification")
 ROOT_UID = 0
-PROJECT = "pamofi-production"
+PROJECT = "pasofi-production"
 SERVICE = "notification"
 LABEL = "com.docker.compose."
 NETWORKS = {PROJECT + "_database", PROJECT + "_services", PROJECT + "_invoice_egress"}
 EGRESS = Path("/usr/local/sbin/pasofi-invoice-egress")
-EGRESS_SHA256 = "5a4f7f5cbe7e572849a927d92430a15cb91f671b3d2bfe232b593d7bbe687cf7"
+EGRESS_SHA256 = "625b65e539d5d0a03cd72c0a74ec4f86a81ed64e15433d1228700ad9a3145179"
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 INVOCATION = re.compile(r"[0-9a-f]{32}\Z")
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]

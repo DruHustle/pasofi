@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL, origin='http://localhost:5173';
+const url=process.env.PASOFI_TEST_DATABASE_URL, origin='http://localhost:5173';
 test('recovery requires reference and key, restores ownership, and rotates without races',{skip:!url},async()=>{
  process.env.DATABASE_URL=url;process.env.APP_ENV='demo';process.env.NODE_ENV='development';process.env.PUBLIC_ORIGIN=origin;process.env.SESSION_CREATION_SECRET='DEMO_ONLY_insecure_local_session_creation_secret_123456789';
  const app=buildApp(), pool=new pg.Pool({connectionString:url});let customer;

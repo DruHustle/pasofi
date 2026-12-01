@@ -2,7 +2,7 @@ import {isIP} from 'node:net';
 
 // Trust only the explicitly configured private proxy addresses. Never trust
 // an arbitrary forwarded header from a public caller or a named broad range.
-export function trustedProxyCidrs(raw=process.env.PAMOFI_TRUST_PROXY_CIDRS):false|string[] {
+export function trustedProxyCidrs(raw=process.env.PASOFI_TRUST_PROXY_CIDRS):false|string[] {
   if (raw === undefined || raw.trim() === '') return false;
   const ranges=raw.split(',').map(value=>value.trim());
   for (const range of ranges) {

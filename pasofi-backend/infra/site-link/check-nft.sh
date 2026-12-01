@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 site_link_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-site_link_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pamofi-nft-check.XXXXXXXX")
+site_link_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pasofi-nft-check.XXXXXXXX")
 trap 'rm -rf -- "$site_link_tmp"' EXIT HUP INT TERM
 node --input-type=module - "$site_link_dir" "$site_link_tmp" <<'NODE'
 import {writeFile} from 'node:fs/promises';

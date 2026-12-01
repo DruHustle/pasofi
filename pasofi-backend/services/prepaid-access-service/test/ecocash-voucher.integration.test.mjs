@@ -6,7 +6,7 @@ import { seal } from '../dist/delivery-crypto.js';
 import { issueGrant, networkAccessEligible } from '../dist/grants.js';
 import { createEcoCashVoucher, readEcoCashDelivery, redeemVoucher } from '../dist/vouchers.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL;
+const url = process.env.PASOFI_TEST_DATABASE_URL;
 
 test('a simulated EcoCash voucher can be privately delivered and redeemed once, but cannot authorize a network grant', { skip: !url }, async () => {
   const pool = new pg.Pool({ connectionString: url });

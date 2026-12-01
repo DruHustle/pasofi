@@ -9,13 +9,13 @@ import {fileURLToPath} from 'node:url';
 // as real services. This is not physical wallet authorization evidence.
 const execute=promisify(execFile);
 const identityDirectory=fileURLToPath(new URL('../../../pasofi-backend/services/identity-service/',import.meta.url));
-const site=process.env.PAMOFI_TEST_AGENT_STRIPE_SITE_ID!;
-const control=process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_URL!;
-const controlSecret=process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_SECRET!;
+const site=process.env.PASOFI_TEST_AGENT_STRIPE_SITE_ID!;
+const control=process.env.PASOFI_TEST_AGENT_STRIPE_CONTROL_URL!;
+const controlSecret=process.env.PASOFI_TEST_AGENT_STRIPE_CONTROL_SECRET!;
 async function identityFixture<T>(args:string[]):Promise<T>{
- if(process.env.PAMOFI_TEST_CONFIRM_ISOLATED!=='1'||!process.env.PAMOFI_TEST_IDENTITY_DATABASE_URL)throw Error('Use the isolated full browser verification gate');
+ if(process.env.PASOFI_TEST_CONFIRM_ISOLATED!=='1'||!process.env.PASOFI_TEST_IDENTITY_DATABASE_URL)throw Error('Use the isolated full browser verification gate');
  const {stdout}=await execute(process.execPath,['test/fixtures/staff.mjs',...args],{cwd:identityDirectory,timeout:45000,
-  env:{...process.env,APP_ENV:'demo',NODE_ENV:'development',PAMOFI_TEST_DATABASE_URL:process.env.PAMOFI_TEST_IDENTITY_DATABASE_URL}});
+  env:{...process.env,APP_ENV:'demo',NODE_ENV:'development',PASOFI_TEST_DATABASE_URL:process.env.PASOFI_TEST_IDENTITY_DATABASE_URL}});
  return JSON.parse(stdout.trim());
 }
 async function login(page:Page,user:{staffId:string;email:string;password:string},baseURL:string){

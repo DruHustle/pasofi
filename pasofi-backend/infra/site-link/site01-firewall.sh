@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Install or remove the dedicated PamoFi site-01 guards without replacing the
+# Install or remove the dedicated PasoFi site-01 guards without replacing the
 # shared host's firewall. Run as root only after reviewing the named nft batch.
 set -euo pipefail
 
-readonly nft_file=${PAMOFI_SITE01_NFT_FILE:-/etc/pamofi/site01/guard.nft}
+readonly nft_file=${PASOFI_SITE01_NFT_FILE:-/etc/pasofi/site01/guard.nft}
 readonly interface=pfi-site01
 readonly table=pfi_site01
 readonly chain=ONESA_WORKER_INPUT
-readonly comment=pamofi-site01-wireguard
+readonly comment=pasofi-site01-wireguard
 readonly wan=enp0s6
 readonly port=51821
 readonly nft_sha256=cc412f0bc0775491aa377afaf864829c7a93d9cdb3c1c55e5db7bc1f030b9a43
@@ -17,9 +17,15 @@ if [[ $EUID -ne 0 || $# -ne 1 || ( $1 != start && $1 != stop ) ]]; then
   exit 2
 fi
 
-exec 9>/run/lock/pamofi-site01-firewall.lock
+exec 9>/run/lock/pasofi-site01-firewall.lock
 flock -x 9
 
+# Older units manage a separately tagged rule under the same transport. Refuse mixed ownership.
+legacy_rule=(-i "$wan" -p udp --dport "$port" -m comment --comment pamofi-site01-wireguard -j ACCEPT)
+if iptables -C "$chain" "${legacy_rule[@]}" 2>/dev/null; then
+  echo 'Prior site guard owns the transport rule. Complete its guarded handover first.' >&2
+  exit 1
+fi
 rule=(-i "$wan" -p udp --dport "$port" -m comment --comment "$comment" -j ACCEPT)
 if ! interface_snapshot=$(ip -o link show); then
   echo 'Cannot inspect host interfaces; leave firewall state unchanged.' >&2
@@ -62,10 +68,10 @@ if [[ $1 == start ]]; then
     echo 'Could not add the site transport rule; the new guard was removed.' >&2
     exit 1
   fi
-  echo 'PamoFi site-01 guard installed.'
+  echo 'PasoFi site-01 guard installed.'
 else
   if [[ $interface_present == true ]]; then
-    echo 'Stop the PamoFi WireGuard interface before removing its guard.' >&2
+    echo 'Stop the PasoFi WireGuard interface before removing its guard.' >&2
     exit 1
   fi
   # A missing or unreadable rule is not proof that the transport is closed.
@@ -81,5 +87,5 @@ else
     exit 1
   fi
   nft delete table inet "$table"
-  echo 'PamoFi site-01 guard removed.'
+  echo 'PasoFi site-01 guard removed.'
 fi

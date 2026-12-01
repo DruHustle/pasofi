@@ -8,7 +8,7 @@ export function buildTorrentPlan(){
   const menu='/ip firewall filter';
   const forwards=`[${menu} find where chain="forward"]`;
   const drop=protocol=>{
-    const add=`${menu} add chain=forward action=drop in-interface="pfi-pilot-br" protocol=${protocol} dst-port=6881-6999,51413 comment="PamoFi torrent: common ${protocol} ports"`;
+    const add=`${menu} add chain=forward action=drop in-interface="pfi-pilot-br" protocol=${protocol} dst-port=6881-6999,51413 comment="PasoFi torrent: common ${protocol} ports"`;
     return `:if ([:len ${forwards}] > 0) do={ ${add} place-before=(${forwards}->0) } else={ ${add} }`;
   };
   return ['{',
@@ -16,12 +16,12 @@ export function buildTorrentPlan(){
     '# Other ports, encryption, VPNs and DNS bypass can evade these rules.',
     ':if ([:len [/interface bridge find where name="pfi-pilot-br"]] != 1 || [/interface bridge get [find where name="pfi-pilot-br"] disabled] != true) do={ :error "Pilot bridge must be disabled" }',
     ':if ([:len [/interface wireless find where name="pfi-pilot-wifi"]] != 1 || [/interface wireless get [find where name="pfi-pilot-wifi"] disabled] != true) do={ :error "Pilot Wi-Fi must be disabled" }',
-    ':if ([:len [/ip firewall filter find where comment~"PamoFi torrent:"]] != 0) do={ :error "Existing torrent policy requires review" }',
-    ...['/ip firewall filter','/ipv6 firewall filter'].map(f=>`:if ([:len [${f} find where chain="forward" and in-interface="pfi-pilot-br" and action=drop and comment~"PamoFi pilot: forward in\\$"]] != 1) do={ :error "Expected pilot isolation rule missing" }`),
-    ...['/ip firewall filter','/ipv6 firewall filter'].map(f=>`:foreach pfiRule in=[${f} find where chain="forward" and in-interface="pfi-pilot-br" and action=drop and comment~"PamoFi pilot: forward in\\$"] do={ :if ([${f} get $pfiRule disabled] = true) do={ :error "Pilot isolation rule is disabled" } }`),
+    ':if ([:len [/ip firewall filter find where comment~"PasoFi torrent:"]] != 0) do={ :error "Existing torrent policy requires review" }',
+    ...['/ip firewall filter','/ipv6 firewall filter'].map(f=>`:if ([:len [${f} find where chain="forward" and in-interface="pfi-pilot-br" and action=drop and comment~"PasoFi pilot: forward in\\$"]] != 1) do={ :error "Expected pilot isolation rule missing" }`),
+    ...['/ip firewall filter','/ipv6 firewall filter'].map(f=>`:foreach pfiRule in=[${f} find where chain="forward" and in-interface="pfi-pilot-br" and action=drop and comment~"PasoFi pilot: forward in\\$"] do={ :if ([${f} get $pfiRule disabled] = true) do={ :error "Pilot isolation rule is disabled" } }`),
     drop('tcp'),drop('udp'),
-    ':put ("PamoFi torrent rules: " . [:len [/ip firewall filter find where comment~"PamoFi torrent:" and action=drop]])',
-    ':put ("PamoFi pilot Wi-Fi disabled: " . [/interface wireless get [find where name="pfi-pilot-wifi"] disabled])',
+    ':put ("PasoFi torrent rules: " . [:len [/ip firewall filter find where comment~"PasoFi torrent:" and action=drop]])',
+    ':put ("PasoFi pilot Wi-Fi disabled: " . [/interface wireless get [find where name="pfi-pilot-wifi"] disabled])',
     '# No radio, hotspot, customer access or global DNS configuration is enabled.',
     '}', '',
   ].join('\n');

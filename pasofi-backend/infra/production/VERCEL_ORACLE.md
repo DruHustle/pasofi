@@ -8,15 +8,15 @@ The browser uses the frontend's own `/api/*` URLs. Vercel's Node function forwar
 
 | Setting | Vercel | Oracle |
 | --- | --- | --- |
-| Browser origin | `PAMOFI_PUBLIC_ORIGIN` | `PAMOFI_PUBLIC_ORIGIN`; overlay sets every runtime service's `PUBLIC_ORIGIN` from it |
-| Oracle TLS origin | `PAMOFI_ORACLE_API_ORIGIN=https://<Oracle API hostname>` | `PAMOFI_PUBLIC_HOST=<Oracle API hostname>` and matching public certificate/key |
-| Proxy credential | Protected, server-only `PAMOFI_VERCEL_PROXY_TOKEN` | Individually mounted `vercel_proxy_token` secret file |
+| Browser origin | `PASOFI_PUBLIC_ORIGIN` | `PASOFI_PUBLIC_ORIGIN`; overlay sets every runtime service's `PUBLIC_ORIGIN` from it |
+| Oracle TLS origin | `PASOFI_ORACLE_API_ORIGIN=https://<Oracle API hostname>` | `PASOFI_PUBLIC_HOST=<Oracle API hostname>` and matching public certificate/key |
+| Proxy credential | Protected, server-only `PASOFI_VERCEL_PROXY_TOKEN` | Individually mounted `vercel_proxy_token` secret file |
 | Platform/body handling | Vercel sets `VERCEL=1`; committed configuration sets `NODEJS_HELPERS=0` | Root gateway startup reads the file and creates a private nginx configuration |
-| Client identity | Canonical single address from Vercel's `x-vercel-forwarded-for` | Authenticated `X-PamoFi-Client-IP` becomes the forwarded client address |
+| Client identity | Canonical single address from Vercel's `x-vercel-forwarded-for` | Authenticated `X-PasoFi-Client-IP` becomes the forwarded client address |
 
-Both configured origins must be exact, lowercase HTTPS DNS origins with no port, path, trailing slash, query or credentials, and they must differ. A single-label hostname, IP literal, one-letter final DNS label, `.local` or `.localhost` fails qualification. The local lab uses distinct `pamofi.test` and `api.pamofi.test` names with a disposable trusted CA; these are fixtures, not deployment values.
+Both configured origins must be exact, lowercase HTTPS DNS origins with no port, path, trailing slash, query or credentials, and they must differ. A single-label hostname, IP literal, one-letter final DNS label, `.local` or `.localhost` fails qualification. The local lab uses distinct `pasofi.test` and `api.pasofi.test` names with a disposable trusted CA; these are fixtures, not deployment values.
 
-The 32-byte random proxy credential is encoded as exactly 64 lowercase hexadecimal characters. Vercel sends it as `X-PamoFi-Proxy-Token`. Oracle checks it case-sensitively and returns `403` for an absent, invalid or duplicated value. Client identity must parse as one canonical IPv4 or IPv6 address; malformed, noncanonical, list, port and zone forms are rejected. Vercel normalizes IPv4-mapped IPv6 into ordinary IPv4 to avoid differing textual representations.
+The 32-byte random proxy credential is encoded as exactly 64 lowercase hexadecimal characters. Vercel sends it as `X-PasoFi-Proxy-Token`. Oracle checks it case-sensitively and returns `403` for an absent, invalid or duplicated value. Client identity must parse as one canonical IPv4 or IPv6 address; malformed, noncanonical, list, port and zone forms are rejected. Vercel normalizes IPv4-mapped IPv6 into ordinary IPv4 to avoid differing textual representations.
 
 The Oracle gateway never trusts a public caller's ordinary `X-Forwarded-For`, `X-Real-IP` or `Forwarded` headers. After authenticating the proxy, it replaces the downstream forwarding headers and strips both Pasofi trust headers and `X-Vercel-Forwarded-For`. The services continue trusting only the explicit private service-network CIDR. Do not expose `web` or an application listener through another public route.
 
@@ -30,7 +30,7 @@ For a new installation only, the existing `generate-secrets.mjs --new-install-on
 
 ```bash
 node pasofi-backend/infra/production/generate-vercel-secret.mjs \
-  --directory /absolute/protected/pamofi-secrets --add-vercel-proxy
+  --directory /absolute/protected/pasofi-secrets --add-vercel-proxy
 ```
 
 This command requires an existing operator-owned `0700` directory outside the checkout, creates only `vercel_proxy_token` with mode `0400`, prints no value, and refuses every overwrite. The proxy token differs from the non-root application secrets: only the root gateway startup reads it. Keep it private when transferring the value to Vercel; never use a `VITE_` variable, committed environment file, frontend setting, URL, command-line argument or diagnostic log.
@@ -38,9 +38,9 @@ This command requires an existing operator-owned `0700` directory outside the ch
 Supply `public_tls_cert` and `public_tls_key` for the exact Oracle API hostname. Set these non-secret values in the operator's environment, substituting the actual qualified names:
 
 ```bash
-export PAMOFI_PUBLIC_HOST=api.your-domain.example
-export PAMOFI_PUBLIC_ORIGIN=https://your-frontend.example
-export PAMOFI_SECRETS_DIR=/absolute/protected/pamofi-secrets
+export PASOFI_PUBLIC_HOST=api.your-domain.example
+export PASOFI_PUBLIC_ORIGIN=https://your-frontend.example
+export PASOFI_SECRETS_DIR=/absolute/protected/pasofi-secrets
 node pasofi-backend/infra/production/preflight-vercel.mjs
 ```
 
@@ -62,7 +62,7 @@ docker compose -f compose.yaml -f vercel.compose.yaml \
 
 For the one-time administrator operation, include `-f bootstrap-staff.compose.yaml` together with those two files and follow the base bootstrap instructions. Backup, private site-link and RADIUS overlays remain separate, explicit choices with their own credentials and qualification.
 
-The gateway runs with a read-only root filesystem, disposable `/tmp`, and a root-only `/run/secrets` tmpfs. Restricting the directory prevents unprivileged workers from traversing to the mounted proxy token even on Docker hosts that present file permissions differently. Its startup creates `/tmp/pamofi-gateway` as root-owned `0700` and both rendered configuration files as root-owned `0600`. All nginx module temporary paths use dedicated worker-owned directories in that tmpfs. The token appears in the private configuration so nginx can compare it; do not run `nginx -T`, print/copy the rendered file, or collect it in support archives. Startup captures validation diagnostics privately and emits only a bounded excerpt after redacting the token. A dedicated container-loopback health listener lets Compose distinguish a healthy gateway from a restarting process; it has no host port. Restrict host/container administration to trusted operators.
+The gateway runs with a read-only root filesystem, disposable `/tmp`, and a root-only `/run/secrets` tmpfs. Restricting the directory prevents unprivileged workers from traversing to the mounted proxy token even on Docker hosts that present file permissions differently. Its startup creates `/tmp/pasofi-gateway` as root-owned `0700` and both rendered configuration files as root-owned `0600`. All nginx module temporary paths use dedicated worker-owned directories in that tmpfs. The token appears in the private configuration so nginx can compare it; do not run `nginx -T`, print/copy the rendered file, or collect it in support archives. Startup captures validation diagnostics privately and emits only a bounded excerpt after redacting the token. A dedicated container-loopback health listener lets Compose distinguish a healthy gateway from a restarting process; it has no host port. Restrict host/container administration to trusted operators.
 
 Certificate renewal must refresh the individual file mounts and verify the served chain. Token rotation also requires coordinated replacement of the protected Oracle file and Vercel server environment; the additive generator intentionally does not rotate a live credential. Recreate the gateway after an approved file change, redeploy the matching Vercel environment, and repeat ingress/session checks. A mismatched token fails closed while the two deployments differ.
 
@@ -70,13 +70,13 @@ Certificate renewal must refresh the individual file mounts and verify the serve
 
 The project root is `pasofi-frontend/web`. Its committed `vercel.json` selects Vite, `npm ci`, `npm run build` and output directory `dist`, and routes public API requests through `api/gateway.mjs`. See [the frontend deployment guide](../../../pasofi-frontend/web/README.md) for the handler and environment contract.
 
-In the intended Vercel production environment, configure `PAMOFI_PUBLIC_ORIGIN`, `PAMOFI_ORACLE_API_ORIGIN` and the protected server-only `PAMOFI_VERCEL_PROXY_TOKEN`. Their values must exactly match the Oracle configuration and token file, without the file's final newline. Keep `NODEJS_HELPERS=0` so the handler receives and bounds the actual request stream. Vercel supplies `VERCEL=1`; do not configure a client-side imitation of the platform.
+In the intended Vercel production environment, configure `PASOFI_PUBLIC_ORIGIN`, `PASOFI_ORACLE_API_ORIGIN` and the protected server-only `PASOFI_VERCEL_PROXY_TOKEN`. Their values must exactly match the Oracle configuration and token file, without the file's final newline. Keep `NODEJS_HELPERS=0` so the handler receives and bounds the actual request stream. Vercel supplies `VERCEL=1`; do not configure a client-side imitation of the platform.
 
 For a controlled hostname transition, `PASOFI_PUBLIC_ORIGIN_ALIASES` may be set
 on both Vercel and the Oracle Compose environment to the same JSON array of up
 to three exact HTTPS origins. The proxy binds each request's Origin to its own
 Host; identity and prepaid accept only the explicitly configured origins. An
-invalid list fails closed. The primary `PAMOFI_PUBLIC_ORIGIN` remains the
+invalid list fails closed. The primary `PASOFI_PUBLIC_ORIGIN` remains the
 canonical origin for staff-recovery emails until the operator changes it.
 Customer and staff cookies remain host-only, so moving to a new hostname does
 not transfer existing browser sessions. Verify account recovery, staff MFA,
@@ -98,8 +98,8 @@ Vercel-to-Oracle requests verify the public certificate and use one fixed HTTPS 
 Configure the read-only operations checker with:
 
 ```bash
-export PAMOFI_MONITOR_ORIGIN=https://api.your-domain.example
-export PAMOFI_MONITOR_FRONTEND_ORIGIN=https://your-frontend.example
+export PASOFI_MONITOR_ORIGIN=https://api.your-domain.example
+export PASOFI_MONITOR_FRONTEND_ORIGIN=https://your-frontend.example
 node pasofi-backend/infra/operations/check.mjs --queues
 ```
 

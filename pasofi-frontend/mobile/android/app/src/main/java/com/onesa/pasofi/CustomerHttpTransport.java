@@ -43,7 +43,7 @@ final class CustomerHttpTransport {
         // a RequestBody, but absent application data must have no media type.
         RequestBody body = options.method.equals("GET") ? null : RequestBody.create(bytes, options.data == null ? null : JSON);
         Request.Builder builder = new Request.Builder().url(origin + options.path).method(options.method, body)
-            .header("Origin", origin).header("X-PasoFi-Native-Customer", "1")
+            .header("Origin", origin).header("X-PasoFi-Native-Customer", "1").header("X-PasoFi-Cookie-Version", "2")
             .header("Accept", options.responseType.equals("pdf") ? "application/pdf, application/json" : "application/json")
             .header("Accept-Encoding", "identity").header("Cache-Control", "no-store");
         if (cookie != null && !options.publicRead()) builder.header("Cookie", CustomerApiPolicy.COOKIE_NAME + "=" + cookie);

@@ -110,7 +110,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     mounted.current = true; selected.current = null; savedDraft.current = null; setCurrent(null); setHandoff(null); setRows([]); setPending(false);
     if (supported) {
       try {
-        const raw = sessionStorage.getItem('pamofi.operation:' + owner + ':agent-checkout');
+        const raw = sessionStorage.getItem('pasofi.operation:' + owner + ':agent-checkout');
         if (raw) {
           const draft = JSON.parse(JSON.parse(raw).payload) as Draft;
           if (!uuid.test(draft.siteId) || !/^[a-z][a-z0-9-]{0,39}$/.test(draft.bundleId)) throw Error('invalid_saved_link');

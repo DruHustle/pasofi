@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { bundleDuration, isMetered, isTimeOnly, type MeteredProduct, type Product } from './business';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { isMetered, isTimeOnly, type MeteredProduct, type Product } from './business';
 import Icon from './Icon';
 import TimedBundles from './TimedBundles';
 import BundleTypeTabs from './BundleTypeTabs';
 import BundlePrice from './BundlePrice';
+import BundleQuantity, { durationQuantity } from './BundleQuantity';
 
 // Mirrors the web catalogue (pasofi-frontend/web/src/BundleCatalogue.tsx) so the
 // app shows the same filters, sorting and bundle cards. Example mode is the
@@ -35,7 +36,6 @@ export function bundleData(bytes: string) {
   const decimals = (amount % unit * 100n / unit).toString().padStart(2, '0').replace(/0+$/, '');
   return { amount: `${amount / unit}${decimals ? `.${decimals}` : ''}`, unit: unit === 1_000_000_000n ? 'GB' : 'MB' };
 }
-export const bundleName = (bundle: Product) => bundle.id.replace(/(?:-[0-9]+(?:gb|mb))?-v[0-9]+$/i, '').replaceAll('-', ' ');
 function perGbMinor(bundle: MeteredProduct) {
   const megabytes = Number(BigInt(bundle.byte_limit) / 1_000_000n);
   return megabytes > 0 ? bundle.price_minor * 1000 / megabytes : null;
@@ -61,6 +61,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
   allowanceContractVersion?: 2;
   retry: () => void; choose: (bundle: Product) => void; help: () => void; seeAll?: () => void; headingLevel?: 1 | 2;
 }) {
+  const catalogueId = useId();
   const preview = Boolean(seeAll);
   const bundles = useMemo(() => publishedProducts === null ? null : publishedProducts.filter(isMetered), [publishedProducts]);
   const unlimited = useMemo(() => publishedProducts?.filter(isTimeOnly) ?? [], [publishedProducts]);
@@ -78,7 +79,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
       <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
       <div className="pf-catalogue-toolbar">
         <div className="pf-catalogue-caption"><span>{example ? 'Example bundles' : 'Published bundles'}</span>{bundles !== null && !error && <span role="status" aria-atomic="true">Showing {visible.length} of {bundles.length} {bundles.length === 1 ? 'bundle' : 'bundles'}</span>}</div>
-        <label className="pf-sort" htmlFor="bundle-sort"><span>Sort bundles</span><select id="bundle-sort" value={sort} disabled={!bundles?.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+        <label className="pf-sort" htmlFor={`${catalogueId}-sort`}><span>Sort bundles</span><select id={`${catalogueId}-sort`} value={sort} disabled={!bundles?.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
       </div>
     </>}
     {!example && !checking && bundles !== null && bundles.length > 0 && !error && !purchasable && <div className="pf-purchase-availability" role="status">{availabilityUnavailable
@@ -88,17 +89,19 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
       : bundles === null ? <div className="pf-bundle-grid" role="status" aria-label="Loading bundle information">{[1, 2, 3].map(i => <div key={i} className="pf-bundle-skeleton" aria-hidden="true"><span /><span /><span /></div>)}</div>
       : bundles.length === 0 ? <div className="pf-empty"><h3>More connection is on the way.</h3><p role="status">No bundles are published yet.</p><button className="mobile-secondary" onClick={retry}>Refresh availability</button></div>
       : <div className="pf-bundle-grid">{visible.map(bundle => {
-        const data = bundleData(bundle.byte_limit), name = bundleName(bundle), perGb = perGbLabel(bundle), nameId = `bundle-name-${bundle.id}`;
+        const data = bundleData(bundle.byte_limit), perGb = perGbLabel(bundle);
+        const duration = durationQuantity(bundle.validity_seconds);
+        const name = `${data.amount} ${data.unit} for ${duration.amount} ${duration.unit}`;
+        const nameId = `${catalogueId}-${bundle.id}`;
         // The preview shows the same Buy button as the website, disabled: it never starts a purchase.
         const label = example ? `Buy ${name} (not available in this preview)`
-          : checking ? `Checking ${name} purchase availability` : purchasable ? `Buy ${name} bundle`
+          : checking ? `Checking ${name} purchase availability` : purchasable ? `Buy ${name}`
           : availabilityUnavailable ? `${name} purchase status unavailable` : `${name} purchasing is not available`;
-        return <article className="pf-bundle-card" key={bundle.id} aria-labelledby={nameId} data-best-value={best.has(bundle.id) || undefined}>
-          <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{name}</span>{best.has(bundle.id) && <span className="pf-bundle-badge">Best value</span>}</div>
-          <h3>{data.amount}<span>{data.unit}</span></h3>
-          <p className="pf-validity pf-duration-pill"><Icon name="clock" />{bundleDuration(bundle.validity_seconds)}</p>
-          <div className="pf-bundle-price"><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr>{perGb && <span className="pf-per-gb"> · {perGb}</span>}</span></div>
-          <button className="pf-card-button" aria-label={label} disabled={example || checking || !purchasable} onClick={() => choose(bundle)}>{example ? 'Buy' : checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}</button>
+        return <article className="pf-bundle-card" key={bundle.id} data-bundle-id={bundle.id} aria-labelledby={`${nameId}-quantity ${nameId}`} data-best-value={best.has(bundle.id) || undefined}>
+          <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{duration.amount} {duration.unit}</span>{best.has(bundle.id) && <span className="pf-bundle-badge">Best value</span>}</div>
+          <BundleQuantity id={`${nameId}-quantity`} {...data} />
+          <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr>{perGb && <span className="pf-per-gb"> · {perGb}</span>}</span></div>
+          <button className="pf-card-button" aria-label={label} aria-describedby={`${nameId}-price`} disabled={example || checking || !purchasable} onClick={() => choose(bundle)}>{example ? 'Buy' : checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}</button>
         </article>;
       })}</div>}
     {!preview && <div className="pf-bundle-terms"><Icon name="shield" /><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. Uploads and downloads count. One active connection per customer.</p></div>}

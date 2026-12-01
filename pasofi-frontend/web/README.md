@@ -62,14 +62,14 @@ The Vite proxy supports server-only variables:
 
 | Variable | Default |
 | --- | --- |
-| `PAMOFI_IDENTITY_URL` | `http://localhost:18081` |
-| `PAMOFI_PREPAID_URL` | `http://localhost:18082` |
-| `PAMOFI_ASSISTANT_URL` | `http://localhost:18085` |
+| `PASOFI_IDENTITY_URL` | `http://localhost:18081` |
+| `PASOFI_PREPAID_URL` | `http://localhost:18082` |
+| `PASOFI_ASSISTANT_URL` | `http://localhost:18085` |
 
 The backend `PUBLIC_ORIGIN` must exactly match the browser origin, including the port. These variables are not browser configuration and do not create Vercel production routing.
 
 ```sh
-PAMOFI_IDENTITY_URL=http://localhost:28181 npm run dev -- --host 127.0.0.1 --port 5178 --strictPort
+PASOFI_IDENTITY_URL=http://localhost:28181 npm run dev -- --host 127.0.0.1 --port 5178 --strictPort
 ```
 
 The Nginx image uses the private Docker service names. Build `dist` before building the image. A production deployment also needs the private backend network, TLS gateway, correct origin, secrets and provider/router qualification; see the backend production infrastructure documentation. The runtime image is pinned to `nginx:1.30.6-alpine3.24`.
@@ -78,7 +78,7 @@ The Nginx image uses the private Docker service names. Build `dist` before build
 
 Set the Vercel project's **Root Directory** to `pasofi-frontend/web`, select the **Vite** framework and a supported Node.js version of at least 22, and deploy this directory with its `vercel.json`. The checked-in settings use `npm ci`, `npm run build` and output directory `dist`. Vercel separately builds the root `api/gateway.mjs` Node function and traces its server-only import from `server/oracle-proxy.mjs`. Uploading only `dist` omits that function. This uses Vercel's documented [root `api/` function layout](https://vercel.com/docs/functions/runtimes/node-js#create-a-nodejs-function-in-api) and [`.mjs` entry point rules](https://vercel.com/docs/functions/runtimes/node-js/advanced-node-configuration) alongside the [Vite static build](https://vercel.com/docs/frameworks/frontend/vite).
 
-`vercel.json` rewrites `/api/:path*` to that function. The browser continues to call its own frontend origin; the function contacts the configured Oracle HTTPS gateway. The function checks the original or rewritten route against the same explicit public route/method allowlist. Its reserved `__pamofi_path` query value cannot select an arbitrary URL, internal endpoint or unsupported method; duplicated or conflicting values are rejected.
+`vercel.json` rewrites `/api/:path*` to that function. The browser continues to call its own frontend origin; the function contacts the configured Oracle HTTPS gateway. The function checks the original or rewritten route against the same explicit public route/method allowlist. Its reserved `__pasofi_path` query value cannot select an arbitrary URL, internal endpoint or unsupported method; duplicated or conflicting values are rejected.
 
 When the production Vercel gateway has both native customer flags enabled, its web
 build requires both native association inputs. Set `PASOFI_ASSOCIATED_IOS_APP_ID`
@@ -92,18 +92,18 @@ Configure these **server-side Vercel environment variables** in the appropriate 
 
 | Variable | Required value |
 | --- | --- |
-| `PAMOFI_PUBLIC_ORIGIN` | The exact browser origin, such as `https://app.example.com`. Use lowercase DNS, HTTPS, no trailing slash, path, port, query or credentials. The browser Host and every mutation's Origin must match. |
-| `PAMOFI_ORACLE_API_ORIGIN` | The distinct exact Oracle gateway origin, such as `https://api.example.com`, with a publicly trusted TLS certificate. The same strict origin format applies. The function never reads an upstream target from a request. |
-| `PAMOFI_VERCEL_PROXY_TOKEN` | A fresh 32-byte random secret encoded as exactly 64 lowercase hexadecimal characters. Store the same value as Oracle's `vercel_proxy_token` secret. Generate and transfer it through the deployment secret workflow; do not commit or print it in deployment logs. |
+| `PASOFI_PUBLIC_ORIGIN` | The exact browser origin, such as `https://app.example.com`. Use lowercase DNS, HTTPS, no trailing slash, path, port, query or credentials. The browser Host and every mutation's Origin must match. |
+| `PASOFI_ORACLE_API_ORIGIN` | The distinct exact Oracle gateway origin, such as `https://api.example.com`, with a publicly trusted TLS certificate. The same strict origin format applies. The function never reads an upstream target from a request. |
+| `PASOFI_VERCEL_PROXY_TOKEN` | A fresh 32-byte random secret encoded as exactly 64 lowercase hexadecimal characters. Store the same value as Oracle's `vercel_proxy_token` secret. Generate and transfer it through the deployment secret workflow; do not commit or print it in deployment logs. |
 | `NODEJS_HELPERS` | `0`. Also fixed as a nonsecret function runtime setting in `vercel.json`. This disables Vercel's request/response helpers so the proxy can read the bounded raw Node request stream and preserve exact request bytes. |
 
 Vercel's [advanced Node configuration](https://vercel.com/docs/functions/runtimes/node-js/advanced-node-configuration#disabling-helpers-for-nodejs) documents `NODEJS_HELPERS=0`; the [function environment property](https://vercel.com/docs/project-configuration/vercel-json#env) passes this checked-in flag at invocation. Keep the matching project environment setting as well. Vercel supplies its `VERCEL=1` system variable; do not turn an arbitrary public Node server into a trusted ingress by setting it yourself. A missing/invalid configuration, missing platform client address or mismatched host produces a private JSON error before an Oracle request is sent.
 
 These variables must never use a `VITE_` prefix. They are not browser API URLs or client secrets. The example environment file deliberately leaves the deployment origins and token empty. Ordinary previews must have no production token or Oracle origin. A functional preview requires its own explicitly configured stable frontend origin and separate staging backend/token; random preview aliases fail the host/origin checks. Backend capabilities remain authoritative, so proxy setup does not enable payments, SMS or physical hotspot access.
 
-Configure Oracle with the [Vercel/Oracle production overlay](../../pasofi-backend/infra/production/VERCEL_ORACLE.md). The backend's `PUBLIC_ORIGIN` is the Vercel browser origin while Oracle's public TLS host remains its own host. The Oracle gateway authenticates `X-PamoFi-Proxy-Token` before admitting public API traffic and removes the proxy credentials before forwarding to private services. Keep the API off the direct unauthenticated gateway configuration. Rotate the token on both sides in a coordinated deployment; a mismatch fails closed.
+Configure Oracle with the [Vercel/Oracle production overlay](../../pasofi-backend/infra/production/VERCEL_ORACLE.md). The backend's `PUBLIC_ORIGIN` is the Vercel browser origin while Oracle's public TLS host remains its own host. The Oracle gateway authenticates `X-PasoFi-Proxy-Token` before admitting public API traffic and removes the proxy credentials before forwarding to private services. Keep the API off the direct unauthenticated gateway configuration. Rotate the token on both sides in a coordinated deployment; a mismatch fails closed.
 
-The proxy derives a single canonical IPv4/IPv6 address exclusively from Vercel's [platform `x-vercel-forwarded-for` header](https://vercel.com/docs/headers/request-headers#x-vercel-forwarded-for), sends it as `X-PamoFi-Client-IP`, and replaces all inbound trust headers. It never trusts browser-supplied `X-Forwarded-For`, `X-Real-IP`, authorization or internal service headers. IPv4-mapped IPv6 becomes dotted IPv4 so the Oracle gateway uses the same identity representation. Adding another proxy in front of Vercel or changing Vercel's Trusted Proxy settings requires a new client-identity qualification; the tested topology is browser directly to Vercel.
+The proxy derives a single canonical IPv4/IPv6 address exclusively from Vercel's [platform `x-vercel-forwarded-for` header](https://vercel.com/docs/headers/request-headers#x-vercel-forwarded-for), sends it as `X-PasoFi-Client-IP`, and replaces all inbound trust headers. It never trusts browser-supplied `X-Forwarded-For`, `X-Real-IP`, authorization or internal service headers. IPv4-mapped IPv6 becomes dotted IPv4 so the Oracle gateway uses the same identity representation. Adding another proxy in front of Vercel or changing Vercel's Trusted Proxy settings requires a new client-identity qualification; the tested topology is browser directly to Vercel.
 
 The handler preserves status, public query strings, JSON bytes, Origin, idempotency keys, and separate `Set-Cookie` headers including expiry/clearing. Only the three production Pasofi cookies pass through. Each returned session cookie must remain host-only `Secure; HttpOnly; SameSite=Lax; Path=/`; no cross-origin CORS or cookie-domain relaxation is introduced. Every proxy response and error carries `no-store` for browsers and CDNs. Requests are limited to 32 KiB, upstream responses to 1 MiB, and the complete operation to eight seconds within a ten-second Vercel function limit. TLS validation remains enabled; redirects are not followed and mutations are never retried by the proxy. A timeout may leave an operation's result unknown, so existing client workflows retain their original idempotency key for an explicit retry.
 
@@ -111,8 +111,8 @@ The handler preserves status, public query strings, JSON bytes, Origin, idempote
 
 The optional [native customer connection](../../NATIVE_CUSTOMER_CONNECTION.md)
 uses this same public frontend origin with a private native cookie transport.
-It requires both server-only `PAMOFI_NATIVE_CUSTOMER_ENABLED=true` and
-`PAMOFI_NATIVE_CUSTOMER_QUALIFIED=true`; both default false. The public native
+It requires both server-only `PASOFI_NATIVE_CUSTOMER_ENABLED=true` and
+`PASOFI_NATIVE_CUSTOMER_QUALIFIED=true`; both default false. The public native
 protocol marker narrows access to customer routes and the customer session cookie.
 It never grants staff authority, changes CORS/CSRF policy, or exposes the Oracle
 proxy credential. Only marked capability responses advertise this configured
@@ -131,7 +131,7 @@ The qualified router page must use HTTPS credential login and produce the RADIUS
 The web build allows form POST to the registered PasoFi router HTTPS origins by default. To override the list, provide an exact JSON array of qualified HTTPS origins, for example:
 
 ```sh
-VITE_PAMOFI_ROUTER_FORM_ORIGINS='["https://hotspot.example.invalid"]' npm run build
+VITE_PASOFI_ROUTER_FORM_ORIGINS='["https://hotspot.example.invalid"]' npm run build
 ```
 
 The returned login URL must match the selected registered site's URL, and its origin must match the array before a form appears. The deployment's CSP `form-action` must separately permit the same exact origin. The checked-in Nginx and Vercel CSPs permit `'self'`, `https://login.pasofi.mobile.onesa.eu`, and `https://wifi.pasofi.mobile.onesa.eu`. Both router origins are UI defaults. A single registered site is displayed without asking the customer to select it again, and the main connection action posts the temporary credentials over HTTPS. Manual copying remains inside a collapsed fallback. Keep router passwords and service secrets outside this public allowlist.
@@ -144,14 +144,14 @@ The full acceptance command, from the repository root, is:
 node pasofi-backend/local-tools/verify.mjs --integration --browser
 ```
 
-Follow [the isolated database setup](../../pasofi-backend/docs/TESTING.md) first. The runner owns temporary API/Vite processes, applies migrations and passes matching origins. Set `PAMOFI_CHROME_PATH` when using an installed compatible Chromium executable.
+Follow [the isolated database setup](../../pasofi-backend/docs/TESTING.md) first. The runner owns temporary API/Vite processes, applies migrations and passes matching origins. Set `PASOFI_CHROME_PATH` when using an installed compatible Chromium executable.
 
-The complete web suite includes real demo purchase/recovery/sign-out journeys, mocked response-loss and permission failures, and a real three-browser commerce journey: administrator MFA, new staff application and MFA, approval, site allocation, agent cash attestation, private customer receipt, voucher redemption into a queued allowance, and an automatically observed cumulative usage update from an isolated service-owned accounting fixture. Disposable staff identities use unique `@staff.pamofi.test` addresses; no mailbox or live email is involved. The commerce test requires `PAMOFI_TEST_CONFIRM_ISOLATED=1`, the isolated identity/prepaid URLs and the same `STAFF_MFA_ENCRYPTION_KEY` as the API. It invokes service-owned guarded fixture CLIs in separate processes, never imports backend source, and removes only its uniquely named fixtures. It fails rather than silently skipping when the isolated configuration is missing.
+The complete web suite includes real demo purchase/recovery/sign-out journeys, mocked response-loss and permission failures, and a real three-browser commerce journey: administrator MFA, new staff application and MFA, approval, site allocation, agent cash attestation, private customer receipt, voucher redemption into a queued allowance, and an automatically observed cumulative usage update from an isolated service-owned accounting fixture. Disposable staff identities use unique `@staff.pasofi.test` addresses; no mailbox or live email is involved. The commerce test requires `PASOFI_TEST_CONFIRM_ISOLATED=1`, the isolated identity/prepaid URLs and the same `STAFF_MFA_ENCRYPTION_KEY` as the API. It invokes service-owned guarded fixture CLIs in separate processes, never imports backend source, and removes only its uniquely named fixtures. It fails rather than silently skipping when the isolated configuration is missing.
 
 For focused UI fault checks against an existing local Vite server:
 
 ```sh
-PAMOFI_BASE_URL=http://localhost:5178 PAMOFI_CHROME_PATH=/path/to/chrome npm run test:browser -- tests/resilience.spec.ts tests/workspaces.spec.ts tests/usage.spec.ts
+PASOFI_BASE_URL=http://localhost:5178 PASOFI_CHROME_PATH=/path/to/chrome npm run test:browser -- tests/resilience.spec.ts tests/workspaces.spec.ts tests/usage.spec.ts
 ```
 
 The completed local strict run on 2 November 2026 passed all 43 web cases and 8 mobile cases, within 168 integration/browser tests across the seven projects, with zero skipped or pending cases. See [the review record](../../pasofi-backend/docs/REVIEW_2026-11-02.md) for separate historical CI/native evidence and the pull request/Actions for subsequent exact-source results.

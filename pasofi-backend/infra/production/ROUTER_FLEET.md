@@ -44,7 +44,7 @@ Primary reference: [MikroTik REST API](https://manual.mikrotik.com/docs/develope
 
 ## 3. Prepare the protected registry on Oracle
 
-Create an operator-owned directory outside the checkout, for example the operator-selected `/srv/pamofi/router-fleet`, with mode `0700`. Set `PAMOFI_ROUTER_FLEET_DIR` to that verified absolute server path. Prepare:
+Create an operator-owned directory outside the checkout, for example the operator-selected `/srv/pasofi/router-fleet`, with mode `0700`. Set `PASOFI_ROUTER_FLEET_DIR` to that verified absolute server path. Prepare:
 
 | Server path inside that directory | Mode | Contents |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Use `router-fleet.example.json` as a field reference, replacing every placeholde
   "url": "https://REVIEWED_PRIVATE_ROUTER_HOST/rest/",
   "username": "DEDICATED_PER_DEVICE_FLEET_ACCOUNT",
   "password": "SET_PRIVATELY_ON_THE_SERVER",
-  "caFile": "/run/pamofi/router-fleet-ca/EXACT_REGISTERED_NAS_UUID.pem",
+  "caFile": "/run/pasofi/router-fleet-ca/EXACT_REGISTERED_NAS_UUID.pem",
   "expectedSerial": "INDEPENDENTLY_VERIFIED_SERIAL",
   "allowWrites": false,
   "targets": [{"key": "identity", "kind": "identity"}]
@@ -74,17 +74,17 @@ The file contains an array of 1–100 rows. Each router can have 1–16 distinct
 Create a new private environment file from `router-fleet.example.env`, with both gates initially `false`. All three inputs are mandatory:
 
 ```sh
-PAMOFI_ROUTER_FLEET_ENABLED=false
-PAMOFI_ROUTER_FLEET_WRITE_ENABLED=false
-PAMOFI_ROUTER_FLEET_DIR=/your/verified/private/router-fleet
+PASOFI_ROUTER_FLEET_ENABLED=false
+PASOFI_ROUTER_FLEET_WRITE_ENABLED=false
+PASOFI_ROUTER_FLEET_DIR=/your/verified/private/router-fleet
 ```
 
 Run the offline material check on Oracle from the qualified source checkout, using those same values in the environment:
 
 ```sh
-export PAMOFI_ROUTER_FLEET_DIR='/your/verified/private/router-fleet'
-export PAMOFI_ROUTER_FLEET_ENABLED=false
-export PAMOFI_ROUTER_FLEET_WRITE_ENABLED=false
+export PASOFI_ROUTER_FLEET_DIR='/your/verified/private/router-fleet'
+export PASOFI_ROUTER_FLEET_ENABLED=false
+export PASOFI_ROUTER_FLEET_WRITE_ENABLED=false
 node pasofi-backend/infra/production/preflight-router-fleet.mjs
 ```
 
@@ -104,7 +104,7 @@ If more than one router is enrolled, verify each one in read-only mode before gr
 
 ## 5. Qualify one controlled write
 
-Choose an enrolled test router with an independent local recovery path. Enable the dedicated account's required write privilege, set only that row's `allowWrites` to `true`, and set the new env file's `PAMOFI_ROUTER_FLEET_WRITE_ENABLED=true`. Run the material preflight with the same final gate values, then recreate the network/prepaid containers using the complete reviewed invocation. Recreating network also ensures a replacement individually bind-mounted registry file is mounted; an atomic host-file replacement alone does not update an existing file bind mount.
+Choose an enrolled test router with an independent local recovery path. Enable the dedicated account's required write privilege, set only that row's `allowWrites` to `true`, and set the new env file's `PASOFI_ROUTER_FLEET_WRITE_ENABLED=true`. Run the material preflight with the same final gate values, then recreate the network/prepaid containers using the complete reviewed invocation. Recreating network also ensures a replacement individually bind-mounted registry file is mounted; an atomic host-file replacement alone does not update an existing file bind mount.
 
 Sign in as the approved administrator and complete MFA. Open **Admin → Routers**, select the verified device, choose **Router name**, enter a small reversible test label and a reason, then create a preview. Review the device/site and exact before/after values. **Apply** acts on the saved change ID, not an editable payload. The server verifies the original administrator, authorization version, device serial, policy, expiry and fresh revision before writing.
 

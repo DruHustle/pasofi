@@ -25,7 +25,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 
 def metadata(label=BACKUP_LABEL, timestamp=None):
-    return [{'name': 'pamofi', 'cipher': 'aes-256-cbc', 'status': {'code': 0},
+    return [{'name': 'pasofi', 'cipher': 'aes-256-cbc', 'status': {'code': 0},
              'repo': [{'key': 1, 'cipher': 'aes-256-cbc', 'status': {'code': 0}}],
              'db': [{'id': 1, 'repo-key': 1, 'system-id': int(DATABASE_ID), 'version': '17'}],
              'backup': [{'label': label, 'error': False, 'database': {'id': 1, 'repo-key': 1},
@@ -35,7 +35,7 @@ def metadata(label=BACKUP_LABEL, timestamp=None):
 def container():
     return {'Id': 'd' * 64, 'Image': IMAGE, 'State': {'Running': True},
             'Config': {'Env': [key + '=' + value for key, value in BACKUP.KNOWN_CONFIG.items()]
-                       + ['B2_BUCKET=' + FIXTURE_BUCKET]},
+                       + ['B2_BUCKET=' + FIXTURE_BUCKET, 'BACKUP_REPOSITORY_PREFIX=/pasofi-production', 'POSTGRES_USER=pasofi_bootstrap']},
             'Mounts': [{'Destination': '/run/secrets/' + name, 'Source': str(BACKUP.PRODUCTION_ROOT / 'secrets' / name),
                         'Type': 'bind', 'RW': False} for name in ('b2_key_id', 'b2_application_key', 'backup_cipher')]}
 
@@ -122,7 +122,7 @@ class ConfigurationTests(unittest.TestCase):
         check = fixture.pgbackrest('check')
         self.assertNotIn('--repo=1', check)
         self.assertIn('--config=/etc/pgbackrest/pgbackrest.conf', check)
-        self.assertIn('--stanza=pamofi', check)
+        self.assertIn('--stanza=pasofi', check)
         for args in (('--output=json', '--detail-level=full', 'info'), ('--type=diff', '--no-expire-auto', 'backup')):
             self.assertIn('--repo=1', fixture.pgbackrest(*args))
 
@@ -139,6 +139,32 @@ class ConfigurationTests(unittest.TestCase):
         with patch.object(BACKUP, 'command') as command, self.assertRaises(BACKUP.BackupError):
             BACKUP.configuration(data)
         command.assert_not_called()
+
+    def test_retained_root_repository_and_stanza_can_be_migrated_independently(self):
+        data = container()
+        for mount in data['Mounts']:
+            mount['Source'] = mount['Source'].replace(str(BACKUP.PRODUCTION_ROOT), str(BACKUP.RETAINED_ROOT))
+        data['Config']['Env'].append('PASOFI_BACKUP_STANZA=pamofi')
+        with patch.object(BACKUP, 'command', return_value='qualified-encrypted-backup'):
+            _, _, profile = BACKUP.configuration(data)
+        self.assertEqual(profile, dict(root=str(BACKUP.RETAINED_ROOT), prefix='/pasofi-production',
+                                       stanza='pamofi', bootstrap='pasofi_bootstrap'))
+        data['Mounts'][1]['Source'] = str(BACKUP.PRODUCTION_ROOT / 'secrets' / 'b2_application_key')
+        with patch.object(BACKUP, 'command') as cmd, self.assertRaises(BACKUP.BackupError):
+            BACKUP.configuration(data)
+        cmd.assert_not_called()
+
+    def test_unversioned_old_image_retains_its_pinned_repository_and_stanza(self):
+        data = container()
+        data['Config']['Env'] = [item.replace('/pasofi-production', '/pamofi-production')
+                                 .replace('pasofi_bootstrap', 'pamofi_bootstrap') for item in data['Config']['Env']]
+        with patch.object(BACKUP, 'command', return_value='qualified-encrypted-backup'):
+            _, _, profile = BACKUP.configuration(data)
+        self.assertEqual(profile['stanza'], 'pamofi')
+        data['Config']['Env'].append('PASOFI_BACKUP_STANZA=outside')
+        with patch.object(BACKUP, 'command') as cmd, self.assertRaises(BACKUP.BackupError):
+            BACKUP.configuration(data)
+        cmd.assert_not_called()
 
     def test_unapproved_missing_duplicate_or_malformed_bucket_stops_before_commands(self):
         for bucket in (None, 'pamofi-b2-blazebucket', 'unapproved-repository',
@@ -168,7 +194,9 @@ class ConfigurationTests(unittest.TestCase):
     def test_actual_generated_config_and_strict_awk_checker_execute_locally(self):
         with tempfile.TemporaryDirectory(prefix='pasofi config ') as directory:
             root = Path(directory)
-            values = dict(os.environ, **BACKUP.KNOWN_CONFIG, B2_BUCKET=FIXTURE_BUCKET)
+            values = dict(os.environ, **BACKUP.KNOWN_CONFIG, B2_BUCKET=FIXTURE_BUCKET,
+                          BACKUP_REPOSITORY_PREFIX='/pamofi-production', PASOFI_EXPECTED_STANZA='pamofi',
+                          PASOFI_BACKUP_STANZA='pamofi', POSTGRES_USER='pamofi_bootstrap')
             config = root / 'pgbackrest.conf'
             values['PGBACKREST_CONFIG'] = str(config)
             for variable, name, length in (('B2_KEY_ID_FILE', 'id', 12), ('B2_APPLICATION_KEY_FILE', 'key', 32), ('BACKUP_CIPHER_FILE', 'cipher', 64)):

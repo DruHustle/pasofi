@@ -252,6 +252,7 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
         http.httpBody = request.body
         http.setValue(origin, forHTTPHeaderField: "Origin")
         http.setValue("1", forHTTPHeaderField: "X-PasoFi-Native-Customer")
+        http.setValue("2", forHTTPHeaderField: "X-PasoFi-Cookie-Version")
         http.setValue("no-store", forHTTPHeaderField: "Cache-Control")
         http.setValue(request.responseType == "pdf" ? "application/pdf, application/json" : "application/json", forHTTPHeaderField: "Accept")
         if request.body != nil { http.setValue("application/json", forHTTPHeaderField: "Content-Type") }

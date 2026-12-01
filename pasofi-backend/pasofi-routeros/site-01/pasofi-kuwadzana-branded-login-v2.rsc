@@ -2,7 +2,10 @@
 # Kuwadzana offline-branded login. Run only in the existing pilot Safe Mode.
 # The original HotSpot folder is copied; no guest forwarding is enabled.
 :if ([/system device-mode get hotspot] != true) do={ :error "HotSpot is disabled in device mode" }
-:if ([:len [/interface wireguard find where name="pamofi-service"]] != 1 || [/interface wireguard get [find where name="pamofi-service"] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
+:local siteLinks [/interface wireguard find where public-key="AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE="]
+:if ([:len $siteLinks] != 1) do={ :error "Wrong router: expected the reviewed Kuwadzana service key" }
+:local siteLink [/interface wireguard get [:pick $siteLinks 0] name]
+:if ([:len [/interface wireguard find where name=$siteLink]] != 1 || [/interface wireguard get [find where name=$siteLink] public-key] != "AMJXVTVrpj0512Eoj5A6DWNAnjySBPF3VmzODGeN/FE=") do={ :error "Wrong router" }
 :if ([:len [/ip hotspot find where name="pfi-pilot-hotspot" and interface="pfi-pilot-br"]] != 1 || [:tostr [/ip hotspot get [find where name="pfi-pilot-hotspot"] profile]] != "pfi-pilot-https") do={ :error "Unexpected pilot HotSpot" }
 :if ([:tostr [/ip hotspot profile get [find where name="pfi-pilot-https"] login-by]] != "https" || [/ip hotspot profile get [find where name="pfi-pilot-https"] dns-name] != "login.pasofi.mobile.onesa.eu") do={ :error "Expected secure PasoFi profile" }
 :local certName [/ip hotspot profile get [find where name="pfi-pilot-https"] ssl-certificate]

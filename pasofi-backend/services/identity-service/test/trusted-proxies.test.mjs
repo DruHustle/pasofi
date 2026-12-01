@@ -11,7 +11,7 @@ test('proxy trust is absent by default and refuses universal ranges, wildcards a
 
 test('only a configured proxy can select the client address used by IP rate limits', async () => {
   delete process.env.DATABASE_URL;
-  process.env.PAMOFI_TRUST_PROXY_CIDRS = '127.0.0.1/32';
+  process.env.PASOFI_TRUST_PROXY_CIDRS = '127.0.0.1/32';
   const app = buildApp();
   app.after(() => { app.get('/test/address', { config: { rateLimit: { max: 1, timeWindow: '1 minute' } } }, request => ({ ip: request.ip })); });
   try {
@@ -23,12 +23,12 @@ test('only a configured proxy can select the client address used by IP rate limi
       response = await app.inject({ url: '/test/address', remoteAddress: '127.0.0.1', headers: { 'x-forwarded-for': ip } });
       assert.equal(response.statusCode, 200); assert.equal(response.json().ip, ip);
     }
-  } finally { await app.close(); delete process.env.PAMOFI_TRUST_PROXY_CIDRS; }
+  } finally { await app.close(); delete process.env.PASOFI_TRUST_PROXY_CIDRS; }
 });
 
 test('real identity registration route installs its configured limiter after plugin initialization', async () => {
   delete process.env.DATABASE_URL;
-  delete process.env.PAMOFI_TRUST_PROXY_CIDRS;
+  delete process.env.PASOFI_TRUST_PROXY_CIDRS;
   const app = buildApp();
   try {
     for (let attempt = 0; attempt < 9; attempt++) {

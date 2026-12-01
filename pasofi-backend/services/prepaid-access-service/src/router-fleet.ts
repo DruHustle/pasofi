@@ -30,8 +30,8 @@ function configuration(demo: boolean) {
   } catch { return null; }
 }
 export function routerFleetCapabilities(demo: boolean, available = true) {
-  const routerFleet = available && process.env.PAMOFI_ROUTER_FLEET_ENABLED === 'true' && !!configuration(demo);
-  return {routerFleet, routerFleetWrite: routerFleet && process.env.PAMOFI_ROUTER_FLEET_WRITE_ENABLED === 'true'};
+  const routerFleet = available && process.env.PASOFI_ROUTER_FLEET_ENABLED === 'true' && !!configuration(demo);
+  return {routerFleet, routerFleetWrite: routerFleet && process.env.PASOFI_ROUTER_FLEET_WRITE_ENABLED === 'true'};
 }
 async function boundedJson(response: Response): Promise<Record<string, unknown>> {
   if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || !response.body) throw Error('unavailable');

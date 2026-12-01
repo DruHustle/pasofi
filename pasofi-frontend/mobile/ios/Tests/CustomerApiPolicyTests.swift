@@ -8,7 +8,7 @@ struct CustomerApiPolicyTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let token = String(repeating: "A", count: 43)
     static let retry = String(repeating: "B", count: 43)
-    static let cookie = "__Host-pamofi_session=" + token + "; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Lax"
+    static let cookie = "__Host-pasofi_session=" + token + "; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Lax"
     static var checks = 0
 
     static func check(_ condition: Bool, _ description: String) {
@@ -50,7 +50,7 @@ struct CustomerApiPolicyTests {
         for path in ["/api/capabilities", "/api/session", "/api/access?offset=0&limit=100", "/api/orders?requestKey=" + retry, "/api/payments/methods?siteId=" + id + "&bundleId=flex", "/api/usage?entitlementIds=" + id + "%2C" + other, "/api/customer/invoices?orderId=" + id + "&limit=1"] {
             _ = try request(path); checks += 1
         }
-        for path in ["https://evil.example/api/session", "//evil.example/api/session", "/api/staff/session", "/api/admin/routers", "/api/customer/invoices/../staff", "/api/%73ession", "/api/session#fragment", "/api/session?path=staff/session", "/api/session?__pamofi_path=staff/session", "/api/access?offset=0&offset=1", "/api/access?limit=101", "/api/access?offset=1000001", "/api/usage?entitlementIds=" + id + ",", "/api/orders?requestKey=short", "/api/help?q=%00", "/api/help?q=%zz", "/api/session\n"] {
+        for path in ["https://evil.example/api/session", "//evil.example/api/session", "/api/staff/session", "/api/admin/routers", "/api/customer/invoices/../staff", "/api/%73ession", "/api/session#fragment", "/api/session?path=staff/session", "/api/session?__pasofi_path=staff/session", "/api/access?offset=0&offset=1", "/api/access?limit=101", "/api/access?offset=1000001", "/api/usage?entitlementIds=" + id + ",", "/api/orders?requestKey=short", "/api/help?q=%00", "/api/help?q=%zz", "/api/session\n"] {
             rejects("Host/path/query escape rejected") { _ = try request(path) }
         }
         for query in ["view=activity", "view=activity&limit=25", "view=activity&offset=0", "limit=100&view=activity&offset=1000000", "view=%61ctivity&limit=1&offset=0"] {
@@ -103,12 +103,14 @@ struct CustomerApiPolicyTests {
         _ = try request("/api/recovery", "POST"); checks += 1
         _ = try request("/api/network/disconnect", "POST"); checks += 1
 
+        let previous = cookie.replacingOccurrences(of: "__Host-pasofi_session=", with: "__Host-pamofi_session=")
+        check(try CustomerSessionCookie.parse(previous, clearing: false, now: now).token == token, "Prior gateway cookie remains readable")
         let parsed = try CustomerSessionCookie.parse(cookie, clearing: false, now: now)
         check(parsed.token == token && parsed.expiresAt == now.timeIntervalSince1970 + 2_592_000, "Cookie attributes and lifetime preserved")
-        for invalid in [cookie + "; Domain=pasofi.example.test", cookie + "; Path=/", cookie.replacingOccurrences(of: "; HttpOnly", with: ""), cookie.replacingOccurrences(of: "Secure", with: "Secure=true"), cookie.replacingOccurrences(of: "Lax", with: "None"), cookie.replacingOccurrences(of: "2592000", with: "2592001"), cookie + ", __Host-pamofi_session=" + token] {
+        for invalid in [cookie + "; Domain=pasofi.example.test", cookie + "; Path=/", cookie.replacingOccurrences(of: "; HttpOnly", with: ""), cookie.replacingOccurrences(of: "Secure", with: "Secure=true"), cookie.replacingOccurrences(of: "Lax", with: "None"), cookie.replacingOccurrences(of: "2592000", with: "2592001"), cookie + ", __Host-pasofi_session=" + token] {
             rejects("Malformed or widened cookie rejected") { _ = try CustomerSessionCookie.parse(invalid, clearing: false, now: now) }
         }
-        let clearCookie = "__Host-pamofi_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+        let clearCookie = "__Host-pasofi_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
         check(try CustomerSessionCookie.parse(clearCookie, clearing: true, now: now).token == nil, "Only a clearing cookie clears session")
         rejects("Session token on logout rejected") { _ = try CustomerSessionCookie.parse(cookie, clearing: true, now: now) }
 

@@ -2,11 +2,11 @@
 
 | Service | Database / role | Responsibilities |
 | --- | --- | --- |
-| identity-service | `pamofi_identity` | Customer sessions/recovery/handoff; staff password/MFA, roles/sites, approval/revocation audit |
-| prepaid-access-service | `pamofi_prepaid_access` | Financial ledger, catalogue/sites, authorized sales/stock/receipts/vouchers, entitlements/grants/accounting, outbox |
-| network-service | `pamofi_network` | NAS registry, temporary credentials, private RADIUS adapter, HTTPS router observations/disconnect |
-| notification-service | `pamofi_notification` | Inbox, authenticated delivery lookup, worker leases, attempts/status and authorized resends |
-| assistant-service | `pamofi_assistant` | Reviewed help; current public answers do not require account or catalogue access |
+| identity-service | `pasofi_identity` | Customer sessions/recovery/handoff; staff password/MFA, roles/sites, approval/revocation audit |
+| prepaid-access-service | `pasofi_prepaid_access` | Financial ledger, catalogue/sites, authorized sales/stock/receipts/vouchers, entitlements/grants/accounting, outbox |
+| network-service | `pasofi_network` | NAS registry, temporary credentials, private RADIUS adapter, HTTPS router observations/disconnect |
+| notification-service | `pasofi_notification` | Inbox, authenticated delivery lookup, worker leases, attempts/status and authorized resends |
+| assistant-service | `pasofi_assistant` | Reviewed help; current public answers do not require account or catalogue access |
 
 Every service has its own manifest, lockfile, TypeScript build, image, migration runner and OpenAPI file. There is no shared runtime package, cross-service source import or cross-service SQL in application paths. Test fixtures may inspect several isolated databases.
 

@@ -25,7 +25,7 @@ for (const width of [320, 390, 768, 1280]) test(`photo-led Home stays compact, r
   const hero = page.getByRole('img', { name: 'Three friends sharing a happy moment around a smartphone' });
   await expect(hero).toBeVisible(); await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1536);
   expect(await hero.getAttribute('fetchpriority')).toBe('high');
-  await expect(page.locator('.pf-bundle-card h3')).toHaveText('75GB');
+  await expect(page.locator('.pf-bundle-card h3')).toHaveText('75 GB');
   await expect(page.locator('.pf-bundle-price strong')).toHaveText('$10.00');
   for (const button of await page.locator('.pasofi-home-actions button').all()) {
     const box = await button.boundingBox(); expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
@@ -494,7 +494,7 @@ test('the Account icon leaves a saved checkout and cash reference pending until 
   const state = await fixture(page);
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   await page.addInitScript(id => {
-    const prefix = 'pamofi.operation:customer:' + id;
+    const prefix = 'pasofi.operation:customer:' + id;
     sessionStorage.setItem(prefix + ':purchase-details', JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex' }) }));
     sessionStorage.setItem(prefix + ':receipt-pairing', JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex', siteId: 'fixture' }) }));
   }, id);

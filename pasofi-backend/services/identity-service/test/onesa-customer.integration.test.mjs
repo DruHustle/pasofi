@@ -25,8 +25,8 @@ test('customer assertions require an approved PasoFi grant without elevating it 
   }
 });
 
-test('customer login binds browser and persistent subject; revocation, expiry and sign-out fence access', { skip: !process.env.PAMOFI_TEST_DATABASE_URL }, async (t) => {
-  Object.assign(process.env, { DATABASE_URL: process.env.PAMOFI_TEST_DATABASE_URL, PUBLIC_ORIGIN: origin,
+test('customer login binds browser and persistent subject; revocation, expiry and sign-out fence access', { skip: !process.env.PASOFI_TEST_DATABASE_URL }, async (t) => {
+  Object.assign(process.env, { DATABASE_URL: process.env.PASOFI_TEST_DATABASE_URL, PUBLIC_ORIGIN: origin,
     APP_ENV: 'demo', NODE_ENV: 'development', STAFF_MFA_ENCRYPTION_KEY: 'cd'.repeat(32), PASOFI_ONESA_CLIENT_ID: clientId,
     PASOFI_ONESA_CLIENT_SECRET: clientSecret, PASOFI_ONESA_MODE: 'portal', PASOFI_ONESA_ISSUER: issuer, PASOFI_ONESA_REDIRECT_URI: origin + '/onesa-callback.html' });
   const app = buildApp();
@@ -72,7 +72,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   assert.equal(verified.statusCode,200,verified.body);
   assert.equal((await request('POST','onesa/complete',params,flowCookie)).statusCode,401);
   assert.equal(tokenCalls,1);
-  const session = getCookie(verified,'pamofi_demo_session'), cookie = session.name + '=' + session.value;
+  const session = getCookie(verified,'pasofi_demo_session'), cookie = session.name + '=' + session.value;
   const inspectionsBeforeRead = inspectionCalls;
   const loggedIn = await request('GET','session',undefined,cookie);
   assert.equal(loggedIn.statusCode,200,loggedIn.body);
@@ -87,7 +87,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   assert.equal((await request('GET','staff/users',undefined,cookie)).statusCode,401);
   assert.equal((await request('POST','recovery/setup',{},cookie)).statusCode,409);
   assert.deepEqual((await request('GET','recovery/status',undefined,cookie)).json(),{configured:false,authentication:'onesa'});
-  const pool = new pg.Pool({connectionString:process.env.PAMOFI_TEST_DATABASE_URL});
+  const pool = new pg.Pool({connectionString:process.env.PASOFI_TEST_DATABASE_URL});
   t.after(()=>pool.end());
   const issue = async () => {
     const result=await request('POST','handoff',{},cookie);
@@ -100,7 +100,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   const transfer=await issue();
   const raced=await Promise.all([redeem(transfer),redeem(transfer)]);
   assert.deepEqual(raced.map(r=>r.statusCode).sort(),[200,401],'exactly one concurrent transfer wins');
-  const winner=raced.find(r=>r.statusCode===200), native=getCookie(winner,'pamofi_demo_session');
+  const winner=raced.find(r=>r.statusCode===200), native=getCookie(winner,'pasofi_demo_session');
   const nativeCookie=native.name+'='+native.value;
   assert.notEqual(native.value,session.value,'native receives an independent cookie');
   assert.deepEqual(winner.json(),{customerId});
@@ -145,7 +145,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   assert.equal(second.statusCode,200,second.body);
   assert.equal(second.json().customerId,customerId);
   assert.equal(second.json().returnTo,'/#account');
-  const secondSession=getCookie(second,'pamofi_demo_session'), secondCookie=secondSession.name+'='+secondSession.value;
+  const secondSession=getCookie(second,'pasofi_demo_session'), secondCookie=secondSession.name+'='+secondSession.value;
   const cancelled=await request('POST','handoff',{},secondCookie);
   assert.equal(cancelled.statusCode,201,cancelled.body);
   assert.equal((await request('DELETE','session',undefined,secondCookie)).statusCode,204);
@@ -157,7 +157,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
     // Recovery/handoff must never mint a session which bypasses the Portal check.
     const fallback=randomBytes(32).toString('base64url');
     await pool.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[createHash('sha256').update(fallback).digest(),customerId]);
-    assert.equal((await request('GET','session',undefined,'pamofi_demo_session='+fallback)).statusCode,401);
+    assert.equal((await request('GET','session',undefined,'pasofi_demo_session='+fallback)).statusCode,401);
   }
 });
 

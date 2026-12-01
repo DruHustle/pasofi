@@ -6,7 +6,7 @@ set -eu
 # not check what a router serves. Renew with router-login-sign.sh, then import the
 # new chain on that router. Pass one certificate path to check only that file.
 host=login.pasofi.mobile.onesa.eu
-base=/home/ubuntu/pamofi/production/acme/router-login
+base=/home/ubuntu/pasofi/production/acme/router-login
 [ "$#" -le 1 ] || { echo 'Usage: check.sh [certificate]' >&2; exit 2; }
 if [ "$#" -eq 0 ]; then set -- "$base/g0/g0.crt" "$base/k0/k0.crt"; fi
 for cert do

@@ -75,10 +75,10 @@ Run the isolated frontend checks against that loopback server:
 cd pasofi-frontend/web
 npm test
 npm run build
-PAMOFI_BASE_URL=http://127.0.0.1:5187 npm run test:browser -- tests/premium.spec.ts tests/resilience.spec.ts tests/workspaces.spec.ts tests/usage.spec.ts
+PASOFI_BASE_URL=http://127.0.0.1:5187 npm run test:browser -- tests/premium.spec.ts tests/resilience.spec.ts tests/workspaces.spec.ts tests/usage.spec.ts
 ```
 
-If the environment uses an existing Chromium executable, set `PAMOFI_CHROME_PATH` to its absolute path. Playwright stores screenshots and failure context in the ignored `test-results` directory. These isolated tests intercept API responses and do not contact real payment providers, create public customer accounts or operate a router.
+If the environment uses an existing Chromium executable, set `PASOFI_CHROME_PATH` to its absolute path. Playwright stores screenshots and failure context in the ignored `test-results` directory. These isolated tests intercept API responses and do not contact real payment providers, create public customer accounts or operate a router.
 
 The real-service commerce suite and native build workflows remain separate verification gates. No fixture result alone establishes a production payment or a physical hotspot connection.
 

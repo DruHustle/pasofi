@@ -1,3 +1,4 @@
+import { sessionChannel } from './session-namespace';
 import { ApiError, usesNativeCustomerApi } from './api';
 
 import { validAllowanceTerms, type AllowanceTerms, type TimeOnlyAllowance, type MeteredAllowance } from './allowance-contract';
@@ -104,7 +105,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
 
 // Mutation retries survive panel closes/reloads. Requests are scoped by the authenticated owner.
 export function mutationIntent(owner: string, operation: string, payload: unknown): string {
-  const storage = `pamofi.operation:${owner}:${operation}`;
+  const storage = `pasofi.operation:${owner}:${operation}`;
   const fingerprint = JSON.stringify(payload);
   const previous = sessionStorage.getItem(storage);
   if (previous) {
@@ -116,17 +117,16 @@ export function mutationIntent(owner: string, operation: string, payload: unknow
   sessionStorage.setItem(storage, JSON.stringify({ key, payload: fingerprint }));
   return key;
 }
-export function finishMutation(owner: string, operation: string) { sessionStorage.removeItem(`pamofi.operation:${owner}:${operation}`); }
+export function finishMutation(owner: string, operation: string) { sessionStorage.removeItem(`pasofi.operation:${owner}:${operation}`); }
 export function discardStaffDrafts(preserveStaffId?: string) {
-  try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:staff:') && (!preserveStaffId || !key.startsWith(`pamofi.operation:staff:${preserveStaffId}:`))) sessionStorage.removeItem(key); } catch { /* Private data remains memory-only if browser storage is disabled. */ }
+  try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pasofi.operation:staff:') && (!preserveStaffId || !key.startsWith(`pasofi.operation:staff:${preserveStaffId}:`))) sessionStorage.removeItem(key); } catch { /* Private data remains memory-only if browser storage is disabled. */ }
 }
 
-const staffChannel = (() => { try { return typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('pamofi.staff-session'); } catch { return null; } })();
+const staffChannel = sessionChannel('staff-session');
 export function announceStaffSession(kind: 'signed_in' | 'signed_out', staffId?: string) { staffChannel?.postMessage({ kind, staffId }); }
 export function onStaffSessionChange(listener: (kind: 'signed_in' | 'signed_out', staffId?: string) => void) {
   const receive = (event: MessageEvent) => { if (event.data?.kind === 'signed_in' || event.data?.kind === 'signed_out') listener(event.data.kind, typeof event.data.staffId === 'string' ? event.data.staffId : undefined); };
-  staffChannel?.addEventListener('message', receive);
-  return () => staffChannel?.removeEventListener('message', receive);
+  return staffChannel?.subscribe(receive) ?? (() => {});
 }
 
 /** Bundle validity in words: "1 day", "3 days", "12 hours" — never fractional raw days. */

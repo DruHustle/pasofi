@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../dist/app.js';
 import { SignJWT } from 'jose';
 import { randomBytes } from 'node:crypto';
-const integration = process.env.PAMOFI_TEST_DATABASE_URL;
+const integration = process.env.PASOFI_TEST_DATABASE_URL;
 test('customer session is opaque, reuses an existing cookie and checks request origin', {skip: !integration}, async () => {
   process.env.DATABASE_URL = integration;
   process.env.APP_ENV = 'demo';
@@ -42,9 +42,9 @@ test('customer session is opaque, reuses an existing cookie and checks request o
   assert.equal(internal.json().customerId,created.json().customerId);
   assert.equal(internal.json().guest,true);
   assert.equal(internal.headers['cache-control'],'no-store');
-  const forged = await app.inject({method:'GET',url:'/v1/session',headers:{cookie:'pamofi_demo_session=invalid'}});
+  const forged = await app.inject({method:'GET',url:'/v1/session',headers:{cookie:'pasofi_demo_session=invalid'}});
   assert.equal(forged.statusCode,401);
-  for (const headers of [{}, { cookie: 'pamofi_demo_session=invalid' }]) {
+  for (const headers of [{}, { cookie: 'pasofi_demo_session=invalid' }]) {
     const guest = await app.inject({ method: 'GET', url: '/v1/session?restore=1', headers });
     assert.equal(guest.statusCode, 204);
     assert.equal(guest.body, '');
@@ -63,7 +63,7 @@ test('a database outage is not mistaken for an invalid customer session', async 
   process.env.INTERNAL_IDENTITY_SECRET = 'DEMO_ONLY_insecure_local_service_secret_123456789';
   const token = await new SignJWT({scope:'identity:resolve'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('identity').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(process.env.INTERNAL_IDENTITY_SECRET));
   const app = buildApp();
-  const response = await app.inject({method:'GET',url:'/internal/v1/session',headers:{cookie:`pamofi_demo_session=${randomBytes(32).toString('base64url')}`,authorization:`Bearer ${token}`}});
+  const response = await app.inject({method:'GET',url:'/internal/v1/session',headers:{cookie:`pasofi_demo_session=${randomBytes(32).toString('base64url')}`,authorization:`Bearer ${token}`}});
   assert.equal(response.statusCode,503);
   await app.close();
 });

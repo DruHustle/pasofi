@@ -5,7 +5,7 @@ import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { managedBrowserLogoutUrl } from '../dist/onesa-browser-logout.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL;
+const url = process.env.PASOFI_TEST_DATABASE_URL;
 const origin = 'http://localhost:5173';
 function configure(databaseUrl = url) {
   Object.assign(process.env, {
@@ -42,7 +42,7 @@ test('logout revokes only the current session and a first-response retry cannot 
     assert.equal(logout.statusCode, 204);
     assert.equal(logout.body, '');
     assert.equal(logout.headers['cache-control'], 'no-store');
-    assert.match(logout.headers['set-cookie'], /^pamofi_demo_session=;/);
+    assert.match(logout.headers['set-cookie'], /^pasofi_demo_session=;/);
     assert.match(logout.headers['set-cookie'], /HttpOnly/);
     assert.match(logout.headers['set-cookie'], /SameSite=Lax/);
     assert.match(logout.headers['set-cookie'], /Max-Age=0/);
@@ -67,7 +67,7 @@ test('logout does not pretend success or clear the cookie when revocation cannot
   configure('postgresql://unused:unused@127.0.0.1:1/unused');
   const app = buildApp();
   try {
-    const response = await app.inject({ method: 'DELETE', url: '/v1/session', headers: { origin, cookie: `pamofi_demo_session=${randomBytes(32).toString('base64url')}` } });
+    const response = await app.inject({ method: 'DELETE', url: '/v1/session', headers: { origin, cookie: `pasofi_demo_session=${randomBytes(32).toString('base64url')}` } });
     assert.equal(response.statusCode, 503);
     assert.equal(response.headers['cache-control'], 'no-store');
     assert.equal(response.headers['set-cookie'], undefined);
@@ -81,7 +81,7 @@ test('production logout clears the secure host-only cookie with matching attribu
   try {
     const response = await app.inject({ method: 'DELETE', url: '/v1/session', headers: { origin: 'https://example.test' } });
     assert.equal(response.statusCode, 204);
-    assert.match(response.headers['set-cookie'], /^__Host-pamofi_session=;/);
+    assert.match(response.headers['set-cookie'], /^__Host-pasofi_session=;/);
     assert.match(response.headers['set-cookie'], /Path=\//);
     assert.match(response.headers['set-cookie'], /Secure/);
     assert.match(response.headers['set-cookie'], /HttpOnly/);
@@ -136,7 +136,7 @@ test('managed browser logout hands off to Onesa only after revoking the requeste
     await pool.query('INSERT INTO customers(id) VALUES($1)', [customer]);
     for (const mode of ['customer', 'staff']) {
       const path = mode === 'customer' ? '/v1/session' : '/v1/staff/session';
-      const cookieName = mode === 'customer' ? '__Host-pamofi_session' : '__Host-pamofi_staff_session';
+      const cookieName = mode === 'customer' ? '__Host-pasofi_session' : '__Host-pasofi_staff_session';
       const candidate = async (managed = true, expired = false) => {
         const token = randomBytes(32).toString('base64url');
         const hash = createHash('sha256').update(token).digest();

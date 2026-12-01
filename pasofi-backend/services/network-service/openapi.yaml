@@ -205,7 +205,7 @@ paths:
   /radius/authorize:
     post:
       security: [{radiusMutualTls: []}]
-      description: Separate private TLS listener; exact client fingerprint and registered X-PamoFi-NAS required. Accepts FreeRADIUS rlm_rest attribute encoding and returns grant-bound reply attributes.
+      description: Separate private TLS listener; exact client fingerprint and registered X-PasoFi-NAS required. Accepts FreeRADIUS rlm_rest attribute encoding and returns grant-bound reply attributes.
       responses:
         '200': {description: Verified credential with committed bounded ledger grant}
         '401': {description: Invalid client, NAS, credential, session or grant}

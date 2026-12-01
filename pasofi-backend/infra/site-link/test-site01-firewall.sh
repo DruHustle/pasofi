@@ -7,11 +7,11 @@ if [[ $EUID -ne 0 ]]; then
   exit 2
 fi
 site_test_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-site_test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pamofi-site01-guard-test.XXXXXXXX")
+site_test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pasofi-site01-guard-test.XXXXXXXX")
 trap 'rm -rf -- "$site_test_tmp"' EXIT
 
-if [[ -n ${PAMOFI_SITE01_TEST_NFT_FILE:-} ]]; then
-  cp -- "$PAMOFI_SITE01_TEST_NFT_FILE" "$site_test_tmp/guard.nft"
+if [[ -n ${PASOFI_SITE01_TEST_NFT_FILE:-} ]]; then
+  cp -- "$PASOFI_SITE01_TEST_NFT_FILE" "$site_test_tmp/guard.nft"
   chmod 600 "$site_test_tmp/guard.nft"
 else
   node --input-type=module - "$site_test_dir" "$site_test_tmp" <<'NODE'
@@ -39,10 +39,10 @@ test_dir=$2
 iptables -N ONESA_WORKER_INPUT
 iptables -A INPUT -j ONESA_WORKER_INPUT
 iptables -A ONESA_WORKER_INPUT -j DROP
-export PAMOFI_SITE01_NFT_FILE="$test_dir/guard.nft"
+export PASOFI_SITE01_NFT_FILE="$test_dir/guard.nft"
 
 for invalid in "$test_dir/altered.nft" "$test_dir/writable.nft" "$test_dir/symlink.nft"; do
-  if PAMOFI_SITE01_NFT_FILE="$invalid" bash "$guard_script" start >/dev/null 2>&1; then
+  if PASOFI_SITE01_NFT_FILE="$invalid" bash "$guard_script" start >/dev/null 2>&1; then
     echo 'Guard unexpectedly accepted an altered or symlinked batch.' >&2; exit 1
   fi
 done
@@ -52,24 +52,24 @@ nft add table inet pfi_site01
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard adopted an existing table.' >&2; exit 1; fi
 nft list table inet pfi_site01 >/dev/null
 nft delete table inet pfi_site01
-iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard adopted an existing transport rule.' >&2; exit 1; fi
-iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
-iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
+iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 
 ip link add pfi-site01 type dummy
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard accepted an existing interface.' >&2; exit 1; fi
 ip link delete pfi-site01
 bash "$guard_script" start
 nft list table inet pfi_site01 >/dev/null
-iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard accepted a duplicate start.' >&2; exit 1; fi
-iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 if bash "$guard_script" stop >/dev/null 2>&1; then
   echo 'Guard accepted an unexpected missing transport rule.' >&2; exit 1
 fi
 nft list table inet pfi_site01 >/dev/null
-iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 mkdir "$test_dir/failing-ip"
 printf '#!/bin/sh\nexit 1\n' > "$test_dir/failing-ip/ip"
 chmod 700 "$test_dir/failing-ip/ip"
@@ -77,13 +77,13 @@ if PATH="$test_dir/failing-ip:$PATH" bash "$guard_script" stop >/dev/null 2>&1; 
   echo 'Guard removed protection after an interface inspection failure.' >&2; exit 1
 fi
 nft list table inet pfi_site01 >/dev/null
-iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT
+iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT
 ip link add pfi-site01 type dummy
 if bash "$guard_script" stop >/dev/null 2>&1; then echo 'Guard removed protection from an existing interface.' >&2; exit 1; fi
 ip link delete pfi-site01
 bash "$guard_script" stop
 if nft list table inet pfi_site01 >/dev/null 2>&1; then echo 'Guard table remained after removal.' >&2; exit 1; fi
-if iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pamofi-site01-wireguard -j ACCEPT 2>/dev/null; then
+if iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51821 -m comment --comment pasofi-site01-wireguard -j ACCEPT 2>/dev/null; then
   echo 'Guard transport rule remained after removal.' >&2; exit 1
 fi
 iptables -C ONESA_WORKER_INPUT -j DROP

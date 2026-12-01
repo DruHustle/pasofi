@@ -36,8 +36,8 @@ test('entry scrubs even malformed private fragments and keeps only a tab-scoped 
 });
 test('expired or unavailable retry storage cannot bind a new customer purchase', () => {
   rememberAgentCheckout(intent);
-  const entry = JSON.parse(sessionStorage.getItem('pamofi.agentCheckout')); entry.expiresAt = Date.now() - 1;
-  sessionStorage.setItem('pamofi.agentCheckout', JSON.stringify(entry));
+  const entry = JSON.parse(sessionStorage.getItem('pasofi.agentCheckout')); entry.expiresAt = Date.now() - 1;
+  sessionStorage.setItem('pasofi.agentCheckout', JSON.stringify(entry));
   assert.equal(readAgentCheckout().error, 'agent_checkout_expired'); assert.throws(() => bindAgentCheckout(intent, owner));
   sessionStorage.setItem = () => { throw Error('storage blocked'); };
   assert.equal(rememberAgentCheckout(intent).error, 'agent_checkout_storage_unavailable'); assert.throws(() => bindAgentCheckout(intent, owner));

@@ -5,11 +5,11 @@ import pg from 'pg';
 import {SignJWT} from 'jose';
 import {buildApp} from '../dist/app.js';
 import {safeLoginUrl} from '../dist/internal.js';
-const url=process.env.PAMOFI_TEST_NETWORK_DATABASE_URL;
+const url=process.env.PASOFI_TEST_NETWORK_DATABASE_URL;
 
 test('customer credential boundary scopes tokens, rejects unregistered sites and rotates delivery keys safely',{skip:!url},async()=>{
  const previous={...process.env},secret=randomBytes(32).toString('hex'),key=randomBytes(32).toString('hex');
- Object.assign(process.env,{DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':key})});
+ Object.assign(process.env,{DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':key})});
  const pool=new pg.Pool({connectionString:url}),site=randomUUID(),nas=randomUUID(),customerId=randomUUID(),requestKey=randomUUID(),app=buildApp();
  const token=scope=>new SignJWT({scope}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('network').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));
  try {
@@ -30,13 +30,13 @@ test('customer credential boundary scopes tokens, rejects unregistered sites and
   await pool.query('UPDATE radius_nas SET enabled=false WHERE id=$1',[nas]);assert.equal((await send({customerId,siteId:site,requestKey:randomUUID()})).statusCode,409);
  } finally {
   await app.close();await pool.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customerId]);await pool.query('DELETE FROM radius_nas WHERE id=$1',[nas]);await pool.end();
-  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_RADIUS_ENABLED','PAMOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_NETWORK_SECRET','RADIUS_CREDENTIAL_KEY_VERSION','RADIUS_CREDENTIAL_KEYS']){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}
+  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_RADIUS_ENABLED','PASOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_NETWORK_SECRET','RADIUS_CREDENTIAL_KEY_VERSION','RADIUS_CREDENTIAL_KEYS']){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}
  }
 });
 
 test('same-site gateways require exact selection while an owned legacy retry stays on its original NAS',{skip:!url},async()=>{
  const previous={...process.env},secret=randomBytes(32).toString('hex'),key=randomBytes(32).toString('hex');
- Object.assign(process.env,{DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':key})});
+ Object.assign(process.env,{DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PASOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,RADIUS_CREDENTIAL_KEY_VERSION:'1',RADIUS_CREDENTIAL_KEYS:JSON.stringify({'1':key})});
  const pool=new pg.Pool({connectionString:url}),site=randomUUID(),otherSite=randomUUID(),customerId=randomUUID(),originalKey=randomUUID();
  const [firstNas,secondNas,otherNas,disabledNas,unsafeNas]=Array.from({length:5},()=>randomUUID());
  const allNas=[firstNas,secondNas,otherNas,disabledNas,unsafeNas],app=buildApp();
@@ -75,6 +75,6 @@ test('same-site gateways require exact selection while an owned legacy retry sta
   const fenced=await send({requestKey:originalKey});assert.equal(fenced.statusCode,409);assert.equal(fenced.json().error,'credential_expired');
  } finally {
   await app.close();await pool.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customerId]);await pool.query('DELETE FROM radius_nas WHERE id=ANY($1::uuid[])',[allNas]);await pool.end();
-  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_RADIUS_ENABLED','PAMOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_NETWORK_SECRET','RADIUS_CREDENTIAL_KEY_VERSION','RADIUS_CREDENTIAL_KEYS']){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}
+  for(const name of ['DATABASE_URL','APP_ENV','NODE_ENV','INTERNAL_RADIUS_ENABLED','PASOFI_CUSTOMER_NETWORK_ENABLED','INTERNAL_NETWORK_SECRET','RADIUS_CREDENTIAL_KEY_VERSION','RADIUS_CREDENTIAL_KEYS']){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name];}
  }
 });

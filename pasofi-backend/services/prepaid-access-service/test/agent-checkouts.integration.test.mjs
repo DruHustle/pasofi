@@ -13,14 +13,14 @@ import {cleanupAgentPaymentEvidence} from './fixtures/agent-checkouts.mjs';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 import {applyRuntimeGrants} from '../../../infra/production/apply-grants.mjs';
 
-const database=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173';
+const database=process.env.PASOFI_TEST_DATABASE_URL,origin='http://localhost:5173';
 async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMinor=50}={}){
  const pool=new pg.Pool({connectionString:database,max:10}),site=randomUUID(),otherSite=randomUUID(),agent=randomUUID(),otherAgent=randomUUID(),admin=randomUUID();
  const runtimeRole=runtimeGrants?'agent_checkout_runtime_'+randomUUID().replaceAll('-',''):null;
  let serviceDatabase=database;
  if(runtimeRole){
   const isolated=new URL(database);
-  if(process.env.PAMOFI_TEST_CONFIRM_ISOLATED!=='1'||!['127.0.0.1','localhost','[::1]'].includes(isolated.hostname)||process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development')throw Error('Runtime grants require an explicitly isolated demo cluster');
+  if(process.env.PASOFI_TEST_CONFIRM_ISOLATED!=='1'||!['127.0.0.1','localhost','[::1]'].includes(isolated.hostname)||process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development')throw Error('Runtime grants require an explicitly isolated demo cluster');
   const client=await pool.connect();
   try{
    const owner=(await client.query('SELECT current_user AS name')).rows[0].name;
@@ -58,12 +58,12 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
   }catch{res.writeHead(401);res.end('{}');}
  });
  await new Promise(resolve=>identity.listen(0,'127.0.0.1',resolve));
- const env={DATABASE_URL:serviceDatabase,APP_ENV:'demo',NODE_ENV:'development',PAMOFI_TEST_CONFIRM_ISOLATED:'1',
+ const env={DATABASE_URL:serviceDatabase,APP_ENV:'demo',NODE_ENV:'development',PASOFI_TEST_CONFIRM_ISOLATED:'1',
   IDENTITY_URL:'http://127.0.0.1:'+identity.address().port,INTERNAL_IDENTITY_SECRET:secret,PUBLIC_ORIGIN:origin,
-  PUBLIC_ORIGIN_ALIASES:'[]',PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_AGENT_COMMISSION_BPS:'1000',
+  PUBLIC_ORIGIN_ALIASES:'[]',PASOFI_COMMERCE_ENABLED:'true',PASOFI_AGENT_COMMISSION_BPS:'1000',
   VOUCHER_DELIVERY_ACTIVE_KEY_ID:'synthetic',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({synthetic:randomBytes(32).toString('base64')}),
-  PAMOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',
-  PAMOFI_ECOCASH_CHECKOUT_ENABLED:'false',...stripe.environment([site,otherSite]),STRIPE_MINIMUM_USD_MINOR:String(minimumUsdMinor),
+  PASOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',
+  PASOFI_ECOCASH_CHECKOUT_ENABLED:'false',...stripe.environment([site,otherSite]),STRIPE_MINIMUM_USD_MINOR:String(minimumUsdMinor),
  };
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const app=buildApp(stripe.client),adapter=new StripeAdapter(stripeConfiguration(true),stripe.client);
@@ -163,7 +163,7 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
 });
 
 for(const attributed of [false,true])test(`first definite Stripe minimum rejection fails ${attributed?'agent':'direct'} checkout without payment or duplicate stock release`,{skip:!database},async()=>{
- const f=await fixture({stock:1,priceMinor:50,runtimeGrants:attributed&&process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1'});try{
+ const f=await fixture({stock:1,priceMinor:50,runtimeGrants:attributed&&process.env.PASOFI_TEST_AGENT_RUNTIME_GRANTS==='1'});try{
   const offer=attributed?await f.offer():null;
   const order=offer?await f.claim(offer):f.expectCode(await f.call('POST','/v1/orders',{bundleId:f.bundle,mode:'checkout'},'customer'),201).order;
   f.stripe.beforeCreate(()=>minimumRejection());
@@ -267,7 +267,7 @@ test('agent handoff is scoped, idempotent and claims one customer-owned source w
   const claimed=f.expectCode(await f.call('POST','/v1/agent-checkouts/preview',f.source(offer),'anonymous'),200);
   assert.equal(claimed.available,false);assert.equal(claimed.checkout.status,'claimed');assert.equal(JSON.stringify(claimed).includes(order.id),false);assert.equal(JSON.stringify(claimed).includes(f.customer),false);
   assert.equal(f.expectCode(await f.call('GET','/v1/staff/agent-checkouts/'+id),200).handoff,null);
-  process.env.PAMOFI_PAYMENTS_ENABLED='false';process.env.PAMOFI_COMMERCE_ENABLED='false';
+  process.env.PASOFI_PAYMENTS_ENABLED='false';process.env.PASOFI_COMMERCE_ENABLED='false';
   const paused=buildApp(f.stripe.client);f.extraApps.push(paused);
   const recovered=f.expectCode(await f.call('POST','/v1/orders',f.orderBody(offer),'customer',orderKey,paused),200);
   assert.equal(recovered.order.id,order.id);assert.deepEqual(recovered.order.agentCheckout,order.agentCheckout);
@@ -278,7 +278,7 @@ test('agent handoff is scoped, idempotent and claims one customer-owned source w
 test('signed Stripe settlement consumes one reservation and one commission without a cash shift, voucher or cash total',{skip:!database},async()=>{
  // The normal integration users own only their service DB and cannot create
  // roles. A separate explicit cluster-owner run qualifies the runtime grants.
- const restricted=process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1';
+ const restricted=process.env.PASOFI_TEST_AGENT_RUNTIME_GRANTS==='1';
  const f=await fixture({runtimeGrants:restricted});try{
   const publicSites=f.expectCode(await f.call('GET','/v1/sites',undefined,'anonymous'),200);
   assert.equal(publicSites.purchaseContext.online.reason,'ambiguous_sites');
@@ -357,7 +357,7 @@ test('lost Stripe response and quote expiry retain stock and recover the exact o
   assert.equal(retry.attemptId,first.attemptId);assert.equal(f.stripe.createCalls.length,before);assert.equal((await f.status(offer)).stockState,'reserved');
   f.stripe.loseResponse(false);await f.deliver(original,'payment_intent.created');
   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.site]);f.staff.agent.status='disabled';
-  process.env.PAMOFI_PAYMENTS_ENABLED='false';const paused=buildApp(f.stripe.client);f.extraApps.push(paused);
+  process.env.PASOFI_PAYMENTS_ENABLED='false';const paused=buildApp(f.stripe.client);f.extraApps.push(paused);
   const recovered=f.expectCode(await f.start(order,'customer',key,paused),200);
   assert.equal(recovered.attemptId,first.attemptId);assert.equal(recovered.stripe.clientSecret,f.stripe.get(original).client_secret);assert.equal(f.stripe.createCalls.length,before);
   f.stripe.succeed(original);await f.deliver(original);assert.equal((await f.reconcile(original)).state,'fulfilled');

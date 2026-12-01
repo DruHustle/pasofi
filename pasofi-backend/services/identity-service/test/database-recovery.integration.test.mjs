@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL;
+const url = process.env.PASOFI_TEST_DATABASE_URL;
 test('an idle database connection failure does not kill the service and readiness recovers', { skip: !url }, async () => {
-  const connection = new URL(url), marker = `pamofi-recovery-${randomUUID()}`;
+  const connection = new URL(url), marker = `pasofi-recovery-${randomUUID()}`;
   connection.searchParams.set('application_name', marker);
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = connection.toString();

@@ -7,7 +7,7 @@ import { buildApp } from '../dist/app.js';
 import { nativeCustomerClient } from '../dist/onesa-staff.js';
 
 test('managed PasoFi preserves customer and operator bindings, audience, MFA and outage expiry', {
-  skip: !process.env.PAMOFI_TEST_DATABASE_URL,
+  skip: !process.env.PASOFI_TEST_DATABASE_URL,
 }, async t => {
   const issuer = 'https://auth.onesa.eu/', legacy = 'https://portal.example.invalid/api/v1/identity';
   const audience = 'https://api.pasofi.mobile.onesa.eu', origin = 'https://pasofi.example.invalid';
@@ -17,7 +17,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwks = { keys: [{ ...await exportJWK(publicKey), alg: 'RS256', use: 'sig', kid: 'one' }] };
   Object.assign(process.env, {
-    APP_ENV:'demo',NODE_ENV:'development',PUBLIC_ORIGIN:origin,DATABASE_URL:process.env.PAMOFI_TEST_DATABASE_URL,
+    APP_ENV:'demo',NODE_ENV:'development',PUBLIC_ORIGIN:origin,DATABASE_URL:process.env.PASOFI_TEST_DATABASE_URL,
     STAFF_MFA_ENCRYPTION_KEY:'ab'.repeat(32),PASOFI_ONESA_MODE:'managed',PASOFI_ONESA_ISSUER:issuer,
     PASOFI_ONESA_RECORD_ISSUER:legacy,PASOFI_ONESA_CLIENT_ID:clientId,PASOFI_ONESA_CLIENT_SECRET:randomBytes(48).toString('hex'),
     PASOFI_ONESA_IOS_CLIENT_ID:'pasofi_synthetic_ios',PASOFI_ONESA_ANDROID_CLIENT_ID:'pasofi_synthetic_android',
@@ -25,7 +25,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     PASOFI_ONESA_SESSION_RENEWAL:'true',
     INTERNAL_IDENTITY_SECRET:'test_only_managed_internal_identity_secret_123456789',
   });
-  const db = new pg.Pool({ connectionString:process.env.PAMOFI_TEST_DATABASE_URL });
+  const db = new pg.Pool({ connectionString:process.env.PASOFI_TEST_DATABASE_URL });
   t.after(()=>db.end());
   await db.query('INSERT INTO customers(id) VALUES($1)',[customer]);
   await db.query('INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES($1,$2,$3)',[legacy,stable,customer]);
@@ -46,14 +46,14 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const ns = 'https://onesa.eu/claims/';
   const order = randomUUID();
   let prepaid;
-  if (process.env.PAMOFI_TEST_PREPAID_DATABASE_URL) {
-    const ledger = new pg.Pool({connectionString:process.env.PAMOFI_TEST_PREPAID_DATABASE_URL});
+  if (process.env.PASOFI_TEST_PREPAID_DATABASE_URL) {
+    const ledger = new pg.Pool({connectionString:process.env.PASOFI_TEST_PREPAID_DATABASE_URL});
     await ledger.query(`INSERT INTO purchase_orders (id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at)
       VALUES ($1,$2,$3,'flex',100,'USD',1048576,86400,'payment_confirmed',now()-interval '1 day')`, [order,customer,randomUUID()]);
     await ledger.end();
     const {buildApp:buildPrepaid} = await import('../../prepaid-access-service/dist/app.js');
     const identityDatabase = process.env.DATABASE_URL;
-    process.env.DATABASE_URL = process.env.PAMOFI_TEST_PREPAID_DATABASE_URL;
+    process.env.DATABASE_URL = process.env.PASOFI_TEST_PREPAID_DATABASE_URL;
     prepaid = buildPrepaid();
     await prepaid.ready();
     process.env.DATABASE_URL = identityDatabase;

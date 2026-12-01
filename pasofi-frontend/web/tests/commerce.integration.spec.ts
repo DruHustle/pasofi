@@ -8,11 +8,11 @@ const execute = promisify(execFile);
 const identityDirectory = fileURLToPath(new URL('../../../pasofi-backend/services/identity-service/', import.meta.url));
 const prepaidDirectory = fileURLToPath(new URL('../../../pasofi-backend/services/prepaid-access-service/', import.meta.url));
 async function fixture<T>(kind: 'identity' | 'commerce', args: string[]): Promise<T> {
-  const database = kind === 'identity' ? process.env.PAMOFI_TEST_IDENTITY_DATABASE_URL : process.env.PAMOFI_TEST_PREPAID_DATABASE_URL;
-  if (process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1' || !database || !process.env.STAFF_MFA_ENCRYPTION_KEY) throw Error('Real commerce browser acceptance requires the isolated database and MFA environment supplied by local-tools/verify.mjs --integration --browser.');
+  const database = kind === 'identity' ? process.env.PASOFI_TEST_IDENTITY_DATABASE_URL : process.env.PASOFI_TEST_PREPAID_DATABASE_URL;
+  if (process.env.PASOFI_TEST_CONFIRM_ISOLATED !== '1' || !database || !process.env.STAFF_MFA_ENCRYPTION_KEY) throw Error('Real commerce browser acceptance requires the isolated database and MFA environment supplied by local-tools/verify.mjs --integration --browser.');
   const { stdout } = await execute(process.execPath, [kind === 'identity' ? 'test/fixtures/staff.mjs' : 'test/fixtures/commerce.mjs', ...args], {
     cwd: kind === 'identity' ? identityDirectory : prepaidDirectory,
-    env: { ...process.env, APP_ENV: 'demo', NODE_ENV: 'development', PAMOFI_TEST_DATABASE_URL: database }, timeout: 45_000,
+    env: { ...process.env, APP_ENV: 'demo', NODE_ENV: 'development', PASOFI_TEST_DATABASE_URL: database }, timeout: 45_000,
   });
   // Fixture credentials stay in test-process memory; never attach stdout or tokens.
   return JSON.parse(stdout.trim()) as T;
@@ -32,7 +32,7 @@ async function passwordLogin(page: Page, email: string, password: string) {
 test('real MFA approval, agent cash sale, private receipt, queued allowance and automatic accounted usage', async ({ browser, baseURL }, testInfo) => {
   test.setTimeout(180_000);
   const admin = await fixture<{ staffId: string; email: string; password: string }>('identity', ['create']);
-  const id = randomUUID(), email = `pamofi-browser-${id}@staff.pamofi.test`, password = `Browser fixture password ${randomUUID()}`, siteName = `Browser fixture ${randomUUID()}`;
+  const id = randomUUID(), email = `pasofi-browser-${id}@staff.pasofi.test`, password = `Browser fixture password ${randomUUID()}`, siteName = `Browser fixture ${randomUUID()}`;
   const adminContext = await browser.newContext(), agentContext = await browser.newContext(), customerContext = await browser.newContext();
   const adminPage = await adminContext.newPage(), agentPage = await agentContext.newPage(), customerPage = await customerContext.newPage();
   let agentId = '', siteId = '', customerId = '';

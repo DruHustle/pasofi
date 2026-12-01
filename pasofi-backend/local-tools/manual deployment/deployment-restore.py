@@ -12,11 +12,16 @@ import re
 import secrets
 import time
 
-DATABASES = ('pamofi_identity', 'pamofi_prepaid_access', 'pamofi_network', 'pamofi_notification', 'pamofi_assistant')
+CATALOG_SUFFIXES = ('identity', 'prepaid_access', 'network', 'notification', 'assistant')
+DATABASES = tuple('pasofi_' + suffix for suffix in CATALOG_SUFFIXES)
+RETAINED_DATABASES = tuple('pamofi_' + suffix for suffix in CATALOG_SUFFIXES)
+CATALOG_SQL = ("SELECT coalesce(json_agg(datname ORDER BY datname),'[]'::json) FROM pg_database WHERE datname IN ("
+               + ','.join("'" + name + "'" for name in DATABASES + RETAINED_DATABASES) + ')')
 # Keep aligned with the monthly drill, outside the live payment egress range.
 SUBNET = '10.245.246.0/24'
 PURPOSE = 'automatic-deployment-restore'
-ROOT = '/home/ubuntu/pamofi/production'
+ROOT = '/home/ubuntu/pasofi/production'
+RETAINED_ROOT = '/home/ubuntu/pamofi/production'
 PGDATA = '/var/lib/postgresql/data/pgdata'
 CONFIG = '/run/pgbackrest/pgbackrest.conf'
 BUCKET_SHA256 = 'bb211da03962e46e1e2597137b4fb176aca1ce71668088dea69bc7a95eefd869'
@@ -50,13 +55,22 @@ def ledger(raw):
         raise RestoreError('A migration ledger is missing or invalid.') from None
 
 
-def query(runner, container, database, sql):
+def query(runner, container, database, sql, bootstrap):
+    require(bootstrap in ('pasofi_bootstrap', 'pamofi_bootstrap'), 'Unknown protected database role.')
     return runner(['docker', 'exec', '--user', 'postgres', '--env', 'PGOPTIONS=' + PGOPTIONS, container,
-                   'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'pamofi_bootstrap', '-d', database, '-At', '-c', sql], timeout=20)
+                   'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', bootstrap, '-d', database, '-At', '-c', sql], timeout=20)
 
 
-def capture_ledgers(runner, container):
-    return {database: ledger(query(runner, container, database, LEDGER_SQL)) for database in DATABASES}
+def capture_ledgers(runner, container, bootstrap='pasofi_bootstrap'):
+    # Catalog names can change independently of the retained recovery administrator.
+    raw = query(runner, container, 'postgres', CATALOG_SQL, bootstrap)
+    try:
+        names = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise RestoreError('The protected database catalog could not be established.') from None
+    require(names in (sorted(DATABASES), sorted(RETAINED_DATABASES)),
+            'Expected one complete set of five databases; a mixed or duplicate catalog cannot be qualified.')
+    return {database: ledger(query(runner, container, database, LEDGER_SQL, bootstrap)) for database in names}
 
 
 def check_subnet(runner):
@@ -85,7 +99,11 @@ def check_subnet(runner):
 
 
 class Resources:
-    def __init__(self, runner, bucket):
+    def __init__(self, runner, bucket, *, root=ROOT, prefix='/pasofi-production', stanza='pasofi', bootstrap='pasofi_bootstrap'):
+        require(root in (ROOT, RETAINED_ROOT) and prefix in ('/pasofi-production', '/pamofi-production')
+                and stanza in ('pasofi', 'pamofi') and bootstrap in ('pasofi_bootstrap', 'pamofi_bootstrap'),
+                'The isolated restore target does not match a supported protected installation.')
+        self.root, self.prefix, self.stanza, self.bootstrap = root, prefix, stanza, bootstrap
         self.runner = runner
         require(type(bucket) is str and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,254}', bucket)
                 and hashlib.sha256(bucket.encode()).hexdigest() == BUCKET_SHA256,
@@ -121,12 +139,13 @@ class Resources:
         else:
             argv += ['--tmpfs', '/run/pgbackrest:rw,noexec,nosuid,size=1m', '--env', 'PGDATA=' + PGDATA,
                      '--env', 'PGBACKREST_CONFIG=' + CONFIG, '--env', 'B2_BUCKET=' + self.bucket,
-                     '--env', 'B2_REGION=eu-central-003', '--env', 'BACKUP_REPOSITORY_PREFIX=/pamofi-production',
+                     '--env', 'B2_REGION=eu-central-003', '--env', 'BACKUP_REPOSITORY_PREFIX=' + self.prefix,
+                     '--env', 'PASOFI_BACKUP_STANZA=' + self.stanza, '--env', 'POSTGRES_USER=' + self.bootstrap,
                      '--env', 'B2_KEY_ID_FILE=/run/secrets/b2_key_id',
                      '--env', 'B2_APPLICATION_KEY_FILE=/run/secrets/b2_application_key',
                      '--env', 'BACKUP_CIPHER_FILE=/run/secrets/backup_cipher']
             for secret in ('b2_key_id', 'b2_application_key', 'backup_cipher'):
-                argv += ['--mount', 'type=bind,src=' + ROOT + '/secrets/' + secret + ',dst=/run/secrets/' + secret + ',readonly']
+                argv += ['--mount', 'type=bind,src=' + self.root + '/secrets/' + secret + ',dst=/run/secrets/' + secret + ',readonly']
         self.runner([*argv, image, *arguments])
         identifier, row = self.inspect('container', name)
         require(row.get('Image') == image and not row.get('HostConfig', {}).get('PortBindings'),
@@ -168,15 +187,15 @@ class Resources:
         require(not failed, 'Isolated restore cleanup could not be confirmed; deployment has not started.')
 
 
-def restore_exact(runner, *, image, backup_label, expected_id, expected_ledgers, bucket):
+def restore_exact(runner, *, image, backup_label, expected_id, expected_ledgers, bucket, root=ROOT, prefix='/pasofi-production', stanza='pasofi', bootstrap='pasofi_bootstrap'):
     require(type(image) is str and re.fullmatch(r'sha256:[0-9a-f]{64}', image), 'An immutable restore image is required.')
     require(type(backup_label) is str and re.fullmatch(LABEL_PATTERN, backup_label), 'An exact backup label is required.')
     require(type(expected_id) is str and re.fullmatch(r'[0-9]{10,30}', expected_id), 'The retained cluster identifier is required.')
-    require(type(expected_ledgers) is dict and set(expected_ledgers) == set(DATABASES), 'All five migration ledgers are required.')
+    require(type(expected_ledgers) is dict and set(expected_ledgers) in (set(DATABASES), set(RETAINED_DATABASES)), 'All five migration ledgers are required.')
     for rows in expected_ledgers.values():
         require(type(rows) is dict and ledger(json.dumps([{'name': k, 'checksum': v} for k, v in rows.items()])) == rows,
                 'A reference migration ledger is invalid.')
-    resources = Resources(runner, bucket)
+    resources = Resources(runner, bucket, root=root, prefix=prefix, stanza=stanza, bootstrap=bootstrap)
     check_subnet(runner)
     try:
         runner(['docker', 'volume', 'create', *resources.labels, resources.name])
@@ -189,7 +208,7 @@ def restore_exact(runner, *, image, backup_label, expected_id, expected_ledgers,
         resources.run_once(initialize, 60)
         # Validated label is the only variable in this fixed command; restore
         # must never fall back to the repository's changing latest backup.
-        restore = ('exec pgbackrest --config=' + CONFIG + ' --stanza=pamofi --repo=1 --set=' + backup_label
+        restore = ('exec pgbackrest --config=' + CONFIG + ' --stanza=' + stanza + ' --repo=1 --set=' + backup_label
                    + ' --type=immediate --target-action=promote --archive-mode=off restore')
         fetch = resources.create_container('fetch', image, ['su', 'postgres', '-s', '/bin/sh', '-c', restore])
         resources.run_once(fetch, 4 * 3600)
@@ -199,7 +218,7 @@ def restore_exact(runner, *, image, backup_label, expected_id, expected_ledgers,
         ready = False
         for attempt in range(90):
             try:
-                if query(runner, server, 'postgres', 'SELECT pg_is_in_recovery()').strip() == 'f':
+                if query(runner, server, 'postgres', 'SELECT pg_is_in_recovery()', bootstrap).strip() == 'f':
                     ready = True
                     break
             except Exception:
@@ -209,7 +228,7 @@ def restore_exact(runner, *, image, backup_label, expected_id, expected_ledgers,
         control = runner(['docker', 'exec', '--user', 'postgres', '--env', 'LC_ALL=C', server, 'pg_controldata', PGDATA])
         identifiers = re.findall(r'^Database system identifier:\s*([0-9]+)\s*$', control, flags=re.M)
         require(identifiers == [expected_id], 'The restored cluster does not match the retained production identifier.')
-        require(capture_ledgers(runner, server) == expected_ledgers, 'The restored migration ledgers differ from the captured production ledgers.')
+        require(capture_ledgers(runner, server, bootstrap) == expected_ledgers, 'The restored migration ledgers differ from the captured production ledgers.')
     finally:
         resources.cleanup()
     return {'status': 'passed', 'backup_label': backup_label, 'image_id': image, 'cluster_identity': 'matched',

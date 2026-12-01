@@ -8,7 +8,7 @@ import { processInvoiceDelivery } from '../dist/invoice-worker.js';
 import { buildEmailRelayApp } from '../dist/email-relay-app.js';
 import { invoiceRelayPath, invoiceRelaySender } from '../dist/email-relay-protocol.js';
 
-const database = process.env.PAMOFI_TEST_DATABASE_URL;
+const database = process.env.PASOFI_TEST_DATABASE_URL;
 const secret = 'synthetic_invoice_delivery_secret_at_least_32_bytes';
 const eventSecret = 'synthetic_invoice_event_secret_at_least_32_bytes';
 const origin = 'https://pasofi.example.test';

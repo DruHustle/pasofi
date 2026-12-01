@@ -1,11 +1,11 @@
 server {
   listen 80;
-  server_name ${PAMOFI_PUBLIC_HOST};
-  return 308 https://${PAMOFI_PUBLIC_HOST}$request_uri;
+  server_name ${PASOFI_PUBLIC_HOST};
+  return 308 https://${PASOFI_PUBLIC_HOST}$request_uri;
 }
 server {
   listen 443 ssl;
-  server_name ${PAMOFI_PUBLIC_HOST};
+  server_name ${PASOFI_PUBLIC_HOST};
   ssl_certificate /run/secrets/public_tls_cert;
   ssl_certificate_key /run/secrets/public_tls_key;
   ssl_protocols TLSv1.2 TLSv1.3;

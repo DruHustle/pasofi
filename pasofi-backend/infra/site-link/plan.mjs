@@ -4,10 +4,10 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {object, choice, endpoint, publicKeys, listenPort, ipv4Networks, tunnelAddresses} from '../remote-access/validation.mjs';
 
-const tag = 'PamoFi site:';
+const tag = 'PasoFi site:';
 export function validatePlan(input) {
   object(input, ['serverEndpoint','port','serverPublicKey','routerPublicKey','serverTunnelIp','routerTunnelIp','serverInterface','routerInterface','routerListenPort','routerNetworks','serverNetworks'], 'Site link');
-  const routerInterface = choice(input.routerInterface === undefined ? 'pamofi-service' : input.routerInterface, ['pamofi-service', 'pasofi-service'], 'routerInterface');
+  const routerInterface = choice(input.routerInterface === undefined ? 'pasofi-service' : input.routerInterface, ['pasofi-service', 'pamofi-service'], 'routerInterface');
   endpoint(input.serverEndpoint, 4, 'serverEndpoint');
   listenPort(input.port);
   const routerListenPort = input.routerListenPort === undefined ? input.port : input.routerListenPort;
@@ -31,7 +31,7 @@ function router(p) {
   return ['{',
     '# REVIEW ONLY. A fresh disabled interface and independent local recovery are required.',
     `:if ([:len ${own}] != 1) do={ :error "Create one disabled ${routerInterface} interface first and retain its private key on the router" }`,
-    ':if ([:len [/interface find where name="pamofi-service" or name="pasofi-service"]] != 1) do={ :error "Multiple service interfaces exist; inspect before selecting the site link" }',
+    ':if ([:len [/interface find where name="pasofi-service" or name="pamofi-service"]] != 1) do={ :error "Multiple service interfaces exist; inspect before selecting the site link" }',
     `:if ([/interface wireguard get ${own} disabled] != true) do={ :error "Service interface must be disabled" }`,
     `:if ([/interface wireguard get ${own} public-key] != "${p.routerPublicKey}") do={ :error "Router public key differs from the reviewed plan" }`,
     `:if ([/interface wireguard get ${own} listen-port] != ${p.routerListenPort}) do={ :error "Service interface listen port differs from the reviewed plan" }`,
@@ -40,7 +40,7 @@ function router(p) {
     `:if ([:len [/ipv6 address find where interface="${routerInterface}" and (dynamic=no or link-local=no)]] > 0) do={ :error "Service interface contains unexpected IPv6 addresses" }`,
     ...['/ip route','/ipv6 route'].map(menu => `:if ([:len [${menu} find where gateway="${routerInterface}"]] > 0) do={ :error "Service interface already has routes" }`),
     `:if ([:len [/interface wireguard peers find where public-key="${p.serverPublicKey}"]] > 0) do={ :error "Server peer already exists" }`,
-    ...['/ip address','/ip route','/ipv6 route','/ip firewall filter','/ipv6 firewall filter'].map(menu => `:if ([:len [${menu} find where comment~"^${tag}"]] > 0) do={ :error "Prior site-link configuration exists" }`),
+    ...['/ip address','/ip route','/ipv6 route','/ip firewall filter','/ipv6 firewall filter'].map(menu => `:if ([:len [${menu} find where comment~"^(PasoFi|PamoFi) site:"]] > 0) do={ :error "Prior site-link configuration exists" }`),
     '# Insert guards before existing accepts and FastTrack. Reverse insertion preserves the allow/drop order.',
     first(4, 'input', `action=drop in-interface="${routerInterface}" comment="${tag} deny other service input"`),
     first(4, 'input', `action=accept ${incoming} protocol=udp src-port=1812,1813 connection-state=established,related comment="${tag} RADIUS replies"`),

@@ -1,3 +1,4 @@
+import { lockStaffDecisions } from './identity-compatibility.js';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ type BootstrapInput = { email: string; displayName: string; password: string; re
 // The caller owns the transaction. This uses the same lock as administrator
 // decisions, so no two bootstrap attempts can both pass the empty-state check.
 export async function createFirstAdministrator(client: pg.PoolClient, input: BootstrapInput): Promise<string> {
-  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['pamofi-staff-admin-decisions-v1']);
+  await lockStaffDecisions(client);
   const guard = await client.query("SELECT EXISTS(SELECT 1 FROM staff_bootstrap_guard) OR EXISTS(SELECT 1 FROM staff_users WHERE role='admin') AS already_initialized");
   if (guard.rows[0].already_initialized) throw new Error('First administrator already initialized; bootstrap is permanently closed.');
   if (!strongStaffPassword(input.password, input.email, input.displayName)) throw new Error('Choose a stronger staff password of 18–128 characters.');

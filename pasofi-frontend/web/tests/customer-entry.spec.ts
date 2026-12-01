@@ -61,7 +61,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   const mutations: { method: string; path: string; body: unknown }[] = [];
   let signedOut = false;
   const authorizationUrl = 'https://auth.example.invalid/authorize?state=' + 'e'.repeat(43);
-  const savedPurchaseKey = 'pamofi.operation:customer:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:purchase-details';
+  const savedPurchaseKey = 'pasofi.operation:customer:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:purchase-details';
   const savedPurchase = JSON.stringify({ payload: JSON.stringify({ bundleId: 'flex' }) });
   await page.route('**/api/**', route => {
     const request = route.request(), url = new URL(request.url());
@@ -102,7 +102,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   await notice.getByRole('button', { name: 'Continue as guest', exact: true }).click();
   await expect(page).toHaveURL(/\/#home$/);
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 1 day from an agent', exact: true })).toBeEnabled();
   expect(await page.evaluate(key => sessionStorage.getItem(key), savedPurchaseKey)).toBeNull();
   expect(mutations).toEqual([
     { method: 'POST', path: '/api/onesa/start', body: { returnTo: '/#account' } },
@@ -174,10 +174,10 @@ test('unverified availability cannot enable a published bundle and an explicit r
   });
   await page.goto('/#bundles');
   await expect(page.getByText('Purchase availability is not confirmed', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'flex purchasing is not available' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '5 GB for 1 day purchasing is not available' })).toBeDisabled();
   available = true;
   await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 1 day from an agent', exact: true })).toBeEnabled();
   await expect(page.getByText('Purchase availability is not confirmed', { exact: true })).toHaveCount(0);
 });
 

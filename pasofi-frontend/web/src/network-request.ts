@@ -1,7 +1,7 @@
 // The network authority issues credentials for two minutes. This tab cache
 // carries only an idempotency reference; the server still authorizes every replay.
 export const networkRequestLifetimeMs = 120_000;
-const storageKey = 'pamofi.networkRequest.v1';
+const storageKey = 'pasofi.networkRequest.v1';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type NetworkRequest = { customerId: string; siteId: string; nasId: string; key: string; expiresAt: number };
 function valid(value: unknown): value is NetworkRequest {

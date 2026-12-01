@@ -12,14 +12,14 @@ import { createProxyHandler } from './oracle-proxy.mjs';
 // Exercise the public handler over HTTP and its verified HTTPS upstream. These
 // fixtures contain only synthetic credentials and never use a deployment.
 const baseEnv = {
-  VERCEL: '1', NODEJS_HELPERS: '0', PAMOFI_PUBLIC_ORIGIN: 'https://native.pasofi.test',
-  PAMOFI_ORACLE_API_ORIGIN: 'https://oracle.pasofi.test', PAMOFI_VERCEL_PROXY_TOKEN: randomBytes(32).toString('hex'),
+  VERCEL: '1', NODEJS_HELPERS: '0', PASOFI_PUBLIC_ORIGIN: 'https://native.pasofi.test',
+  PASOFI_ORACLE_API_ORIGIN: 'https://oracle.pasofi.test', PASOFI_VERCEL_PROXY_TOKEN: randomBytes(32).toString('hex'),
 };
-const qualified = { ...baseEnv, PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true', PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' };
+const qualified = { ...baseEnv, PASOFI_NATIVE_CUSTOMER_ENABLED: 'true', PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' };
 const id = '17c4d8af-3950-44e1-84a0-f8b4d38c0862';
 const sessionValue = 'S'.repeat(43);
-const customerCookie = `__Host-pamofi_session=${sessionValue}; Path=/; Secure; HttpOnly; SameSite=Lax`;
-const clearingCookie = '__Host-pamofi_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
+const customerCookie = `__Host-pasofi_session=${sessionValue}; Path=/; Secure; HttpOnly; SameSite=Lax`;
+const clearingCookie = '__Host-pasofi_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
 const capabilityBody = { demo: false, mobileCookies: false, paymentMode: 'production', paymentCheckout: false, vouchers: true, networkAccess: false, receiptPairing: true };
 let directory, cert, oracle, oraclePort, events = [], behavior;
 
@@ -32,7 +32,7 @@ async function close(server) {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 function transport(url, options, callback) {
-  assert.equal(url.origin, baseEnv.PAMOFI_ORACLE_API_ORIGIN);
+  assert.equal(url.origin, baseEnv.PASOFI_ORACLE_API_ORIGIN);
   assert.equal(options.rejectUnauthorized, true);
   return httpsRequest(url, { ...options, hostname: '127.0.0.1', port: oraclePort, servername: 'oracle.pasofi.test', ca: cert }, callback);
 }
@@ -59,8 +59,8 @@ async function withProxy(options, run) {
   const server = httpServer(createProxyHandler({ env: qualified, request: transport, ...options }));
   const port = await listen(server);
   const call = (path, { method = 'GET', headers = {}, body, rawHeaders } = {}) => new Promise((resolve, reject) => {
-    const outgoing = { host: 'native.pasofi.test', origin: baseEnv.PAMOFI_PUBLIC_ORIGIN,
-      'x-vercel-forwarded-for': '192.0.2.10', 'x-pasofi-native-customer': '1', ...headers };
+    const outgoing = { host: 'native.pasofi.test', origin: baseEnv.PASOFI_PUBLIC_ORIGIN,
+      'x-vercel-forwarded-for': '192.0.2.10', 'x-pasofi-native-customer': '1', 'x-pasofi-cookie-version': '2', ...headers };
     if (body !== undefined) outgoing['content-length'] = String(Buffer.byteLength(body));
     for (const key of Object.keys(outgoing)) if (outgoing[key] === undefined) delete outgoing[key];
     const request = httpRequest({ hostname: '127.0.0.1', port, path, method,
@@ -79,15 +79,15 @@ function privateResponse(response) {
   assert.equal(response.headers['vercel-cdn-cache-control'], 'no-store');
   assert.equal(response.headers['access-control-allow-origin'], undefined);
   assert.equal(response.headers['access-control-allow-credentials'], undefined);
-  assert.equal(response.headers['x-pamofi-proxy-token'], undefined);
-  assert(!response.body.includes(baseEnv.PAMOFI_VERCEL_PROXY_TOKEN));
+  assert.equal(response.headers['x-pasofi-proxy-token'], undefined);
+  assert(!response.body.includes(baseEnv.PASOFI_VERCEL_PROXY_TOKEN));
 }
 function json(res, body, status = 200, headers = {}) { res.writeHead(status, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); }
 
 test('native customer protocol is closed unless both deployment gates are exactly true', async () => {
-  for (const patch of [{}, { PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true' }, { PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' },
-    { PAMOFI_NATIVE_CUSTOMER_ENABLED: 'TRUE', PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' },
-    { PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true', PAMOFI_NATIVE_CUSTOMER_QUALIFIED: '1' }]) {
+  for (const patch of [{}, { PASOFI_NATIVE_CUSTOMER_ENABLED: 'true' }, { PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' },
+    { PASOFI_NATIVE_CUSTOMER_ENABLED: 'TRUE', PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' },
+    { PASOFI_NATIVE_CUSTOMER_ENABLED: 'true', PASOFI_NATIVE_CUSTOMER_QUALIFIED: '1' }]) {
     await withProxy({ env: { ...baseEnv, ...patch } }, async call => {
       for (const method of ['GET', 'POST', 'DELETE']) {
         const result = await call('/api/session', { method });
@@ -120,7 +120,7 @@ test('native clients can read the public catalogue without an enabled session tr
   await withProxy({ env: baseEnv }, async call => {
     const catalogue = { products: [{ id: 'mini', price_minor: 50, currency: 'USD', byte_limit: '2000000000', validity_seconds: 259200 }], candidate: false };
     behavior = (_req, res) => json(res, catalogue);
-    const result = await call('/api/gateway?__pamofi_path=bundles', { headers: { cookie: `__Host-pamofi_session=${sessionValue}` } });
+    const result = await call('/api/gateway?__pasofi_path=bundles', { headers: { cookie: `__Host-pasofi_session=${sessionValue}` } });
     assert.equal(result.status, 200);
     assert.deepEqual(JSON.parse(result.body), catalogue);
     assert.equal(events.length, 1);
@@ -137,14 +137,14 @@ test('native clients can read the public catalogue without an enabled session tr
 
 test('every native request including capability reads requires exact origin, host and one marker', async () => {
   await withProxy({}, async call => {
-    for (const headers of [{ origin: undefined }, { origin: 'https://wrong.pasofi.test' }, { origin: `${baseEnv.PAMOFI_PUBLIC_ORIGIN}/` },
+    for (const headers of [{ origin: undefined }, { origin: 'https://wrong.pasofi.test' }, { origin: `${baseEnv.PASOFI_PUBLIC_ORIGIN}/` },
       { host: 'oracle.pasofi.test' }, { host: 'native.pasofi.test:443' }]) {
       const result = await call('/api/capabilities', { headers }); assert.equal(result.status, 403); privateResponse(result);
     }
     for (const marker of ['', 'true', '01', '1, 1']) {
       const result = await call('/api/capabilities', { headers: { 'x-pasofi-native-customer': marker } }); assert.equal(result.status, 400); privateResponse(result);
     }
-    for (const [name, value] of [['X-PasoFi-Native-Customer', '1'], ['Origin', baseEnv.PAMOFI_PUBLIC_ORIGIN], ['Host', 'native.pasofi.test'], ['X-Vercel-Forwarded-For', '192.0.2.11']]) {
+    for (const [name, value] of [['X-PasoFi-Native-Customer', '1'], ['Origin', baseEnv.PASOFI_PUBLIC_ORIGIN], ['Host', 'native.pasofi.test'], ['X-Vercel-Forwarded-For', '192.0.2.11']]) {
       const result = await call('/api/capabilities', { rawHeaders: [name, value] }); assert.equal(result.status, 400); privateResponse(result);
     }
     assert.equal(events.length, 0);
@@ -157,7 +157,7 @@ test('native marker cannot authorize staff, admin, internal, callback, demo-conf
       ['GET', `/api/staff/invoices/${id}/pdf`], ['GET', '/api/admin/routers'], ['POST', `/api/admin/routers/${id}/changes`],
       ['GET', '/api/internal/v1/session'], ['POST', '/api/callbacks/stripe'], ['POST', `/api/orders/${id}/demo-confirm`], ['HEAD', '/api/capabilities']];
     for (const [method, path] of denied) {
-      for (const target of [path, `/api/gateway?__pamofi_path=${path.slice(5)}`]) {
+      for (const target of [path, `/api/gateway?__pasofi_path=${path.slice(5)}`]) {
         const result = await call(target, { method }); assert.equal(result.status, 404, `${method} ${target}`); privateResponse(result);
       }
     }
@@ -177,7 +177,7 @@ test('customer session, recovery, purchases, vouchers, network and invoices reta
       ['GET', '/api/network/session'], ['POST', '/api/network/credentials'], ['POST', '/api/network/disconnect'],
       ['GET', '/api/customer/invoices'], ['GET', `/api/customer/invoices/${id}`], ['POST', '/api/invoice-downloads']];
     for (const [method, path] of allowed) {
-      const result = await call(`/api/gateway?__pamofi_path=${path.slice(5)}&path=${path.slice(5)}`, { method });
+      const result = await call(`/api/gateway?__pasofi_path=${path.slice(5)}&path=${path.slice(5)}`, { method });
       assert.equal(result.status, 200, `${method} ${path}`); assert.equal(events.at(-1).path, path); assert.equal(events.at(-1).method, method);
     }
     const beforeCount = events.length;
@@ -195,7 +195,7 @@ test('native queries are bounded per customer route after the real Vercel rewrit
       `/api/customer/invoices?limit=25&offset=0&saleId=${id}&orderId=${id}`, '/api/help?q=How+do+I+connect%3F'];
     for (const path of accepted) {
       const queryAt = path.indexOf('?'), name = path.slice(5, queryAt), query = path.slice(queryAt + 1);
-      const result = await call(`/api/gateway?__pamofi_path=${name}&path=${name}&${query}`);
+      const result = await call(`/api/gateway?__pasofi_path=${name}&path=${name}&${query}`);
       assert.equal(result.status, 200, path); assert.equal(events.at(-1).path, path);
     }
     const count = events.length;
@@ -217,10 +217,10 @@ test('native queries are bounded per customer route after the real Vercel rewrit
 test('native activity reads preserve private custody and require the exclusive bounded activity query', async () => {
   await withProxy({}, async call => {
     for (const query of ['view=activity', 'view=activity&limit=1', 'view=activity&offset=0', 'view=activity&limit=100&offset=1000000']) {
-      const result = await call(`/api/gateway?__pamofi_path=usage&${query}`, { headers: { cookie: `__Host-pamofi_session=${sessionValue}` } });
+      const result = await call(`/api/gateway?__pasofi_path=usage&${query}`, { headers: { cookie: `__Host-pasofi_session=${sessionValue}` } });
       assert.equal(result.status, 200, query); privateResponse(result);
       assert.equal(events.at(-1).path, `/api/usage?${query}`);
-      assert.equal(events.at(-1).headers.cookie, `__Host-pamofi_session=${sessionValue}`);
+      assert.equal(events.at(-1).headers.cookie, `__Host-pasofi_session=${sessionValue}`);
     }
     const count = events.length;
     for (const query of ['view=other', 'view=activity&limit=0', 'view=activity&limit=101', 'view=activity&offset=-1',
@@ -239,19 +239,19 @@ test('native forwards only customer cookie and the platform client IP, with no m
     const body = '{"code":"SYNTHETICVOUCHER"}';
     const result = await call('/api/vouchers/redeem', { method: 'POST', body, headers: {
       'content-type': 'application/json', 'idempotency-key': 'R'.repeat(43),
-      cookie: `__Host-pamofi_staff_session=staff; __Host-pamofi_session=${sessionValue}; __Host-pamofi_staff_challenge=challenge; unrelated=value`,
-      authorization: 'Bearer synthetic', 'x-internal-secret': 'synthetic', 'x-pamofi-proxy-token': 'synthetic',
-      'x-pamofi-client-ip': '203.0.113.99', 'x-forwarded-for': '203.0.113.98', 'x-real-ip': '203.0.113.97',
+      cookie: `__Host-pasofi_staff_session=staff; __Host-pasofi_session=${sessionValue}; __Host-pasofi_staff_challenge=challenge; unrelated=value`,
+      authorization: 'Bearer synthetic', 'x-internal-secret': 'synthetic', 'x-pasofi-proxy-token': 'synthetic',
+      'x-pasofi-client-ip': '203.0.113.99', 'x-forwarded-for': '203.0.113.98', 'x-real-ip': '203.0.113.97',
     } });
     assert.equal(result.status, 200); privateResponse(result); assert.equal(events.length, 1);
-    const event = events[0]; assert.equal(event.body, body); assert.equal(event.headers.cookie, `__Host-pamofi_session=${sessionValue}`);
-    assert.equal(event.headers['x-pamofi-client-ip'], '192.0.2.10'); assert.equal(event.headers['idempotency-key'], 'R'.repeat(43));
-    assert.equal(event.headers.origin, baseEnv.PAMOFI_PUBLIC_ORIGIN);
+    const event = events[0]; assert.equal(event.body, body); assert.equal(event.headers.cookie, `__Host-pasofi_session=${sessionValue}`);
+    assert.equal(event.headers['x-pasofi-client-ip'], '192.0.2.10'); assert.equal(event.headers['idempotency-key'], 'R'.repeat(43));
+    assert.equal(event.headers.origin, baseEnv.PASOFI_PUBLIC_ORIGIN);
     for (const name of ['authorization', 'x-internal-secret', 'x-forwarded-for', 'x-real-ip', 'x-pasofi-native-customer']) assert.equal(event.headers[name], undefined);
-    for (const options of [{ headers: { cookie: '__Host-pamofi_session=a; __Host-pamofi_session=b' } },
-      { headers: { cookie: `__Host-pamofi_session=${sessionValue}` }, rawHeaders: ['Cookie', '__Host-pamofi_session=other'] },
+    for (const options of [{ headers: { cookie: '__Host-pasofi_session=a; __Host-pasofi_session=b' } },
+      { headers: { cookie: `__Host-pasofi_session=${sessionValue}` }, rawHeaders: ['Cookie', '__Host-pasofi_session=other'] },
       { headers: { 'x-vercel-forwarded-for': '192.0.2.10, 203.0.113.1' } },
-      { headers: { 'x-vercel-forwarded-for': undefined, 'x-pamofi-client-ip': '192.0.2.10' } }]) {
+      { headers: { 'x-vercel-forwarded-for': undefined, 'x-pasofi-client-ip': '192.0.2.10' } }]) {
       const rejected = await call('/api/session', options); assert.equal(rejected.status, 400); privateResponse(rejected);
     }
     assert.equal(events.length, 1);
@@ -291,14 +291,14 @@ test('only successful account transitions can set one strict native customer coo
 
 test('native refuses staff, duplicate, cross-domain, insecure and malformed upstream cookies without leaking any cookie', async () => {
   await withProxy({}, async call => {
-    for (const cookies of [[customerCookie, customerCookie], [customerCookie, '__Host-pamofi_staff_session=staff; Path=/; Secure; HttpOnly; SameSite=Lax'],
-      ['__Host-pamofi_staff_session=staff; Path=/; Secure; HttpOnly; SameSite=Lax'], [customerCookie + '; Domain=native.pasofi.test'],
+    for (const cookies of [[customerCookie, customerCookie], [customerCookie, '__Host-pasofi_staff_session=staff; Path=/; Secure; HttpOnly; SameSite=Lax'],
+      ['__Host-pasofi_staff_session=staff; Path=/; Secure; HttpOnly; SameSite=Lax'], [customerCookie + '; Domain=native.pasofi.test'],
       [customerCookie.replace('Secure;', '')], [customerCookie.replace('HttpOnly;', '')], [customerCookie.replace('Path=/', 'Path=/api')],
       [customerCookie.replace('SameSite=Lax', 'SameSite=None')], [customerCookie + '; Path=/'], [customerCookie.replace(sessionValue, 'invalid')]]) {
       behavior = (_req, res) => json(res, { customerId: id }, 201, { 'set-cookie': cookies });
       const result = await call('/api/session', { method: 'POST' }); assert.equal(result.status, 502); assert.equal(result.headers['set-cookie'], undefined); privateResponse(result);
     }
-    for (const cookie of [clearingCookie.replace('__Host-pamofi_session=', '__Host-pamofi_session'),
+    for (const cookie of [clearingCookie.replace('__Host-pasofi_session=', '__Host-pasofi_session'),
       clearingCookie.replace('Max-Age=0', 'Max-Age=3600'),
       clearingCookie.replace('Max-Age=0', 'Expires=Thu, 01 Jan 2099 00:00:00 GMT')]) {
       behavior = (_req, res) => { res.writeHead(204, { 'set-cookie': cookie }); res.end(); };
@@ -310,7 +310,7 @@ test('native refuses staff, duplicate, cross-domain, insecure and malformed upst
 test('native redirects never forward credentials to a second destination or expose redirect cookies', async () => {
   await withProxy({}, async call => {
     behavior = (_req, res) => { res.writeHead(307, { location: 'https://elsewhere.test/api/session', 'set-cookie': customerCookie, 'content-type': 'application/json' }); res.end('{}'); };
-    const result = await call('/api/session', { method: 'POST', headers: { cookie: `__Host-pamofi_session=${sessionValue}` } });
+    const result = await call('/api/session', { method: 'POST', headers: { cookie: `__Host-pasofi_session=${sessionValue}` } });
     assert.equal(result.status, 502); assert.equal(events.length, 1); assert.equal(result.headers.location, undefined); assert.equal(result.headers['set-cookie'], undefined); privateResponse(result);
   });
 });
@@ -349,14 +349,71 @@ test('native Onesa availability stays read-only, qualified and outside browser O
     assert.equal(events.length,0);
   });
   await withProxy({},async call=>{
-    behavior=(_req,res)=>json(res,{origin:baseEnv.PAMOFI_PUBLIC_ORIGIN,handoff:true});
+    behavior=(_req,res)=>json(res,{origin:baseEnv.PASOFI_PUBLIC_ORIGIN,handoff:true});
     const response=await call('/api/onesa/availability');
     assert.equal(response.status,200);
-    assert.deepEqual(JSON.parse(response.body),{origin:baseEnv.PAMOFI_PUBLIC_ORIGIN,handoff:true});
+    assert.deepEqual(JSON.parse(response.body),{origin:baseEnv.PASOFI_PUBLIC_ORIGIN,handoff:true});
     assert.equal(response.headers['set-cookie'],undefined);privateResponse(response);
     const forwarded=events.length;
     assert.equal((await call('/api/onesa/availability?redirect=https%3A%2F%2Fforeign.invalid')).status,400);
     for(const path of ['/api/onesa/start','/api/onesa/complete'])assert.equal((await call(path,{method:'POST',body:'{}',headers:{'content-type':'application/json'}})).status,404);
     assert.equal(events.length,forwarded,'native bridge cannot initiate or complete browser-bound OIDC');
+  });
+});
+
+test('old and upgraded native builds retain one approved session cookie during the upstream rename', async () => {
+  const oldCookie = customerCookie.replace('__Host-pasofi_session', '__Host-pamofi_session');
+  const oldClear = clearingCookie.replace('__Host-pasofi_session', '__Host-pamofi_session');
+  await withProxy({}, async call => {
+    for (const [headers, expected] of [[{ 'x-pasofi-cookie-version': undefined }, oldCookie], [{}, customerCookie]]) {
+      for (const cookies of [[customerCookie], [oldCookie], [oldClear, customerCookie], [customerCookie, oldClear]]) {
+        behavior = (_req, res) => json(res, {}, 201, { 'set-cookie': cookies });
+        const response = await call('/api/session', { method: 'POST', headers });
+        assert.equal(response.status, 201);
+        assert.deepEqual(response.headers['set-cookie'], [expected]);
+      }
+    }
+    for (const cookies of [[oldCookie, customerCookie], [customerCookie, oldClear.replace('Max-Age=0', 'Max-Age=9')]]) {
+      behavior = (_req, res) => json(res, {}, 201, { 'set-cookie': cookies });
+      assert.equal((await call('/api/session', { method: 'POST' })).status, 502);
+    }
+    behavior = (_req, res) => { res.writeHead(204, { 'set-cookie': [oldClear, clearingCookie] }); res.end(); };
+    assert.deepEqual((await call('/api/session', { method: 'DELETE' })).headers['set-cookie'], [clearingCookie]);
+    assert.deepEqual((await call('/api/session', { method: 'DELETE', headers: { 'x-pasofi-cookie-version': undefined } })).headers['set-cookie'], [oldClear]);
+    assert.equal((await call('/api/session', { headers: { 'x-pasofi-cookie-version': '3' } })).status, 400);
+  });
+});
+
+test('current request credentials take precedence, including an empty canonical credential', async () => {
+  await withProxy({}, async call => {
+    for (const [cookie, expected] of [
+      ['__Host-pamofi_session=old', '__Host-pamofi_session=old'],
+      ['__Host-pamofi_session=old; __Host-pasofi_session=', '__Host-pasofi_session='],
+      ['__Host-pasofi_session=current; __Host-pamofi_session=old', '__Host-pasofi_session=current'],
+    ]) {
+      assert.equal((await call('/api/access', { headers: { cookie } })).status, 200);
+      assert.equal(events.at(-1).headers.cookie, expected);
+    }
+  });
+});
+
+test('old deployment keys work until migrated and canonical values win independently', async () => {
+  const earlier = Object.fromEntries(Object.entries(qualified).map(([key, value]) => [key.replace(/^PASOFI_/, 'PAMOFI_'), value]));
+  await withProxy({ env: earlier }, async call => assert.equal((await call('/api/session')).status, 200));
+  await withProxy({ env: { ...earlier, PASOFI_NATIVE_CUSTOMER_QUALIFIED: 'false' } },
+    async call => assert.equal((await call('/api/session')).status, 503));
+  await withProxy({ env: { ...earlier, PASOFI_VERCEL_PROXY_TOKEN: '' } },
+    async call => assert.equal((await call('/api/bundles')).status, 503));
+});
+
+test('browser logout clears a previous cookie even when the canonical credential superseded it upstream', async () => {
+  await withProxy({}, async call => {
+    behavior = (_req, res) => { res.writeHead(204, { 'set-cookie': clearingCookie }); res.end(); };
+    const response = await call('/api/session', { method: 'DELETE', headers: {
+      'x-pasofi-native-customer': undefined, cookie: '__Host-pasofi_session=active; __Host-pamofi_session=previous-account',
+    } });
+    assert.equal(response.status, 204);
+    assert.equal(events.at(-1).headers.cookie, '__Host-pasofi_session=active');
+    assert.deepEqual(response.headers['set-cookie'], [clearingCookie, clearingCookie.replace('__Host-pasofi_session', '__Host-pamofi_session')]);
   });
 });

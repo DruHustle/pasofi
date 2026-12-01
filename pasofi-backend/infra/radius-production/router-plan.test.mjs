@@ -17,7 +17,7 @@ test('router RADIUS plan is disabled, source-bound and contains no secret',()=>{
   assert.match(plan,/secret=\$radiusSecret disabled=yes/);
   assert.ok(plan.indexOf('RADIUS secret checksum mismatch')<plan.indexOf('/radius add'));
   assert.doesNotMatch(plan,/\/ip hotspot add|disabled=no comment=/);
-  assert.match(plan,/wireguard find where name="pamofi-service" and disabled=no/);
+  assert.match(plan,/wireguard find where name="pasofi-service" and disabled=no/);
   for(const bad of [{site:'../escape'},{serverIp:'8.8.8.8'},{routerIp:'10.77.254.1'},{secretHash:'bad'},
     ...['bridge','ether1','pasofi-service"; /system reboot','pasofi-service\n','',null,23].map(routerInterface=>({routerInterface}))])assert.throws(()=>buildRouterPlan({site:'site01',serverIp:'10.77.254.1',routerIp:'10.77.254.2',secretHash,...bad}));
 });
@@ -33,7 +33,7 @@ test('the site-two RADIUS client uses the explicitly selected service interface'
 });
 
 test('CLI handles a single newline without exposing or overwriting the secret',async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'pamofi-router-radius-'));
+  const dir=await mkdtemp(join(tmpdir(),'pasofi-router-radius-'));
   try {
     const secret='b'.repeat(64),file=join(dir,'secret'),out=join(dir,'review.rsc');
     await writeFile(file,secret+'\n',{mode:0o600});

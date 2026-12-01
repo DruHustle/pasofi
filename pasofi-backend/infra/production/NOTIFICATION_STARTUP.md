@@ -7,7 +7,7 @@ message. Installation and the first actual guarded lifecycle remain separate
 operator actions. Do not infer host/systemd/container acceptance from offline
 Python tests.
 
-The fixed scope is project `pamofi-production`, service `notification`, through
+The fixed scope is project `pasofi-production`, service `notification`, through
 `unix:///var/run/docker.sock`. Preserve the currently observed immutable image,
 all unrelated application settings, the internal services/database attachments,
 mounts, security options and resource limits. The existing channel capability
@@ -55,7 +55,7 @@ The directory contains:
 | `origin.json` | Root-owned 0600 JSON with `before` and `prepared`, each the full canonical `release-deploy.py origin_record` result |
 | `manifest.json` | Root-owned 0600 manifest described below |
 | `startup-attempt.json` | Created atomically by the helper before any runtime action; never manually fabricate/delete uncertain state |
-| `.pasofi-release-pamofi-production.lock` | Same origin deployment lock used by release-deploy; all future notification lifecycle changes must honor it |
+| `.pasofi-release-pasofi-production.lock` | Same origin deployment lock used by release-deploy; all future notification lifecycle changes must honor it |
 
 The canonical origin records contain `service`, `container_id`, `image_id`,
 `config_hash`, `runtime_sha256`, `working_directory`, ordered `compose_files`,
@@ -72,7 +72,7 @@ values and must be derived from fresh private observations:
 ```json
 {
   "version": 1,
-  "project": "pamofi-production",
+  "project": "pasofi-production",
   "service": "notification",
   "containerId": "<64-character prepared container ID>",
   "imageId": "sha256:<existing immutable image ID>",
@@ -85,9 +85,9 @@ values and must be derived from fresh private observations:
   },
   "staticSha256": "<digest of stable_container(prepared inspect)>",
   "networks": {
-    "pamofi-production_database": {"id": "<network ID>", "sha256": "<network projection digest>"},
-    "pamofi-production_services": {"id": "<network ID>", "sha256": "<network projection digest>"},
-    "pamofi-production_invoice_egress": {"id": "<network ID>", "sha256": "<network projection digest>"}
+    "pasofi-production_database": {"id": "<network ID>", "sha256": "<network projection digest>"},
+    "pasofi-production_services": {"id": "<network ID>", "sha256": "<network projection digest>"},
+    "pasofi-production_invoice_egress": {"id": "<network ID>", "sha256": "<network projection digest>"}
   },
   "inputs": [{"path": "<actual read-only mounted file>", "sha256": "<file hash>", "uid": 0, "gid": 0, "mode": 256}],
   "originEvidence": {"path": "/var/lib/onesa/pasofi-invoice-delivery/notification/origin.json", "sha256": "<origin file hash>"}
@@ -127,7 +127,7 @@ credential directory is used.
 
 Install the exact reviewed `invoice-egress.py` as root-owned mode 0755 at
 `/usr/local/sbin/pasofi-invoice-egress`. The startup source pins its SHA-256 to
-`5a4f7f5cbe7e572849a927d92430a15cb91f671b3d2bfe232b593d7bbe687cf7`;
+`625b65e539d5d0a03cd72c0a74ec4f86a81ed64e15433d1228700ad9a3145179`;
 do not replace either helper with an unreviewed version. Install
 `notification-startup.py` as root-owned mode 0755 at
 `/usr/local/sbin/pasofi-notification-startup`, and install the adjacent startup

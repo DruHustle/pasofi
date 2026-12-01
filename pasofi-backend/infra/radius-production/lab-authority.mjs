@@ -2,7 +2,7 @@
 import {createServer} from 'node:https';
 import {readFileSync,appendFileSync} from 'node:fs';
 import {timingSafeEqual} from 'node:crypto';
-if(process.env.PAMOFI_RADIUS_TRANSPORT_LAB!=='disposable-fixture')throw Error('Lab fixture is disabled');
+if(process.env.PASOFI_RADIUS_TRANSPORT_LAB!=='disposable-fixture')throw Error('Lab fixture is disabled');
 const expected=Buffer.from(readFileSync('/run/secrets/radius_client_fingerprint','utf8').trim(),'hex');
 const record=event=>appendFileSync('/lab-events/events.jsonl',JSON.stringify(event)+'\n');
 const server=createServer({key:readFileSync('/run/secrets/radius_server_key'),cert:readFileSync('/run/secrets/radius_server_cert'),ca:readFileSync('/run/secrets/radius_ca'),requestCert:true,rejectUnauthorized:true},(request,response)=>{
@@ -12,7 +12,7 @@ const server=createServer({key:readFileSync('/run/secrets/radius_server_key'),ce
   request.on('data',chunk=>{length+=chunk.length;if(length>16384)request.destroy();else body+=chunk;});
   request.on('end',()=>{
     let payload;try{payload=JSON.parse(body);}catch{response.writeHead(400);response.end();return;}
-    const name=request.headers['x-pamofi-nas'];
+    const name=request.headers['x-pasofi-nas'];
     record({result:'received',nas:name,path:request.url});
     if(name!=='nas_a'){response.writeHead(401,{'content-type':'application/json'});response.end('{"error":"rejected"}');return;}
     if(request.method==='POST'&&request.url==='/radius/authorize'&&payload['User-Name']?.value?.[0]==='fixture_user_123456'&&payload['User-Password']?.value?.[0]==='fixture_password_32_characters_safe'){

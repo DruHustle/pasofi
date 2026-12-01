@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { createHmac } from 'node:crypto';
 
-const service = process.env.PAMOFI_SERVICE, short = service === 'prepaid-access' ? 'prepaid' : service;
+const service = process.env.PASOFI_SERVICE, short = service === 'prepaid-access' ? 'prepaid' : service;
 assert.notEqual(process.getuid(), 0);
 assert.equal(process.env.DATABASE_URL, undefined);
 const url = new URL((await readFile(process.env.DATABASE_URL_FILE, 'utf8')).trim());

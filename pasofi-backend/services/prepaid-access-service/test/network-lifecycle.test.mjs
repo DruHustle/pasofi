@@ -9,10 +9,10 @@ const foreignGrant='33333333-3333-4333-8333-333333333333';
 const origin='https://pasofi.example.test';
 
 test('pausing new network access preserves authenticated session reads and own-grant termination',async()=>{
-  const names=['PAMOFI_CUSTOMER_NETWORK_ENABLED','PAMOFI_RADIUS_QUALIFIED','INTERNAL_RADIUS_ENABLED','INTERNAL_NETWORK_SECRET','NETWORK_URL'];
+  const names=['PASOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_RADIUS_QUALIFIED','INTERNAL_RADIUS_ENABLED','INTERNAL_NETWORK_SECRET','NETWORK_URL'];
   const saved=Object.fromEntries(names.map(name=>[name,process.env[name]]));
   for(const name of names)delete process.env[name];
-  process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';
+  process.env.PASOFI_CUSTOMER_NETWORK_ENABLED='false';
   const statements=[];
   let state='active';
   const pool={async query(sql,params){

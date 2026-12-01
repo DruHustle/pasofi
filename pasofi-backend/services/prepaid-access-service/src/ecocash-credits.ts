@@ -156,7 +156,7 @@ async function applyToExisting(client: PoolClient, row: CreditRow, keys: Deliver
 
 export async function ingestEcoCashMerchantCredit(pool: Pool, keys: DeliveryKeys, config: EcoCashCreditConfig,
   envelope: EcoCashMerchantEnvelope, verifier: EcoCashMerchantVerifier | null): Promise<Outcome> {
-  if (process.env.PAMOFI_ECOCASH_MERCHANT_CREDITS_ENABLED !== 'true') throw Error('ecocash_merchant_credits_disabled');
+  if (process.env.PASOFI_ECOCASH_MERCHANT_CREDITS_ENABLED !== 'true') throw Error('ecocash_merchant_credits_disabled');
   // The provider feed and production voucher delivery still require qualification.
   // This boundary exercises the existing simulation ledger with synthetic envelopes.
   if (process.env.APP_ENV !== 'demo' || process.env.NODE_ENV !== 'development') throw Error('isolated_demo_required');

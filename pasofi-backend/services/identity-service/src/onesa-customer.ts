@@ -259,7 +259,7 @@ export function configureOnesaCustomer(demo: boolean, allowed: (value: string | 
 }
 export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null, demo: boolean, onesa: OnesaCustomer | null) {
   const flowCookie = demo ? 'pasofi_demo_onesa_customer_flow' : '__Host-pasofi_onesa_customer_flow';
-  const sessionCookie = demo ? 'pamofi_demo_session' : '__Host-pamofi_session';
+  const sessionCookie = demo ? 'pasofi_demo_session' : '__Host-pasofi_session';
   const attributes = { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax' as const };
   const signingKey = mfaKey(demo);
   const signature = (id:string) => createHmac('sha256', signingKey!).update('pasofi-onesa-browser-rate:'+id).digest();

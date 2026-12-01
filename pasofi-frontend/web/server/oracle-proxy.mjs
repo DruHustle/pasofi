@@ -106,8 +106,16 @@ const nativeCustomerRules = [
 ];
 const BODY_LIMIT = 32 * 1024;
 const RESPONSE_LIMIT = 1024 * 1024;
-const cookieNames = new Set(['__Host-pamofi_session', '__Host-pamofi_staff_session', '__Host-pamofi_staff_challenge', '__Host-pasofi_onesa_flow', '__Host-pasofi_onesa_customer_flow']);
-const nativeCookieNames = new Set(['__Host-pamofi_session']);
+const sessionCookie = '__Host-pasofi_session';
+const previousSessionCookie = '__Host-pamofi_session';
+const previousCookies = new Map([
+  [previousSessionCookie, sessionCookie],
+  ['__Host-pamofi_staff_session', '__Host-pasofi_staff_session'],
+  ['__Host-pamofi_staff_challenge', '__Host-pasofi_staff_challenge'],
+]);
+const cookieNames = new Set([...previousCookies.keys(), ...previousCookies.values(),
+  '__Host-pasofi_onesa_flow', '__Host-pasofi_onesa_customer_flow']);
+const nativeCookieNames = new Set([sessionCookie, previousSessionCookie]);
 
 class ProxyError extends Error {
   constructor(status, code) { super(code); this.status = status; this.code = code; }
@@ -124,18 +132,20 @@ function origin(value) {
 }
 
 function configuration(env) {
-  if (env.VERCEL !== '1' || env.NODEJS_HELPERS !== '0' || typeof env.PAMOFI_VERCEL_PROXY_TOKEN !== 'string' || !/^[0-9a-f]{64}$/.test(env.PAMOFI_VERCEL_PROXY_TOKEN)) {
+  const setting = name => Object.hasOwn(env, 'PASOFI_' + name) ? env['PASOFI_' + name] : env['PAMOFI_' + name];
+  const token = setting('VERCEL_PROXY_TOKEN');
+  if (env.VERCEL !== '1' || env.NODEJS_HELPERS !== '0' || typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) {
     throw new ProxyError(503, 'api_unconfigured');
   }
-  const upstream = origin(env.PAMOFI_ORACLE_API_ORIGIN), frontend = origin(env.PAMOFI_PUBLIC_ORIGIN);
+  const upstream = origin(setting('ORACLE_API_ORIGIN')), frontend = origin(setting('PUBLIC_ORIGIN'));
   let aliases;
   try { aliases = env.PASOFI_PUBLIC_ORIGIN_ALIASES ? JSON.parse(env.PASOFI_PUBLIC_ORIGIN_ALIASES) : []; }
   catch { throw new ProxyError(503, 'api_unconfigured'); }
   if (!Array.isArray(aliases) || aliases.length > 3) throw new ProxyError(503, 'api_unconfigured');
   const frontends = [frontend, ...aliases.map(origin)];
   if (frontends.some(value => upstream.origin === value.origin)) throw new ProxyError(503, 'api_unconfigured');
-  return { upstream, frontends, token: env.PAMOFI_VERCEL_PROXY_TOKEN,
-    nativeCustomerEnabled: env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true' };
+  return { upstream, frontends, token,
+    nativeCustomerEnabled: setting('NATIVE_CUSTOMER_ENABLED') === 'true' && setting('NATIVE_CUSTOMER_QUALIFIED') === 'true' };
 }
 
 function header(req, name, limit = 8192) {
@@ -175,7 +185,7 @@ export function publicRoute(rawUrl, method) {
     const equals = part.indexOf('='), key = equals < 0 ? part : part.slice(0, equals), value = equals < 0 ? '' : part.slice(equals + 1);
     let decoded;
     try { decoded = decodeURIComponent(key.replace(/\+/g, ' ')); } catch { throw new ProxyError(400, 'invalid_request'); }
-    if (decoded === '__pamofi_path' || decoded === 'path') {
+    if (decoded === '__pasofi_path' || decoded === '__pamofi_path' || decoded === 'path') {
       // Vercel appends the named :path* source capture as `path` in
       // addition to our explicit rewrite parameter. Neither is application data.
       try { (decoded === 'path' ? sourcePaths : rewritten).push(decodeURIComponent(value.replace(/\+/g, ' '))); }
@@ -277,11 +287,28 @@ function publicCookies(value, allowedNames = cookieNames) {
     if (seen.has(name)) throw new ProxyError(400, 'invalid_request');
     seen.add(name); kept.push(trimmed);
   }
-  return kept.length ? kept.join('; ') : undefined;
+  const selected = kept.filter(pair => {
+    const canonical = previousCookies.get(pair.slice(0, pair.indexOf('=')));
+    return !canonical || !seen.has(canonical);
+  });
+  return selected.length ? selected.join('; ') : undefined;
+}
+
+function retirePreviousBrowserCookies(cookies, incoming) {
+  if (!incoming || !cookies.length) return cookies;
+  const presented = new Set(incoming.split(';').map(pair => pair.trim().split('=', 1)[0]));
+  const issued = new Set(cookies.map(cookie => cookie.split('=', 1)[0]));
+  const result = [...cookies];
+  for (const [previous, canonical] of previousCookies) {
+    if (presented.has(previous) && issued.has(canonical) && !issued.has(previous)) {
+      result.push(previous + '=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0');
+    }
+  }
+  return result;
 }
 
 function validateCookies(cookies, nativeCustomer = false) {
-  if (!Array.isArray(cookies) || cookies.length > (nativeCustomer ? 1 : 8)) throw new ProxyError(502, 'upstream_unavailable');
+  if (!Array.isArray(cookies) || cookies.length > (nativeCustomer ? 2 : 8)) throw new ProxyError(502, 'upstream_unavailable');
   const allowedNames = nativeCustomer ? nativeCookieNames : cookieNames;
   for (const cookie of cookies) {
     if (typeof cookie !== 'string' || cookie.length > 8192 || /[\r\n\0]/.test(cookie)) throw new ProxyError(502, 'upstream_unavailable');
@@ -296,23 +323,37 @@ function validateCookies(cookies, nativeCustomer = false) {
   return cookies;
 }
 
-function validateNativeCookieTransition(path, method, response) {
+function isExpiredSession(cookie, name) {
+  const [pair, ...attributes] = cookie.split(';').map(part => part.trim());
+  if (pair !== name + '=') return false;
+  const fields = attributes.map(value => value.toLowerCase());
+  const age = fields.find(value => value.startsWith('max-age='));
+  const expires = fields.find(value => value.startsWith('expires='));
+  return age === 'max-age=0' || (age === undefined && expires !== undefined && Date.parse(expires.slice(8)) <= Date.now());
+}
+
+function validateNativeCookieTransition(path, method, response, version) {
   if (!response.cookies.length) return;
   const creating = method === 'POST' && ((path === '/api/session' && [200, 201].includes(response.status)) ||
     (['/api/recovery', '/api/handoff/redeem', '/api/onesa/native-session'].includes(path) && response.status === 200));
   const clearing = method === 'DELETE' && path === '/api/session' && response.status === 204;
-  const parts = response.cookies[0].split(';').map(part => part.trim());
-  if (!parts[0].startsWith('__Host-pamofi_session=')) throw new ProxyError(502, 'upstream_unavailable');
-  const value = parts[0].slice('__Host-pamofi_session='.length);
-  if (creating && /^[A-Za-z0-9_-]{43}$/.test(value)) return;
-  if (clearing && value === '') {
-    const attributes = parts.slice(1).map(part => part.toLowerCase());
-    const maxAge = attributes.find(part => part.startsWith('max-age='));
-    const expires = attributes.find(part => part.startsWith('expires='));
-    if ((maxAge === undefined || maxAge === 'max-age=0') &&
-        (maxAge === 'max-age=0' || (expires !== undefined && Date.parse(expires.slice('expires='.length)) <= Date.now()))) return;
+  let cookie = response.cookies[0];
+  if (response.cookies.length === 2) {
+    // The second allowed cookie retires the old name during a real session transition.
+    const current = response.cookies.find(value => value.startsWith(sessionCookie + '='));
+    if (!current || !response.cookies.some(value => isExpiredSession(value, previousSessionCookie))) {
+      throw new ProxyError(502, 'upstream_unavailable');
+    }
+    cookie = current;
   }
-  throw new ProxyError(502, 'upstream_unavailable');
+  const equals = cookie.indexOf('=');
+  const name = cookie.slice(0, equals);
+  if (!nativeCookieNames.has(name)) throw new ProxyError(502, 'upstream_unavailable');
+  const value = cookie.slice(equals + 1).split(';', 1)[0];
+  if (!(creating && /^[A-Za-z0-9_-]{43}$/.test(value)) && !(clearing && isExpiredSession(cookie, name))) {
+    throw new ProxyError(502, 'upstream_unavailable');
+  }
+  response.cookies = [(version === '2' ? sessionCookie : previousSessionCookie) + cookie.slice(equals)];
 }
 
 function oracleRequest(request, url, options, body, signal, allowPdf = false, nativeCustomer = false) {
@@ -379,6 +420,8 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const nativeMarker = header(req, 'x-pasofi-native-customer', 16);
       if (nativeMarker !== undefined && nativeMarker !== '1') throw new ProxyError(400, 'invalid_request');
       const nativeCustomer = nativeMarker === '1';
+      const cookieVersion = nativeCustomer ? header(req, 'x-pasofi-cookie-version', 8) : undefined;
+      if (cookieVersion !== undefined && cookieVersion !== '2') throw new ProxyError(400, 'invalid_request');
       const host = header(req, 'host', 253), sourceOrigin = header(req, 'origin', 253);
       const frontend = host && config.frontends.find(value => value.host === host.toLowerCase());
       if (!frontend) throw new ProxyError(403, 'origin_not_allowed');
@@ -399,7 +442,8 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const clientIp = canonicalClientIp(header(req, 'x-vercel-forwarded-for', 45));
       const body = await readBody(req, controller.signal, method);
       const allowPdf = route.path === '/api/invoice-downloads' || new RegExp(`^/api/(customer|staff)/invoices/${UUID}/pdf$`).test(route.path);
-      const headers = { accept: allowPdf ? 'application/pdf, application/json' : 'application/json', 'accept-encoding': 'identity', 'x-pamofi-proxy-token': config.token, 'x-pamofi-client-ip': clientIp };
+      const headers = { accept: allowPdf ? 'application/pdf, application/json' : 'application/json', 'accept-encoding': 'identity', 'x-pasofi-proxy-token': config.token, 'x-pasofi-client-ip': clientIp,
+        'x-pamofi-proxy-token': config.token, 'x-pamofi-client-ip': clientIp };
       for (const name of ['content-type', 'idempotency-key']) {
         const value = header(req, name);
         if (nativeCustomer && name === 'idempotency-key' && value !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(value)) throw new ProxyError(400, 'invalid_request');
@@ -408,14 +452,16 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       if (!nativeCustomer && method === 'DELETE' && sourceOrigin === config.frontends[0].origin &&
           ['/api/session', '/api/staff/session'].includes(route.path) &&
           header(req, 'x-pasofi-end-session', 16) === 'onesa') headers['x-pasofi-end-session'] = 'onesa';
-      const cookies = nativeCatalogue ? undefined : publicCookies(header(req, 'cookie'), nativeCustomer ? nativeCookieNames : cookieNames);
+      const incomingCookies = nativeCatalogue ? undefined : header(req, 'cookie');
+      const cookies = publicCookies(incomingCookies, nativeCustomer ? nativeCookieNames : cookieNames);
       if (cookies !== undefined) headers.cookie = cookies;
       if (sourceOrigin !== undefined) headers.origin = sourceOrigin;
       if (body.length || ['POST', 'PATCH', 'DELETE'].includes(method)) headers['content-length'] = String(body.length);
       const response = await oracleRequest(request, new URL(route.target, config.upstream), { method, headers }, body, controller.signal, allowPdf, nativeCustomer);
       if (response.body.includes(Buffer.from(config.token)) || response.cookies.some(cookie => cookie.includes(config.token)) ||
           (typeof response.retryAfter === 'string' && response.retryAfter.includes(config.token))) throw new ProxyError(502, 'upstream_unavailable');
-      if (nativeCustomer) validateNativeCookieTransition(route.path, method, response);
+      if (nativeCustomer) validateNativeCookieTransition(route.path, method, response, cookieVersion);
+      else response.cookies = retirePreviousBrowserCookies(response.cookies, incomingCookies);
       if (nativeCustomer && route.path === '/api/capabilities' && response.status === 200) {
         let capabilities;
         try { capabilities = JSON.parse(response.body.toString('utf8')); } catch { throw new ProxyError(502, 'upstream_unavailable'); }

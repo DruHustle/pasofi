@@ -110,15 +110,15 @@ test('bundle filters use published validity and never invent unlimited offers', 
   await fixture(page); await page.goto('/#bundles');
   const filters = page.getByRole('group', { name: 'Bundle duration' });
   await filters.getByRole('button', { name: 'Daily', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Buy day from an agent', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toHaveCount(0);
   await filters.getByRole('button', { name: 'Weekly', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Buy day from an agent', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true })).toHaveCount(0);
   await filters.getByRole('button', { name: 'Monthly', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Buy month from an agent', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Buy 75 GB for 30 days from an agent', exact: true })).toBeVisible();
   await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Buy (day|mini|flex|fortnight|month) from an agent$/ })).toHaveCount(5);
+  await expect(page.getByRole('button', { name: /^Buy .+ GB for .+ days? from an agent$/ })).toHaveCount(5);
   await expect(filters.getByRole('button', { name: /unlimited/i })).toHaveCount(0);
   await fixture(page, { products: products.filter(product => product.id === 'flex') }); await page.reload();
   await expect(filters.getByRole('button', { name: 'Daily', exact: true })).toHaveCount(0);
@@ -137,16 +137,18 @@ test('signed-out Usage says "New to PasoFi" once and still offers bundles', asyn
   await expect(page).toHaveURL(/#bundles$/);
 });
 
-test('revised bundle cards name the bundle, keep GB with its figure and align the validity pill with Buy', async ({ page }) => {
+test('fixed cards put the exact validity above the allowance and keep its unit with the figure', async ({ page }) => {
   await fixture(page, { products: [...products, { id: 'month-100gb-v2', price_minor: 1000, currency: 'USD', byte_limit: '100000000000', validity_seconds: 2592000 }] });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(width > 700 ? '/#bundles' : '/#home');
-    const card = page.locator('.pf-bundle-card', { has: page.getByRole('button', { name: 'Buy month from an agent', exact: true }) }).last();
-    await expect(card.locator('.pf-plan-name')).toHaveText('month');
-    const [pill, buy] = [await card.locator('.pf-validity').boundingBox(), await card.locator('.pf-button').boundingBox()];
-    expect(Math.abs(pill!.x - buy!.x)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(pill!.x + pill!.width - (buy!.x + buy!.width))).toBeLessThanOrEqual(0.5);
+    const card = page.locator('.pf-bundle-card', { has: page.getByRole('button', { name: 'Buy 100 GB for 30 days from an agent', exact: true }) }).last();
+    await expect(card).toHaveAccessibleName('100 GB 30 days');
+    await expect(card.locator('.pf-plan-name')).toHaveText('30 days');
+    await expect(card.locator('.pf-duration-pill')).toHaveCount(0);
+    const kicker = (await card.locator('.pf-plan-name').boundingBox())!;
+    const figure = (await card.getByRole('heading').boundingBox())!;
+    expect(kicker.y + kicker.height).toBeLessThanOrEqual(figure.y + 1);
     const colours = await card.locator('h3').evaluate(figure => [getComputedStyle(figure).color, getComputedStyle(figure.querySelector('span')!).color]);
     expect(colours[1]).toBe(colours[0]);
   }
@@ -154,7 +156,7 @@ test('revised bundle cards name the bundle, keep GB with its figure and align th
 
 test('a one-day bundle reads as one day in the cash purchase summary', async ({ page }) => {
   await fixture(page, { guest: true }); await page.goto('/#bundles');
-  await page.getByRole('button', { name: 'Buy day from an agent', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible();
   await expect(page.getByText('1 day after connection', { exact: true })).toBeVisible();
   await expect(page.getByText(/\b1 days\b/)).toHaveCount(0);
@@ -163,7 +165,7 @@ test('a one-day bundle reads as one day in the cash purchase summary', async ({ 
 test('guest cash purchase creates an account only after explicit receipt pairing', async ({ page }, testInfo) => {
   const state = await fixture(page, { guest: true });
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/#bundles');
-  await page.getByRole('button', { name: 'Buy flex from an agent', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible();
   expect(state.sessionCreates).toBe(0); expect(state.mutations).toEqual([]);
   await expect(page.getByRole('textbox', { name: /email|password/i })).toHaveCount(0);
@@ -189,7 +191,7 @@ test('cross-tab sign-out returns private History to usable Home without silently
   await expect(page.locator('.customer-workspace')).toBeVisible();
   await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible();
   await page.evaluate(() => {
-    const channel = new BroadcastChannel('pamofi.session');
+    const channel = new BroadcastChannel('pasofi.session');
     channel.postMessage('signed_out'); channel.close();
   });
   await expect(page.getByText('Signed out in another tab. Account details have been cleared from this view.', { exact: true })).toBeVisible();
@@ -210,7 +212,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   const state = await fixture(page, { guest: true, queued: true });
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/connect');
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
-  await expect(page.locator('img[src*="pamofi-everyday-connection"]')).toHaveCount(0);
+  await expect(page.locator('img[src*="pasofi-everyday-connection"]')).toHaveCount(0);
   expect(state.sessionCreates).toBe(0); await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('captive-390.png'), fullPage: true });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
@@ -257,7 +259,7 @@ test('cash reference keeps the selected terms through a lost response, reload an
     if (requests.length === 1) return route.abort();
     return json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 300000).toISOString(), status: 'pending', quote: { bundleId: body.bundleId, siteId, siteName: 'Kuwadzana test hotspot', priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800 } }, replayed: true });
   });
-  await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy flex from an agent' }).click();
+  await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click();
   await page.getByRole('button', { name: 'Create private pairing code' }).click();
   await expect(page.getByText('Your cash reference request is saved.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Cash bundle')).toBeDisabled();

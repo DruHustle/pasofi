@@ -17,7 +17,7 @@ test('outbound site plan confines routes and preserves RADIUS responses behind N
   assert.doesNotMatch(router,/dst-port=(?:80,|8291|22)|dst-address=0\.0\.0\.0\/0|masquerade|service set|radius add/);
   assert.equal((router.match(/\/ip route add /g)||[]).length,1);
   assert.match(files['oracle-wireguard.conf.review'],/AllowedIPs = 10\.77\.254\.2\/32/);
-  const report=JSON.parse(files['review.json']);assert.equal(report.status,'prepared-only');assert.equal(report.customerDefaultRouteIncluded,false);assert.equal(report.routerInterface,'pamofi-service');assert.equal(report.routerListenPort,p.port);
+  const report=JSON.parse(files['review.json']);assert.equal(report.status,'prepared-only');assert.equal(report.customerDefaultRouteIncluded,false);assert.equal(report.routerInterface,'pasofi-service');assert.equal(report.routerListenPort,p.port);
 });
 test('the selected PasoFi interface is used consistently for the second site',()=>{
   const files=buildPlan({...fixture(),routerInterface:'pasofi-service'}),router=files['router-service.rsc.review'];
@@ -28,7 +28,7 @@ test('the selected PasoFi interface is used consistently for the second site',()
   assert.match(router,/\/ip route add dst-address=10\.77\.254\.1\/32 gateway="pasofi-service"/);
   assert.doesNotMatch(router,/(?:in-interface|out-interface|interface|gateway)="pamofi-service"/);
   assert.ok(router.indexOf('Multiple service interfaces exist')<router.indexOf('/ip firewall filter add'));
-  assert.match(router,/\/interface find where name="pamofi-service" or name="pasofi-service"/);
+  assert.match(router,/\/interface find where name="pasofi-service" or name="pamofi-service"/);
   assert.equal(files['oracle-firewall.nft.review'],buildPlan(fixture())['oracle-firewall.nft.review']);
 });
 test('an independent Oracle listener preserves the router bootstrap local port',()=>{
@@ -47,13 +47,13 @@ test('fresh interface preflight and final enablement precede no unguarded forwar
   const text=buildPlan(fixture())['router-service.rsc.review'];
   assert.ok(text.startsWith('{\n')&&text.endsWith('}\n'));
   for(const state of ['peers','/ip address','/ipv6 address','/interface list member','/interface bridge port','/ipv6 route'])assert.ok(text.includes(state));
-  assert.match(text, /\/ipv6 address find where interface="pamofi-service" and \(dynamic=no or link-local=no\)/);
+  assert.match(text, /\/ipv6 address find where interface="pasofi-service" and \(dynamic=no or link-local=no\)/);
   assert.match(text,/disabled\] != true/);assert.match(text,/public-key\] !=/);
-  assert.equal((text.match(/action=drop (?:in|out)-interface="pamofi-service" comment="PamoFi site: no customer/g)||[]).length,4); // Each branch renders its own add.
+  assert.equal((text.match(/action=drop (?:in|out)-interface="pasofi-service" comment="PasoFi site: no customer/g)||[]).length,4); // Each branch renders its own add.
   const additions=text.indexOf('/ip address add');
-  assert.ok(text.indexOf('PamoFi site: deny other service input')<additions);
-  assert.ok(text.indexOf('PamoFi site: RADIUS replies')<additions);
-  assert.ok(text.indexOf('PamoFi site: no inner IPv6 output')<additions);
+  assert.ok(text.indexOf('PasoFi site: deny other service input')<additions);
+  assert.ok(text.indexOf('PasoFi site: RADIUS replies')<additions);
+  assert.ok(text.indexOf('PasoFi site: no inner IPv6 output')<additions);
   assert.ok(text.lastIndexOf('/interface wireguard set')>text.indexOf('/ip route add'));
 });
 test('Oracle firewall limits traffic before Docker DNAT and after source NAT',()=>{
@@ -80,7 +80,7 @@ test('unsafe keys endpoints networks and injection are rejected before output',(
   ])assert.throws(()=>validatePlan({...fixture(),...update}),JSON.stringify(update));
 });
 test('CLI writes private exclusive outputs and refuses overwriting',async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'pamofi-site-plan-'));
+  const dir=await mkdtemp(join(tmpdir(),'pasofi-site-plan-'));
   try{
     const source=join(dir,'plan.json'),target=join(dir,'out');await writeFile(source,JSON.stringify(fixture()));
     const script=fileURLToPath(new URL('./plan.mjs',import.meta.url));

@@ -83,7 +83,8 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   enabled = true;
   await page.getByRole('button', { name: 'Retry sign-in' }).click();
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveAttribute(
+    'href', 'https://account.onesa.eu/register?audience=user&product=pasofi&platform=web&entry=pasofi-hotspot');
   await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
   await expect(page.getByText('You appear to be offline.', { exact: false })).toHaveCount(0);

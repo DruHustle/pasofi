@@ -12,6 +12,8 @@ read_password() {
   printf '%s' "$value"
 }
 
+prefix=${PASOFI_ROLE_PREFIX:-pasofi}
+case "$prefix" in pasofi|pamofi) ;; *) echo 'Unrecognized catalog prefix' >&2; exit 1 ;; esac
 for service in identity prepaid network notification assistant; do
   case "$service" in
     identity) suffix=identity; migration_file=${IDENTITY_MIGRATE_PASSWORD_FILE:?required}; runtime_file=${IDENTITY_RUNTIME_PASSWORD_FILE:?required};;
@@ -20,13 +22,13 @@ for service in identity prepaid network notification assistant; do
     notification) suffix=notification; migration_file=${NOTIFICATION_MIGRATE_PASSWORD_FILE:?required}; runtime_file=${NOTIFICATION_RUNTIME_PASSWORD_FILE:?required};;
     assistant) suffix=assistant; migration_file=${ASSISTANT_MIGRATE_PASSWORD_FILE:?required}; runtime_file=${ASSISTANT_RUNTIME_PASSWORD_FILE:?required};;
   esac
-  export PAMOFI_ROLE_DATABASE="pamofi_$suffix" PAMOFI_ROLE_OWNER="pamofi_${suffix}_owner"
-  export PAMOFI_ROLE_MIGRATOR="pamofi_${suffix}_migrate" PAMOFI_ROLE_RUNTIME="pamofi_${suffix}_runtime"
-  PAMOFI_ROLE_MIGRATION_PASSWORD=$(read_password "$migration_file")
-  PAMOFI_ROLE_RUNTIME_PASSWORD=$(read_password "$runtime_file")
-  export PAMOFI_ROLE_MIGRATION_PASSWORD PAMOFI_ROLE_RUNTIME_PASSWORD
-  psql -X -q -v ON_ERROR_STOP=1 --username "${POSTGRES_USER:?required}" --dbname postgres --file /opt/pamofi/roles.sql
-  unset PAMOFI_ROLE_MIGRATION_PASSWORD PAMOFI_ROLE_RUNTIME_PASSWORD
+  export PASOFI_ROLE_DATABASE="${prefix}_$suffix" PASOFI_ROLE_OWNER="${prefix}_${suffix}_owner"
+  export PASOFI_ROLE_MIGRATOR="${prefix}_${suffix}_migrate" PASOFI_ROLE_RUNTIME="${prefix}_${suffix}_runtime"
+  PASOFI_ROLE_MIGRATION_PASSWORD=$(read_password "$migration_file")
+  PASOFI_ROLE_RUNTIME_PASSWORD=$(read_password "$runtime_file")
+  export PASOFI_ROLE_MIGRATION_PASSWORD PASOFI_ROLE_RUNTIME_PASSWORD
+  psql -X -q -v ON_ERROR_STOP=1 --username "${POSTGRES_USER:?required}" --dbname postgres --file /opt/pasofi/roles.sql
+  unset PASOFI_ROLE_MIGRATION_PASSWORD PASOFI_ROLE_RUNTIME_PASSWORD
 done
 # A dedicated cluster has no reason to let an application connect to the
 # maintenance/template databases or create temporary objects there.

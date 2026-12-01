@@ -85,14 +85,14 @@ test('an ambiguous create response keeps its original owner-scoped key across re
   await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
   await expect(page.getByText('The link response could not be confirmed.', { exact: false })).toBeVisible();
   const original = f.calls.creates[0];
-  expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toContain(original.key);
+  expect(await page.evaluate(id => sessionStorage.getItem(`pasofi.operation:staff:${id}:agent-checkout`), staffId)).toContain(original.key);
   await page.reload();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
   expect(f.calls.creates).toHaveLength(1);
   await page.getByRole('button', { name: 'Retry saved payment link', exact: true }).click();
   await expect(page.getByText('The original payment link was recovered.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(2); expect(f.calls.creates[1]).toEqual(original);
-  expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
+  expect(await page.evaluate(id => sessionStorage.getItem(`pasofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
 });
 
 test('changed staff ownership is rejected before creating or saving a sale request', async ({ page }) => {
@@ -100,7 +100,7 @@ test('changed staff ownership is rejected before creating or saving a sale reque
   await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
   await expect(page.locator('.agent-digital-sales').getByText('Your session or verification has expired.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(0); expect(f.calls.mutations).toHaveLength(0);
-  expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
+  expect(await page.evaluate(id => sessionStorage.getItem(`pasofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
   await expect(page.locator('.agent-checkout-qr')).toHaveCount(0);
 });
 

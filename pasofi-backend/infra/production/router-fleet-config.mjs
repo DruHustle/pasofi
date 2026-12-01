@@ -15,7 +15,7 @@ export function validateRouterFleetRows(rows) {
   for (const row of rows) {
     if (!plain(row) || Object.keys(row).some(key => !fields.includes(key)) ||
         !text(row.expectedSerial, 64) || !text(row.password, 4096) || typeof row.allowWrites !== 'boolean' ||
-        row.caFile !== '/run/pamofi/router-fleet-ca/' + row.nasId + '.pem' ||
+        row.caFile !== '/run/pasofi/router-fleet-ca/' + row.nasId + '.pem' ||
         !Array.isArray(row.targets) || row.targets.length < 1 || row.targets.length > 16) throw Error('Each router requires its verified serial, explicit write policy, public trust file, and 1–16 managed targets.');
     // Match the fleet runtime's byte limit and full whitespace exclusion.
     if (!text(row.username, 128) || /[:\s]/.test(row.username)) throw Error('The fleet account name must contain 1–128 UTF-8 bytes without colons or whitespace.');
@@ -34,14 +34,14 @@ export function validateRouterFleetRows(rows) {
   }
   // Reuse the existing private HTTPS443 and per-device credential validation,
   // without sharing the reconciler account or its on-disk secret material.
-  validateRouterControlRows(rows.map(row => ({nasId: row.nasId, url: row.url, username: row.username, password: row.password, caFile: '/run/pamofi/routeros-ca/' + row.nasId + '.pem'})));
+  validateRouterControlRows(rows.map(row => ({nasId: row.nasId, url: row.url, username: row.username, password: row.password, caFile: '/run/pasofi/routeros-ca/' + row.nasId + '.pem'})));
   return rows;
 }
 
 export async function inspectRouterFleet(environment = process.env) {
-  const read = environment.PAMOFI_ROUTER_FLEET_ENABLED, write = environment.PAMOFI_ROUTER_FLEET_WRITE_ENABLED;
+  const read = environment.PASOFI_ROUTER_FLEET_ENABLED, write = environment.PASOFI_ROUTER_FLEET_WRITE_ENABLED;
   if (![read, write].every(flag => ['true', 'false'].includes(flag)) || (write === 'true' && read !== 'true')) throw Error('Set explicit fleet read/write gates; writes require reads.');
-  const directory = await protectedDirectory(environment.PAMOFI_ROUTER_FLEET_DIR);
+  const directory = await protectedDirectory(environment.PASOFI_ROUTER_FLEET_DIR);
   const rows = validateRouterFleetRows(JSON.parse(await protectedFile(directory, 'routers.json', 512 * 1024)));
   if (((await lstat(join(directory, 'routers.json'))).mode & 0o777) !== 0o444) throw Error('The mounted JSON must be mode0444 within its private parent.');
   const caDirectory = join(directory, 'ca'), metadata = await lstat(caDirectory);

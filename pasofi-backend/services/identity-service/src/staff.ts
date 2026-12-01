@@ -1,3 +1,4 @@
+import { lockStaffDecisions, presentedCredentials } from './identity-compatibility.js';
 import { configuredOnesaStaff, OnesaError, RejectedStaffSession, staffFlowLifetime } from './onesa-staff.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -16,7 +17,6 @@ const expectedVersion = { type: 'integer', minimum: 1, maximum: 2147483646 };
 const reason = { type: 'string', minLength: 5, maxLength: 500, pattern: '\\S' };
 const codeBody = { type: 'object', additionalProperties: false, required: ['code'], properties: { code: { type: 'string', pattern: '^\\d{6}$' } } };
 const paging = { type: 'object', additionalProperties: false, properties: { after: uuid } };
-const ADMIN_LOCK = 'pamofi-staff-admin-decisions-v1';
 const PUBLIC_COLUMNS = ['id', 'email', 'display_name', 'status', 'role', 'site_ids', 'version', 'mfa_enrolled_at', 'created_at'];
 
 class StaffError extends Error {
@@ -35,8 +35,8 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   const onesa = configuredOnesaStaff(key, originAllowed);
   const flowCookie = demo ? 'pasofi_demo_onesa_flow' : '__Host-pasofi_onesa_flow';
   const resetDelivery = options.resetDelivery ?? configuredStaffResetDelivery(origin);
-  const sessionCookie = demo ? 'pamofi_demo_staff_session' : '__Host-pamofi_staff_session';
-  const challengeCookie = demo ? 'pamofi_demo_staff_challenge' : '__Host-pamofi_staff_challenge';
+  const sessionCookie = demo ? 'pasofi_demo_staff_session' : '__Host-pasofi_staff_session';
+  const challengeCookie = demo ? 'pasofi_demo_staff_challenge' : '__Host-pasofi_staff_challenge';
   const attributes = { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax' as const };
 
   async function publicGuard(request: FastifyRequest, reply: FastifyReply) {
@@ -252,8 +252,9 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
             locked_until=CASE WHEN failed_mfa+1>=10 THEN now()+interval '15 minutes' ELSE locked_until END WHERE id=$1`, [user.id]);
           return null;
         }
+        const stored = encrypted.startsWith('v1.') ? encryptMfa(secret, key!, user.id) : encrypted;
         const changed = await client.query(`UPDATE staff_users SET mfa_secret_ciphertext=$2,mfa_enrolled_at=COALESCE(mfa_enrolled_at,now()),
-          mfa_last_counter=$3,failed_mfa=0,failed_passwords=0,locked_until=NULL,updated_at=now() WHERE id=$1 RETURNING *`, [user.id, encrypted, counter]);
+          mfa_last_counter=$3,failed_mfa=0,failed_passwords=0,locked_until=NULL,updated_at=now() WHERE id=$1 RETURNING *`, [user.id, stored, counter]);
         await client.query('UPDATE staff_auth_challenges SET consumed_at=now(),enrollment_ciphertext=NULL WHERE token_hash=$1', [user.challenge_hash]);
         const token = freshOpaque();
         await client.query("INSERT INTO staff_sessions(token_hash,staff_id,staff_version,mfa_verified_at,expires_at) VALUES($1,$2,$3,now(),now()+interval '8 hours')", [opaqueHash(token), user.id, user.version]);
@@ -293,18 +294,21 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   app.get('/v1/staff/session', { preHandler: publicGuard }, async (request, reply) => execute(reply, async () => ({ ...publicStaff(await current(request)), mfaVerified: true })));
   app.delete('/v1/staff/session', { preHandler: publicGuard, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => execute(reply, async () => {
     const revokedManagedSession = await transaction(async client => {
-      const session = request.cookies[sessionCookie], pending = request.cookies[challengeCookie];
       let managed = false;
-      if (isOpaque(session)) {
+      for (const session of presentedCredentials(request, sessionCookie)) {
+        if (!isOpaque(session)) continue;
         const hash = opaqueHash(session);
         await client.query('UPDATE staff_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1', [hash]);
         const revoked = await client.query(`DELETE FROM staff_onesa_sessions WHERE token_hash=$1
           RETURNING left(access_ciphertext,8)='managed.' AS managed`, [hash]);
-        managed = revoked.rows[0]?.managed === true;
+        managed ||= revoked.rows[0]?.managed === true;
       }
       const flow = request.cookies[flowCookie];
       if (isOpaque(flow)) await client.query('DELETE FROM staff_onesa_flows WHERE browser_hash=$1', [opaqueHash(flow)]);
-      if (isOpaque(pending)) await client.query('UPDATE staff_auth_challenges SET consumed_at=COALESCE(consumed_at,now()),enrollment_ciphertext=NULL WHERE token_hash=$1', [opaqueHash(pending)]);
+      for (const pending of presentedCredentials(request, challengeCookie)) {
+        if (!isOpaque(pending)) continue;
+        await client.query('UPDATE staff_auth_challenges SET consumed_at=COALESCE(consumed_at,now()),enrollment_ciphertext=NULL WHERE token_hash=$1', [opaqueHash(pending)]);
+      }
       return managed;
     });
     reply.clearCookie(sessionCookie, attributes);
@@ -358,7 +362,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
       expectedVersion, status: { enum: ['approved', 'rejected', 'disabled'] }, role: { enum: ['admin', 'agent', 'support'] }, siteIds: { type: 'array', maxItems: 100, uniqueItems: true, items: uuid }, reason
     } } }
   }, async (request, reply) => execute(reply, async () => transaction(async client => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
+    await lockStaffDecisions(client);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_decision_rejected');
     const found = await client.query(`SELECT ${PUBLIC_COLUMNS.join(',')} FROM staff_users WHERE id=$1 FOR UPDATE`, [request.params.id]);
@@ -392,7 +396,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     preHandler: publicGuard, config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
   }, async (request, reply) => execute(reply, async () => transaction(async client => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
+    await lockStaffDecisions(client);
     const actor = await administrator(request, client, true);
     const found = await client.query(`SELECT ${PUBLIC_COLUMNS.join(',')} FROM staff_users WHERE id=$1 FOR UPDATE`, [request.params.id]);
     const user = found.rows[0];
@@ -411,7 +415,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     preHandler: publicGuard, config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
   }, async (request, reply) => execute(reply, async () => transaction(async client => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
+    await lockStaffDecisions(client);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_recovery_rejected');
     const found = await client.query(`SELECT ${PUBLIC_COLUMNS.join(',')} FROM staff_users WHERE id=$1 FOR UPDATE`, [request.params.id]);

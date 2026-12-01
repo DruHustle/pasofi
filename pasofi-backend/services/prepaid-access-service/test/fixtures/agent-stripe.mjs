@@ -63,7 +63,7 @@ export function createAgentStripeFixture(){
  }
  function webhook(reference,type){const value=event(reference,type),raw=JSON.stringify(value);return {event:value,raw,signature:client.webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret})};}
  return {client,intents,createCalls,get,succeed,cancel,refund,dispute,event,webhook,loseResponse:value=>{loseResponse=value;},beforeCreate:handler=>{beforeCreate=handler;},
-  environment:siteIds=>({PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_PROVIDER:'stripe',PAMOFI_PAYMENT_MODE:'sandbox',
+  environment:siteIds=>({PASOFI_PAYMENTS_ENABLED:'true',PASOFI_PAYMENT_PROVIDER:'stripe',PASOFI_PAYMENT_MODE:'sandbox',
    STRIPE_SECRET_KEY:secret,STRIPE_PUBLISHABLE_KEY:publishable,STRIPE_WEBHOOK_SECRET:webhookSecret,STRIPE_ACCOUNT_ID:accountId,
    STRIPE_MERCHANT_COUNTRY:country,STRIPE_MINIMUM_USD_MINOR:'50',STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify(siteIds),STRIPE_PRODUCTION_QUALIFIED:'false',
    STRIPE_APPLE_PAY_ENABLED:'false',STRIPE_GOOGLE_PAY_ENABLED:'false',STRIPE_APPLE_PAY_MERCHANT_ID:''}),

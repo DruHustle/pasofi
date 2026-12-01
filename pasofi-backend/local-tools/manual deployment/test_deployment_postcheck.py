@@ -203,7 +203,7 @@ class PostcheckTests(unittest.TestCase):
         self.assertIn("database_identity_not_verified", result["problems"])
 
     def test_unknown_before_and_after_stays_unknown_without_false_provider_qualification(self):
-        field = "PAMOFI_ROUTER_FLEET_ENABLED"
+        field = "PASOFI_ROUTER_FLEET_ENABLED"
         self.host.row("prepaid-access")["Config"]["Env"] = [entry for entry in self.host.row("prepaid-access")["Config"]["Env"] if not entry.startswith(field + "=")]
         self.baseline["prepaid-access"][field] = "unknown"
         result = self.collect()
@@ -217,15 +217,15 @@ class PostcheckTests(unittest.TestCase):
 
     def test_changed_boolean_gate_is_not_treated_as_postdeploy_success(self):
         values = self.host.row("prepaid-access")["Config"]["Env"]
-        values[values.index("PAMOFI_PAYMENTS_ENABLED=false")] = "PAMOFI_PAYMENTS_ENABLED=true"
+        values[values.index("PASOFI_PAYMENTS_ENABLED=false")] = "PASOFI_PAYMENTS_ENABLED=true"
         result = self.collect()
         self.assertEqual(result["baseline_flags"]["status"], "changed")
         self.assertIn("baseline_flags_changed", result["problems"])
 
     def test_systemd_success_default_without_prior_exit_is_not_a_successful_run(self):
-        self.host.timer_override["pamofi-restore-drill.service"] = {"ExecMainExitTimestampMonotonic": "0", "ExecMainCode": "0"}
+        self.host.timer_override["pasofi-restore-drill.service"] = {"ExecMainExitTimestampMonotonic": "0", "ExecMainCode": "0"}
         result = self.collect()
-        timer = next(item for item in result["timers"] if item["timer"] == "pamofi-restore-drill.timer")
+        timer = next(item for item in result["timers"] if item["timer"] == "pasofi-restore-drill.timer")
         self.assertEqual(timer["last_run"], "not_run")
         self.assertEqual(timer["qualification"], "status_only")
         self.assertIn("timer_observation_incomplete", result["problems"])

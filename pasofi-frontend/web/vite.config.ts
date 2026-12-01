@@ -5,12 +5,12 @@ import { readFileSync } from 'node:fs';
 // Server-only targets. Only explicit public customer/staff routes can reach the services.
 const rewrite = (path: string) => path.startsWith('/api/v2/') ? path.replace(/^\/api\//, '/') : path.replace(/^\/api\//, '/v1/');
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', 'PAMOFI_');
+  const env = loadEnv(mode, '.', ['PASOFI_', 'PAMOFI_']);
   const portal = { ...loadEnv(mode, '.', 'VITE_'), ...process.env }.VITE_PASOFI_HOTSPOT_PORTAL;
   if (portal !== undefined && portal !== '' && portal !== '0' && portal !== '1') throw Error('Invalid hotspot portal build flag');
-  const identity = env.PAMOFI_IDENTITY_URL || 'http://localhost:18081';
-  const prepaid = env.PAMOFI_PREPAID_URL || 'http://localhost:18082';
-  const assistant = env.PAMOFI_ASSISTANT_URL || 'http://localhost:18085';
+  const identity = (env.PASOFI_IDENTITY_URL ?? env.PAMOFI_IDENTITY_URL) || 'http://localhost:18081';
+  const prepaid = (env.PASOFI_PREPAID_URL ?? env.PAMOFI_PREPAID_URL) || 'http://localhost:18082';
+  const assistant = (env.PASOFI_ASSISTANT_URL ?? env.PAMOFI_ASSISTANT_URL) || 'http://localhost:18085';
   const routes: Record<string, { target: string; rewrite: typeof rewrite }> = {
     '^/api/v2/(bundles|access|usage|payments/methods|orders)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/v2/(orders/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(status|checkout|mock-payment|expire-unused|demo-confirm))(?:\\?|$)': { target: prepaid, rewrite },
@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
         if (portal === '1') return;
         const ios = process.env.PASOFI_ASSOCIATED_IOS_APP_ID;
         const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
-        const nativeEnabled = env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true';
+        const nativeEnabled = (env.PASOFI_NATIVE_CUSTOMER_ENABLED ?? env.PAMOFI_NATIVE_CUSTOMER_ENABLED) === 'true' && (env.PASOFI_NATIVE_CUSTOMER_QUALIFIED ?? env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED) === 'true';
         if (process.env.VERCEL_ENV === 'production' && nativeEnabled && (!ios || !android)) {
           throw Error('A production web build with native customer access requires PASOFI_ASSOCIATED_IOS_APP_ID and PASOFI_ANDROID_APP_LINK_CERT_SHA256');
         }
@@ -82,7 +82,7 @@ export default defineConfig(({ mode }) => {
         });
       },
     }, {
-      name: 'pamofi-public-api-boundary',
+      name: 'pasofi-public-api-boundary',
       configureServer(server) {
         server.middlewares.use((request, response, next) => {
           const path = (request as { url?: string }).url || '';

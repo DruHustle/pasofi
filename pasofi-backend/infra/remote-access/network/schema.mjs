@@ -117,7 +117,7 @@ export function validatePlan(input) {
       const expectedIdentity=identity(t.expectedIdentity); claimIdentity(expectedIdentity);
       object(t.path,['egressInterface','connectedCidr','gatewayLanIp','returnPath'],'Target path');
       iface(t.path.egressInterface); address(t.path.gatewayLanIp);
-      if([g.interface,g.wanInterface,'pamofi-service','pasofi-service'].includes(t.path.egressInterface) || t.path.egressInterface.startsWith('pfi-owner')) fail('Targets must use an inspected local management interface, not WAN or a service/owner tunnel');
+      if([g.interface,g.wanInterface,'pasofi-service','pamofi-service'].includes(t.path.egressInterface) || t.path.egressInterface.startsWith('pfi-owner')) fail('Targets must use an inspected local management interface, not WAN or a service/owner tunnel');
       const [network]=networks([t.path.connectedCidr],'Target connected network',false);
       const end=ipv4Number(network.address)+2**(32-network.bits)-1;
       const endIp=[24,16,8,0].map(shift=>Math.floor(end/2**shift)%256).join('.');

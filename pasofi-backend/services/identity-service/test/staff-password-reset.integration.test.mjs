@@ -5,10 +5,10 @@ import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { encryptMfa, hashPassword, newTotpSecret, opaqueHash, totp } from '../dist/staff-crypto.js';
 
-const url = process.env.PAMOFI_TEST_DATABASE_URL, origin = 'http://localhost:5173', key = 'ab'.repeat(32);
+const url = process.env.PASOFI_TEST_DATABASE_URL, origin = 'http://localhost:5173', key = 'ab'.repeat(32);
 const oldPassword = 'Old synthetic password 123!', newPassword = 'New synthetic password 456!';
 function configure() {
-  Object.assign(process.env, { DATABASE_URL: url, APP_ENV: 'demo', NODE_ENV: 'development', PUBLIC_ORIGIN: origin, STAFF_MFA_ENCRYPTION_KEY: key, PAMOFI_TEST_CONFIRM_ISOLATED: '1' });
+  Object.assign(process.env, { DATABASE_URL: url, APP_ENV: 'demo', NODE_ENV: 'development', PUBLIC_ORIGIN: origin, STAFF_MFA_ENCRYPTION_KEY: key, PASOFI_TEST_CONFIRM_ISOLATED: '1' });
   delete process.env.STAFF_RESET_DELIVERY_ENABLED; delete process.env.STAFF_RESET_DELIVERY_QUALIFIED;
 }
 const send = (app, method, path, payload, cookie, requestOrigin = origin) => app.inject({ method, url: path, headers: { ...(requestOrigin ? { origin: requestOrigin } : {}), ...(cookie ? { cookie } : {}) }, ...(payload ? { payload } : {}) });
@@ -33,9 +33,9 @@ test('staff password recovery is non-enumerating, throttled, single-use, audited
   try {
     await pool.query("INSERT INTO staff_users(id,email,display_name,password_hash,status,role,site_ids,mfa_secret_ciphertext,mfa_enrolled_at) VALUES($1,$2,'Recovery fixture',$3,'approved','admin','{}',$4,now())", [id,address,await hashPassword(oldPassword),encryptMfa(secret,Buffer.from(key,'hex'),id)]);
     const login = await send(app,'POST','/v1/staff/login',{email:address,password:oldPassword}); assert.equal(login.statusCode,200);
-    const challenge = getCookie(login,'pamofi_demo_staff_challenge');
+    const challenge = getCookie(login,'pasofi_demo_staff_challenge');
     const confirmed = await send(app,'POST','/v1/staff/mfa/verify',{code:totp(secret).generate()},challenge); assert.equal(confirmed.statusCode,200);
-    const session = getCookie(confirmed,'pamofi_demo_staff_session');
+    const session = getCookie(confirmed,'pasofi_demo_staff_session');
     assert.equal((await send(app,'GET','/v1/staff/password-reset/availability')).json().enabled,true);
     const denied = await send(app,'POST','/v1/staff/password-reset/request',{email:address},undefined,'https://evil.test'); assert.equal(denied.statusCode,403);
     const known = await send(app,'POST','/v1/staff/password-reset/request',{email:address});
@@ -60,8 +60,8 @@ test('staff password recovery is non-enumerating, throttled, single-use, audited
     assert.deepEqual(audit,[{action:'password_reset',actor_staff_id:null,previous_version:1,new_version:2}]);
     assert.equal((await send(app,'POST','/v1/staff/login',{email:address,password:oldPassword})).statusCode,401);
     const newLogin=await send(app,'POST','/v1/staff/login',{email:address,password:newPassword}); assert.equal(newLogin.statusCode,200); assert.equal(newLogin.json().next,'mfa_verify');
-    assert.equal((await send(app,'GET','/v1/staff/session',undefined,getCookie(newLogin,'pamofi_demo_staff_challenge'))).statusCode,401);
-    const mfa=await send(app,'POST','/v1/staff/mfa/verify',{code:totp(secret).generate({timestamp:Date.now()+30000})},getCookie(newLogin,'pamofi_demo_staff_challenge')); assert.equal(mfa.statusCode,200);
+    assert.equal((await send(app,'GET','/v1/staff/session',undefined,getCookie(newLogin,'pasofi_demo_staff_challenge'))).statusCode,401);
+    const mfa=await send(app,'POST','/v1/staff/mfa/verify',{code:totp(secret).generate({timestamp:Date.now()+30000})},getCookie(newLogin,'pasofi_demo_staff_challenge')); assert.equal(mfa.statusCode,200);
     await pool.query("UPDATE staff_users SET password_reset_requested_at=now()-interval '3 minutes' WHERE id=$1",[id]);
     await send(app,'POST','/v1/staff/password-reset/request',{email:address}); await until(()=>sent.length===2);
     await pool.query("UPDATE staff_password_reset_tokens SET expires_at=now()-interval '1 second' WHERE token_hash=$1",[opaqueHash(sent[1].token)]);

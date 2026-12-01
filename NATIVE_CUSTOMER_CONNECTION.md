@@ -51,10 +51,10 @@ explicit recovery or handoff is required.
 
 | Setting | Owner | Meaning |
 | --- | --- | --- |
-| `VITE_PAMOFI_API_BASE_URL` | Native build | Exact public Vercel HTTPS frontend origin. Capacitor sync bundles it as the plugin's public origin. Empty builds remain offline previews. |
-| `PAMOFI_NATIVE_CUSTOMER_ENABLED` | Server-only Vercel environment | Must be exactly `true` to admit the native customer protocol. Defaults false. |
-| `PAMOFI_NATIVE_CUSTOMER_QUALIFIED` | Server-only Vercel environment | Must also be exactly `true`; records the operator's acceptance decision for that deployment. Defaults false. |
-| Existing `PAMOFI_PUBLIC_ORIGIN` and explicit aliases | Vercel and Oracle | Exact allowed public frontend origins. A native build must use one of these origins, and each request's Origin must match its own Host. |
+| `VITE_PASOFI_API_BASE_URL` | Native build | Exact public Vercel HTTPS frontend origin. Capacitor sync bundles it as the plugin's public origin. Empty builds remain offline previews. |
+| `PASOFI_NATIVE_CUSTOMER_ENABLED` | Server-only Vercel environment | Must be exactly `true` to admit the native customer protocol. Defaults false. |
+| `PASOFI_NATIVE_CUSTOMER_QUALIFIED` | Server-only Vercel environment | Must also be exactly `true`; records the operator's acceptance decision for that deployment. Defaults false. |
+| Existing `PASOFI_PUBLIC_ORIGIN` and explicit aliases | Vercel and Oracle | Exact allowed public frontend origins. A native build must use one of these origins, and each request's Origin must match its own Host. |
 | Existing Oracle origin and proxy credential | Server-only Vercel environment | Unchanged private Vercel-to-Oracle boundary. Never put these values in the app. |
 
 Do not put a `VITE_` prefix on either server gate or any shared credential. An API
@@ -97,7 +97,7 @@ server handler still normalizes its own generated rewrite captures before
 checking the exact customer route and query. Duplicate or unknown application
 query fields and queries on mutations are rejected.
 
-Only `__Host-pamofi_session` is forwarded from a marked request. A native response
+The marked request permits the customer cookie only. Identity accepts the earlier cookie name while installed v1 clients are supported. The canonical `__Host-pasofi_session` credential takes precedence when both names arrive. An upgraded client sends `X-PasoFi-Cookie-Version: 2`; the edge returns its canonical wire name. An installed v1 client receives its original wire name. A native response
 may contain at most one session cookie, with `Secure; HttpOnly; SameSite=Lax;
 Path=/` and no Domain. New cookie values are accepted only for successful session
 creation, recovery or handoff redemption. A clear directive is accepted only for

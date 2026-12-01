@@ -8,7 +8,7 @@ Apply migrations separately with the migration identity before starting runtime 
 
 The ordinary HTTP service exposes two **private** routes: `GET /internal/v1/network/sites` and `POST /internal/v1/network/credentials`. Only prepaid-access can call them using a short-lived HS256 service token with the exact issuer, subject, audience and `network:sites`, `network:credentials` or `network:credentials:replay` scope. They are not public gateway routes. Customer-facing `/api/network/*` requests go through prepaid-access, which verifies the customer session, usable entitlement, existing grants and account holds.
 
-Both `PAMOFI_CUSTOMER_NETWORK_ENABLED=true` and the applicable RADIUS gate are required. Demo uses `APP_ENV=demo`, `NODE_ENV=development` and `INTERNAL_RADIUS_ENABLED=true`; non-demo requires `PAMOFI_RADIUS_QUALIFIED=true`. Missing keys, database or service authentication fail closed. Configure a dedicated random `INTERNAL_NETWORK_SECRET` of at least 32 bytes.
+Both `PASOFI_CUSTOMER_NETWORK_ENABLED=true` and the applicable RADIUS gate are required. Demo uses `APP_ENV=demo`, `NODE_ENV=development` and `INTERNAL_RADIUS_ENABLED=true`; non-demo requires `PASOFI_RADIUS_QUALIFIED=true`. Missing keys, database or service authentication fail closed. Configure a dedicated random `INTERNAL_NETWORK_SECRET` of at least 32 bytes.
 
 The enabled NAS registry supplies `accessPoints: [{nasId,siteId,siteName,name,loginUrl}]`, with one choice per registered gateway whose HTTPS HotSpot URL is safe. The legacy `sites: [{id,name,loginUrl}]` list contains only sites with exactly one enabled NAS. Registering several gateways at one sales site must not silently select the first router. Registry inclusion does not prove physical reachability or customer qualification. Login URLs must end exactly in `/login`, without a query, fragment or embedded credentials; customers cannot supply an endpoint.
 
@@ -26,7 +26,7 @@ Deploy network first, then prepaid, then web/mobile. New clients require `access
 
 The separate `dist/radius-server.js` process terminates mutual TLS for FreeRADIUS. Configure `RADIUS_CA_FILE`, `RADIUS_SERVER_CERT_FILE`, `RADIUS_SERVER_KEY_FILE`, the exact SHA-256 `RADIUS_CLIENT_FINGERPRINT`, its own network `DATABASE_URL`, `PREPAID_URL` and the scoped service secret. It is not automatically started by the ordinary HTTP process. Its bind address defaults to loopback. A production listener requires the explicit qualification gate and an HTTPS prepaid endpoint with certificate verification; demo HTTP is allowed only behind the demo gates.
 
-FreeRADIUS's authenticated client mapping supplies `X-PamoFi-NAS`; arbitrary NAS identifiers in incoming accounting attributes are not trusted. Authorization binds the credential, registered NAS/site, ledger grant, generation and session. Responses carry the ledger correlation in `Class`, a conservative session deadline and RouterOS byte limits. Accounting combines octets and gigawords, and acknowledges only after a durable ledger write. Start, Interim-Update, Stop and NAS Accounting-On/Off are supported. NAS restart fences live grants and revokes that NAS's credentials. See [the packet lab](../../pasofi-radius/README.md) for real FreeRADIUS coverage.
+FreeRADIUS's authenticated client mapping supplies `X-PasoFi-NAS`; arbitrary NAS identifiers in incoming accounting attributes are not trusted. Authorization binds the credential, registered NAS/site, ledger grant, generation and session. Responses carry the ledger correlation in `Class`, a conservative session deadline and RouterOS byte limits. Accounting combines octets and gigawords, and acknowledges only after a durable ledger write. Start, Interim-Update, Stop and NAS Accounting-On/Off are supported. NAS restart fences live grants and revokes that NAS's credentials. See [the packet lab](../../pasofi-radius/README.md) for real FreeRADIUS coverage.
 
 ## Disconnect and reconciliation
 
@@ -182,7 +182,7 @@ Fleet tests add a real trusted-HTTPS simulator for all five allowlisted target
 kinds, exact singleton/record mutation methods, serial mismatches, hostile
 record IDs, redirects, untrusted certificates, bounded responses, value
 validation and protected registry files. The PostgreSQL fleet integration test
-uses `PAMOFI_TEST_NETWORK_DATABASE_URL` and exercises actor/scope gates,
+uses `PASOFI_TEST_NETWORK_DATABASE_URL` and exercises actor/scope gates,
 concurrent apply, replay, immutable plans, drift, inverse previews, lost and
 late responses, process-crash fences, audit events and read-only recovery when
 writes are disabled. It never sends a request to a real router. Physical

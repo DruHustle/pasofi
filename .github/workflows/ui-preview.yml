@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pamofi-ui-${{ github.ref }}
+  group: pasofi-ui-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      VITE_PAMOFI_API_BASE_URL: ''
+      VITE_PASOFI_API_BASE_URL: ''
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

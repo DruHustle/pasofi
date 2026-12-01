@@ -15,7 +15,7 @@ public class CustomerSessionStateTest {
     private static String repeat(char character, int count) { char[] value = new char[count]; Arrays.fill(value, character); return new String(value); }
     private static CustomerApiPolicy.Options options(String method, String path) { return CustomerApiPolicy.parse(CUSTOMER, path, method, null, null, "json"); }
     private static CustomerApiPolicy.CookieUpdate cookie() {
-        return CustomerApiPolicy.cookieUpdate(Collections.singletonList("__Host-pamofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"), options("POST", "/api/session"), 201, NOW);
+        return CustomerApiPolicy.cookieUpdate(Collections.singletonList("__Host-pasofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000"), options("POST", "/api/session"), 201, NOW);
     }
     private interface Checked { void run() throws Exception; }
     private static void rejects(Checked work) { try { work.run(); fail("Expected invalid private state rejection"); } catch (IOException | IllegalArgumentException | IllegalStateException expected) {} catch (Exception unexpected) { throw new AssertionError(unexpected); } }

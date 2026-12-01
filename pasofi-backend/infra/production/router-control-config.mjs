@@ -27,16 +27,16 @@ export function validateRouterControlRows(rows) {
         typeof row.password !== 'string' || row.password.length < 1 || row.password.length > 4096 || /[\x00\r\n]/.test(row.password)) {
       throw Error('Supply the existing restricted per-device RouterOS credentials privately.');
     }
-    if (row.caFile !== '/run/pamofi/routeros-ca/' + row.nasId + '.pem') throw Error('Each router requires its named public trust file inside the read-only CA mount.');
+    if (row.caFile !== '/run/pasofi/routeros-ca/' + row.nasId + '.pem') throw Error('Each router requires its named public trust file inside the read-only CA mount.');
     ids.add(row.nasId); urls.add(row.url);
   }
   return rows;
 }
 
 export async function inspectRouterControl(environment = process.env) {
-  const flag = environment.PAMOFI_ROUTER_CONTROL_QUALIFIED;
+  const flag = environment.PASOFI_ROUTER_CONTROL_QUALIFIED;
   if (!['true', 'false'].includes(flag)) throw Error('Set explicit router-control qualification to true or false.');
-  const directory = await protectedDirectory(environment.PAMOFI_ROUTER_CONTROL_DIR);
+  const directory = await protectedDirectory(environment.PASOFI_ROUTER_CONTROL_DIR);
   const routersPath = join(directory, 'routers.json');
   const rows = validateRouterControlRows(JSON.parse(await protectedFile(directory, 'routers.json', 1024 * 1024)));
   // A private parent protects host access. The individually mounted JSON must

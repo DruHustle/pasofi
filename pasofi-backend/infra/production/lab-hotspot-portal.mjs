@@ -5,8 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 const [port, secrets] = process.argv.slice(2);
-assert.ok(/^\d+$/.test(port) && secrets?.includes('pamofi-production-lab-'));
-const host = 'api.pamofi.test', origin = `https://${host}`;
+assert.ok(/^\d+$/.test(port) && secrets?.includes('pasofi-production-lab-'));
+const host = 'api.pasofi.test', origin = `https://${host}`;
 const ca = await readFile(join(secrets, 'internal_ca'));
 const key = randomBytes(32).toString('base64url');
 let checks = 0;
@@ -70,7 +70,7 @@ check((await request('/portal-api/session', { method: 'POST', body: {}, requestO
 check((await request('/portal-api/session', { method: 'POST', body: { padding: 'x'.repeat(40000) } })).status, 413, 'bounded request body');
 let response = await request('/portal-api/session', { method: 'POST', body: {} }); check(response.status, 201);
 const customer = JSON.parse(response.text).customerId;
-const setCookie = response.headers['set-cookie'].find(value => value.startsWith('__Host-pamofi_session='));
+const setCookie = response.headers['set-cookie'].find(value => value.startsWith('__Host-pasofi_session='));
 assert.match(setCookie, /;\s*Secure/); assert.match(setCookie, /;\s*HttpOnly/); assert.match(setCookie, /;\s*SameSite=Lax/); assert.doesNotMatch(setCookie, /;\s*Domain=/); checks += 4;
 const cookie = setCookie.split(';')[0];
 response = await request('/portal-api/session', { method: 'POST', body: {} }); check(response.status, 200); check(JSON.parse(response.text).customerId, customer, 'lost response replays the same customer');
@@ -81,8 +81,8 @@ check((await request('/portal-api/staff/session', { cookie })).status, 401, 'cus
 let limited = false;
 for (let i = 1; i <= 21; i++) {
   response = await request('/portal-api/session', { method: 'POST', body: {}, extraHeaders: {
-    'x-pamofi-client-ip': `203.0.113.${i}`, 'x-forwarded-for': `198.51.100.${i}`, 'x-real-ip': `192.0.2.${i}`,
-    'x-vercel-forwarded-for': `203.0.113.${i}`, forwarded: `for=203.0.113.${i}`, 'x-pamofi-proxy-token': 'a'.repeat(64),
+    'x-pasofi-client-ip': `203.0.113.${i}`, 'x-forwarded-for': `198.51.100.${i}`, 'x-real-ip': `192.0.2.${i}`,
+    'x-vercel-forwarded-for': `203.0.113.${i}`, forwarded: `for=203.0.113.${i}`, 'x-pasofi-proxy-token': 'a'.repeat(64),
   } });
   if (response.status === 429) { limited = true; break; }
   check(response.status, 200); check(JSON.parse(response.text).customerId, customer);

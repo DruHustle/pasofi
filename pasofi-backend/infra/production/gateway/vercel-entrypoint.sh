@@ -7,7 +7,7 @@ test -f /run/secrets/vercel_proxy_token || fail
 test ! -L /run/secrets/vercel_proxy_token || fail
 test -f /run/secrets/public_tls_cert || fail
 test -f /run/secrets/public_tls_key || fail
-test -n "${PAMOFI_PUBLIC_HOST:-}" || fail
+test -n "${PASOFI_PUBLIC_HOST:-}" || fail
 case "${PASOFI_HOTSPOT_PORTAL:-false}" in
   false) ;;
   true)
@@ -23,21 +23,21 @@ case "${PASOFI_HOTSPOT_PORTAL:-false}" in
     ;;
   *) fail ;;
 esac
-private=/tmp/pamofi-gateway
+private=/tmp/pasofi-gateway
 test ! -e "$private" || fail
 mkdir -m 700 "$private"
 # Workers need private temporary storage but cannot traverse the root-owned
 # configuration directory. Keep those paths separate from the secret config.
 for kind in body proxy fastcgi uwsgi scgi; do
-  mkdir -m 700 "/tmp/pamofi-nginx-$kind"
-  chown nginx:nginx "/tmp/pamofi-nginx-$kind"
+  mkdir -m 700 "/tmp/pasofi-nginx-$kind"
+  chown nginx:nginx "/tmp/pasofi-nginx-$kind"
 done
 
 # Read the credential inside awk: never place it in an environment variable or
 # process argument. Refuse additional lines, carriage returns and non-hex data.
 awk '
 BEGIN {
-  host = ENVIRON["PAMOFI_PUBLIC_HOST"]
+  host = ENVIRON["PASOFI_PUBLIC_HOST"]
   portalHost = ENVIRON["PASOFI_HOTSPOT_PUBLIC_HOST"]
   portalAlias = ""
   portalRedirectMap = ""
@@ -71,11 +71,11 @@ BEGIN {
   close(file)
 }
 {
-  gsub(/__PAMOFI_PUBLIC_HOST__/, host)
+  gsub(/__PASOFI_PUBLIC_HOST__/, host)
   gsub(/__PASOFI_HOTSPOT_PUBLIC_HOST__/, portalAlias)
   gsub(/__PASOFI_HOTSPOT_REDIRECT_MAP__/, portalRedirectMap)
   gsub(/__PASOFI_HOTSPOT_REQUEST_MAP__/, portalRequestMap)
-  gsub(/__PAMOFI_PROXY_TOKEN__/, token)
+  gsub(/__PASOFI_PROXY_TOKEN__/, token)
   portal = ENVIRON["PASOFI_HOTSPOT_PORTAL"] == "true" ? "include /opt/pasofi/hotspot-portal.conf;" : ""
   gsub(/__PASOFI_HOTSPOT_PORTAL_INCLUDE__/, portal)
   print
@@ -85,17 +85,17 @@ BEGIN {
 cat > "$private/nginx.conf" <<'NGINX'
 user nginx;
 worker_processes auto;
-pid /tmp/pamofi-gateway/nginx.pid;
+pid /tmp/pasofi-gateway/nginx.pid;
 error_log /dev/stderr warn;
 events { worker_connections 1024; }
 http {
   include /etc/nginx/mime.types;
   default_type application/octet-stream;
-  client_body_temp_path /tmp/pamofi-nginx-body;
-  proxy_temp_path /tmp/pamofi-nginx-proxy;
-  fastcgi_temp_path /tmp/pamofi-nginx-fastcgi;
-  uwsgi_temp_path /tmp/pamofi-nginx-uwsgi;
-  scgi_temp_path /tmp/pamofi-nginx-scgi;
+  client_body_temp_path /tmp/pasofi-nginx-body;
+  proxy_temp_path /tmp/pasofi-nginx-proxy;
+  fastcgi_temp_path /tmp/pasofi-nginx-fastcgi;
+  uwsgi_temp_path /tmp/pasofi-nginx-uwsgi;
+  scgi_temp_path /tmp/pasofi-nginx-scgi;
   server {
     listen 127.0.0.1:8080;
     server_name localhost;
@@ -104,7 +104,7 @@ http {
     location = /health/live { return 200 '{"status":"ok","service":"gateway"}'; }
     location / { return 404; }
   }
-  include /tmp/pamofi-gateway/public.conf;
+  include /tmp/pasofi-gateway/public.conf;
 }
 NGINX
 chmod 600 "$private/nginx.conf" "$private/public.conf"

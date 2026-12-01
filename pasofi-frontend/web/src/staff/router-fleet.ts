@@ -191,7 +191,7 @@ export function routerMessage(error: unknown, fallback?: string): string {
 // credentials never enter browser storage. A pending marker prevents an
 // interrupted apply from becoming a fresh write when this view is reopened.
 export function routerChangeStorage(staffId: string, routerId: string, pending = false) {
-  return `pamofi.operation:staff:${staffId}:router-${routerId}:${pending ? 'pending-change' : 'viewed-change'}`;
+  return `pasofi.operation:staff:${staffId}:router-${routerId}:${pending ? 'pending-change' : 'viewed-change'}`;
 }
 export function rememberedRouterChange(staffId: string, routerId: string, pending = false): string | null {
   try { const value = sessionStorage.getItem(routerChangeStorage(staffId, routerId, pending)); return value && uuid.test(value) ? value.toLowerCase() : null; }

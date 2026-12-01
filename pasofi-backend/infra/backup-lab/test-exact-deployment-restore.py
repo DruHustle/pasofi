@@ -52,7 +52,7 @@ def load_backup(source):
 class Fixture:
     def __init__(self, args, backup):
         require(re.fullmatch(r'[0-9a-f]{16}', args.lab_id), 'A valid disposable lab identifier is required.')
-        self.prefix = 'pamofi-backup-lab-' + args.lab_id
+        self.prefix = 'pasofi-backup-lab-' + args.lab_id
         require(args.source_container == self.prefix + '-source'
                 and args.repository_volume == self.prefix + '-repository'
                 and args.sentinel_volume == self.prefix + '-restored-data', 'Only the current disposable lab fixture is supported.')
@@ -97,7 +97,7 @@ class Fixture:
 
     def volume(self, name):
         row = self.inspect('volume', name)
-        require(row.get('Name') == name and row.get('Labels', {}).get('com.pamofi.backup-lab') == self.lab_id,
+        require(row.get('Name') == name and row.get('Labels', {}).get('com.pasofi.backup-lab') == self.lab_id,
                 'The test does not own its fixture volume.')
         return row
 
@@ -106,7 +106,7 @@ class Fixture:
         row = self.inspect('container', self.source_name)
         require(selected.get('Id') == row.get('Id') == self.source_id
                 and row.get('Name', '').lstrip('/') == self.source_name
-                and row.get('Config', {}).get('Labels', {}).get('com.pamofi.backup-lab') == self.lab_id
+                and row.get('Config', {}).get('Labels', {}).get('com.pasofi.backup-lab') == self.lab_id
                 and row.get('State', {}).get('Running') is True, 'The running source is not this disposable lab.')
         require(re.fullmatch(r'sha256:[0-9a-f]{64}', row.get('Image', '')) and row['Image'] == self.image,
                 'Fixture image identity changed or is mutable.')
@@ -120,29 +120,30 @@ class Fixture:
         for name in expected.values():
             self.volume(name)
         env = self.environment(row)
-        require(env.get('PGDATA') == PGDATA and env.get('POSTGRES_USER') == 'pamofi_bootstrap'
+        require(env.get('PGDATA') == PGDATA and env.get('POSTGRES_USER') == 'pasofi_bootstrap'
                 and env.get('PGBACKREST_REPO1_CIPHER_PASS') == self.cipher, 'Fixture database/configuration environment changed.')
         actual = self.real(['docker', 'exec', row['Id'], 'cat', CONFIG])
-        require(actual == self.expected_config and '[pamofi]\n' in actual
+        require(actual == self.expected_config and '[pasofi]\n' in actual
                 and 'repo1-type=posix\n' in actual and 'repo1-cipher-type=aes-256-cbc\n' in actual,
-                'The actual fixture configuration is not the inspected encrypted pamofi POSIX configuration.')
+                'The actual fixture configuration is not the inspected encrypted pasofi POSIX configuration.')
         version = self.real(['docker', 'exec', row['Id'], 'pgbackrest', 'version']).strip()
         require(re.fullmatch(r'pgBackRest 2\.57(?:\.0)?', version), 'The lab must exercise pgBackRest 2.57 metadata.')
-        return row['Image'], FIXTURE_BUCKET
+        return row['Image'], FIXTURE_BUCKET, dict(root=str(self.backup.PRODUCTION_ROOT), prefix='/pasofi-production',
+                                                 stanza='pasofi', bootstrap='pasofi_bootstrap')
 
     def pgbackrest(self, *args):
         # In 2.57, --repo is invalid for the local main role of check. This
         # fixture configuration contains exactly one repository, repo1.
         selection = [] if args == ('check',) else ['--repo=1']
         return ['docker', 'exec', '--user', 'postgres', self.source_id, 'pgbackrest',
-                '--config=' + CONFIG, '--stanza=pamofi', *selection, *args]
+                '--config=' + CONFIG, '--stanza=pasofi', *selection, *args]
 
     def info(self):
         return self.real(self.pgbackrest('--output=json', '--detail-level=full', 'info'), timeout=90)
 
     def sql(self, sql):
         return self.real(['docker', 'exec', '--user', 'postgres', self.source_id, 'psql', '-X', '-v',
-                          'ON_ERROR_STOP=1', '-U', 'pamofi_bootstrap', '-d', 'pamofi_assistant', '-At', '-c', sql])
+                          'ON_ERROR_STOP=1', '-U', 'pasofi_bootstrap', '-d', 'pasofi_assistant', '-At', '-c', sql])
 
     def advance_latest(self, label):
         """Make falling back to latest observably wrong without faking metadata."""
@@ -160,7 +161,7 @@ class Fixture:
         self.newer = self.backup.backup_info(self.info(), self.database_id)
         require(self.newer['label'] != label and self.newer['label'].endswith('D'), 'The newer marker-bearing differential backup was not established.')
         rows = self.restore.capture_ledgers(self.real, self.source_id)
-        require(rows['pamofi_assistant'].get(MARKER) == self.marker_checksum, 'The newer source ledger must differ from the captured restore reference.')
+        require(rows['pasofi_assistant'].get(MARKER) == self.marker_checksum, 'The newer source ledger must differ from the captured restore reference.')
 
     def adapted_create(self, argv):
         """Replace only the fixture-inapplicable repository environment/mounts."""
@@ -177,7 +178,12 @@ class Fixture:
         output, dropped_mounts, dropped_env = [], set(), set()
         production_mounts = {'type=bind,src=' + self.restore.ROOT + '/secrets/' + secret + ',dst=/run/secrets/' + secret + ',readonly'
                              for secret in ('b2_key_id', 'b2_application_key', 'backup_cipher')}
-        production_env = {'B2_BUCKET', 'B2_REGION', 'BACKUP_REPOSITORY_PREFIX', 'B2_KEY_ID_FILE', 'B2_APPLICATION_KEY_FILE', 'BACKUP_CIPHER_FILE'}
+        production_env = {
+            'B2_BUCKET': FIXTURE_BUCKET, 'B2_REGION': 'eu-central-003',
+            'BACKUP_REPOSITORY_PREFIX': '/pasofi-production', 'PASOFI_BACKUP_STANZA': 'pasofi',
+            'POSTGRES_USER': 'pasofi_bootstrap',
+            **{key: self.backup.KNOWN_CONFIG[key] for key in ('B2_KEY_ID_FILE', 'B2_APPLICATION_KEY_FILE', 'BACKUP_CIPHER_FILE')},
+        }
         index = 0
         while index < len(options):
             option = options[index]
@@ -195,8 +201,7 @@ class Fixture:
                 value = options[index + 1]
                 key, _, setting = value.partition('=')
                 if key in production_env:
-                    expected = FIXTURE_BUCKET if key == 'B2_BUCKET' else self.backup.KNOWN_CONFIG[key]
-                    require(setting == expected and key not in dropped_env, 'Unexpected production repository environment in fixture adapter.')
+                    require(setting == production_env[key] and key not in dropped_env, 'Unexpected production repository environment in fixture adapter.')
                     dropped_env.add(key)
                 else:
                     require((key, setting) in {('PGDATA', PGDATA), ('PGBACKREST_CONFIG', CONFIG)}, 'Unexpected restore environment in fixture adapter.')
@@ -206,7 +211,7 @@ class Fixture:
                 output.append(option)
                 index += 1
         if match[2] != 'init':
-            require(dropped_mounts == production_mounts and dropped_env == production_env, 'Production fixture substitutions were incomplete.')
+            require(dropped_mounts == production_mounts and dropped_env == production_env.keys(), 'Production fixture substitutions were incomplete.')
             output.extend(['--mount', 'type=volume,src=' + self.repo + ',dst=/var/lib/pgbackrest,readonly',
                            '--env', 'PGBACKREST_REPO1_CIPHER_PASS=' + self.cipher])
         else:

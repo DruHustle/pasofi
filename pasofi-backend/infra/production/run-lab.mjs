@@ -16,7 +16,7 @@ import { prepare as prepareRadius } from '../radius-production/prepare.mjs';
 const vercel = process.argv.length === 3 && process.argv[2] === '--vercel';
 if (process.argv.length !== 2 && !vercel) throw Error('Use run-lab.mjs with no arguments or --vercel.');
 const here = fileURLToPath(new URL('.', import.meta.url)), backend = resolve(here, '../..'), repository = resolve(backend, '..');
-const id = randomBytes(8).toString('hex'), project = `pamofi-production-lab-${id}`, volume = `${project}-database`;
+const id = randomBytes(8).toString('hex'), project = `pasofi-production-lab-${id}`, volume = `${project}-database`;
 const backupContainer = `${project}-backup-config`;
 const serviceNames = ['identity', 'prepaid-access', 'network', 'notification', 'assistant'];
 const ownedProcesses = new Set(), images = [];
@@ -74,41 +74,41 @@ async function main() {
     console.log('Production lab: generating private disposable secrets and certificates.');
     await run(process.execPath, [join(here, 'generate-secrets.mjs'), '--directory', secrets, '--new-install-only']);
     if (vercel) await run(process.execPath, [join(here, 'generate-vercel-secret.mjs'), '--directory', secrets, '--add-vercel-proxy']);
-    await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(directory, 'ca.key'), '-out', join(directory, 'ca.crt'), '-days', '1', '-subj', '/CN=PamoFi production configuration lab CA']);
+    await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(directory, 'ca.key'), '-out', join(directory, 'ca.crt'), '-days', '1', '-subj', '/CN=PasoFi production configuration lab CA']);
     await copyFile(join(directory, 'ca.crt'), join(secrets, 'internal_ca')); await chmod(join(secrets, 'internal_ca'), 0o444);
-    for (const [name, names] of [['public', 'DNS:pamofi.test,DNS:api.pamofi.test,DNS:portal.pamofi.test,IP:127.0.0.1'], ['internal', 'DNS:identity.internal,DNS:prepaid.internal,DNS:network.internal,DNS:notification.internal,DNS:assistant.internal']]) {
-      await run('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, `${name}_tls_key`), '-out', join(directory, `${name}.csr`), '-subj', `/CN=${name === 'public' ? 'pamofi.test' : 'identity.internal'}`]);
+    for (const [name, names] of [['public', 'DNS:pasofi.test,DNS:api.pasofi.test,DNS:portal.pasofi.test,IP:127.0.0.1'], ['internal', 'DNS:identity.internal,DNS:prepaid.internal,DNS:network.internal,DNS:notification.internal,DNS:assistant.internal']]) {
+      await run('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, `${name}_tls_key`), '-out', join(directory, `${name}.csr`), '-subj', `/CN=${name === 'public' ? 'pasofi.test' : 'identity.internal'}`]);
       const extension = join(directory, `${name}.ext`); await writeFile(extension, `subjectAltName=${names}\nextendedKeyUsage=serverAuth\n`);
       await run('openssl', ['x509', '-req', '-in', join(directory, `${name}.csr`), '-CA', join(directory, 'ca.crt'), '-CAkey', join(directory, 'ca.key'), '-CAcreateserial', '-out', join(secrets, `${name}_tls_cert`), '-days', '1', '-extfile', extension]);
       await chmod(join(secrets, `${name}_tls_key`), 0o444); await chmod(join(secrets, `${name}_tls_cert`), 0o444);
     }
     await writeFile(join(secrets, 'first_staff_password'), `${randomBytes(24).toString('base64url')}\n`, { mode: 0o600 });
     for (const name of ['b2_key_id', 'b2_application_key', 'backup_cipher', 'pasofi_onesa_client_secret', 'lab_portal_selection']) await writeFile(join(secrets, name), `${randomBytes(32).toString('hex')}\n`, { mode: 0o444 });
-    const env = { ...dockerEnvironment, PASOFI_ONESA_CLIENT_ID: clientId, PAMOFI_SECRETS_DIR: secrets, PAMOFI_DATABASE_VOLUME: volume, PAMOFI_PUBLIC_HOST: 'pamofi.test', PAMOFI_SERVICES_SUBNET: await unusedSubnet(), PAMOFI_COMMERCE_ENABLED: 'true', PAMOFI_CASH_CURRENCIES: '["USD"]', PAMOFI_AGENT_COMMISSION_BPS: '500', VOUCHER_DELIVERY_ACTIVE_KEY_ID: 'initial', RADIUS_CREDENTIAL_KEY_VERSION: '1', PAMOFI_BOOTSTRAP_UID: String(process.getuid()), PAMOFI_BOOTSTRAP_GID: String(process.getgid()), STAFF_BOOTSTRAP_EMAIL: 'operator@pamofi.invalid', STAFF_BOOTSTRAP_DISPLAY_NAME: 'Isolated lab operator', STAFF_BOOTSTRAP_REASON: 'Disposable production configuration qualification', STAFF_BOOTSTRAP_CONFIRM: 'first-admin', B2_BUCKET: `${project}-unused`, B2_REGION: 'us-west-004', BACKUP_REPOSITORY_PREFIX: `/${project}` };
+    const env = { ...dockerEnvironment, PASOFI_ONESA_CLIENT_ID: clientId, PASOFI_SECRETS_DIR: secrets, PASOFI_DATABASE_VOLUME: volume, PASOFI_PUBLIC_HOST: 'pasofi.test', PASOFI_SERVICES_SUBNET: await unusedSubnet(), PASOFI_COMMERCE_ENABLED: 'true', PASOFI_CASH_CURRENCIES: '["USD"]', PASOFI_AGENT_COMMISSION_BPS: '500', VOUCHER_DELIVERY_ACTIVE_KEY_ID: 'initial', RADIUS_CREDENTIAL_KEY_VERSION: '1', PASOFI_BOOTSTRAP_UID: String(process.getuid()), PASOFI_BOOTSTRAP_GID: String(process.getgid()), STAFF_BOOTSTRAP_EMAIL: 'operator@pasofi.invalid', STAFF_BOOTSTRAP_DISPLAY_NAME: 'Isolated lab operator', STAFF_BOOTSTRAP_REASON: 'Disposable production configuration qualification', STAFF_BOOTSTRAP_CONFIRM: 'first-admin', B2_BUCKET: `${project}-unused`, B2_REGION: 'us-west-004', BACKUP_REPOSITORY_PREFIX: `/${project}` };
     if (vercel) {
-      env.PAMOFI_PUBLIC_HOST = 'api.pamofi.test';
-      env.PAMOFI_PUBLIC_ORIGIN = 'https://pamofi.test';
+      env.PASOFI_PUBLIC_HOST = 'api.pasofi.test';
+      env.PASOFI_PUBLIC_ORIGIN = 'https://pasofi.test';
       const prepared = await run(process.execPath, [join(here, 'preflight-vercel.mjs')], { env });
       assert.equal(JSON.parse(prepared.stdout).status, 'prepared-only');
     }
     for (const service of serviceNames) {
       const key = service === 'prepaid-access' ? 'PREPAID' : service.toUpperCase(), image = `${project}-${service}:local`;
-      env[`PAMOFI_${key}_IMAGE`] = image; images.push(image);
+      env[`PASOFI_${key}_IMAGE`] = image; images.push(image);
       console.log(`Production lab: building independently verified ${service} output.`);
       await docker(['build', '-q', '-t', image, join(backend, `services/${service}-service`)], { timeout: 300000 });
     }
-    env.PAMOFI_WEB_IMAGE = `${project}-web:local`; images.push(env.PAMOFI_WEB_IMAGE);
-    await docker(['build', '-q', '-t', env.PAMOFI_WEB_IMAGE, join(repository, 'pasofi-frontend/web')], { timeout: 300000 });
+    env.PASOFI_WEB_IMAGE = `${project}-web:local`; images.push(env.PASOFI_WEB_IMAGE);
+    await docker(['build', '-q', '-t', env.PASOFI_WEB_IMAGE, join(repository, 'pasofi-frontend/web')], { timeout: 300000 });
     const backupImage = `${project}-backup:local`; images.push(backupImage);
     await docker(['build', '-q', '-t', backupImage, join(backend, 'infra/backup-production')], { timeout: 300000 });
-    const backupArguments = ['run', '--rm', '--name', backupContainer, '--label', `com.pamofi.production-lab=${id}`, '--network', 'none', '--read-only', '--tmpfs', '/run/pgbackrest', '--security-opt', 'no-new-privileges:true'];
+    const backupArguments = ['run', '--rm', '--name', backupContainer, '--label', `com.pasofi.production-lab=${id}`, '--network', 'none', '--read-only', '--tmpfs', '/run/pgbackrest', '--security-opt', 'no-new-privileges:true'];
     for (const name of ['B2_BUCKET', 'B2_REGION', 'BACKUP_REPOSITORY_PREFIX']) backupArguments.push('--env', `${name}=${env[name]}`);
     for (const [name, file] of [['B2_KEY_ID_FILE', 'b2_key_id'], ['B2_APPLICATION_KEY_FILE', 'b2_application_key'], ['BACKUP_CIPHER_FILE', 'backup_cipher']]) backupArguments.push('--env', `${name}=/run/secrets/${file}`, '--mount', `type=bind,source=${join(secrets, file)},target=/run/secrets/${file},readonly`);
     const backupSmoke = await docker([...backupArguments, backupImage, 'sh', '-eu', '-c', `
 test "$(stat -c '%a:%U' "$PGBACKREST_CONFIG")" = '600:postgres'
 gosu postgres test -r "$PGBACKREST_CONFIG"
 grep -qx 'pg1-path=/var/lib/postgresql/data/pgdata' "$PGBACKREST_CONFIG"
-grep -qx 'pg1-user=pamofi_bootstrap' "$PGBACKREST_CONFIG"
+grep -qx 'pg1-user=pasofi_bootstrap' "$PGBACKREST_CONFIG"
 grep -qx 'repo1-bundle=y' "$PGBACKREST_CONFIG"
 grep -qx 'repo1-cipher-type=aes-256-cbc' "$PGBACKREST_CONFIG"
 grep -qx 'repo1-storage-verify-tls=y' "$PGBACKREST_CONFIG"
@@ -130,11 +130,11 @@ gosu postgres pgbackrest version
     Object.assign(config.services.identity.environment, { PASOFI_ONESA_MODE:'portal', PASOFI_ONESA_ISSUER:issuer, PASOFI_ONESA_REDIRECT_URI:callback });
     config.secrets.lab_portal_selection = {file:join(secrets,'lab_portal_selection')};
     config.services['lab-portal'] = {
-      image:env.PAMOFI_IDENTITY_IMAGE, read_only:true, cap_drop:['ALL'], security_opt:['no-new-privileges:true'],
+      image:env.PASOFI_IDENTITY_IMAGE, read_only:true, cap_drop:['ALL'], security_opt:['no-new-privileges:true'],
       entrypoint:['node','/opt/lab-portal.mjs','serve'], command:[],
       volumes:[{type:'bind',source:join(here,'lab-portal.mjs'),target:'/opt/lab-portal.mjs',read_only:true}],
       environment:{PASOFI_LAB_ISSUER:'disposable-compose-only',NODE_EXTRA_CA_CERTS:'/run/secrets/internal_ca'},
-      networks:{onesa_identity_egress:{aliases:['portal.pamofi.test']}},
+      networks:{onesa_identity_egress:{aliases:['portal.pasofi.test']}},
       secrets:['public_tls_key','public_tls_cert','internal_ca','pasofi_onesa_client_secret','lab_portal_selection'],
     };
     noUnexpectedPorts(config);
@@ -144,9 +144,9 @@ gosu postgres pgbackrest version
     await mkdir(controlDirectory, { mode: 0o700 }); await mkdir(join(controlDirectory, 'ca'), { mode: 0o755 });
     await copyFile(join(secrets, 'internal_ca'), join(controlDirectory, 'ca', nasId + '.pem'));
     await chmod(join(controlDirectory, 'ca', nasId + '.pem'), 0o444);
-    await writeFile(join(controlDirectory, 'routers.json'), JSON.stringify([{ nasId, url: 'https://10.77.254.2/rest/', username: 'disposable-control', password: randomBytes(24).toString('base64url'), caFile: '/run/pamofi/routeros-ca/' + nasId + '.pem' }]), { mode: 0o444 });
+    await writeFile(join(controlDirectory, 'routers.json'), JSON.stringify([{ nasId, url: 'https://10.77.254.2/rest/', username: 'disposable-control', password: randomBytes(24).toString('base64url'), caFile: '/run/pasofi/routeros-ca/' + nasId + '.pem' }]), { mode: 0o444 });
     for (const flag of ['false', 'true']) {
-      const controlEnv = { ...env, PAMOFI_ROUTER_CONTROL_DIR: controlDirectory, PAMOFI_ROUTER_CONTROL_QUALIFIED: flag };
+      const controlEnv = { ...env, PASOFI_ROUTER_CONTROL_DIR: controlDirectory, PASOFI_ROUTER_CONTROL_QUALIFIED: flag };
       assert.equal((await inspectRouterControl(controlEnv)).activationRequested, flag === 'true');
       const control = JSON.parse((await docker([...configArgs, '-f', join(here, 'router-control.compose.yaml'), 'config', '--format', 'json'], { env: controlEnv })).stdout);
       noUnexpectedPorts(control);
@@ -156,7 +156,7 @@ gosu postgres pgbackrest version
       assert.ok(Object.hasOwn(control.services.network.networks, 'router_control'));
       assert.equal(control.networks.router_control.driver_opts['com.docker.network.bridge.gateway_mode_ipv4'], 'nat');
       assert.equal(control.networks.router_control.driver_opts['com.docker.network.bridge.enable_ip_masquerade'], 'true');
-      const caMount = control.services.network.volumes.find(item => item.target === '/run/pamofi/routeros-ca');
+      const caMount = control.services.network.volumes.find(item => item.target === '/run/pasofi/routeros-ca');
       assert.equal(caMount.source, join(controlDirectory, 'ca')); assert.equal(caMount.read_only, true); assert.notEqual(caMount.bind?.create_host_path, true);
       for (const [service, value] of Object.entries(control.services)) if (service !== 'network') assert.equal((value.secrets || []).some(item => item.source === 'routeros_routers'), false);
     }
@@ -165,32 +165,32 @@ gosu postgres pgbackrest version
     await mkdir(fleetDirectory, { mode: 0o700 }); await mkdir(join(fleetDirectory, 'ca'), { mode: 0o755 });
     await copyFile(join(secrets, 'internal_ca'), join(fleetDirectory, 'ca', nasId + '.pem'));
     await chmod(join(fleetDirectory, 'ca', nasId + '.pem'), 0o444);
-    await writeFile(join(fleetDirectory, 'routers.json'), JSON.stringify([{ nasId, url: 'https://10.77.254.2/rest/', username: 'disposable-fleet', password: randomBytes(24).toString('base64url'), caFile: '/run/pamofi/router-fleet-ca/' + nasId + '.pem', expectedSerial: 'DISPOSABLE-LAB', allowWrites: false, targets: [{ key: 'identity', kind: 'identity' }] }]), { mode: 0o444 });
+    await writeFile(join(fleetDirectory, 'routers.json'), JSON.stringify([{ nasId, url: 'https://10.77.254.2/rest/', username: 'disposable-fleet', password: randomBytes(24).toString('base64url'), caFile: '/run/pasofi/router-fleet-ca/' + nasId + '.pem', expectedSerial: 'DISPOSABLE-LAB', allowWrites: false, targets: [{ key: 'identity', kind: 'identity' }] }]), { mode: 0o444 });
     for (const [read, write] of [['false', 'false'], ['true', 'false'], ['true', 'true']]) {
-      const fleetEnv = { ...env, PAMOFI_ROUTER_FLEET_DIR: fleetDirectory, PAMOFI_ROUTER_FLEET_ENABLED: read, PAMOFI_ROUTER_FLEET_WRITE_ENABLED: write, PAMOFI_ROUTER_CONTROL_DIR: controlDirectory, PAMOFI_ROUTER_CONTROL_QUALIFIED: 'false' };
+      const fleetEnv = { ...env, PASOFI_ROUTER_FLEET_DIR: fleetDirectory, PASOFI_ROUTER_FLEET_ENABLED: read, PASOFI_ROUTER_FLEET_WRITE_ENABLED: write, PASOFI_ROUTER_CONTROL_DIR: controlDirectory, PASOFI_ROUTER_CONTROL_QUALIFIED: 'false' };
       const prepared = await inspectRouterFleet(fleetEnv); assert.equal(prepared.readsRequested, read === 'true'); assert.equal(prepared.writesRequested, write === 'true');
       const fleet = JSON.parse((await docker([...configArgs, '-f', join(here, 'router-control.compose.yaml'), '-f', join(here, 'router-fleet.compose.yaml'), 'config', '--format', 'json'], { env: fleetEnv })).stdout);
       noUnexpectedPorts(fleet);
       assert.equal(fleet.services.network.environment.ROUTER_FLEET_ENABLED, read);
       assert.equal(fleet.services.network.environment.ROUTER_FLEET_WRITES_ENABLED, write);
-      assert.equal(fleet.services['prepaid-access'].environment.PAMOFI_ROUTER_FLEET_ENABLED, read);
-      assert.equal(fleet.services['prepaid-access'].environment.PAMOFI_ROUTER_FLEET_WRITE_ENABLED, write);
+      assert.equal(fleet.services['prepaid-access'].environment.PASOFI_ROUTER_FLEET_ENABLED, read);
+      assert.equal(fleet.services['prepaid-access'].environment.PASOFI_ROUTER_FLEET_WRITE_ENABLED, write);
       assert.equal(fleet.services.network.environment.NETWORK_RECONCILER_ENABLED, 'false');
       assert.equal(fleet.services.network.environment.ROUTEROS_FLEET_FILE, '/run/secrets/routeros_fleet');
       assert.equal(fleet.secrets.routeros_fleet.file, join(fleetDirectory, 'routers.json'));
       assert.ok(Object.hasOwn(fleet.services.network.networks, 'router_control'));
-      const caMount = fleet.services.network.volumes.find(item => item.target === '/run/pamofi/router-fleet-ca');
+      const caMount = fleet.services.network.volumes.find(item => item.target === '/run/pasofi/router-fleet-ca');
       assert.equal(caMount.source, join(fleetDirectory, 'ca')); assert.equal(caMount.read_only, true); assert.notEqual(caMount.bind?.create_host_path, true);
       for (const [service, value] of Object.entries(fleet.services)) if (service !== 'network') assert.equal((value.secrets || []).some(item => item.source === 'routeros_fleet'), false);
     }
     if (vercel) {
-      for (const service of serviceNames) assert.equal(config.services[service].environment.PUBLIC_ORIGIN, env.PAMOFI_PUBLIC_ORIGIN);
-      assert.equal(config.services.gateway.environment.PAMOFI_PUBLIC_HOST, env.PAMOFI_PUBLIC_HOST);
+      for (const service of serviceNames) assert.equal(config.services[service].environment.PUBLIC_ORIGIN, env.PASOFI_PUBLIC_ORIGIN);
+      assert.equal(config.services.gateway.environment.PASOFI_PUBLIC_HOST, env.PASOFI_PUBLIC_HOST);
       assert.equal(config.services.gateway.read_only, true);
       assert.deepEqual(config.services.gateway.healthcheck.test, ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/health/live']);
       assert.equal(config.secrets.vercel_proxy_token.file, join(secrets, 'vercel_proxy_token'));
       for (const [service, value] of Object.entries(config.services)) {
-        assert.equal(value.environment?.PAMOFI_VERCEL_PROXY_TOKEN, undefined);
+        assert.equal(value.environment?.PASOFI_VERCEL_PROXY_TOKEN, undefined);
         if (service !== 'gateway') assert.equal((value.secrets || []).some(item => item.source === 'vercel_proxy_token'), false);
       }
     }
@@ -204,25 +204,25 @@ gosu postgres pgbackrest version
     // Never start the UDP server or copy the overlay's main-service switches.
     const radiusDirectory = join(directory, 'radius-authority'), unknownNas = 'lab_unregistered_' + id;
     await prepareRadius({ serverTunnelIp: '10.77.254.1', nases: [{ nasId: randomUUID(), siteId: randomUUID(), clientName: unknownNas, siteName: 'Disposable authority proof', routerTunnelIp: '10.77.254.2', loginUrl: 'https://login.example.com/login' }] }, radiusDirectory);
-    const radiusEnv = { ...env, PAMOFI_ROLE_PREFIX: 'pamofi', PAMOFI_RADIUS_QUALIFIED: 'true', PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false', PAMOFI_RADIUS_TUNNEL_IP: '10.77.254.1', PAMOFI_RADIUS_SECRETS_DIR: radiusDirectory };
+    const radiusEnv = { ...env, PASOFI_ROLE_PREFIX: 'pasofi', PASOFI_RADIUS_QUALIFIED: 'true', PASOFI_CUSTOMER_NETWORK_ENABLED: 'false', PASOFI_RADIUS_TUNNEL_IP: '10.77.254.1', PASOFI_RADIUS_SECRETS_DIR: radiusDirectory };
     const radius = JSON.parse((await docker([...configArgs, '-f', join(backend, 'infra/radius-production/compose.yaml'), 'config', '--format', 'json'], { env: radiusEnv })).stdout);
     config.services['radius-api'] = radius.services['radius-api'];
-    assert.equal(config.services['radius-api'].image, env.PAMOFI_NETWORK_IMAGE);
-    assert.deepEqual(config.services['radius-api'].entrypoint, ['node', '/opt/pamofi-radius/start-authority.mjs']);
+    assert.equal(config.services['radius-api'].image, env.PASOFI_NETWORK_IMAGE);
+    assert.deepEqual(config.services['radius-api'].entrypoint, ['node', '/opt/pasofi-radius/start-authority.mjs']);
     assert.deepEqual(config.services['radius-api'].profiles, ['radius-qualified']);
     config.networks.radius_transport = radius.networks.radius_transport;
     assert.equal(config.networks.radius_transport.internal, true);
     for (const name of ['radius_ca', 'radius_server_cert', 'radius_server_key', 'radius_client_fingerprint', 'radius_client_cert', 'radius_client_key']) config.secrets[name] = radius.secrets[name];
     config.services['radius-authority-probe'] = {
-      profiles: ['authority-probe'], image: env.PAMOFI_NETWORK_IMAGE, init: true, entrypoint: ['node', '--input-type=module'], command: [],
+      profiles: ['authority-probe'], image: env.PASOFI_NETWORK_IMAGE, init: true, entrypoint: ['node', '--input-type=module'], command: [],
       read_only: true, cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], mem_limit: '96m', pids_limit: 50,
       networks: { radius_transport: {} },
-      environment: { PAMOFI_PRODUCTION_AUTHORITY_SMOKE: 'disposable-fixture', PAMOFI_AUTHORITY_SMOKE_NAS: unknownNas, PAMOFI_AUTHORITY_SMOKE_FINGERPRINT: (await readFile(join(radiusDirectory, 'radius_client_fingerprint'), 'utf8')).trim() },
+      environment: { PASOFI_PRODUCTION_AUTHORITY_SMOKE: 'disposable-fixture', PASOFI_AUTHORITY_SMOKE_NAS: unknownNas, PASOFI_AUTHORITY_SMOKE_FINGERPRINT: (await readFile(join(radiusDirectory, 'radius_client_fingerprint'), 'utf8')).trim() },
       secrets: ['radius_ca', 'radius_client_cert', 'radius_client_key', { source: 'internal_ca', target: 'radius_probe_wrong_ca' }],
     };
     for (const service of ['network', 'prepaid-access']) {
-      assert.equal(config.services[service].environment.PAMOFI_RADIUS_QUALIFIED, 'false');
-      assert.equal(config.services[service].environment.PAMOFI_CUSTOMER_NETWORK_ENABLED, 'false');
+      assert.equal(config.services[service].environment.PASOFI_RADIUS_QUALIFIED, 'false');
+      assert.equal(config.services[service].environment.PASOFI_CUSTOMER_NETWORK_ENABLED, 'false');
     }
     assert.equal(config.services.network.environment.NETWORK_RECONCILER_ENABLED, 'false');
     assert.equal(Object.hasOwn(config.services, 'radius'), false);
@@ -231,7 +231,7 @@ gosu postgres pgbackrest version
     // The production template keeps its fixed public80/443 convention.
     config.services.gateway.ports = [{ target: 80, host_ip: '127.0.0.1', protocol: 'tcp' }, { target: 443, host_ip: '127.0.0.1', protocol: 'tcp' }];
     rendered = join(directory, 'compose.json'); await writeFile(rendered, JSON.stringify(config), { mode: 0o600 });
-    await docker(['volume', 'create', '--label', `com.pamofi.production-lab=${id}`, volume]); volumeCreated = true;
+    await docker(['volume', 'create', '--label', `com.pasofi.production-lab=${id}`, volume]); volumeCreated = true;
     if (vercel) {
       // Exercise the actual startup script, not a rendered-text approximation.
       // Only this lab's newly generated token is temporarily invalidated.
@@ -247,7 +247,7 @@ gosu postgres pgbackrest version
       } finally {
         await chmod(tokenPath, 0o600); await writeFile(tokenPath, originalToken); await chmod(tokenPath, 0o400);
       }
-      const invalidHost = await compose(['run', '--rm', '--no-deps', '-e', 'PAMOFI_PUBLIC_HOST=127.0.0.1', 'gateway'], { timeout: 15000, failureAllowed: true });
+      const invalidHost = await compose(['run', '--rm', '--no-deps', '-e', 'PASOFI_PUBLIC_HOST=127.0.0.1', 'gateway'], { timeout: 15000, failureAllowed: true });
       assert.notEqual(invalidHost.status, 0); assert.match(invalidHost.stderr + invalidHost.stdout, /Vercel gateway startup refused/);
       for (const flag of ['invalid', 'true']) {
         const missingPortal = await compose(['run', '--rm', '--no-deps', '-e', `PASOFI_HOTSPOT_PORTAL=${flag}`, 'gateway'], { timeout: 15000, failureAllowed: true });
@@ -263,9 +263,9 @@ gosu postgres pgbackrest version
     if (vercel) {
       // The fixture owner binds the synthetic Portal subject to a pending
       // operator. The public administrator workflow must approve its site.
-      await compose(['exec','-T','postgres','psql','-X','-v','ON_ERROR_STOP=1','-U','pamofi_bootstrap','-d','pamofi_identity'], {
+      await compose(['exec','-T','postgres','psql','-X','-v','ON_ERROR_STOP=1','-U','pasofi_bootstrap','-d','pasofi_identity'], {
         input: `WITH applicant AS (INSERT INTO staff_users(id,email,display_name,password_hash)
-          VALUES(gen_random_uuid(),'agent@pamofi.invalid','Disposable agent','unusable') RETURNING id)
+          VALUES(gen_random_uuid(),'agent@pasofi.invalid','Disposable agent','unusable') RETURNING id)
           INSERT INTO staff_onesa_bindings(issuer,subject,staff_id) SELECT '${issuer}','${agentSubject}',id FROM applicant;`,
       });
     }
@@ -282,9 +282,9 @@ gosu postgres pgbackrest version
     const httpsAddress = (await compose(['port', 'gateway', '443'])).stdout.trim(), httpAddress = (await compose(['port', 'gateway', '80'])).stdout.trim();
     assert.match(httpsAddress, /^127\.0\.0\.1:\d+$/); assert.match(httpAddress, /^127\.0\.0\.1:\d+$/);
     if (vercel) {
-      const modes = await compose(['exec', '-T', 'gateway', 'stat', '-c', '%a:%U', '/tmp/pamofi-gateway', '/tmp/pamofi-gateway/public.conf', '/tmp/pamofi-gateway/nginx.conf']);
+      const modes = await compose(['exec', '-T', 'gateway', 'stat', '-c', '%a:%U', '/tmp/pasofi-gateway', '/tmp/pasofi-gateway/public.conf', '/tmp/pasofi-gateway/nginx.conf']);
       assert.deepEqual(modes.stdout.trim().split('\n'), ['700:root', '600:root', '600:root']);
-      const probe = await compose(['exec', '-T', '--user', 'nginx', 'gateway', 'sh', '-c', 'test ! -r /tmp/pamofi-gateway/public.conf && test ! -r /run/secrets/vercel_proxy_token']);
+      const probe = await compose(['exec', '-T', '--user', 'nginx', 'gateway', 'sh', '-c', 'test ! -r /tmp/pasofi-gateway/public.conf && test ! -r /run/secrets/vercel_proxy_token']);
       assert.equal(probe.status, 0);
     }
     const publicResult = await run(process.execPath, [join(here, vercel ? 'lab-vercel.mjs' : 'lab-public.mjs'), httpsAddress.split(':')[1], httpAddress.split(':')[1], secrets], { env:{...dockerEnvironment,PASOFI_LAB_PROJECT:project,PASOFI_LAB_COMPOSE:rendered}, timeout: 90000 }); console.log(publicResult.stdout.trim());
@@ -295,7 +295,7 @@ gosu postgres pgbackrest version
       await run(process.execPath, [join(repository, 'pasofi-frontend/web/node_modules/vite/bin/vite.js'), 'build', '--outDir', portalAssets], {
         cwd: join(repository, 'pasofi-frontend/web'), env: { ...process.env, VITE_PASOFI_HOTSPOT_PORTAL: '1' }, timeout: 120000,
       });
-      const portalEnv = { ...env, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: portalAssets };
+      const portalEnv = { ...env, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pasofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pasofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pasofi.test"]', PASOFI_HOTSPOT_WEB_DIR: portalAssets };
       await run(process.execPath, [join(here, 'preflight-vercel.mjs')], { env: portalEnv });
       const portalConfig = JSON.parse((await docker([...configArgs, '-f', join(here, 'hotspot-portal.compose.yaml'), 'config', '--format', 'json'], { env: portalEnv })).stdout);
       noUnexpectedPorts(portalConfig);
@@ -307,7 +307,7 @@ gosu postgres pgbackrest version
         { type: 'bind', source: join(here, 'gateway/hotspot-portal.conf'), target: '/opt/pasofi/hotspot-portal.conf', read_only: true },
         { type: 'bind', source: portalAssets, target: '/opt/pasofi/hotspot-web', read_only: true },
       );
-      for (const service of ['identity', 'prepaid-access']) config.services[service].environment.PUBLIC_ORIGIN_ALIASES = '["https://api.pamofi.test"]';
+      for (const service of ['identity', 'prepaid-access']) config.services[service].environment.PUBLIC_ORIGIN_ALIASES = '["https://api.pasofi.test"]';
       await writeFile(rendered, JSON.stringify(config), { mode: 0o600 });
       await compose(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'identity', 'prepaid-access', 'gateway'], { timeout: 150000 });
       const portalAddress = (await compose(['port', 'gateway', '443'])).stdout.trim();
@@ -317,7 +317,7 @@ gosu postgres pgbackrest version
     const internalScript = await readFile(join(here, 'lab-internal.mjs'), 'utf8');
     for (const service of serviceNames) { const result = await compose(['exec', '-T', service, 'node', '--input-type=module'], { input: internalScript, timeout: 30000 }); console.log(result.stdout.trim()); }
     if (!vercel) {
-      const diagnostics = await run(process.execPath, [join(backend, 'infra/operations/check.mjs'), '--queues'], { env: { ...dockerEnvironment, PAMOFI_OPERATIONS_COMPOSE_FILE: rendered, PAMOFI_OPERATIONS_PROJECT: project, PAMOFI_MONITOR_ORIGIN: 'https://' + httpsAddress, NODE_EXTRA_CA_CERTS: join(secrets, 'internal_ca') }, timeout: 60000 });
+      const diagnostics = await run(process.execPath, [join(backend, 'infra/operations/check.mjs'), '--queues'], { env: { ...dockerEnvironment, PASOFI_OPERATIONS_COMPOSE_FILE: rendered, PASOFI_OPERATIONS_PROJECT: project, PASOFI_MONITOR_ORIGIN: 'https://' + httpsAddress, NODE_EXTRA_CA_CERTS: join(secrets, 'internal_ca') }, timeout: 60000 });
       const report = JSON.parse(diagnostics.stdout); assert.equal(report.ok, true); assert.equal(report.publicHttps, true); assert.deepEqual(report.problems, []);
       console.log('Read-only operator check passed with verified HTTPS and three service runtime aggregate queries.');
     }
@@ -326,27 +326,27 @@ gosu postgres pgbackrest version
     const authorityId = (await compose(['--profile', 'radius-qualified', 'ps', '-q', 'radius-api'])).stdout.trim();
     const authorityState = JSON.parse((await docker(['inspect', authorityId])).stdout)[0];
     assert.equal(authorityState.State.Health.Status, 'healthy');
-    assert.equal(authorityState.Config.Image, env.PAMOFI_NETWORK_IMAGE);
+    assert.equal(authorityState.Config.Image, env.PASOFI_NETWORK_IMAGE);
     assert.equal(Object.keys(authorityState.HostConfig.PortBindings || {}).length, 0);
     const authorityUid = Number((await compose(['exec', '-T', 'radius-api', 'node', '-p', 'process.getuid()'])).stdout.trim());
     assert.ok(Number.isInteger(authorityUid) && authorityUid > 0);
     const authorityScript = await readFile(join(here, 'lab-radius-authority.mjs'), 'utf8');
     const authorityResult = await compose(['--profile', 'authority-probe', 'run', '--rm', '-T', '--no-deps', 'radius-authority-probe'], { input: authorityScript, timeout: 30000 });
     console.log(authorityResult.stdout.trim());
-    const unqualified = await compose(['--profile', 'radius-qualified', 'run', '--rm', '-T', '--no-deps', '-e', 'PAMOFI_RADIUS_QUALIFIED=false', 'radius-api'], { timeout: 15000, failureAllowed: true });
+    const unqualified = await compose(['--profile', 'radius-qualified', 'run', '--rm', '-T', '--no-deps', '-e', 'PASOFI_RADIUS_QUALIFIED=false', 'radius-api'], { timeout: 15000, failureAllowed: true });
     assert.notEqual(unqualified.status, 0);
     assert.match(unqualified.stdout + unqualified.stderr, /Production RADIUS authority refused startup/);
-    const unchanged = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pamofi_bootstrap', '-d', 'pamofi_network', '-c', 'SELECT count(*) FROM radius_nas; SELECT count(*) FROM radius_credentials']);
+    const unchanged = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pasofi_bootstrap', '-d', 'pasofi_network', '-c', 'SELECT count(*) FROM radius_nas; SELECT count(*) FROM radius_credentials']);
     assert.equal(unchanged.stdout.trim(), '0\n0');
-    const noGrants = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pamofi_bootstrap', '-d', 'pamofi_prepaid_access', '-c', 'SELECT count(*) FROM access_grants']);
+    const noGrants = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pasofi_bootstrap', '-d', 'pasofi_prepaid_access', '-c', 'SELECT count(*) FROM access_grants']);
     assert.equal(noGrants.stdout.trim(), '0');
     await compose(['--profile', 'radius-qualified', 'stop', 'radius-api'], { timeout: 30000 });
     await compose(['--profile', 'radius-qualified', 'rm', '-f', 'radius-api'], { timeout: 15000 });
     // Prove the declared external volume survives even an explicit down -v.
     await compose(['down', '--volumes', '--remove-orphans'], { timeout: 90000 });
-    assert.equal((await docker(['volume', 'inspect', '--format', '{{ index .Labels "com.pamofi.production-lab" }}', volume])).stdout.trim(), id);
+    assert.equal((await docker(['volume', 'inspect', '--format', '{{ index .Labels "com.pasofi.production-lab" }}', volume])).stdout.trim(), id);
     await compose(['up', '-d', '--wait', '--wait-timeout', '90', 'postgres'], { timeout: 120000 });
-    const count = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pamofi_bootstrap', '-d', 'pamofi_identity', '-c', 'SELECT count(*) FROM staff_bootstrap_guard']); assert.equal(count.stdout.trim(), '1');
+    const count = await compose(['exec', '-T', 'postgres', 'psql', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'pasofi_bootstrap', '-d', 'pasofi_identity', '-c', 'SELECT count(*) FROM staff_bootstrap_guard']); assert.equal(count.stdout.trim(), '1');
     console.log((vercel ? 'Vercel/Oracle' : 'Production') + ' Compose/TLS lab passed: overlays render, real HTTPS/MFA/handoff/private authorization, readable non-root secret mounts, no published internal services, external database survives down -v.');
   } catch (error) {
     if (rendered) {
@@ -371,10 +371,10 @@ gosu postgres pgbackrest version
   } finally {
     cleaning = true;
     if (rendered) await compose(['--profile', '*', 'down', '--volumes', '--remove-orphans'], { timeout: 90000, failureAllowed: true });
-    const backupLabel = await docker(['container', 'inspect', '--format', '{{ index .Config.Labels "com.pamofi.production-lab" }}', backupContainer], { failureAllowed: true });
+    const backupLabel = await docker(['container', 'inspect', '--format', '{{ index .Config.Labels "com.pasofi.production-lab" }}', backupContainer], { failureAllowed: true });
     if (backupLabel.status === 0 && backupLabel.stdout.trim() === id) await docker(['container', 'rm', '-f', backupContainer], { failureAllowed: true });
     if (volumeCreated) {
-      const label = await docker(['volume', 'inspect', '--format', '{{ index .Labels "com.pamofi.production-lab" }}', volume], { failureAllowed: true });
+      const label = await docker(['volume', 'inspect', '--format', '{{ index .Labels "com.pasofi.production-lab" }}', volume], { failureAllowed: true });
       if (label.status === 0 && label.stdout.trim() === id) await docker(['volume', 'rm', volume], { failureAllowed: true });
     }
     for (const image of images) await docker(['image', 'rm', image], { failureAllowed: true });

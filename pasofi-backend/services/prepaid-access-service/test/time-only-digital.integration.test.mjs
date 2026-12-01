@@ -10,7 +10,7 @@ import {beginProviderPayment,reconcileProviderPayment} from '../dist/payments.js
 import {createAgentStripeFixture} from './fixtures/agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './fixtures/agent-checkouts.mjs';
 
-const database=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173';
+const database=process.env.PASOFI_TEST_DATABASE_URL,origin='http://localhost:5173';
 const eligibility={method:{active:true,code:'STRIPE_CARD',currencies:['USD'],minimumAmount:'0.50',maximumAmount:'999999.99'},merchantEnabledCodes:new Set(['STRIPE_CARD']),siteQualifiedCodes:new Set(['STRIPE_CARD'])};
 
 async function fixture(t,provider='stripe'){
@@ -29,11 +29,11 @@ async function fixture(t,provider='stripe'){
   }catch{response.writeHead(401);response.end('{}');}
  });
  await new Promise(resolve=>identity.listen(0,'127.0.0.1',resolve));
- const env={DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',PAMOFI_TEST_CONFIRM_ISOLATED:'1',IDENTITY_URL:`http://127.0.0.1:${identity.address().port}`,INTERNAL_IDENTITY_SECRET:secret,PUBLIC_ORIGIN:origin,PUBLIC_ORIGIN_ALIASES:'[]',
-  PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_AGENT_COMMISSION_BPS:'1000',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'synthetic',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({synthetic:randomBytes(32).toString('base64')}),
-  PAMOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_ECOCASH_CHECKOUT_ENABLED:'false',
-  PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'true',PAMOFI_TIME_ONLY_SALES_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site]),...stripe.environment([site]),
-  ...(provider==='mock'?{PAMOFI_PAYMENT_PROVIDER:'mock',PAMOFI_PAYMENT_MODE:'mock',STRIPE_SECRET_KEY:'',STRIPE_PUBLISHABLE_KEY:'',STRIPE_WEBHOOK_SECRET:'',STRIPE_ACCOUNT_ID:''}:{})};
+ const env={DATABASE_URL:database,APP_ENV:'demo',NODE_ENV:'development',PASOFI_TEST_CONFIRM_ISOLATED:'1',IDENTITY_URL:`http://127.0.0.1:${identity.address().port}`,INTERNAL_IDENTITY_SECRET:secret,PUBLIC_ORIGIN:origin,PUBLIC_ORIGIN_ALIASES:'[]',
+  PASOFI_COMMERCE_ENABLED:'true',PASOFI_AGENT_COMMISSION_BPS:'1000',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'synthetic',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({synthetic:randomBytes(32).toString('base64')}),
+  PASOFI_SMS_DELIVERY_ENABLED:'false',OUTBOX_DISPATCH_ENABLED:'false',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PASOFI_ECOCASH_CHECKOUT_ENABLED:'false',
+  PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED:'true',PASOFI_TIME_ONLY_SALES_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_ENABLED:'true',PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([site]),...stripe.environment([site]),
+  ...(provider==='mock'?{PASOFI_PAYMENT_PROVIDER:'mock',PASOFI_PAYMENT_MODE:'mock',STRIPE_SECRET_KEY:'',STRIPE_PUBLISHABLE_KEY:'',STRIPE_WEBHOOK_SECRET:'',STRIPE_ACCOUNT_ID:''}:{})};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const app=buildApp(stripe.client),adapter=provider==='stripe'?new StripeAdapter(stripeConfiguration(true),stripe.client):null;
  t.after(async()=>{
@@ -58,8 +58,8 @@ async function fixture(t,provider='stripe'){
  const start=(order,key=randomUUID(),version=2)=>call('POST',`/v${version}/orders/${order.id}/checkout`,{siteId:site,methodCode:provider==='mock'?'MOCKPAY':'STRIPE_CARD'},'customer=owner',key);
  const reference=async attemptId=>(await pool.query('SELECT provider_reference FROM provider_payment_attempts WHERE id=$1',[attemptId])).rows[0].provider_reference;
  async function deliver(reference,type){const hook=stripe.webhook(reference,type),response=await app.inject({method:'POST',url:'/callbacks/stripe',headers:{'content-type':'application/json','stripe-signature':hook.signature},payload:hook.raw});assert.equal(response.statusCode,204,response.body);return hook;}
- const pause=()=>{process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='false';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';};
- const resume=()=>{process.env.PAMOFI_TIME_ONLY_SALES_ENABLED='true';process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='true';};
+ const pause=()=>{process.env.PASOFI_TIME_ONLY_SALES_ENABLED='false';process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='false';};
+ const resume=()=>{process.env.PASOFI_TIME_ONLY_SALES_ENABLED='true';process.env.PASOFI_TIME_ONLY_NETWORK_ENABLED='true';};
  const count=async(table,orderId)=>Number((await pool.query(`SELECT count(*)::int AS n FROM ${table} WHERE order_id=$1`,[orderId])).rows[0].n);
  async function terms(orderId){
   const entitlement=(await pool.query('SELECT id,bundle_id,allowance_type,byte_limit::text,validity_seconds,consumed_bytes::text,activated_at FROM purchase_entitlements WHERE order_id=$1',[orderId])).rows[0];
@@ -74,7 +74,7 @@ async function fixture(t,provider='stripe'){
 
 test('manual v2 payment and agent requests cannot bypass an unqualified contract rollout',{skip:!database},async t=>{
  const f=await fixture(t),order=f.expect((await f.quote()).response,201).order;
- process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
+ process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
  assert.equal(f.expect(await f.call('GET','/v1/capabilities'),200).allowanceContractVersion,1);
  assert.deepEqual(f.expect((await f.quote()).response,409),{error:'time_only_unavailable'});
  assert.deepEqual(f.expect(await f.call('GET',`/v2/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`),409),{error:'time_only_unavailable'});
@@ -122,7 +122,7 @@ test('v2 Stripe uses immutable server terms and recovers a known paid purchase a
  assert.equal(intent.amount,75);assert.equal(intent.currency,'usd');assert.equal(intent.metadata.pasofi_order_id,order.id);assert.equal(intent.metadata.pasofi_customer_id,f.customer);assert.equal(intent.metadata.pasofi_site_id,f.site);
  assert.equal(f.stripe.createCalls.length,1);assert.ok(started.stripe?.clientSecret);
  f.pause();
- process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
+ process.env.PASOFI_ALLOWANCE_CONTRACT_V2_ENABLED='false';
  const recovered=f.expect(await f.start(order,key),200);assert.equal(recovered.attemptId,started.attemptId);assert.equal(recovered.stripe.clientSecret,started.stripe.clientSecret);assert.equal(f.stripe.createCalls.length,1);
  assert.equal((await f.start(order,randomUUID())).statusCode,409);assert.equal(f.stripe.createCalls.length,1);
  f.stripe.succeed(ref);await f.deliver(ref);

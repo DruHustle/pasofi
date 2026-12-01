@@ -47,18 +47,18 @@ async function stopChild() {
 }
 
 async function main() {
-  if (process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('PAMOFI_TEST_CONFIRM_ISOLATED=1 is mandatory.');
-  const admin = new URL(process.env.PAMOFI_TEST_BOOTSTRAP_DATABASE_URL || '');
+  if (process.env.PASOFI_TEST_CONFIRM_ISOLATED !== '1') throw Error('PASOFI_TEST_CONFIRM_ISOLATED=1 is mandatory.');
+  const admin = new URL(process.env.PASOFI_TEST_BOOTSTRAP_DATABASE_URL || '');
   if (!['postgres:', 'postgresql:'].includes(admin.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(admin.hostname) || !admin.port || !admin.username || admin.search || admin.hash || admin.pathname !== '/postgres') throw Error('An explicit loopback bootstrap URL for the isolated postgres database is required.');
   const adminEnv = connectionEnvironment(admin);
-  directory = await mkdtemp(join(tmpdir(), 'pamofi-role-qualification-'));
+  directory = await mkdtemp(join(tmpdir(), 'pasofi-role-qualification-'));
   try {
     for (const [service, suffix] of services) {
       active();
       const database = `${prefix}_${suffix}`, owner = `${database}_owner`, migrator = `${database}_migrate`, runtime = `${database}_runtime`;
       const migrationPassword = randomBytes(32).toString('hex'), runtimePassword = randomBytes(32).toString('hex');
       assert.equal(query(adminEnv, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='${database}') OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('${owner}','${migrator}','${runtime}'))`), 'f');
-      const env = { ...adminEnv, PAMOFI_ROLE_DATABASE: database, PAMOFI_ROLE_OWNER: owner, PAMOFI_ROLE_MIGRATOR: migrator, PAMOFI_ROLE_RUNTIME: runtime, PAMOFI_ROLE_MIGRATION_PASSWORD: migrationPassword, PAMOFI_ROLE_RUNTIME_PASSWORD: runtimePassword };
+      const env = { ...adminEnv, PASOFI_ROLE_DATABASE: database, PASOFI_ROLE_OWNER: owner, PASOFI_ROLE_MIGRATOR: migrator, PASOFI_ROLE_RUNTIME: runtime, PASOFI_ROLE_MIGRATION_PASSWORD: migrationPassword, PASOFI_ROLE_RUNTIME_PASSWORD: runtimePassword };
       // All names were absent and use an unguessable per-run prefix. Record the
       // intended resources before executing the multi-statement init script.
       owned.push({ service, database, owner, migrator, runtime, migrationPassword, runtimePassword });
@@ -68,7 +68,7 @@ async function main() {
       const runtimeUrl = new URL(admin); runtimeUrl.username = runtime; runtimeUrl.password = runtimePassword; runtimeUrl.pathname = `/${database}`;
       const migrationFile = await file(`${service}-migration`, migrationUrl.toString()), runtimeFile = await file(`${service}-runtime`, runtimeUrl.toString());
       Object.assign(owned.at(-1), { runtimeFile, runtimeUrl, migrationUrl });
-      const migrationEnv = { ...process.env, APP_ENV: 'production', NODE_ENV: 'production', PAMOFI_SERVICE: service, PAMOFI_ROLE_PREFIX: prefix, MIGRATION_DATABASE_URL_FILE: migrationFile };
+      const migrationEnv = { ...process.env, APP_ENV: 'production', NODE_ENV: 'production', PASOFI_SERVICE: service, PASOFI_ROLE_PREFIX: prefix, MIGRATION_DATABASE_URL_FILE: migrationFile };
       delete migrationEnv.DATABASE_URL; delete migrationEnv.MIGRATION_DATABASE_URL;
       const migrated = spawnSync(process.execPath, [join(here, 'entrypoint.mjs'), 'migrate'], { cwd: join(backend, `services/${service}-service`), env: migrationEnv, encoding: 'utf8', timeout: 60000 });
       if (migrated.status !== 0) throw Error(`Migration/grant qualification failed for ${service}: ${migrated.stdout.slice(-1000)} ${migrated.stderr.slice(-500)}`);
@@ -143,7 +143,7 @@ async function main() {
         assert.equal(query(runtimeEnv, "BEGIN; SELECT id FROM radius_nas WHERE id='" + nas + "' FOR SHARE; SELECT id FROM radius_nas WHERE id='" + nas + "' FOR UPDATE; ROLLBACK"), nas + '\n' + nas);
         query(ownerEnv, "UPDATE radius_nas SET enabled=true WHERE id='" + nas + "'");
         const credential = spawnSync(process.execPath, ['--input-type=module'], {
-          cwd: join(backend, 'services/network-service'), env: { ...runtimeEnv, DATABASE_URL: runtimeUrl.toString(), PAMOFI_ROLE_PROOF_NAS: nas },
+          cwd: join(backend, 'services/network-service'), env: { ...runtimeEnv, DATABASE_URL: runtimeUrl.toString(), PASOFI_ROLE_PROOF_NAS: nas },
           encoding: 'utf8', timeout: 20000,
           input: `
 import assert from 'node:assert/strict';
@@ -152,7 +152,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { issueRadiusCredential } from './dist/credentials.js';
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 2000 });
 try {
-  const input = { customerId: randomUUID(), nasId: process.env.PAMOFI_ROLE_PROOF_NAS, requestKey: randomUUID() };
+  const input = { customerId: randomUUID(), nasId: process.env.PASOFI_ROLE_PROOF_NAS, requestKey: randomUUID() };
   const key = { version: 1, key: randomBytes(32) };
   const first = await issueRadiusCredential(pool, input, key);
   const retry = await issueRadiusCredential(pool, input, key);
@@ -170,8 +170,8 @@ try {
     // Exercise real identity transactions using the production entrypoint and
     // runtime grant set, not just a table-level has_privilege assertion.
     const identity = owned.find(item => item.service === 'identity'), port = await freePort();
-    const environment = { ...process.env, APP_ENV: 'production', NODE_ENV: 'production', PAMOFI_SERVICE: 'identity', PAMOFI_ROLE_PREFIX: prefix, DATABASE_URL_FILE: identity.runtimeFile, HOST: '127.0.0.1', PORT: String(port), PUBLIC_ORIGIN: 'https://role-proof.example.test' };
-    delete environment.DATABASE_URL; delete environment.PAMOFI_TRUST_PROXY_CIDRS;
+    const environment = { ...process.env, APP_ENV: 'production', NODE_ENV: 'production', PASOFI_SERVICE: 'identity', PASOFI_ROLE_PREFIX: prefix, DATABASE_URL_FILE: identity.runtimeFile, HOST: '127.0.0.1', PORT: String(port), PUBLIC_ORIGIN: 'https://role-proof.example.test' };
+    delete environment.DATABASE_URL; delete environment.PASOFI_TRUST_PROXY_CIDRS;
     environment.PASOFI_ONESA_ISSUER = 'https://portal.example.invalid/api/v1/identity';
     environment.PASOFI_ONESA_CLIENT_ID = 'synthetic_pasofi_role_probe';
     environment.PASOFI_ONESA_REDIRECT_URI = environment.PUBLIC_ORIGIN + '/onesa-callback.html';
@@ -222,7 +222,7 @@ try {
     fixtureUrl.searchParams.set('options', '-c role=' + identity.owner);
     const federation = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/onesa-staff.integration.test.mjs'], {
       cwd: join(backend, 'services/identity-service'),
-      env: { ...process.env, PAMOFI_TEST_DATABASE_URL: identity.runtimeUrl.toString(), PAMOFI_TEST_STAFF_FIXTURE_URL: fixtureUrl.toString() },
+      env: { ...process.env, PASOFI_TEST_DATABASE_URL: identity.runtimeUrl.toString(), PASOFI_TEST_STAFF_FIXTURE_URL: fixtureUrl.toString() },
       encoding: 'utf8', timeout: 60000,
     });
     if (federation.error || federation.status !== 0) throw Error('Runtime Portal staff qualification failed: ' + (federation.error?.code || federation.stdout.slice(-2200)));

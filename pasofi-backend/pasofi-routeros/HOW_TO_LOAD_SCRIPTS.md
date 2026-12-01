@@ -69,7 +69,7 @@ enables an open pilot SSID, DHCP, local HTTPS HotSpot and the existing RADIUS
 client; it installs new IPv4 and IPv6 guest forwarding drops ahead of
 FastTrack. It does not open guest internet, publish vouchers, or enable cash
 sales; pilot DNS queries can still be resolved through the router. The HotSpot
-still uses the previously installed `pamofi` certificate and
+still uses the previously installed `pasofi` certificate and
 hostname; replacing them requires installing the transition certificate and
 requalifying the client flow. The Pasofi welcome handoff is not installed.
 Press Ctrl+D in the same Safe Mode terminal after the test to roll it back. On
@@ -97,7 +97,7 @@ not use a successful idle CPU reading as proof that it can reliably serve
 customers; investigate stability and qualify the device under expected load.
 
 On 4 November a temporary DHCP-only pilot was run in Safe Mode. A spare device
-associated with `PamoFi Pilot` and received a bound `10.77.10.10` lease.
+associated with `PasoFi Pilot` and received a bound `10.77.10.10` lease.
 The disabled radio was subsequently renamed `PasoFi Pilot`; it remains off.
 IPv4 pilot forwarding drops recorded traffic. The temporary DHCP rules were
 undone afterward; the bridge, radio and pilot DHCP server were confirmed
@@ -124,7 +124,7 @@ but does not change or repair them.
    state. The Kuwadzana file expects its existing Pasofi tunnel, disabled
    pilot bridge and radio, gateway, disabled DHCP and RADIUS client, and the
    reviewed certificate. It fails rather than create missing prerequisites.
-   The Lawfield file refuses either an existing `pamofi-service` or `pasofi-service` interface, or a
+   The Lawfield file refuses an existing service interface under either the current or former product name, or a
    WireGuard listen-port collision. Inspect and resolve conflicts; do not
    remove unrelated settings.
 

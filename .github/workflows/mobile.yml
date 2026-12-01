@@ -32,14 +32,14 @@ permissions:
   actions: read
 
 concurrency:
-  group: pamofi-native-${{ github.ref }}-${{ inputs.ios_toolchain || 'current' }}
+  group: pasofi-native-${{ github.ref }}-${{ inputs.ios_toolchain || 'current' }}
   cancel-in-progress: true
 
 # These artifacts deliberately have no API endpoint or signing secrets.
 # Native policy tests and compilation do not qualify device cookie persistence,
 # merchant provisioning or actual wallet transactions.
 env:
-  VITE_PAMOFI_API_BASE_URL: ''
+  VITE_PASOFI_API_BASE_URL: ''
 
 defaults:
   run:
@@ -275,7 +275,7 @@ jobs:
       - name: Archive unsigned iPhoneOS Release with production web assets
         if: steps.device_archive.outputs.required == 'true'
         env:
-          VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+          VITE_PASOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
         run: |
           npm run build
           npx --no-install cap copy ios
@@ -371,7 +371,7 @@ jobs:
       - name: Compile and retain the HTTPS-configured iPhone simulator Release
         id: configured
         env:
-          VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+          VITE_PASOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
         run: |
           npm run build
           npx --no-install cap copy ios

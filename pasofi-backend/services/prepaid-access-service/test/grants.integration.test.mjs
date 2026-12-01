@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { issueGrant, recordAccounting } from '../dist/grants.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 test('global grant reservation, duplicate accounting and uncertain stop fail closed', {skip:!url}, async () => {
   const pool=new pg.Pool({connectionString:url,max:8});
   const customer=randomUUID(), order=randomUUID(), entitlement=randomUUID(), siteA=randomUUID(), siteB=randomUUID(), nasA=randomUUID(), nasB=randomUUID(), keyA=randomUUID(), keyB=randomUUID();

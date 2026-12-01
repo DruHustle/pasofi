@@ -102,7 +102,7 @@ export class RouterOS {
 }
 export function configuredRouters(options:{caDirectory?:string}={}):Map<string,RouterOS> {
  const path=process.env.ROUTEROS_ROUTERS_FILE;
- const caDirectory=options.caDirectory??'/run/pamofi/routeros-ca';
+ const caDirectory=options.caDirectory??'/run/pasofi/routeros-ca';
  if(!isAbsolute(caDirectory))throw new RouterUnavailable();
  if(!path||!isAbsolute(path))throw new RouterUnavailable();
  let rows:unknown;

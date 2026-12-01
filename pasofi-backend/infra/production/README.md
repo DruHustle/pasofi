@@ -10,7 +10,7 @@ The [central router administration overlay](ROUTER_FLEET.md) adds one administra
 
 ## Independent database roles
 
-Each of the five databases has three distinct roles. The database names remain `pamofi_identity`, `pamofi_prepaid_access`, `pamofi_network`, `pamofi_notification`, and `pamofi_assistant`.
+Each of the five databases has three distinct roles. The database names remain `pasofi_identity`, `pasofi_prepaid_access`, `pasofi_network`, `pasofi_notification`, and `pasofi_assistant`.
 
 | Role suffix | Login | Privileges and purpose |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Create a new secret set outside the checkout:
 
 ```bash
 node pasofi-backend/infra/production/generate-secrets.mjs \
-  --directory /absolute/protected/pamofi-secrets --new-install-only
+  --directory /absolute/protected/pasofi-secrets --new-install-only
 ```
 
 The tool refuses an existing directory, a repository location or reuse of a previous installation. It generates independent random database passwords, runtime and migration DSNs, internal service keys, the staff MFA encryption key, a voucher key ring (`initial`) and a RADIUS credential key ring (version `1`). It prints no credential values. Retain the generated files if a later external certificate step is incomplete; never regenerate over a live installation.
@@ -53,21 +53,21 @@ Never disable TLS verification to work around an untrusted certificate. The priv
 
 Set these non-secret Compose inputs through the operator's deployment configuration:
 
-- `PAMOFI_PUBLIC_HOST`: qualified public hostname, matching the public certificate and customer origin.
-- `PAMOFI_SECRETS_DIR`: absolute path to the protected secret directory.
-- `PAMOFI_DATABASE_VOLUME`: the name of an operator-created, persistent external Docker volume for this installation. Choose a distinct name for each environment and retain it across releases.
-- `PAMOFI_SERVICES_SUBNET`: an explicitly chosen, non-overlapping private IPv4 subnet for service/proxy traffic. There is no guessed live-network value. Identity and prepaid trust forwarded client addresses only from this configured CIDR; the sole public ingress overwrites incoming forwarding headers.
-- `PAMOFI_IDENTITY_IMAGE`, `PAMOFI_PREPAID_IMAGE`, `PAMOFI_NETWORK_IMAGE`, `PAMOFI_NOTIFICATION_IMAGE`, `PAMOFI_ASSISTANT_IMAGE`, `PAMOFI_WEB_IMAGE`: independently built, verified release images, preferably immutable registry digests. Images must contain their own built outputs and locked production dependencies; no service imports another service's source.
-- `PAMOFI_CASH_CURRENCIES`: JSON array of operator-approved, three-letter currency codes with two decimal minor units, for example `["USD"]`; the backward-compatible default is `["USD"]`. Invalid configuration prevents creation of new bundle versions.
-- `PAMOFI_COMMERCE_ENABLED`: reviewed `true`/`false` choice, and `PAMOFI_AGENT_COMMISSION_BPS`: the intended commission in basis points, not an assumed business policy.
+- `PASOFI_PUBLIC_HOST`: qualified public hostname, matching the public certificate and customer origin.
+- `PASOFI_SECRETS_DIR`: absolute path to the protected secret directory.
+- `PASOFI_DATABASE_VOLUME`: the name of an operator-created, persistent external Docker volume for this installation. Choose a distinct name for each environment and retain it across releases.
+- `PASOFI_SERVICES_SUBNET`: an explicitly chosen, non-overlapping private IPv4 subnet for service/proxy traffic. There is no guessed live-network value. Identity and prepaid trust forwarded client addresses only from this configured CIDR; the sole public ingress overwrites incoming forwarding headers.
+- `PASOFI_IDENTITY_IMAGE`, `PASOFI_PREPAID_IMAGE`, `PASOFI_NETWORK_IMAGE`, `PASOFI_NOTIFICATION_IMAGE`, `PASOFI_ASSISTANT_IMAGE`, `PASOFI_WEB_IMAGE`: independently built, verified release images, preferably immutable registry digests. Images must contain their own built outputs and locked production dependencies; no service imports another service's source.
+- `PASOFI_CASH_CURRENCIES`: JSON array of operator-approved, three-letter currency codes with two decimal minor units, for example `["USD"]`; the backward-compatible default is `["USD"]`. Invalid configuration prevents creation of new bundle versions.
+- `PASOFI_COMMERCE_ENABLED`: reviewed `true`/`false` choice, and `PASOFI_AGENT_COMMISSION_BPS`: the intended commission in basis points, not an assumed business policy.
 - `VOUCHER_DELIVERY_ACTIVE_KEY_ID`: `initial` for the first generated key ring; `RADIUS_CREDENTIAL_KEY_VERSION`: `1` for the first generated ring. Preserve old keys for stored ciphertext and coordinate any later key rotation.
 
 Create the database volume once, after checking the intended host and environment. The example name is an operator choice, not a reference to an existing installation:
 
 ```bash
-export PAMOFI_DATABASE_VOLUME=pamofi-production-database
-docker volume create --label pamofi.purpose=production-database "$PAMOFI_DATABASE_VOLUME"
-docker volume inspect "$PAMOFI_DATABASE_VOLUME"
+export PASOFI_DATABASE_VOLUME=pasofi-production-database
+docker volume create --label pasofi.purpose=production-database "$PASOFI_DATABASE_VOLUME"
+docker volume inspect "$PASOFI_DATABASE_VOLUME"
 ```
 
 The PostgreSQL startup wrapper copies the reviewed initialization script from its read-only mount into the container filesystem before invoking the official image entrypoint. The official entrypoint still runs initialization only on an empty cluster; existing clusters are not reinitialized. This avoids attempting to execute a no-execute bind mount.
@@ -79,11 +79,11 @@ The Compose volume is declared `external: true`. Compose refuses to start if the
 Before starting PostgreSQL, run the read-only volume preflight from the repository root. It requires an explicit installation mode, never creates or modifies the volume, and rejects a root-level PostgreSQL cluster because this stack expects `pgdata/`:
 
 ```bash
-export PAMOFI_INSTALL_MODE=new  # Use only for a verified empty new installation.
+export PASOFI_INSTALL_MODE=new  # Use only for a verified empty new installation.
 bash 'pasofi-backend/local-tools/manual deployment/preflight-production-volume.sh'
 ```
 
-For an upgrade, set `PAMOFI_INSTALL_MODE=upgrade` and `PAMOFI_EXPECTED_SYSTEM_ID` to the independently recorded PostgreSQL system identifier from the existing production release. The check requires PostgreSQL 17 and a matching `pgdata/` cluster. It does not replace a verified backup, restore test, migration review or exclusive deployment control. In particular, the historical private staging volume uses a root-level data directory; do not point this production stack at it without a separately reviewed migration.
+For an upgrade, set `PASOFI_INSTALL_MODE=upgrade` and `PASOFI_EXPECTED_SYSTEM_ID` to the independently recorded PostgreSQL system identifier from the existing production release. The check requires PostgreSQL 17 and a matching `pgdata/` cluster. It does not replace a verified backup, restore test, migration review or exclusive deployment control. In particular, the historical private staging volume uses a root-level data directory; do not point this production stack at it without a separately reviewed migration.
 
 Validate configuration, start the private database, apply every owned migration/grant policy, and only then start runtime services:
 
@@ -112,8 +112,8 @@ The legacy `bootstrap-staff.compose.yaml` overlay remains available to exercise 
 The role proof uses a dedicated **loopback** test cluster with bootstrap privileges. It creates randomly prefixed databases/roles, runs all five actual migrations and grant manifests, checks the complete 5×4 cross-service connection-denial matrix, and cleans only its own resources. It verifies denied DDL, schema/temp creation, role escalation, migration-history writes, audit rewriting, truncation, ungranted future tables/functions/sequences, and allowed explicit DML. It also starts the real identity service under its production runtime role and exercises guest creation/retry, rejects local staff credentials, and verifies Portal MFA, scoped site access and revocation with a synthetic issuer. For the network runtime it denies NAS registration, deletion and configuration changes, proves both required row-lock modes work, and executes actual credential issuance plus its locked idempotent retry.
 
 ```bash
-PAMOFI_TEST_CONFIRM_ISOLATED=1 \
-PAMOFI_TEST_BOOTSTRAP_DATABASE_URL='postgresql://<test-bootstrap>:<test-password>@127.0.0.1:<test-port>/postgres' \
+PASOFI_TEST_CONFIRM_ISOLATED=1 \
+PASOFI_TEST_BOOTSTRAP_DATABASE_URL='postgresql://<test-bootstrap>:<test-password>@127.0.0.1:<test-port>/postgres' \
 node pasofi-backend/infra/production/test-roles.mjs
 ```
 

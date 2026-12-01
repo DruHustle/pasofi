@@ -4,14 +4,14 @@ import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 test('SIGTERM closes the service and outbox worker cleanly',{skip:!url,timeout:15000},async()=>{
  const reservation=createServer();
  await new Promise(resolve=>reservation.listen(0,'127.0.0.1',resolve));
  const port=reservation.address().port;
  await new Promise(resolve=>reservation.close(resolve));
  const child=spawn(process.execPath,[fileURLToPath(new URL('../dist/server.js',import.meta.url))],{
-  env:{...process.env,DATABASE_URL:url,HOST:'127.0.0.1',PORT:String(port),APP_ENV:'demo',NODE_ENV:'development',OUTBOX_DISPATCH_ENABLED:'true',INTERNAL_EVENTS_SECRET:'test_only_events_key_at_least_32_bytes',NOTIFICATION_URL:'http://127.0.0.1:1',PAMOFI_PESEPAY_SANDBOX_ENABLED:'false'},
+  env:{...process.env,DATABASE_URL:url,HOST:'127.0.0.1',PORT:String(port),APP_ENV:'demo',NODE_ENV:'development',OUTBOX_DISPATCH_ENABLED:'true',INTERNAL_EVENTS_SECRET:'test_only_events_key_at_least_32_bytes',NOTIFICATION_URL:'http://127.0.0.1:1',PASOFI_PESEPAY_SANDBOX_ENABLED:'false'},
   stdio:['ignore','ignore','pipe']
  });
  let stderr='';child.stderr.on('data',data=>{stderr+=data.toString();});

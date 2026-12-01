@@ -5,7 +5,7 @@ import { issueRadiusCredential } from '/app/dist/credentials.js';
 const [customer, siteA, siteB, nasA, nasB, stripeCustomer] = process.argv.slice(2);
 const url = new URL(process.env.DATABASE_URL);
 assert.equal(url.hostname, 'postgres');
-assert.equal(url.pathname, '/pamofi_network');
+assert.equal(url.pathname, '/pasofi_network');
 assert.equal(process.env.APP_ENV, 'demo');
 const pool = new pg.Pool({ connectionString: url.toString(), max: 1 });
 try {

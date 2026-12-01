@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 test('bootstrap refuses missing environment acknowledgment and insecure password files before connecting or printing credentials', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'pamofi-bootstrap-guard-'));
+  const directory = await mkdtemp(join(tmpdir(), 'pasofi-bootstrap-guard-'));
   const file = join(directory, 'password'), secret = 'Never print this synthetic bootstrap password';
   try {
     await writeFile(file, `${secret}\n`, { mode: 0o600 });

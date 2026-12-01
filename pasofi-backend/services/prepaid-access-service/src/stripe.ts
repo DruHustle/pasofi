@@ -14,8 +14,8 @@ export function stripeMethod(config:Pick<StripeConfiguration,'minimumUsdMinor'>)
 }
 
 export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
- const env=process.env,mode=env.PAMOFI_PAYMENT_MODE;
- if(env.PAMOFI_PAYMENT_PROVIDER!=='stripe')return null;
+ const env=process.env,mode=env.PASOFI_PAYMENT_MODE;
+ if(env.PASOFI_PAYMENT_PROVIDER!=='stripe')return null;
  const live=mode==='production';
  // Sandbox fulfillment belongs only to the existing isolated demo environment.
  // A test Stripe key must never issue a bundle into a production ledger.

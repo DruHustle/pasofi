@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import pg from 'pg';
 import { SignJWT } from 'jose';
 import { dispatchOnce, replayDeadLetter } from '../dist/outbox.js';
-const prepaidUrl=process.env.PAMOFI_TEST_DATABASE_URL, notificationUrl=process.env.PAMOFI_TEST_NOTIFICATION_DATABASE_URL, endpoint=process.env.PAMOFI_TEST_NOTIFICATION_URL;
+const prepaidUrl=process.env.PASOFI_TEST_DATABASE_URL, notificationUrl=process.env.PASOFI_TEST_NOTIFICATION_DATABASE_URL, endpoint=process.env.PASOFI_TEST_NOTIFICATION_URL;
 const secret='DEMO_ONLY_insecure_local_events_secret_123456789';
 test('outbox retries and duplicate deliveries create one durable inbox job', {skip:!(prepaidUrl&&notificationUrl&&endpoint)}, async()=>{
  const prepaid=new pg.Pool({connectionString:prepaidUrl,max:3}), notifications=new pg.Pool({connectionString:notificationUrl,max:3});

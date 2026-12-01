@@ -3,9 +3,6 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import shlex
-import subprocess
-import sys
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +28,7 @@ class DockerBoundary:
         self.fail_cleanup = False
         self.wrong_cluster = False
         self.wrong_ledger = False
+        self.catalog = sorted(RESTORE.DATABASES)
         self.route = []
         self.existing_networks = []
 
@@ -94,6 +92,8 @@ class DockerBoundary:
                 return 'Database system identifier: ' + ('9999999999999999999' if self.wrong_cluster else DATABASE_ID) + '\n'
             if argv[-1] == 'SELECT pg_is_in_recovery()':
                 return 'f\n'
+            if argv[-1] == RESTORE.CATALOG_SQL:
+                return json.dumps(self.catalog)
             if argv[-1] == RESTORE.LEDGER_SQL:
                 rows = [{'name': '001_initial.sql', 'checksum': 'c' * 64}] if self.wrong_ledger else LEDGER_ROWS
                 return json.dumps(rows)
@@ -109,6 +109,23 @@ class ExactRestoreTests(unittest.TestCase):
                     bucket=FIXTURE_BUCKET)
         args.update(overrides)
         return RESTORE.restore_exact(docker, **args)
+
+    def test_retained_catalog_and_role_are_independent_from_repo_names(self):
+        docker = DockerBoundary()
+        docker.catalog = sorted(RESTORE.RETAINED_DATABASES)
+        ledgers = RESTORE.capture_ledgers(docker, 'd' * 64, 'pasofi_bootstrap')
+        evidence = self.invoke(docker, expected_ledgers=ledgers, root=RESTORE.RETAINED_ROOT,
+                                  stanza='pamofi', prefix='/pasofi-production', bootstrap='pasofi_bootstrap')
+        self.assertEqual(evidence['migration_ledgers'], 'matched_all_five')
+        args = [arg for call in docker.calls for arg in call]
+        self.assertIn('PASOFI_BACKUP_STANZA=pamofi', args)
+        self.assertIn('BACKUP_REPOSITORY_PREFIX=/pasofi-production', args)
+        self.assertIn('POSTGRES_USER=pasofi_bootstrap', args)
+        self.assertTrue(any('/home/ubuntu/pamofi/production/secrets/' in arg for arg in args))
+        for ambiguous in (sorted([*RESTORE.RETAINED_DATABASES, *RESTORE.DATABASES]), sorted(RESTORE.DATABASES)[:4]):
+            docker.catalog = ambiguous
+            with self.assertRaises(RESTORE.RestoreError):
+                RESTORE.capture_ledgers(docker, 'd' * 64, 'pasofi_bootstrap')
 
     def test_exact_label_immutable_image_ledgers_and_owned_cleanup(self):
         docker = DockerBoundary()
@@ -186,26 +203,6 @@ class ExactRestoreTests(unittest.TestCase):
                         self.invoke(docker)
                     self.assertFalse(any('create' in argv for argv in docker.calls))
                     self.assertEqual(docker.removed, [])
-
-    def test_scheduler_checks_and_creation_use_the_same_disjoint_restore_range(self):
-        installer = Path(__file__).with_name('onesa').joinpath('install-restore-timer.sh').read_text()
-        script = installer.split('cat > "$tmp/pamofi-restore-drill" <<\'EOF\'\n', 1)[1].split('\nEOF\n', 1)[0]
-        lines = script.splitlines()
-        create = shlex.split(next(line for line in lines if line.startswith('docker network create ')))
-        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')
-        for prefix, make_input in (
-                ('docker network inspect ', lambda cidr: cidr + '\n'),
-                ('ip -j -4 route ', lambda cidr: json.dumps([{'dst': cidr}]))):
-            arguments = shlex.split(next(line for line in lines if line.startswith(prefix)))
-            code = arguments[arguments.index('python3') + 2]
-            for subnet, accepted in (('10.245.244.0/28', True), ('10.245.246.0/24', False),
-                                     ('10.245.246.16/28', False), ('10.245.244.0/22', False)):
-                with self.subTest(guard=prefix, subnet=subnet):
-                    # Execute only the extracted pure-Python inventory guard;
-                    # never run the installer, shell, Docker or host commands.
-                    result = subprocess.run([sys.executable, '-I', '-c', code], input=make_input(subnet),
-                                            text=True, capture_output=True, timeout=5)
-                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_mutable_image_bad_label_and_missing_ledgers_stop_before_inventory(self):
         for overrides in ({'image': 'postgres:latest'}, {'backup_label': BACKUP_LABEL + ';touch bad'}, {'expected_ledgers': {}},

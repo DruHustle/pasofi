@@ -6,7 +6,7 @@ import {SignJWT,jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {processDelivery,deliveryConfiguration} from '../dist/worker.js';
-const url=process.env.PAMOFI_TEST_DATABASE_URL;
+const url=process.env.PASOFI_TEST_DATABASE_URL;
 const secret='test_delivery_secret_at_least_32_bytes';
 async function token(scope){return new SignJWT({scope}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('notification').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));}
 async function fixture(pool,reference){const event=randomUUID(),job=randomUUID();await pool.query("INSERT INTO event_inbox(id,producer,event_type,aggregate_id,aggregate_version,payload_hash) VALUES($1,'test','test',$2,1,$3)",[event,reference,randomBytes(32)]);await pool.query("INSERT INTO delivery_jobs(id,event_id,delivery_reference,state) VALUES($1,$2,$3,'awaiting_delivery_details')",[job,event,reference]);return {event,job};}

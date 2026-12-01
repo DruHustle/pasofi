@@ -29,25 +29,25 @@ class ServiceBaselineTests(unittest.TestCase):
         self.expected_hashes = {}
         self.supplemental_inputs = {}
         self.role_result = "matched"
-        f.model["services"]["postgres"]["environment"]["POSTGRES_USER"] = "pamofi_bootstrap"
-        f.containers["postgres"]["Config"]["Env"].append("POSTGRES_USER=pamofi_bootstrap")
+        f.model["services"]["postgres"]["environment"]["POSTGRES_USER"] = "pasofi_bootstrap"
+        f.containers["postgres"]["Config"]["Env"].append("POSTGRES_USER=pasofi_bootstrap")
         for name in f.manifest["migrations"]:
             migration = f.model["services"][name + "-migrate"]
             migration["command"] = ["migrate"]
-            migration["entrypoint"] = ["node", "/opt/pamofi/entrypoint.mjs"]
-            for target in ("/opt/pamofi/entrypoint.mjs", "/opt/pamofi/apply-grants.mjs", "/opt/pamofi/role-policies.json"):
+            migration["entrypoint"] = ["node", "/opt/pasofi/entrypoint.mjs"]
+            for target in ("/opt/pasofi/entrypoint.mjs", "/opt/pasofi/apply-grants.mjs", "/opt/pasofi/role-policies.json"):
                 if not any(item["target"] == target for item in migration.get("volumes", [])):
                     migration.setdefault("volumes", []).append({"type": "bind", "source": str(f.production / Path(target).name),
                                                                "target": target, "read_only": True})
-            migration["environment"].update(APP_ENV="production", NODE_ENV="production", PAMOFI_SERVICE=name)
+            migration["environment"].update(APP_ENV="production", NODE_ENV="production", PASOFI_SERVICE=name)
             service = f.model["services"][name]
             runtime = f.containers[name]
-            service["environment"].update(APP_ENV="production", NODE_ENV="production", PAMOFI_SERVICE=name)
+            service["environment"].update(APP_ENV="production", NODE_ENV="production", PASOFI_SERVICE=name)
             for role in ("runtime", "migrate"):
                 logical = name.replace("-", "_") + "_" + role + "_url"
                 secret = f.production / (logical + ".secret")
                 suffix = name.replace("-", "_")
-                secret.write_text("postgresql://pamofi_" + suffix + "_" + role + ":synthetic-password@postgres:5432/pamofi_" + suffix)
+                secret.write_text("postgresql://pasofi_" + suffix + "_" + role + ":synthetic-password@postgres:5432/pasofi_" + suffix)
                 f.model["secrets"][logical] = {"file": str(secret)}
                 target = "/run/secrets/" + logical
                 if role == "runtime":
@@ -214,7 +214,7 @@ class ServiceBaselineTests(unittest.TestCase):
         model["services"]["network"]["environment"]["PUBLIC_ORIGIN"] = "https://current.example.test"
         self.fixture.containers["network"]["Config"]["Env"].append("PUBLIC_ORIGIN=https://retained.example.test")
         path = self.directory / "historical-network.env"
-        content = "PAMOFI_PUBLIC_ORIGIN=https://retained.example.test\n"
+        content = "PASOFI_PUBLIC_ORIGIN=https://retained.example.test\n"
         path.write_text(content)
         path.chmod(0o600)
         self.supplemental_inputs[str(path)] = {
@@ -631,20 +631,20 @@ class ServiceBaselineTests(unittest.TestCase):
 
     def test_protected_origin_qualification_never_changes_selected_application_origins(self):
         source, radius_model = self.origin("radius")
-        radius_model["services"]["radius"]["environment"]["PAMOFI_RADIUS_QUALIFIED"] = "false"
-        self.fixture.containers["radius"]["Config"]["Env"].append("PAMOFI_RADIUS_QUALIFIED=true")
+        radius_model["services"]["radius"]["environment"]["PASOFI_RADIUS_QUALIFIED"] = "false"
+        self.fixture.containers["radius"]["Config"]["Env"].append("PASOFI_RADIUS_QUALIFIED=true")
         for name in ("network", "prepaid-access"):
             _, model = self.origin(name)
-            model["services"][name]["environment"]["PAMOFI_RADIUS_QUALIFIED"] = "false"
-            self.fixture.containers[name]["Config"]["Env"].append("PAMOFI_RADIUS_QUALIFIED=false")
+            model["services"][name]["environment"]["PASOFI_RADIUS_QUALIFIED"] = "false"
+            self.fixture.containers[name]["Config"]["Env"].append("PASOFI_RADIUS_QUALIFIED=false")
         supplement = self.directory / "protected-radius.env"
-        content = "PAMOFI_RADIUS_QUALIFIED=true\n"
+        content = "PASOFI_RADIUS_QUALIFIED=true\n"
         supplement.write_text(content)
         supplement.chmod(0o600)
         self.supplemental_inputs[str(supplement)] = {
             "source": source, "service": "radius", "content": content,
-            "environment": {"PAMOFI_RADIUS_QUALIFIED": "true"},
-            "other_service_environments": {name: {"PAMOFI_RADIUS_QUALIFIED": "true"}
+            "environment": {"PASOFI_RADIUS_QUALIFIED": "true"},
+            "other_service_environments": {name: {"PASOFI_RADIUS_QUALIFIED": "true"}
                                            for name in ("network", "prepaid-access")},
             "label_hash": self.expected_hashes[source]["radius"],
         }
@@ -652,9 +652,9 @@ class ServiceBaselineTests(unittest.TestCase):
         self.args.origin_env = ["radius=" + str(supplement)]
         self.capture()
         model = json.loads(Path(str(self.path) + ".compose.json").read_text())
-        self.assertEqual(model["services"]["radius"]["environment"]["PAMOFI_RADIUS_QUALIFIED"], "true")
+        self.assertEqual(model["services"]["radius"]["environment"]["PASOFI_RADIUS_QUALIFIED"], "true")
         for name in ("network", "prepaid-access"):
-            self.assertEqual(model["services"][name]["environment"]["PAMOFI_RADIUS_QUALIFIED"], "false")
+            self.assertEqual(model["services"][name]["environment"]["PASOFI_RADIUS_QUALIFIED"], "false")
         with self.operations():
             self.engine.deploy(self.args)
         self.assertFalse(self.mutating_commands())
@@ -693,16 +693,25 @@ class ServiceBaselineTests(unittest.TestCase):
         with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "shared resource"):
             self.engine.deploy(self.args)
         model["networks"]["services"].pop("internal")
-        model["services"]["prepaid-access-migrate"]["environment"]["PAMOFI_SERVICE"] = "identity"
+        model["services"]["prepaid-access-migrate"]["environment"]["PASOFI_SERVICE"] = "identity"
         with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "service-owned"):
             self.engine.deploy(self.args)
         self.assertFalse(self.path.exists())
+
+    def test_borrowed_migration_must_complete_the_same_namespace_cutover(self):
+        _, model = self.origin("network")
+        job = model["services"]["prepaid-access-migrate"]
+        job["environment"][self.engine.PREVIOUS_NAMESPACE.upper() + "_SERVICE"] = job["environment"].pop("PASOFI_SERVICE")
+        with self.operations(), self.assertRaisesRegex(self.engine.Refusal, "recapture the baseline"):
+            self.engine.deploy(self.args)
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.mutating_commands())
 
     def test_borrowed_migration_requires_pinned_entrypoint_and_all_managed_binds(self):
         _, model = self.origin("network")
         original = copy.deepcopy(model["services"]["prepaid-access-migrate"])
         cases = [(lambda job: job.update(entrypoint=["/bin/true"]), "pinned production entrypoint")]
-        for target in ("/opt/pamofi/entrypoint.mjs", "/opt/pamofi/apply-grants.mjs", "/opt/pamofi/role-policies.json"):
+        for target in ("/opt/pasofi/entrypoint.mjs", "/opt/pasofi/apply-grants.mjs", "/opt/pasofi/role-policies.json"):
             cases.append((lambda job, target=target: job.update(volumes=[item for item in job["volumes"]
                                                                        if item["target"] != target]),
                           "required read-only pinned configuration bind"))
@@ -755,7 +764,7 @@ class ServiceBaselineTests(unittest.TestCase):
         path = self.fixture.production / "prepaid_access_migrate_url.secret"
         original = path.read_text()
         for value in (original.replace("@postgres:", "@another-server:"),
-                      original.replace("pamofi_prepaid_access", "pamofi_identity"),
+                      original.replace("pasofi_prepaid_access", "pasofi_identity"),
                       original.replace("_migrate:", "_runtime:")):
             with self.subTest(value=value):
                 path.write_text(value)
@@ -771,7 +780,7 @@ class ServiceBaselineTests(unittest.TestCase):
     def test_borrowed_migration_preserves_runtime_prefix_production_context_and_secret_bytes(self):
         _, model = self.origin("network")
         migration = model["services"]["prepaid-access-migrate"]
-        for key, value in (("PAMOFI_ROLE_PREFIX", "oldprefix"), ("APP_ENV", "demo")):
+        for key, value in (("PASOFI_ROLE_PREFIX", "oldprefix"), ("APP_ENV", "demo")):
             with self.subTest(key=key):
                 previous = copy.deepcopy(migration["environment"])
                 migration["environment"][key] = value
@@ -877,7 +886,7 @@ class ServiceBaselineTests(unittest.TestCase):
         self.fixture.containers["network"]["Config"]["Env"].append("LITERAL_FIXTURE=" + literal)
         original_bind = self.fixture.production / "entry-$FIXTURE.mjs"
         original_bind.write_text("// retained synthetic entrypoint\n")
-        target = "/opt/pamofi/entrypoint.mjs"
+        target = "/opt/pasofi/entrypoint.mjs"
         for volume in model["services"]["network"]["volumes"]:
             if volume["target"] == target:
                 volume["source"] = str(original_bind)
@@ -904,14 +913,14 @@ class ServiceBaselineTests(unittest.TestCase):
 
     def test_serialized_nginx_filter_is_decoded_but_runtime_environment_equality_stays_strict(self):
         path, model = self.origin("gateway")
-        key, value = "NGINX_ENVSUBST_FILTER", "^PAMOFI_PUBLIC_HOST$"
+        key, value = "NGINX_ENVSUBST_FILTER", "^PASOFI_PUBLIC_HOST$"
         model["services"]["gateway"]["environment"][key] = value
         Path(path).write_text(json.dumps(self.engine.literal_compose(model)))
         environment = self.fixture.containers["gateway"]["Config"]["Env"]
         environment.append(key + "=" + value)
         self.capture()
         stored = json.loads(Path(str(self.path) + ".compose.json").read_text())
-        self.assertEqual(stored["services"]["gateway"]["environment"][key], "^PAMOFI_PUBLIC_HOST$$")
+        self.assertEqual(stored["services"]["gateway"]["environment"][key], "^PASOFI_PUBLIC_HOST$$")
         with self.operations():
             self.engine.deploy(self.args)
         environment[-1] = key + "=" + value + "$"

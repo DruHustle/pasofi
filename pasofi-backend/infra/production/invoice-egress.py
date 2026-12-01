@@ -20,7 +20,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-NETWORK = "pamofi-production_invoice_egress"
+NETWORK = "pasofi-production_invoice_egress"
 SUBNET = ipaddress.IPv4Network("10.245.245.0/28")
 GATEWAY = "10.245.245.1"
 BRIDGE = "pf-invoice0"

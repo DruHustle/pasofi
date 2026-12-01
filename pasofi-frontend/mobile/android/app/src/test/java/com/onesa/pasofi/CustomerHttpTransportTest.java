@@ -97,6 +97,7 @@ public class CustomerHttpTransportTest {
                 assertTrue(wire.line.startsWith(method + " /api/session "));
                 assertNull(wire.headers.get("content-type")); assertEquals("0", wire.headers.get("content-length")); assertEquals(0, wire.body.length);
                 assertEquals(ORIGIN, wire.headers.get("origin")); assertEquals("1", wire.headers.get("x-pasofi-native-customer"));
+                assertEquals("2", wire.headers.get("x-pasofi-cookie-version"));
             }
         } finally { close(client); }
     }
@@ -110,8 +111,8 @@ public class CustomerHttpTransportTest {
             WireRequest wire = server.result();
             assertEquals("application/json; charset=utf-8", wire.headers.get("content-type"));
             assertEquals(body, new String(wire.body, StandardCharsets.UTF_8));
-            assertEquals("__Host-pamofi_session=" + TOKEN, wire.headers.get("cookie")); assertEquals(KEY, wire.headers.get("idempotency-key"));
-            for (String name : new String[]{"authorization", "x-pamofi-client-ip", "x-pamofi-proxy-token", "x-forwarded-for"}) assertNull(wire.headers.get(name));
+            assertEquals("__Host-pasofi_session=" + TOKEN, wire.headers.get("cookie")); assertEquals(KEY, wire.headers.get("idempotency-key"));
+            for (String name : new String[]{"authorization", "x-pasofi-client-ip", "x-pasofi-proxy-token", "x-forwarded-for"}) assertNull(wire.headers.get(name));
         } finally { close(client); }
     }
 
@@ -120,7 +121,7 @@ public class CustomerHttpTransportTest {
         CookieHandler previous = CookieHandler.getDefault();
         CookieHandler sharedWebView = new CookieHandler() {
             @Override public Map<String, List<String>> get(URI uri, Map<String, List<String>> headers) {
-                reads.incrementAndGet(); return Collections.singletonMap("Cookie", Collections.singletonList("__Host-pamofi_staff_session=synthetic-shared"));
+                reads.incrementAndGet(); return Collections.singletonMap("Cookie", Collections.singletonList("__Host-pasofi_staff_session=synthetic-shared"));
             }
             @Override public void put(URI uri, Map<String, List<String>> headers) { writes.incrementAndGet(); }
         };
@@ -129,7 +130,7 @@ public class CustomerHttpTransportTest {
         try {
             client = CustomerHttpTransport.client();
             for (int step = 0; step < 2; step++) try (WireServer server = new WireServer(step == 0 ? 200 : 307,
-                "Set-Cookie: __Host-pamofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax\r\n" + (step == 1 ? "Location: /must-not-follow\r\n" : ""))) {
+                "Set-Cookie: __Host-pasofi_session=" + TOKEN + "; Path=/; Secure; HttpOnly; SameSite=Lax\r\n" + (step == 1 ? "Location: /must-not-follow\r\n" : ""))) {
                 Request production = CustomerHttpTransport.request(ORIGIN, options("GET", "/api/capabilities", null), TOKEN, null);
                 try (Response response = client.newCall(production.newBuilder().url(server.url("/api/capabilities")).build()).execute()) {
                     assertEquals(step == 0 ? 200 : 307, response.code());

@@ -15,14 +15,23 @@ async function secretFile(name) {
 }
 
 async function main() {
+  const env = process.env;
+  const legacyDeployment = env.PAMOFI_SERVICE !== undefined || env.PAMOFI_RADIUS_QUALIFIED !== undefined;
+  for (const suffix of ['AGENT_COMMISSION_BPS', 'ALLOWANCE_CONTRACT_V2_ENABLED', 'CASH_APPROVED_SITE_IDS_JSON', 'CASH_CURRENCIES', 'CASH_CUSTOMER_GO', 'COMMERCE_ENABLED', 'CUSTOMER_NETWORK_ENABLED', 'ECOCASH_CHECKOUT_ENABLED', 'ECOCASH_MERCHANT_CREDITS_ENABLED', 'PAYMENTS_ENABLED', 'PAYMENT_MODE', 'PAYMENT_PROVIDER', 'RADIUS_QUALIFIED', 'ROLE_PREFIX', 'ROUTER_CONTROL_QUALIFIED', 'ROUTER_FLEET_ENABLED', 'ROUTER_FLEET_WRITE_ENABLED', 'SERVICE', 'SMS_DELIVERY_ENABLED', 'TIME_ONLY_NETWORK_ENABLED', 'TIME_ONLY_NETWORK_SITE_IDS_JSON', 'TIME_ONLY_SALES_ENABLED', 'TRUST_PROXY_CIDRS', 'VOUCHER_REDEMPTION_WHILE_SALES_PAUSED']) {
+    const old = env[`PAMOFI_${suffix}`], name = `PASOFI_${suffix}`;
+    if (old === undefined) continue;
+    if (env[name] !== undefined && env[name] !== old) throw Error('Conflicting product configuration');
+    env[name] = old;
+  }
+  if (legacyDeployment && env.PASOFI_ROLE_PREFIX === undefined) env.PASOFI_ROLE_PREFIX = 'pamofi';
   if (process.env.APP_ENV !== 'production' || process.env.NODE_ENV !== 'production') throw Error('Production entrypoint requires explicit production environment.');
-  const service = process.env.PAMOFI_SERVICE, suffix = suffixes[service], prefix = process.env.PAMOFI_ROLE_PREFIX || 'pamofi';
+  const service = process.env.PASOFI_SERVICE, suffix = suffixes[service], prefix = process.env.PASOFI_ROLE_PREFIX || 'pasofi';
   if (!suffix || !/^[a-z][a-z0-9_]{0,24}$/.test(prefix)) throw Error('Explicit valid service and database role prefix required.');
   const action = process.argv[2] || 'serve';
   if (!['serve', 'migrate', 'bootstrap-staff'].includes(action) || (action === 'bootstrap-staff' && service !== 'identity')) throw Error('Invalid service action.');
   const migration = action !== 'serve', owner = `${prefix}_${suffix}_owner`, runtime = `${prefix}_${suffix}_runtime`;
   if (service === 'prepaid-access' && !migration) {
-    const checkoutRequested = process.env.PAMOFI_ECOCASH_CHECKOUT_ENABLED === 'true';
+    const checkoutRequested = process.env.PASOFI_ECOCASH_CHECKOUT_ENABLED === 'true';
     const invalidSecret = ecoCashSecrets.find(name => Object.hasOwn(process.env, name) ||
       (checkoutRequested && !process.env[`${name}_FILE`]));
     if (invalidSecret) {

@@ -3,8 +3,8 @@
  * customer or credential data and are checked again at each issuance boundary. */
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function qualifiedSites(env:NodeJS.ProcessEnv):Set<string>|null {
- if(env.PAMOFI_TIME_ONLY_NETWORK_ENABLED!=='true')return null;
- const raw=env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON;
+ if(env.PASOFI_TIME_ONLY_NETWORK_ENABLED!=='true')return null;
+ const raw=env.PASOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON;
  if(typeof raw!=='string'||raw.length>16384)return null;
  try {
   const sites:unknown=JSON.parse(raw);

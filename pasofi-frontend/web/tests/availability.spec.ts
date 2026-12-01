@@ -139,6 +139,26 @@ for (const width of [320, 390]) {
   });
 }
 
+test('History exposes one pending workspace as capability and code requests finish', async ({ page }) => {
+  await guestAvailability(page);
+  await page.addInitScript(() => {
+    const state = window as Window & { duplicatePendingWorkspace?: boolean };
+    state.duplicatePendingWorkspace = false;
+    new MutationObserver(() => {
+      if (document.querySelectorAll('#pending-customer-heading').length > 1) state.duplicatePendingWorkspace = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  // Hold a cold workspace import separately from the account's capability read.
+  await page.route(url => /\/(?:src\/CustomerAccess\.tsx|assets\/CustomerAccess-[^/]+\.js)$/.test(url.pathname), async route => {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    await route.continue();
+  });
+  await page.goto('/#history');
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.locator('.customer-workspace[data-screen="history"]')).toBeVisible();
+  expect(await page.evaluate(() => (window as Window & { duplicatePendingWorkspace?: boolean }).duplicatePendingWorkspace)).toBe(false);
+});
+
 test('a pending service check keeps rapid customer navigation on the selected screen', async ({ page }) => {
   const state = await guestAvailability(page);
   await page.goto('/#bundles');
@@ -173,7 +193,7 @@ test('refresh availability and returning to Bundles fetch both published offers 
 
   state.products = [flex]; state.capabilities = { ...cashCapabilities };
   await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
   // Normal service needs no banner; only a problem or a demo is announced.
   await expect(page.locator('.pf-service-status')).toHaveCount(0);
   await expect(catalogueHeading(page)).toBeFocused();
@@ -190,16 +210,16 @@ test('refresh availability and returning to Bundles fetch both published offers 
   // cards remain visible but cannot be purchased during either pending read.
   await expect.poll(() => state.held.map(request => request.path)).toEqual(['/api/capabilities']);
   await expect(catalogueHeading(page)).toBeVisible();
-  await expect(page.getByRole('article', { name: 'flex', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Checking flex purchase availability' })).toBeDisabled();
+  await expect(page.getByRole('article', { name: '5 GB 7 days', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Checking 5 GB for 7 days purchase availability' })).toBeDisabled();
   await expect(page.getByRole('status', { name: 'Loading bundle information' })).toHaveCount(0);
   await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
   expect(state.reads).toEqual({ capabilities: publishedReads.capabilities + 1, bundles: publishedReads.bundles });
   const capability = state.held.shift()!;
   await json(capability.route, capability.body);
   await expect.poll(() => state.held.map(request => request.path)).toEqual(['/api/bundles']);
-  await expect(page.getByRole('article', { name: 'flex', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Checking flex purchase availability' })).toBeDisabled();
+  await expect(page.getByRole('article', { name: '5 GB 7 days', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Checking 5 GB for 7 days purchase availability' })).toBeDisabled();
   await expect(page.getByRole('status', { name: 'Loading bundle information' })).toHaveCount(0);
   await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
   expect(state.reads).toEqual({ capabilities: publishedReads.capabilities + 1, bundles: publishedReads.bundles + 1 });
@@ -290,7 +310,7 @@ for (const delayedPath of ['/api/capabilities', '/api/bundles']) {
     state.products = [flex]; state.capabilities = { ...cashCapabilities };
     try {
       await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
       await expect(page.locator('.pf-service-status')).toHaveCount(0);
       const latestReads = { ...state.reads };
       const released = state.held.splice(0);
@@ -301,7 +321,7 @@ for (const delayedPath of ['/api/capabilities', '/api/bundles']) {
       }));
       // Two rendering opportunities let all delivered response microtasks commit.
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-      await expect(page.getByRole('button', { name: 'Buy flex from an agent', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
       await expect(page.locator('.pf-service-status')).toHaveCount(0);
       await expect(page.getByText(emptyMessage, { exact: true })).toHaveCount(0);
       await expect(catalogueHeading(page)).toBeFocused();
@@ -321,7 +341,7 @@ test('customers can redeem an issued voucher while new sales are paused', async 
   await page.goto('/#bundles');
   const availability = page.locator('.pf-purchase-availability');
   await expect(availability.getByRole('status')).toHaveText('New sales are paused');
-  await expect(page.getByRole('button', { name: 'flex purchasing is not available' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '5 GB for 7 days purchasing is not available' })).toBeDisabled();
   await expect(availability.getByRole('button', { name: 'Refresh availability' })).toBeEnabled();
   await availability.getByRole('button', { name: 'Redeem voucher' }).click();
   await expect(page).toHaveURL(/#voucher$/);

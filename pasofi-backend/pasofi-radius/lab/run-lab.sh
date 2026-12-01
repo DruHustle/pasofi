@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 repo_root=$(cd ../.. && pwd)
-lab_temp=$(mktemp -d "${TMPDIR:-/tmp}/pamofi-radius-lab.XXXXXXXX")
+lab_temp=$(mktemp -d "${TMPDIR:-/tmp}/pasofi-radius-lab.XXXXXXXX")
 chmod 700 "$lab_temp"
-lab_project="pamofi-radius-$(basename "$lab_temp" | tr '[:upper:].' '[:lower:]-')"
+lab_project="pasofi-radius-$(basename "$lab_temp" | tr '[:upper:].' '[:lower:]-')"
 # Only disposable runtime certificates/config are mounted. The unprivileged
 # node container must traverse the mount; keep the CA private key and packet
 # captures in the private parent directory, which is never mounted.
@@ -41,7 +41,7 @@ trap 'diagnose "$LINENO"' ERR
 trap cleanup EXIT
 
 # One-use certificates for an isolated test network; never deploy these keys.
-openssl req -x509 -newkey rsa:2048 -nodes -keyout "$lab_temp/ca.key" -out "$lab_temp/ca.crt" -days 1 -subj '/CN=PamoFi disposable lab CA' >/dev/null 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$lab_temp/ca.key" -out "$lab_temp/ca.crt" -days 1 -subj '/CN=PasoFi disposable lab CA' >/dev/null 2>&1
 for name in server radius; do
   openssl req -newkey rsa:2048 -nodes -keyout "$lab_temp/$name.key" -out "$lab_temp/$name.csr" -subj "/CN=$name" >/dev/null 2>&1
   if [ "$name" = server ]; then
@@ -129,7 +129,7 @@ for attempt in 1 2; do
  fi
  grep -q 'Received Accounting-Response' "$lab_temp/interim-result"
 done
-consumed=$(compose exec -T postgres psql -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "SELECT consumed_bytes FROM purchase_entitlements WHERE id='$entitlement'")
+consumed=$(compose exec -T postgres psql -At -U pasofi_prepaid_access -d pasofi_prepaid_access -c "SELECT consumed_bytes FROM purchase_entitlements WHERE id='$entitlement'")
 test "$consumed" = 4294967306
 sed 's/Interim-Update/Stop/' "$lab_temp/interim" > "$lab_temp/stop"
 compose exec -T nas-a /opt/bin/radclient -x -t 2 -r 2 radius:1813 acct LAB_ONLY_nas_a_secret_26characters < "$lab_temp/stop" > "$lab_temp/stop-result" 2>&1
@@ -139,7 +139,7 @@ grep -q 'Received Access-Reject' "$lab_temp/after-stop"
 
 # Check the customer-visible usage contract and the purchase and grant sites after Stop.
 compose exec -T prepaid node --input-type=module - "$customer" "$site_b" "$entitlement" < voucher-fixture.mjs
-matched=$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "
+matched=$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -At -U pasofi_prepaid_access -d pasofi_prepaid_access -c "
   SELECT count(*) FROM purchase_entitlements e
   JOIN issued_vouchers v ON v.id=e.source_voucher_id
   JOIN agent_sales a ON a.id=v.sale_id
@@ -152,7 +152,7 @@ printf 'Voucher journey passed: one receipt and entitlement, cross-site access, 
 # The same NAS credentials must fail before an isolated card payment settles
 # and pass afterward. The fixture's SDK transport cannot reach a merchant.
 stripe_fixture() {
- compose exec -T -e PAMOFI_TEST_CONFIRM_ISOLATED=1 prepaid node --input-type=module - "$stripe_customer" "$site_a" "$@" < stripe-fixture.mjs
+ compose exec -T -e PASOFI_TEST_CONFIRM_ISOLATED=1 prepaid node --input-type=module - "$stripe_customer" "$site_a" "$@" < stripe-fixture.mjs
 }
 stripe_order=$(stripe_fixture)
 [[ "$stripe_order" =~ ^[0-9a-f-]{36}$ ]]
@@ -174,7 +174,7 @@ for packet in interim stop; do
  compose exec -T nas-a /opt/bin/radclient -x -t 2 -r 2 radius:1813 acct LAB_ONLY_nas_a_secret_26characters < "$lab_temp/stripe-$packet" > "$lab_temp/stripe-$packet-result" 2>&1
  grep -q 'Received Accounting-Response' "$lab_temp/stripe-$packet-result"
 done
-stripe_used=$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "
+stripe_used=$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -At -U pasofi_prepaid_access -d pasofi_prepaid_access -c "
   SELECT e.consumed_bytes FROM purchase_entitlements e
   JOIN access_grants g ON g.entitlement_id=e.id
   WHERE e.id='$stripe_entitlement' AND e.order_id='$stripe_order' AND e.customer_id='$stripe_customer'
@@ -191,11 +191,11 @@ key_c=$(uuidgen | tr '[:upper:]' '[:lower:]')
 user_c=$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")
 password_c=$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))")
 hash_c=$(printf '%s' "$password_c" | openssl dgst -sha256 | awk '{print $NF}')
-compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pamofi_prepaid_access -d pamofi_prepaid_access >/dev/null <<SQL
+compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pasofi_prepaid_access -d pasofi_prepaid_access >/dev/null <<SQL
 INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES('$order_c','$customer_c','$key_c','flex',100,'USD',4294967296,604800,'payment_confirmed',now()+interval '15 minutes');
 INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES('$entitlement_c','$order_c','$customer_c','flex',4294967296,604800,now()+interval '30 days');
 SQL
-compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pamofi_network -d pamofi_network >/dev/null <<SQL
+compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pasofi_network -d pasofi_network >/dev/null <<SQL
 INSERT INTO radius_credentials(id,username,secret_hash,customer_id,nas_id,expires_at) VALUES('$credential_c','$user_c',decode('$hash_c','hex'),'$customer_c','$nas_a',now()+interval '15 minutes');
 SQL
 printf 'User-Name = "%s"\nUser-Password = "%s"\nAcct-Session-Id = "LAB-SESSION-C"\n' "$user_c" "$password_c" > "$lab_temp/access-c"
@@ -213,17 +213,17 @@ key_d=$(uuidgen | tr '[:upper:]' '[:lower:]')
 user_d=$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")
 password_d=$(node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))")
 hash_d=$(printf '%s' "$password_d" | openssl dgst -sha256 | awk '{print $NF}')
-compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pamofi_prepaid_access -d pamofi_prepaid_access >/dev/null <<SQL
+compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pasofi_prepaid_access -d pasofi_prepaid_access >/dev/null <<SQL
 INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES('$order_d','$customer_d','$key_d','flex',100,'USD',5000000000,604800,'payment_confirmed',now()+interval '15 minutes');
 INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES('$entitlement_d','$order_d','$customer_d','flex',5000000000,604800,now()+interval '30 days');
 SQL
-compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pamofi_network -d pamofi_network >/dev/null <<SQL
+compose exec -T postgres psql -v ON_ERROR_STOP=1 -U pasofi_network -d pasofi_network >/dev/null <<SQL
 INSERT INTO radius_credentials(id,username,secret_hash,customer_id,nas_id,expires_at) VALUES('$credential_d','$user_d',decode('$hash_d','hex'),'$customer_d','$nas_a',now()+interval '15 minutes');
 SQL
 compose stop prepaid >/dev/null
 printf 'User-Name = "%s"\nUser-Password = "%s"\nAcct-Session-Id = "LAB-SESSION-D"\n' "$user_d" "$password_d" > "$lab_temp/access-d"
 rad nas-a auth LAB_ONLY_nas_a_secret_26characters "$lab_temp/access-d" "$lab_temp/auth-d" || true
 if grep -q 'Received Access-Accept' "$lab_temp/auth-d"; then echo 'Access was accepted without the authority' >&2; exit 1; fi
-unreserved=$(compose exec -T postgres psql -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "SELECT count(*) FROM access_grants WHERE customer_id='$customer_d'")
+unreserved=$(compose exec -T postgres psql -At -U pasofi_prepaid_access -d pasofi_prepaid_access -c "SELECT count(*) FROM access_grants WHERE customer_id='$customer_d'")
 test "$unreserved" = 0
 printf 'Actual FreeRADIUS lab passed: mTLS, NAS identity, grant replay, site exclusion, 64-bit limits, duplicate accounting, uncertain stop and authority outage.\n'

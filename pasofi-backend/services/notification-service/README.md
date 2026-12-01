@@ -46,7 +46,7 @@ The following private endpoints require JWT issuer/subject `prepaid-access`, aud
 
 Resend requires every prior job for the reference to be terminal (`delivered`, `failed`, `canceled`). Unknown, submitting and otherwise unresolved work blocks resending. A new audited job retrieves the same voucher and saved recipient; it creates no new voucher or entitlement. Repeating the same request ID/payload returns the original job; changed content conflicts. The public prepaid boundary supplies the authenticated staff actor and enforces current role, site, ownership and origin.
 
-Database tests require isolated `PAMOFI_TEST_DATABASE_URL` and run serially because workers claim the global service queue. All responses use `Cache-Control: no-store`. Idle database failures preserve process liveness; readiness still queries the database. Shutdown stops timers, awaits in-flight delivery and then closes pools under the bounded service deadline. Production deployment, monitoring, backup recovery and provider qualification remain separate acceptance work.
+Database tests require isolated `PASOFI_TEST_DATABASE_URL` and run serially because workers claim the global service queue. All responses use `Cache-Control: no-store`. Idle database failures preserve process liveness; readiness still queries the database. Shutdown stops timers, awaits in-flight delivery and then closes pools under the bounded service deadline. Production deployment, monitoring, backup recovery and provider qualification remain separate acceptance work.
 
 ## Paid invoice delivery
 
