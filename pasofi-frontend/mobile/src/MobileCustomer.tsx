@@ -56,8 +56,12 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const authEntry = usesNativeCustomerApi
     ? <div className="purchase-actions"><button className="primary" onClick={() => setScreen('onesa')}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>
     : webAccountEntry;
+  const pendingHeading = activeTab === 'history' ? 'Your activity' : activeTab === 'recovery' ? 'Your account' : 'My PasoFi';
   return <div className="mobile-customer">
-    {loading && <p className="mobile-notice" role="status">Checking the configured PasoFi service…</p>}
+    {loading && <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
+      <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{pendingHeading}</h2></div></div>
+      <p role="status">Loading…</p>
+    </section>}
     {showShortcutFallback ? <section className="workspace" aria-labelledby="mobile-shortcut-heading">
       <h2 id="mobile-shortcut-heading">{webShortcut.title}</h2>
       <p role="status">{accountDisabled ? 'This feature is currently unavailable in the app. You can continue on the PasoFi website.' : message}</p>
