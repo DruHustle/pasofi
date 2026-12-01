@@ -141,8 +141,12 @@ for (const width of [320, 390]) {
 
 test('a pending service check keeps rapid customer navigation on the selected screen', async ({ page }) => {
   const state = await guestAvailability(page);
+  await page.goto('/#bundles');
+  await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
+  // Hold a deliberate refresh. In development StrictMode cancels the first
+  // mount request and immediately starts a second one.
   state.holdNext.add('/api/capabilities');
-  await page.goto('/');
+  await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
   await expect.poll(() => state.held.length).toBe(1);
   const reads = state.reads.capabilities;
   const nav = navigation(page);
