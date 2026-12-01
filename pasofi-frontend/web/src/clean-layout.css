@@ -114,17 +114,15 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
   .pf-app .pf-catalogue:not(.pf-catalogue--preview) .pf-bundle-card{grid-template-columns:minmax(0,1fr) auto 62px}
 }
 
-/* Only the narrow captive catalogue: tabs must not push the five fixed offers
-   behind the bottom navigation. Flatten the visible panel so its closed filter
-   shares the title row; the optional sign-in card follows the offers in the DOM. */
+/* Only the narrow captive catalogue: the shared closed filter fits beside the
+   title. Flatten the visible card panel; the sign-in card follows the offers. */
 .pf-app .pf-catalogue--hotspot{gap:4px}
 .pf-app .pf-catalogue--hotspot>.pf-bundle-panel:not([hidden]){display:contents}
 .pf-app .pf-catalogue--hotspot>.pf-bundle-panel:not([hidden])>*{grid-column:1/-1;min-width:0}
-.pf-app .pf-catalogue--hotspot>.pf-bundle-panel>.pf-catalogue-options{grid-area:1/2;margin:0}
-.pf-app .pf-catalogue--hotspot>.pf-bundle-panel>.pf-catalogue-options[open]{grid-area:2/1/auto/-1}
 .pf-app .pf-catalogue--hotspot .pf-bundle-grid{gap:0;border:1px solid var(--pf-line);border-radius:12px;background:#fff}
-.pf-app .pf-catalogue--hotspot .pf-bundle-grid .pf-bundle-card{min-height:48px;padding:1px 8px;gap:0 6px;grid-template-columns:minmax(0,max-content) minmax(0,1fr) 58px 60px}
-.pf-app .pf-catalogue--hotspot .pf-bundle-grid[data-purchasable="false"] .pf-bundle-card{grid-template-columns:minmax(0,max-content) minmax(0,1fr) 58px}
+.pf-app .pf-catalogue--hotspot .pf-bundle-grid .pf-bundle-card{min-height:48px;padding:1px 8px;gap:0 6px;grid-template-columns:minmax(0,max-content) minmax(0,1fr) max-content 60px}
+.pf-app .pf-catalogue--hotspot .pf-bundle-grid[data-purchasable="false"] .pf-bundle-card{grid-template-columns:minmax(0,max-content) minmax(0,1fr) max-content}
+.pf-app .pf-catalogue--hotspot .pf-bundle-price strong{white-space:nowrap}
 .pf-app .pf-catalogue--hotspot .pf-bundle-card h3{font-size:22px;margin:0}
 .pf-app .pf-catalogue--hotspot .pf-bundle-badge{display:none}
 .pf-app .pf-catalogue--hotspot .pf-bundle-card>.pf-button{min-width:44px;min-height:44px}
@@ -140,6 +138,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
   .pf-app .pf-filter-short{display:inline}
 }
 @media (max-width:359px){.pf-app .pf-filter-row{gap:3px}.pf-app .pf-filter-row button{padding:8px 6px;font-size:12px}}
+@media (max-width:359px){.pf-app .pf-sort{flex:0 0 190px}}
 
 /* UI/UX review fixes. */
 /* Account, checkout and voucher screens use the same self-hosted face. */

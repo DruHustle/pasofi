@@ -14,6 +14,6 @@
 @media(min-width:700px){
   .pf-catalogue:not(.pf-catalogue--preview){--pf-bundle-card-height:148px}
 }
-/* The compact hotspot filter remains within its Fixed Bundles panel. */
+/* The compact hotspot filter stays mounted outside the changing panels. */
 .pf-catalogue--hotspot .pf-bundle-tabs{margin:0}
-.pf-catalogue--hotspot .pf-bundle-panel>.pf-catalogue-options{margin-bottom:8px}
+.pf-catalogue--hotspot .pf-bundle-description{margin:0;font-size:12px;line-height:1.4}

@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import BundlePrice from './BundlePrice';
 import BundleQuantity, { durationQuantity } from './BundleQuantity';
 import type { TimeOnlyProduct } from './business';
@@ -12,7 +11,7 @@ type TimedBundleDraft = {
   readonly price: { readonly minor: number; readonly currency: string };
   readonly purchasable: false;
 };
-type Entry = { kind: 'published'; product: TimeOnlyProduct } | { kind: 'planned'; draft: TimedBundleDraft };
+export type TimedBundleEntry = { kind: 'published'; product: TimeOnlyProduct } | { kind: 'planned'; draft: TimedBundleDraft };
 
 const timedBundles: readonly TimedBundleDraft[] = [
   { id: 'unlimited-30m-v1', durationSeconds: 1800, price: { minor: 50, currency: 'USD' }, purchasable: false },
@@ -23,35 +22,40 @@ const timedBundles: readonly TimedBundleDraft[] = [
   { id: 'unlimited-month-v1', durationSeconds: 2592000, price: { minor: 1500, currency: 'USD' }, purchasable: false },
 ];
 
-export default function TimedBundles({ published = [], checking = false, canBuy = false, availabilityUnavailable = false, buy }: {
-  published?: TimeOnlyProduct[]; checking?: boolean; canBuy?: boolean; availabilityUnavailable?: boolean;
-  buy?: (bundle: TimeOnlyProduct, button: HTMLButtonElement) => void;
-}) {
-  const id = useId();
-  const entries: Entry[] = timedBundles.map(draft => {
+export function timedBundleEntries(published: TimeOnlyProduct[]): TimedBundleEntry[] {
+  const entries: TimedBundleEntry[] = timedBundles.map(draft => {
     const product = published.find(bundle => bundle.id === draft.id);
     return product ? { kind: 'published', product } : { kind: 'planned', draft };
   });
   for (const product of published) {
     if (!timedBundles.some(draft => draft.id === product.id)) entries.push({ kind: 'published', product });
   }
+  return entries;
+}
+
+export function timedBundleTerms(entry: TimedBundleEntry) {
+  return entry.kind === 'published' ? entry.product : {
+    id: entry.draft.id, validity_seconds: entry.draft.durationSeconds,
+    price_minor: entry.draft.price.minor, currency: entry.draft.price.currency,
+  };
+}
+
+export default function TimedBundles({ entries, checking = false, canBuy = false, availabilityUnavailable = false, buy, describedBy }: {
+  entries: TimedBundleEntry[]; checking?: boolean; canBuy?: boolean; availabilityUnavailable?: boolean;
+  buy?: (bundle: TimeOnlyProduct, button: HTMLButtonElement) => void; describedBy?: string;
+}) {
   const purchasable = canBuy && !checking && Boolean(buy);
   return <div className="pf-timed-bundles">
-    <p className="pf-timed-note" id={`${id}-note`}>Unlimited data at your fingertips.</p>
-    <ul className="pf-bundle-grid pf-timed-row" role="list" aria-label="Unlimited bundles" aria-describedby={`${id}-note`} tabIndex={0}>
+    <ul className="pf-bundle-grid pf-timed-row" role="list" aria-label="Unlimited bundles" aria-describedby={describedBy} tabIndex={0}>
       {entries.map(entry => {
-        const offer = entry.kind === 'published' ? {
-          id: entry.product.id,
-          durationSeconds: entry.product.validity_seconds,
-          price: { minor: entry.product.price_minor, currency: entry.product.currency },
-        } : entry.draft;
-        const duration = durationQuantity(offer.durationSeconds);
+        const offer = timedBundleTerms(entry);
+        const duration = durationQuantity(offer.validity_seconds);
         const label = `${duration.amount} ${duration.unit}`;
         const actionLabel = checking ? `Checking ${label} unlimited bundle availability`
           : purchasable ? `Buy ${label} unlimited bundle` : `${label} unlimited bundle purchasing is not available`;
         return <li className="pf-bundle-card pf-timed-card" key={offer.id} aria-label={label}>
           <BundleQuantity {...duration} />
-          <div className="pf-bundle-price"><BundlePrice minor={offer.price.minor} currency={offer.price.currency} /><span className="pf-timed-currency">{offer.price.currency}</span></div>
+          <div className="pf-bundle-price"><BundlePrice minor={offer.price_minor} currency={offer.currency} /><span className="pf-timed-currency">{offer.currency}</span></div>
           {entry.kind === 'published' ? <button type="button" className="pf-card-button" disabled={!purchasable} aria-label={actionLabel}
             onClick={event => { if (purchasable) buy?.(entry.product, event.currentTarget); }}>
             {checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}
