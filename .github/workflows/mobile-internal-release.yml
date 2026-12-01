@@ -172,12 +172,20 @@ jobs:
           GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.google_play_auth.outputs.access_token }}
           PLAY_CONSOLE_REVIEWED: ${{ inputs.play_console_reviewed }}
         run: python3 scripts/mobile_release/release.py upload --platform android --work "$RUNNER_TEMP/onesa-mobile-release"
-      - name: Retain only signed bundle and sanitized receipt
+      - name: Retain the signed AAB as a directly downloadable file
+        if: inputs.android_artifact_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/onesa-mobile-release/artifacts/upload.aab
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain release receipt and automated upload evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: internal-android-${{ github.sha }}-${{ inputs.build_number }}
-          path: ${{ runner.temp }}/onesa-mobile-release/artifacts/
+          path: ${{ runner.temp }}/onesa-mobile-release/artifacts/${{ inputs.android_artifact_only && 'receipt.json' || '' }}
           if-no-files-found: error
           retention-days: 7
       - name: Remove temporary release material

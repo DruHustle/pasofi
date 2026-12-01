@@ -30,8 +30,9 @@ verifies its signature, package and embedded web assets. It retains the AAB and
 receipt without obtaining publisher credentials or creating a Google Play edit.
 `platform=both` can still send the matching iOS build to its internal TestFlight group.
 
-Download `internal-android-<source_sha>-<build_number>` from the successful
-workflow run. Check `receipt.json` for the expected source SHA, version, build
+Download the raw `upload.aab` artifact and the receipt in
+`internal-android-<source_sha>-<build_number>` from the same successful run.
+Check `receipt.json` for the expected source SHA, version, build
 number and `signed-not-uploaded`. Compare the SHA-256 of `upload.aab` with
 `artifactSha256`. In Play Console, choose the app's Internal testing track and
 confirm its release summary contains only the intended build before rolling out.
