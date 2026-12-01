@@ -8,7 +8,7 @@ import BundleQuantity, { durationQuantity } from './BundleQuantity';
 
 const hotspotBuild = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
 const narrowViewport = '(max-width: 599px)';
-const fixedCatchphrase = 'A set data allowance for lighter use over more days.';
+const fixedCatchphrase = 'Bundle up. Let’s go.';
 type BundleTerms = Pick<Product, 'validity_seconds' | 'price_minor' | 'currency'>;
 
 const filters = [
@@ -105,6 +105,8 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     : capabilities === null ? 'Purchase availability is not confirmed'
     : canRedeemVoucher ? 'New sales are paused' : 'Purchases paused';
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
+  const cardHeadingLevel = headingLevel === 1 ? 2 : 3;
+  const CardHeading = cardHeadingLevel === 2 ? 'h2' : 'h3';
   const controls = <>
     <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
     <div className="pf-catalogue-toolbar">
@@ -124,13 +126,13 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
       {canRedeemVoucher && <button className="pf-button pf-button-primary" onClick={event => redeemVoucher(event.currentTarget)}>Redeem voucher</button>}
       <button className="pf-button pf-button-secondary" onClick={refreshAvailability} aria-label="Refresh availability">{canRedeemVoucher ? 'Refresh' : 'Refresh availability'}</button>
     </div>}
-    {error ? <div className="pf-empty" role="status"><span className="pf-empty-icon"><Icon name="wifi"/></span><h3>Let’s try that again.</h3><p>Bundle information is temporarily unavailable.</p><button className="pf-button pf-button-secondary" onClick={retry}>Retry bundles</button></div>
+    {error ? <div className="pf-empty" role="status"><span className="pf-empty-icon"><Icon name="wifi"/></span><CardHeading>Let’s try that again.</CardHeading><p>Bundle information is temporarily unavailable.</p><button className="pf-button pf-button-secondary" onClick={retry}>Retry bundles</button></div>
       : publishedProducts === null ? <div className="pf-bundle-grid" role="status" aria-label="Loading bundle information"><span className="pf-sr-only">Loading bundle information…</span>{[1, 2, 3].map(i => <div key={i} className="pf-bundle-skeleton" aria-hidden="true"><span/><span/><span/></div>)}</div> : null}
   </>;
-  const noMatches = <div className="pf-empty"><h3>No bundles match this duration.</h3><p role="status">Try another filter.</p><button className="pf-button pf-button-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
+  const noMatches = <div className="pf-empty"><CardHeading>No bundles match this duration.</CardHeading><p role="status">Try another filter.</p><button className="pf-button pf-button-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
   const fixedBundles = <>
     {error || bundles === null ? null
-      : bundles.length === 0 ? <div className="pf-empty"><span className="pf-empty-icon"><Icon name="grid"/></span><h3>More connection is on the way.</h3><p role="status">No bundles are published yet. Check back when PasoFi launches.</p><div className="purchase-actions"><button className="pf-button pf-button-secondary" onClick={refreshAvailability}>Refresh availability</button><button className="pf-button pf-button-secondary" onClick={help}>Explore help <Icon name="arrow"/></button></div></div>
+      : bundles.length === 0 ? <div className="pf-empty"><span className="pf-empty-icon"><Icon name="grid"/></span><CardHeading>More connection is on the way.</CardHeading><p role="status">No bundles are published yet. Check back when PasoFi launches.</p><div className="purchase-actions"><button className="pf-button pf-button-secondary" onClick={refreshAvailability}>Refresh availability</button><button className="pf-button pf-button-secondary" onClick={help}>Explore help <Icon name="arrow"/></button></div></div>
       : visible.length === 0 ? noMatches
       : <div className="pf-bundle-grid" data-purchasable={availableToBuy}>{visible.map(bundle => {
         const data = bundleData(bundle.byte_limit);
@@ -141,7 +143,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
         const best = bestValue.has(bundle.id);
         return <article className="pf-bundle-card" key={bundle.id} data-bundle-id={bundle.id} aria-labelledby={`${nameId}-quantity ${nameId}`} data-best-value={best || undefined}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{duration.amount} {duration.unit}</span>{best && <span className="pf-bundle-badge">Best value</span>}<Icon name="wifi"/></div>
-          <BundleQuantity id={`${nameId}-quantity`} {...data} />
+          <BundleQuantity headingLevel={cardHeadingLevel} id={`${nameId}-quantity`} {...data} />
           <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency}/></div>
           {(!narrowHotspotCatalogue || availableToBuy) && <button className="pf-button pf-button-primary" disabled={!availableToBuy} aria-label={label} aria-describedby={`${nameId}-price`} onClick={event => choose(bundle, event.currentTarget)}>{checkingAvailability ? 'Checking…' : demo ? 'Try demo' : availableToBuy ? 'Buy' : capabilities === null ? 'Unavailable' : 'Paused'}<Icon name="arrow"/></button>}
         </article>;
@@ -152,7 +154,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
       ? <button className="pf-text-link" onClick={event => seeAll(event.currentTarget)}>See all bundles <Icon name="arrow"/></button>
       : <button className="pf-text-link" onClick={help}>Help & FAQs <Icon name="arrow"/></button>}</div>
     {!narrowHotspotCatalogue && accountEntry}
-    {hasBundleTypes ? <BundleTypeTabs selected={bundleType} onSelect={setBundleType} controls={sharedControls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleUnlimited.length === 0 ? noMatches : <TimedBundles entries={visibleUnlimited} describedBy={`${catalogueId}-description`}
+    {hasBundleTypes ? <BundleTypeTabs selected={bundleType} onSelect={setBundleType} controls={sharedControls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleUnlimited.length === 0 ? noMatches : <TimedBundles headingLevel={cardHeadingLevel} entries={visibleUnlimited} describedBy={`${catalogueId}-description`}
       checking={checkingAvailability} canBuy={!demo && availableToBuy && capabilities?.allowanceContractVersion === 2}
       availabilityUnavailable={capabilities === null || capabilities.allowanceContractVersion !== 2} buy={choose} />} /> : <>{sharedControls}{fixedBundles}</>}
     {!preview && <div className="pf-bundle-terms"><Icon name="shield"/><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. One active connection per customer.</p></div>}

@@ -9,7 +9,7 @@ import BundleQuantity, { durationQuantity } from './BundleQuantity';
 // Mirrors the web catalogue (pasofi-frontend/web/src/BundleCatalogue.tsx) so the
 // app shows the same filters, sorting and bundle cards. Example mode is the
 // unconfigured preview and never starts a purchase.
-const fixedCatchphrase = 'A set data allowance for lighter use over more days.';
+const fixedCatchphrase = 'Bundle up. Let’s go.';
 type OfferTerms = Pick<Product, 'validity_seconds' | 'price_minor' | 'currency'>;
 const filters = [
   { id: 'all', label: 'All bundles', short: 'All', matches: (_: OfferTerms) => true },
@@ -79,6 +79,8 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
   const multipleCurrencies = new Set(allTerms.map(offer => offer.currency)).size > 1;
   const best = bestValueIds(bundles ?? []);
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
+  const cardHeadingLevel = headingLevel === 1 ? 2 : 3;
+  const CardHeading = cardHeadingLevel === 2 ? 'h2' : 'h3';
   const controls = <>
     <p className="pf-bundle-description" id={`${catalogueId}-description`}>{type === 'fixed'
       ? fixedCatchphrase : 'Unlimited data at your fingertips.'}</p>
@@ -95,12 +97,12 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
     {!example && !checking && publishedProducts !== null && publishedProducts.length > 0 && !error && !purchasable && <div className="pf-purchase-availability" role="status">{availabilityUnavailable
       ? <><strong>Purchase status unavailable</strong><span>Try again to check the current ways to pay.</span><button type="button" className="mobile-secondary" onClick={retry}>Retry availability</button></>
       : <><strong>Purchases paused</strong><span>Check again later or ask a PasoFi agent.</span></>}</div>}
-    {error ? <div className="pf-empty" role="status"><h3>Let’s try that again.</h3><p>Bundle information is temporarily unavailable.</p><button className="mobile-secondary" onClick={retry}>Retry bundles</button></div>
+    {error ? <div className="pf-empty" role="status"><CardHeading>Let’s try that again.</CardHeading><p>Bundle information is temporarily unavailable.</p><button className="mobile-secondary" onClick={retry}>Retry bundles</button></div>
       : publishedProducts === null && <div className="pf-bundle-grid" role="status" aria-label="Loading bundle information">{[1, 2, 3].map(i => <div key={i} className="pf-bundle-skeleton" aria-hidden="true"><span /><span /><span /></div>)}</div>}
   </>;
-  const noMatches = <div className="pf-empty" role="status"><h3>No bundles match this duration.</h3><p>Try another filter.</p><button className="mobile-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
+  const noMatches = <div className="pf-empty" role="status"><CardHeading>No bundles match this duration.</CardHeading><p>Try another filter.</p><button className="mobile-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
   const fixedBundles = error || bundles === null ? null : <>
-    {bundles.length === 0 ? <div className="pf-empty"><h3>More connection is on the way.</h3><p role="status">No bundles are published yet.</p><button className="mobile-secondary" onClick={retry}>Refresh availability</button></div>
+    {bundles.length === 0 ? <div className="pf-empty"><CardHeading>More connection is on the way.</CardHeading><p role="status">No bundles are published yet.</p><button className="mobile-secondary" onClick={retry}>Refresh availability</button></div>
       : visible.length === 0 ? noMatches
       : <div className="pf-bundle-grid">{visible.map(bundle => {
         const data = bundleData(bundle.byte_limit), perGb = perGbLabel(bundle);
@@ -113,7 +115,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
           : availabilityUnavailable ? `${name} purchase status unavailable` : `${name} purchasing is not available`;
         return <article className="pf-bundle-card" key={bundle.id} data-bundle-id={bundle.id} aria-labelledby={`${nameId}-quantity ${nameId}`} data-best-value={best.has(bundle.id) || undefined}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{duration.amount} {duration.unit}</span>{best.has(bundle.id) && <span className="pf-bundle-badge">Best value</span>}</div>
-          <BundleQuantity id={`${nameId}-quantity`} {...data} />
+          <BundleQuantity headingLevel={cardHeadingLevel} id={`${nameId}-quantity`} {...data} />
           <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr>{perGb && <span className="pf-per-gb"> · {perGb}</span>}</span></div>
           <button className="pf-card-button" aria-label={label} aria-describedby={`${nameId}-price`} disabled={example || checking || !purchasable} onClick={() => choose(bundle)}>{example ? 'Buy' : checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}</button>
         </article>;
@@ -123,7 +125,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
     <div className="pf-section-heading"><Heading id="catalogue-heading" tabIndex={-1}>Find your fit.</Heading>{seeAll
       ? <button className="pf-text-link" onClick={seeAll}>See all bundles <Icon name="arrow" /></button>
       : <button className="pf-text-link" onClick={help}>Help & FAQs <Icon name="arrow" /></button>}</div>
-    <BundleTypeTabs selected={type} onSelect={setType} controls={controls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleTimed.length ? <TimedBundles entries={visibleTimed} checking={checking}
+    <BundleTypeTabs selected={type} onSelect={setType} controls={controls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleTimed.length ? <TimedBundles headingLevel={cardHeadingLevel} entries={visibleTimed} checking={checking}
       canBuy={!example && purchasable && allowanceContractVersion === 2}
       availabilityUnavailable={availabilityUnavailable || allowanceContractVersion !== 2} buy={choose} describedBy={`${catalogueId}-description`} /> : noMatches} />
     {!preview && <div className="pf-bundle-terms"><Icon name="shield" /><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. One active connection per customer.</p></div>}

@@ -10,7 +10,7 @@ html:not(.pasofi-hotspot)::-webkit-scrollbar { display: none; }
    cards with crisp shadows, one saturated brand blue, near-black navy text. */
 :root{--pf-canvas:#f3f5f8;--pf-ink:#0a1628}
 body,.pf-app{background:var(--pf-canvas);color:var(--pf-ink)}
-.pf-app h1,.pf-app h2,.pf-app .pf-bundle-card h3,.pf-app .pf-bundle-price strong{color:#0a1628}
+.pf-app h1,.pf-app h2,.pf-app .pf-bundle-card :is(h2,h3),.pf-app .pf-bundle-price strong{color:#0a1628}
 .pf-app .pasofi-home-hero h1{color:#fff}
 .pf-app .pasofi-home-hero h1 em{color:#e9f7ef}
 .pf-app .pf-filter-row button{border-color:#d5dde8;color:#1f2d3d;background:#fff}
@@ -29,28 +29,28 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pf-bundle-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pf-app .pf-plan-name{font-size:12px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--pf-accent-ink)}
 .pf-app .pf-bundle-badge{display:inline-flex;align-items:center;min-height:20px;padding:1px 8px;border-radius:999px;background:#c7f5b5;color:#0b3d24;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
-.pf-app .pf-bundle-card h3{display:flex;align-items:baseline;gap:4px;margin:2px 0 0;font-size:32px;font-weight:800;letter-spacing:-.05em;line-height:1;color:#001a33;font-variant-numeric:tabular-nums}
-.pf-app .pf-bundle-card h3 span{font-size:15px;font-weight:800;letter-spacing:0;color:inherit}
+.pf-app .pf-bundle-card :is(h2,h3){display:flex;align-items:baseline;gap:4px;margin:2px 0 0;font-size:32px;font-weight:800;letter-spacing:-.05em;line-height:1;color:#001a33;font-variant-numeric:tabular-nums}
+.pf-app .pf-bundle-card :is(h2,h3) span{font-size:15px;font-weight:800;letter-spacing:0;color:inherit}
 .pf-app .pf-bundle-price strong{display:inline-flex;align-items:flex-start;justify-content:flex-end;font-size:26px;font-weight:800;letter-spacing:-.04em;line-height:1;color:#001a33;font-variant-numeric:tabular-nums}
 .pf-app .pf-price-symbol{font-size:15px;font-weight:700;letter-spacing:0;margin:3px 1px 0 0}
 .pf-app .pf-price-cents{font-size:15px;font-weight:700;letter-spacing:0;margin-top:3px}
 .pf-app .pf-bundle-card>.pf-button{font-weight:700;letter-spacing:.01em}
 .pf-app .pf-bundle-card[data-best-value]{--pf-accent-line:#9fe38a;--pf-lift:0 8px 24px #00875f1f}
 @media (hover:hover){.pf-app .pf-bundle-card:hover{--pf-lift:0 2px 4px #0a16280f,0 14px 32px #0a16281f;transform:translateY(-2px)}}
-@media (max-width:359px){.pf-app .pf-bundle-card h3{font-size:30px}.pf-app .pf-bundle-price strong{font-size:23px}}
+@media (max-width:359px){.pf-app .pf-bundle-card :is(h2,h3){font-size:30px}.pf-app .pf-bundle-price strong{font-size:23px}}
 
 /* Compact lists (captive Connect page, narrow hotspot) keep short rows so every offer fits one screen. */
-.pf-app :is(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card h3{font-size:29px}
+.pf-app :is(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card :is(h2,h3){font-size:29px}
 .pf-app :is(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-price strong{font-size:24px}
 .pf-app .pf-catalogue--hotspot .pf-bundle-card{padding-top:7px;padding-bottom:7px;row-gap:0}
-.pf-app .pf-catalogue--hotspot .pf-bundle-card h3{font-size:25px}
+.pf-app .pf-catalogue--hotspot .pf-bundle-card :is(h2,h3){font-size:25px}
 .pf-app .pf-catalogue--hotspot .pf-bundle-price strong{font-size:22px}
 
 /* From tablet width the full list becomes a grid of short product cards:
    name, then data with its validity, then price with the action. */
 @media (min-width:700px){
   .pf-app .pf-catalogue:not(.pf-catalogue--compact) .pf-bundle-card{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "data data" "price action";align-items:center;column-gap:10px;row-gap:4px;padding:14px 16px 14px;box-shadow:inset 0 4px 0 var(--pf-accent),var(--pf-lift)}
-  .pf-app .pf-catalogue:not(.pf-catalogue--compact) .pf-bundle-card h3{font-size:36px;margin-top:2px}
+  .pf-app .pf-catalogue:not(.pf-catalogue--compact) .pf-bundle-card :is(h2,h3){font-size:36px;margin-top:2px}
   /* The validity pill fills the action column, so its edges line up with the Buy button. */
   .pf-app .pf-catalogue:not(.pf-catalogue--compact) .pf-bundle-price{align-self:end;text-align:left;margin-top:8px}
   .pf-app .pf-catalogue:not(.pf-catalogue--compact) .pf-bundle-price strong{justify-content:flex-start}
@@ -123,7 +123,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pf-catalogue--hotspot .pf-bundle-grid .pf-bundle-card{min-height:48px;padding:1px 8px;gap:0 6px;grid-template-columns:minmax(0,max-content) minmax(0,1fr) max-content 60px}
 .pf-app .pf-catalogue--hotspot .pf-bundle-grid[data-purchasable="false"] .pf-bundle-card{grid-template-columns:minmax(0,max-content) minmax(0,1fr) max-content}
 .pf-app .pf-catalogue--hotspot .pf-bundle-price strong{white-space:nowrap}
-.pf-app .pf-catalogue--hotspot .pf-bundle-card h3{font-size:22px;margin:0}
+.pf-app .pf-catalogue--hotspot .pf-bundle-card :is(h2,h3){font-size:22px;margin:0}
 .pf-app .pf-catalogue--hotspot .pf-bundle-badge{display:none}
 .pf-app .pf-catalogue--hotspot .pf-bundle-card>.pf-button{min-width:44px;min-height:44px}
 

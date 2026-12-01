@@ -19,7 +19,7 @@ async function expectTimedBundles(page: Page) {
     const style = getComputedStyle(part);
     return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
   });
-  const fixedType = await catalogue.locator('.pf-bundle-card h3').first().evaluate(quantityStyle);
+  const fixedType = await catalogue.locator('.pf-bundle-quantity').first().evaluate(quantityStyle);
   await expect(catalogue.locator('.pf-duration-pill')).toHaveCount(0);
   const tabBoxes = await tabs.getByRole('tab').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect(); return { width: box.width, height: box.height };
@@ -47,15 +47,15 @@ async function expectTimedBundles(page: Page) {
   }
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
   await expect(catalogue.getByText('Unlimited data at your fingertips.', { exact: true })).toBeVisible();
-  expect(await row.locator('h3').first().evaluate(quantityStyle)).toEqual(fixedType);
-  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
+  expect(await row.locator('.pf-bundle-quantity').first().evaluate(quantityStyle)).toEqual(fixedType);
+  await expect(row.getByRole('heading')).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
   await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
   await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
   await expect(section.getByRole('button')).toHaveCount(0);
   await expect(section.getByRole('link')).toHaveCount(0);
   const sizes = await row.getByRole('listitem').evaluateAll(cards => cards.map(card => {
-    const box = card.getBoundingClientRect(), label = card.querySelector('h3')!;
+    const box = card.getBoundingClientRect(), label = card.querySelector('.pf-bundle-quantity')!;
     return { width: box.width, height: box.height, labelOverflow: label.scrollWidth - label.clientWidth };
   }));
   expect(sizes.every(box => Math.abs(box.width - fixedCard.width) <= 1)).toBe(true);
