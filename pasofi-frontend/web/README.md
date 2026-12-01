@@ -80,6 +80,14 @@ Set the Vercel project's **Root Directory** to `pasofi-frontend/web`, select the
 
 `vercel.json` rewrites `/api/:path*` to that function. The browser continues to call its own frontend origin; the function contacts the configured Oracle HTTPS gateway. The function checks the original or rewritten route against the same explicit public route/method allowlist. Its reserved `__pamofi_path` query value cannot select an arbitrary URL, internal endpoint or unsupported method; duplicated or conflicting values are rejected.
 
+When the production Vercel gateway has both native customer flags enabled, its web
+build requires both native association inputs. Set `PASOFI_ASSOCIATED_IOS_APP_ID`
+to the distributed iOS app's application identifier and `PASOFI_ANDROID_APP_LINK_CERT_SHA256`
+to the approved app-signing certificate fingerprints. Keep Vercel system environment
+variables available at build time so the build can identify the production target.
+After deployment, verify the canonical host serves both `/.well-known/apple-app-site-association`
+and `/.well-known/assetlinks.json` directly before qualifying an installed app.
+
 Configure these **server-side Vercel environment variables** in the appropriate project environment before redeploying:
 
 | Variable | Required value |
