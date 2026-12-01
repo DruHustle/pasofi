@@ -265,7 +265,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     print("PASOFI_NATIVE_CATALOGUE_PAUSED; no purchase eligibility was established")
                     return
                 }
-                let buy = button(app, "Buy flex bundle")
+                let buy = button(app, "Buy 5 GB for 7 days")
                 if buy.exists && buy.isEnabled && buy.isHittable {
                     buy.tap(); opened = true; scrollStep = 0
                     deadline = Date().addingTimeInterval(55)

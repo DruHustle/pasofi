@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { bundleDuration, isMetered, isTimeOnly, type Capabilities, type MeteredProduct, type Product } from './business';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { isMetered, isTimeOnly, type Capabilities, type MeteredProduct, type Product } from './business';
 import Icon from './Icon';
 import TimedBundles from './TimedBundles';
 import BundleTypeTabs from './BundleTypeTabs';
 import BundlePrice from './BundlePrice';
+import BundleQuantity, { durationQuantity } from './BundleQuantity';
 
 const hotspotBuild = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
 const narrowViewport = '(max-width: 599px)';
@@ -41,8 +42,6 @@ function compareBundles(left: MeteredProduct, right: MeteredProduct, sort: Sort)
   if (sort === 'validity-desc') return right.validity_seconds - left.validity_seconds;
   return 0;
 }
-/** Customer-facing bundle name: the published identifier without its version suffix. */
-export const bundleName = (bundle: Pick<Product, 'id'>) => bundle.id.replace(/(?:-[0-9]+(?:gb|mb))?-v[0-9]+$/i, '').replaceAll('-', ' ');
 export function bundleData(bytes: string) {
   const amount = BigInt(bytes), unit = amount >= 1_000_000_000n ? 1_000_000_000n : 1_000_000n;
   const decimals = (amount % unit * 100n / unit).toString().padStart(2, '0').replace(/0+$/, '');
@@ -71,6 +70,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
   /** Home preview: a swipeable row without filters; the full list lives on Bundles. */
   seeAll?: (button: HTMLButtonElement) => void;
 }) {
+  const catalogueId = useId();
   const preview = Boolean(seeAll);
   const bundles = useMemo(() => publishedProducts === null ? null : publishedProducts.filter(isMetered), [publishedProducts]);
   const unlimited = useMemo(() => publishedProducts?.filter(isTimeOnly) ?? [], [publishedProducts]);
@@ -108,7 +108,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
     <div className="pf-catalogue-toolbar">
       <div className="pf-catalogue-caption"><span>{demo ? 'Candidate bundles · demo only' : 'Published bundles'}</span>{bundles !== null && !error && <span className="pf-result-count" role="status" aria-atomic="true">Showing {visible.length} of {bundles.length} {bundles.length === 1 ? 'bundle' : 'bundles'}</span>}</div>
-      <label className="pf-sort" htmlFor="bundle-sort"><span>Sort bundles</span><select id="bundle-sort" value={sort} disabled={!bundles?.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
+      <label className="pf-sort" htmlFor={`${catalogueId}-sort`}><span>Sort bundles</span><select id={`${catalogueId}-sort`} value={sort} disabled={!bundles?.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
     </div>
   </>;
   const fixedBundles = <>
@@ -128,17 +128,16 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
       : bundles.length === 0 ? <div className="pf-empty"><span className="pf-empty-icon"><Icon name="grid"/></span><h3>More connection is on the way.</h3><p role="status">No bundles are published yet. Check back when PasoFi launches.</p><div className="purchase-actions"><button className="pf-button pf-button-secondary" onClick={refreshAvailability}>Refresh availability</button><button className="pf-button pf-button-secondary" onClick={help}>Explore help <Icon name="arrow"/></button></div></div>
       : <div className="pf-bundle-grid" data-purchasable={availableToBuy}>{visible.map(bundle => {
         const data = bundleData(bundle.byte_limit);
-        const name = bundleName(bundle);
-        // Read the customer-facing name, never the internal versioned identifier.
+        const duration = durationQuantity(bundle.validity_seconds);
+        const name = `${data.amount} ${data.unit} for ${duration.amount} ${duration.unit}`;
         const label = checkingAvailability ? `Checking ${name} purchase availability` : demo ? `Try ${name} demo bundle` : capabilities?.staffSales ? `Buy ${name} from an agent` : capabilities?.paymentCheckout ? `Buy ${name} online` : `${name} purchasing is not available`;
-        const nameId = `bundle-name-${bundle.id}`;
+        const nameId = `${catalogueId}-${bundle.id}`;
         const best = bestValue.has(bundle.id);
-        return <article className="pf-bundle-card" key={bundle.id} aria-labelledby={nameId} data-best-value={best || undefined}>
-          <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{name}</span>{best && <span className="pf-bundle-badge">Best value</span>}<Icon name="wifi"/></div>
-          <h3>{data.amount}<span>{data.unit}</span></h3>
-          <p className="pf-validity pf-duration-pill"><Icon name="clock"/>{bundleDuration(bundle.validity_seconds)}</p>
-          <div className="pf-bundle-price"><BundlePrice minor={bundle.price_minor} currency={bundle.currency}/></div>
-          {(!narrowHotspotCatalogue || availableToBuy) && <button className="pf-button pf-button-primary" disabled={!availableToBuy} aria-label={label} onClick={event => choose(bundle, event.currentTarget)}>{checkingAvailability ? 'Checking…' : demo ? 'Try demo' : availableToBuy ? 'Buy' : capabilities === null ? 'Unavailable' : 'Paused'}<Icon name="arrow"/></button>}
+        return <article className="pf-bundle-card" key={bundle.id} data-bundle-id={bundle.id} aria-labelledby={`${nameId}-quantity ${nameId}`} data-best-value={best || undefined}>
+          <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{duration.amount} {duration.unit}</span>{best && <span className="pf-bundle-badge">Best value</span>}<Icon name="wifi"/></div>
+          <BundleQuantity id={`${nameId}-quantity`} {...data} />
+          <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency}/></div>
+          {(!narrowHotspotCatalogue || availableToBuy) && <button className="pf-button pf-button-primary" disabled={!availableToBuy} aria-label={label} aria-describedby={`${nameId}-price`} onClick={event => choose(bundle, event.currentTarget)}>{checkingAvailability ? 'Checking…' : demo ? 'Try demo' : availableToBuy ? 'Buy' : capabilities === null ? 'Unavailable' : 'Paused'}<Icon name="arrow"/></button>}
         </article>;
       })}</div>}
     {!preview && <div className="pf-bundle-terms"><Icon name="shield"/><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. Uploads and downloads count. One active connection per customer. Start within 30 days; your bundle ends when its time or data runs out.</p></div>}
