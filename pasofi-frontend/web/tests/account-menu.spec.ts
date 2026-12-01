@@ -3,10 +3,11 @@ import { usageSnapshot } from './usage-fixture';
 
 const caps = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const memberEmail = 'member@example.invalid';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
-  const state = { session: initial, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[] };
+  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[] };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method();
     switch (url.pathname) {
@@ -21,12 +22,14 @@ async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
       case '/api/session':
         if (method === 'DELETE') { state.deletes++; state.session = 'signed-out'; return route.fulfill({ status: 204 }); }
         state.sessionReads++;
+        if (state.sessionError) return json(route, { error: 'temporarily_unavailable' }, state.sessionError);
         if (state.session === 'signed-out') return url.searchParams.get('restore') === '1' ? route.fulfill({ status: 204 }) : json(route, { error: 'not_authenticated' }, 401);
-        return json(route, { customerId, guest: state.session === 'guest' });
-      case '/api/access': return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
+        return json(route, { customerId: state.customerId, guest: state.session === 'guest', email: state.email });
+      case '/api/recovery/status': return json(route, state.session === 'member' ? { authentication: 'onesa', configured: false } : { configured: false });
+      case '/api/access': return json(route, { customerId: state.customerId, entitlements: [], hasMore: false, nextOffset: null });
       // Usage agrees with the session; a 401 here would sign out a valid session.
       case '/api/usage': return state.session === 'signed-out' ? json(route, { error: 'not_authenticated' }, 401)
-        : json(route, { ...usageSnapshot('0', { customerId, allowanceBytes: '0' }), entitlementUpdates: [] });
+        : json(route, { ...usageSnapshot('0', { customerId: state.customerId, allowanceBytes: '0' }), entitlementUpdates: [] });
       case '/api/vouchers/redeem':
         state.redemptions.push(route.request().postDataJSON().code);
         return json(route, { entitlementId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', replayed: false });
@@ -95,20 +98,46 @@ test('account menu signup preserves the current screen and opens central registr
 
 test('a signed-in customer reaches account tools from the menu and signs out', async ({ page }) => {
   const state = await fixture(page, 'member');
+  state.email = `${'member'.repeat(10)}@${'example'.repeat(8)}.invalid`;
+  await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/#bundles');
   const button = accountButton(page);
   await button.click();
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveText('Signed in');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
+  expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(button).toHaveAttribute('data-session', 'member');
   await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'My WiFi', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
 
+  await menu.getByRole('menuitem', { name: 'Account & devices' }).click();
+  await expect(page).toHaveURL(/#account$/);
+  const profile = page.locator('.customer-profile-card');
+  await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
+  await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(await profile.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(state.email);
+
+  await button.click();
   await menu.getByRole('menuitem', { name: 'History & receipts' }).click();
   await expect(page).toHaveURL(/#history$/);
   await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
 
   await button.click();
+  await expect(menu.getByText(state.email, { exact: true })).toBeVisible();
+  let finishLogout!: () => void;
+  const logoutPending = new Promise<void>(resolve => { finishLogout = resolve; });
+  await page.route('**/api/session', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    await logoutPending;
+    return route.fallback();
+  });
+  const logoutRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/session' && request.method() === 'DELETE');
   await menu.getByRole('menuitem', { name: 'Sign out' }).click();
+  await logoutRequest;
+  await expect(page.getByText(state.email, { exact: true })).toHaveCount(0);
+  finishLogout();
   await expect(page).toHaveURL(/#home$/);
   await expect(page.getByText('You have signed out of PasoFi on this device.')).toBeVisible();
   await expect(menu).toHaveCount(0);
@@ -116,6 +145,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
 
   await button.click();
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(page.getByText(state.email, { exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
 
@@ -125,14 +155,74 @@ test('a guest keeps purchases when signing in and signs out only after the recov
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
   await expect(menu.getByRole('status')).toHaveText('Guest session');
+  await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Sign out of guest session…' }).click();
   await expect(page).toHaveURL(/#account$/);
+  await expect(page.locator('.customer-profile-card').getByText('Guest session', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-email')).toHaveCount(0);
   expect(state.deletes).toBe(0);
 
   await button.click();
   await menu.getByRole('menuitem', { name: 'Sign in and keep purchases' }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+});
+
+test('account email clears after failed checks and falls back for unavailable profiles', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  await page.goto('/#account');
+  const profileEmail = page.locator('.customer-profile-email');
+  await expect(profileEmail).toHaveText(memberEmail);
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  state.sessionError = 503;
+  const failed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/session' && response.status() === 503);
+  await button.click();
+  await failed;
+  await expect(profileEmail).toHaveCount(0);
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Your PasoFi account');
+  await page.keyboard.press('Escape');
+
+  state.sessionError = 0;
+  await button.click();
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
+  await page.keyboard.press('Escape');
+  for (const email of [undefined, '', 'invalid address@example.invalid']) {
+    state.email = email;
+    await button.click();
+    await expect(menu.getByRole('status')).toHaveText('Signed in');
+    await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Your PasoFi account');
+    await expect(page.getByText(memberEmail, { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('a delayed account-menu response cannot restore the previous email after an account switch', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  await page.goto('/#account');
+  await expect(page.locator('.customer-profile-email')).toHaveText(memberEmail);
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  let delayed!: Route;
+  await page.route('**/api/session?restore=1', async route => {
+    if (!delayed) { delayed = route; return; }
+    return route.fallback();
+  });
+  await button.click();
+  await expect.poll(() => !!delayed).toBe(true);
+  state.customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  state.email = 'another.member@example.invalid';
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('pamofi.session');
+    channel.postMessage('recovered');
+    channel.close();
+  });
+  await expect(page).toHaveURL(/#home$/);
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByText(memberEmail, { exact: true })).toHaveCount(0);
+  await button.click();
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
+  await json(delayed, { customerId, guest: false, email: memberEmail });
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
+  await expect(page.getByText(memberEmail, { exact: true })).toHaveCount(0);
 });
 
 for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it from a compact screen at ${width}px`, async ({ page }, info) => {

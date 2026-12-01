@@ -10,7 +10,13 @@ const managedIssuer = 'https://auth.onesa.eu/';
 // Long enough to create an account and confirm its email on the provider's
 // pages within one sign-in. The flow stays single-use and browser-bound.
 export const customerFlowLifetime = 15 * 60;
+export type CustomerSession = { customerId: string; email?: string };
 export { customerAssertion };
+function displayEmail(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const email = value.trim();
+  return email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? email : undefined;
+}
 export function customerReturnTo(value: unknown, hotspot = false): string {
   if (typeof value !== 'string') return '/#account';
   if (value === '/#connect' || (hotspot && ['/connect', '/connect#bundles', '/connect#voucher'].includes(value))) return value;
@@ -177,16 +183,44 @@ export class OnesaCustomer extends OnesaStaff {
   async customer(db: pg.Pool, token: string, customerId: string): Promise<string | null> {
     return this.customerByHash(db,opaqueHash(token),customerId);
   }
+  async customerSession(db: pg.Pool, token: string, customerId: string): Promise<CustomerSession | null> {
+    return this.customerSessionByHash(db,opaqueHash(token),customerId,true);
+  }
   private async customerByHash(db: pg.Pool, hash: Buffer, customerId: string): Promise<string | null> {
+    return (await this.customerSessionByHash(db,hash,customerId))?.customerId ?? null;
+  }
+  private async sessionEmail(access: string, identity: Admin): Promise<string | undefined> {
+    if (!this.config.managed) return displayEmail(identity.email);
+    if (!identity.providerSubject) return undefined;
+    try {
+      const client = await this.protocolClient();
+      const endpoint = client.serverMetadata().userinfo_endpoint;
+      if (!endpoint) return undefined;
+      const url = new URL(endpoint);
+      // Never send the bearer credential to a discovery-supplied foreign host.
+      // The existing OIDC client enforces a five-second timeout and no redirects.
+      if (url.origin !== new URL(this.config.issuer).origin || url.username || url.password || url.hash) return undefined;
+      const profile = await oidc.fetchUserInfo(client,access,identity.providerSubject);
+      return profile.email_verified === true ? displayEmail(profile.email) : undefined;
+    } catch {
+      // Profile metadata must not turn a valid account into a signed-out one.
+      return undefined;
+    }
+  }
+  private async customerSessionByHash(db: pg.Pool, hash: Buffer, customerId: string, includeEmail = false): Promise<CustomerSession | null> {
     const row = (await db.query(`SELECT i.issuer,i.subject,s.access_ciphertext,s.renewal_id FROM customer_onesa_identities i
       LEFT JOIN customer_onesa_sessions s ON s.token_hash=$2 AND s.customer_id=i.customer_id AND s.revoked_at IS NULL AND s.expires_at>now()
       WHERE i.customer_id=$1`, [customerId, hash])).rows[0];
-    if (!row) return customerId;
+    if (!row) return { customerId };
     if (row.issuer !== this.recordIssuer || !row.access_ciphertext) return null;
     let identity: Admin;
+    let access: string;
     try {
-      identity = row.renewal_id ? await this.renewalIdentity(db,row.renewal_id,false)
-        : await this.inspect(this.readAccess(row.access_ciphertext, 'onesa-customer:' + hash.toString('hex')));
+      if (row.renewal_id) ({ identity, access } = await this.renewalSession(db,row.renewal_id,false));
+      else {
+        access = this.readAccess(row.access_ciphertext, 'onesa-customer:' + hash.toString('hex'));
+        identity = await this.inspect(access);
+      }
     }
     catch (error) {
       if (error instanceof OnesaError && error.status === 401) {
@@ -199,8 +233,14 @@ export class OnesaCustomer extends OnesaStaff {
       await db.query('UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1 AND customer_id=$2',[hash,customerId]);
       return null;
     }
-    const current = await db.query('SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()', [hash, customerId]);
-    return current.rowCount ? customerId : null;
+    const email = includeEmail ? await this.sessionEmail(access,identity) : undefined;
+    // Recheck the same session and immutable identity binding after external
+    // verification/profile retrieval, so concurrent logout or reassignment wins.
+    const current = await db.query(`SELECT 1 FROM customer_onesa_sessions s
+      JOIN customer_onesa_identities i ON i.customer_id=s.customer_id
+      WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+        AND i.issuer=$3 AND i.subject=$4`, [hash, customerId, this.recordIssuer, identity.subject]);
+    return current.rowCount ? { customerId, ...(email ? { email } : {}) } : null;
   }
 }
 export function configureOnesaCustomer(demo: boolean, allowed: (value: string | undefined) => boolean) {

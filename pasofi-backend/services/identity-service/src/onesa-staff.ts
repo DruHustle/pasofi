@@ -176,12 +176,18 @@ export class OnesaStaff {
   }
 
   protected async renewalIdentity(db: Store, id: string, staff: boolean, inTransaction = false): Promise<Admin> {
+    return (await this.renewalSession(db, id, staff, inTransaction)).identity;
+  }
+
+  // Keep the validated current credential server-side for an optional profile
+  // request. Callers that only authorize a request still receive identity only.
+  protected async renewalSession(db: Store, id: string, staff: boolean, inTransaction = false): Promise<{ identity: Admin; access: string }> {
     const load = async (store: Store, lock: boolean) => (await store.query(`SELECT * FROM onesa_session_renewals
       WHERE id=$1 AND expires_at>now() AND (staff_mfa_at IS NOT NULL)=$2 ${lock ? 'FOR UPDATE' : ''}`, [id, staff])).rows[0];
     const check = async (row: { subject: string; provider_subject: string; client_id: string; staff_mfa_at?: Date }, access: string) => {
       const identity = await this.inspect(access, true);
       if(identity.subject!==row.subject || identity.providerSubject!==row.provider_subject || identity.authorizedClient!==row.client_id)throw denied();
-      return staff && row.staff_mfa_at ? {...identity, authenticated: Math.floor(row.staff_mfa_at.getTime()/1000)} : identity;
+      return { identity: staff && row.staff_mfa_at ? {...identity, authenticated: Math.floor(row.staff_mfa_at.getTime()/1000)} : identity, access };
     };
     const existing = await load(db,false);
     if (!existing) throw denied();
@@ -222,7 +228,7 @@ export class OnesaStaff {
       const checked = await check(row,tokens.access_token);
       await store.query(`UPDATE onesa_session_renewals SET access_ciphertext=$2,refresh_ciphertext=$3,access_expires_at=to_timestamp($4) WHERE id=$1`,
         [id,this.protectAccess(tokens.access_token,'onesa-access:' + id),
-          this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.expires]);
+          this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.identity.expires]);
       return checked;
     };
     if (inTransaction) {
@@ -231,7 +237,7 @@ export class OnesaStaff {
       return result;
     }
     const client = await (db as pg.Pool).connect();
-    let identity: Admin | null;
+    let identity: { identity: Admin; access: string } | null;
     try {
       await client.query('BEGIN');
       await client.query("SET LOCAL lock_timeout='5s'");

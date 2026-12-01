@@ -36,6 +36,11 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   let accessSubject = providerSubject, accountId=stable;
   let offerRefresh=false, refreshCalls=0, rejectRefresh=false, rotateRefresh=true;
   let personEmail, administrationWrites = 0;
+  const profileEmail = 'customer@example.invalid';
+  let profile = {sub:providerSubject,email:profileEmail,email_verified:true};
+  let userInfoRequests = 0, foreignUserInfoRequests = 0, userInfoUnavailable = false, duringUserInfo;
+  let userInfoEndpoint = issuer+'userinfo', refreshedAccessHash;
+  const profileAccessHashes = [];
   const refreshTokens=new Map();
   t.after(()=>app.close());
   const ns = 'https://onesa.eu/claims/';
@@ -74,9 +79,27 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     }
     if(String(url)===issuer+'.well-known/openid-configuration') return Response.json({
       issuer,authorization_endpoint:issuer+'authorize',token_endpoint:issuer+'oauth/token',jwks_uri:issuer+'keys',
+      userinfo_endpoint:userInfoEndpoint,
       response_types_supported:['code'],subject_types_supported:['public'],id_token_signing_alg_values_supported:['RS256'],
     });
     if(String(url)===issuer+'keys') return Response.json(jwks);
+    if(String(url)==='https://other.example.invalid/userinfo') {
+      foreignUserInfoRequests++;
+      return Response.json(profile);
+    }
+    if(String(url)===issuer+'userinfo') {
+      userInfoRequests++;
+      assert.equal(init.redirect,'error');
+      assert.ok(init.signal instanceof AbortSignal,'profile requests retain the bounded OIDC timeout');
+      const authorization = new Headers(init.headers).get('authorization');
+      assert.ok(authorization?.startsWith('Bearer '));
+      const access = authorization.slice(7);
+      const {payload} = await jwtVerify(access,publicKey,{issuer,audience});
+      assert.equal(payload.sub,providerSubject);
+      profileAccessHashes.push(createHash('sha256').update(access).digest('hex'));
+      if (duringUserInfo) { const operation = duringUserInfo; duringUserInfo = undefined; await operation(); }
+      return userInfoUnavailable ? Response.json({error:'unavailable'},{status:503}) : Response.json(profile);
+    }
     assert.equal(String(url),issuer+'oauth/token');
     const form=new URLSearchParams(init.body);
     const sign=(claims,target,subject,ttl)=>new SignJWT(claims).setIssuer(issuer).setAudience(target).setSubject(subject)
@@ -87,7 +110,9 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
       if(!saved||rejectRefresh)return Response.json({error:'invalid_grant'},{status:400});
       refreshTokens.delete(used);
       const rotated=rotateRefresh ? randomUUID() : used;refreshTokens.set(rotated,saved);
-      return Response.json({token_type:'Bearer',access_token:await sign(saved,audience,providerSubject,300),refresh_token:rotated});
+      const access = await sign(saved,audience,providerSubject,300);
+      refreshedAccessHash = createHash('sha256').update(access).digest('hex');
+      return Response.json({token_type:'Bearer',access_token:access,refresh_token:rotated});
     }
     assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'),query.get('code_challenge'));
     const claims={azp:clientId,[ns+'user_id']:accountId,[ns+'products']:products,[ns+'roles']:[role,...extraRoles],onesa_roles:globalRoles};
@@ -138,6 +163,58 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const internalSession=await app.inject({url:'/internal/v1/session',headers:{cookie:cookie(signedUp,'demo_session'),authorization:`Bearer ${internalToken}`}});
   assert.equal(internalSession.statusCode,200,internalSession.body);
   assert.deepEqual(internalSession.json(),{customerId:customer,guest:false});
+  assert.equal(userInfoRequests,0,'authorization and internal session resolution do not request profile metadata');
+  await t.test('public member sessions expose only verified email for the authenticated provider subject', async () => {
+    const signedUpCookie = cookie(signedUp,'demo_session');
+    const session = await request('GET','session',undefined,signedUpCookie);
+    assert.equal(session.statusCode,200,session.body);
+    assert.equal(session.headers['cache-control'],'no-store');
+    assert.deepEqual(session.json(),{customerId:customer,guest:false,email:profileEmail});
+    assert.equal(userInfoRequests,1,'one session read makes one optional profile request');
+    const validProfile = profile;
+    for (const changed of [
+      {sub:'auth0|another-account'}, {sub:stable}, {email_verified:false}, {email_verified:'true'},
+      {email:undefined}, {email:''}, {email:' '}, {email:'missing-address'},
+      {email:'two@@example.invalid'}, {email:'display name@example.invalid'},
+      {email:'bad\u0000address@example.invalid'}, {email:'a'.repeat(255)+'@example.invalid'},
+    ]) {
+      profile = {...validProfile,...changed};
+      const hidden = await request('GET','session',undefined,signedUpCookie);
+      assert.equal(hidden.statusCode,200,hidden.body);
+      assert.deepEqual(hidden.json(),{customerId:customer,guest:false});
+    }
+    profile = {...validProfile,email:'  updated@example.invalid  '};
+    assert.deepEqual((await request('GET','session',undefined,signedUpCookie)).json(),
+      {customerId:customer,guest:false,email:'updated@example.invalid'},'email changes do not change the account binding');
+    profile = validProfile;
+    userInfoUnavailable = true;
+    assert.deepEqual((await request('GET','session',undefined,signedUpCookie)).json(),{customerId:customer,guest:false});
+    userInfoUnavailable = false;
+    const callsBeforeInternal = userInfoRequests;
+    assert.deepEqual((await app.inject({url:'/internal/v1/session',headers:{cookie:signedUpCookie,authorization:`Bearer ${internalToken}`}})).json(),
+      {customerId:customer,guest:false});
+    assert.equal(userInfoRequests,callsBeforeInternal);
+    userInfoEndpoint = 'https://other.example.invalid/userinfo';
+    await app.close(); app = buildApp();
+    assert.deepEqual((await request('GET','session',undefined,signedUpCookie)).json(),{customerId:customer,guest:false});
+    assert.equal(userInfoRequests,callsBeforeInternal,'an untrusted profile endpoint receives no bearer credential');
+    assert.equal(foreignUserInfoRequests,0);
+    userInfoEndpoint = issuer+'userinfo';
+    await app.close(); app = buildApp();
+    const signedUpHash = createHash('sha256').update(signedUpCookie.split('=')[1]).digest();
+    const anotherCustomer = randomUUID();
+    await db.query('INSERT INTO customers(id) VALUES($1)',[anotherCustomer]);
+    duringUserInfo = () => db.query('UPDATE customer_onesa_sessions SET customer_id=$2 WHERE token_hash=$1',[signedUpHash,anotherCustomer]);
+    const reassigned = await request('GET','session',undefined,signedUpCookie);
+    assert.equal(reassigned.statusCode,401,reassigned.body);
+    assert.deepEqual(reassigned.json(),{error:'onesa_sign_in_required'},'an owner change during lookup cannot release the previous account email');
+    await db.query('UPDATE customer_onesa_sessions SET customer_id=$2 WHERE token_hash=$1',[signedUpHash,customer]);
+    duringUserInfo = () => db.query('UPDATE customer_onesa_sessions SET revoked_at=now() WHERE token_hash=$1',
+      [signedUpHash]);
+    const revoked = await request('GET','session',undefined,signedUpCookie);
+    assert.equal(revoked.statusCode,401,revoked.body);
+    assert.deepEqual(revoked.json(),{error:'onesa_sign_in_required'},'logout during profile lookup cannot release account metadata');
+  });
   delete process.env.PASOFI_ONESA_DIRECT_SIGNUP;
 
   process.env.PASOFI_ONESA_NATIVE_CLIENT_ID = 'pasofi_shared_native';
@@ -153,7 +230,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     const native=await request('POST','onesa/native-session',{platform,accessToken:token});
     assert.equal(native.statusCode,200,native.body); assert.equal(native.json().customerId,customer);
     const saved=cookie(native,'demo_session');
-    assert.equal((await request('GET','session',undefined,saved)).json().customerId,customer);
+    assert.deepEqual((await request('GET','session',undefined,saved)).json(),{customerId:customer,guest:false,email:profileEmail});
     assert.equal((await request('GET','staff/session',undefined,saved)).statusCode,401);
     if (prepaid) {
       const history = await prepaid.inject({method:'GET',url:'/v1/orders',headers:{cookie:saved}});
@@ -257,8 +334,9 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const hash = browserCookie => createHash('sha256').update(browserCookie.split('=')[1]).digest();
   await db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second' WHERE id=(SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1)",[hash(memberCookie)]);
   const concurrent=await Promise.all([memberCookie,secondCookie,memberCookie].map(proof=>request('GET','session',undefined,proof)));
-  assert.ok(concurrent.every(result=>result.statusCode===200&&result.json().customerId===customer));
+  assert.ok(concurrent.every(result=>result.statusCode===200&&result.json().customerId===customer&&result.json().email===profileEmail));
   assert.equal(refreshCalls,1,'a handoff and a browser share one rotating token');
+  assert.ok(profileAccessHashes.slice(-3).every(value=>value===refreshedAccessHash),'profile lookup uses the validated refreshed access token');
   await db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second' WHERE id=(SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1)",[hash(memberCookie)]);
   rejectRefresh=true;
   const expired=await request('GET','session',undefined,memberCookie);
@@ -280,6 +358,9 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const guestRequest=await app.inject({method:'POST',url:'/v1/session',headers:{origin,'idempotency-key':randomBytes(32).toString('base64url')}});
   assert.equal(guestRequest.statusCode,201,guestRequest.body);
   const guestCookie=cookie(guestRequest,'demo_session'), guestId=guestRequest.json().customerId;
+  const callsBeforeGuest = userInfoRequests;
+  assert.deepEqual((await request('GET','session',undefined,guestCookie)).json(),{customerId:guestId,guest:true});
+  assert.equal(userInfoRequests,callsBeforeGuest,'guest sessions never request profile metadata');
   const claimGuest = async () => {
     const started=await request('POST','onesa/start',{claimGuest:true,returnTo:'/#history'},guestCookie);
     assert.equal(started.statusCode,200,started.body);
@@ -298,7 +379,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal(mergedGuest.statusCode,200,mergedGuest.body);
   assert.equal(mergedGuest.json().customerId,guestId);
   assert.equal((await request('GET','session',undefined,guestCookie)).statusCode,401);
-  assert.equal((await request('GET','session',undefined,cookie(mergedGuest,'demo_session'))).json().guest,false);
+  assert.deepEqual((await request('GET','session',undefined,cookie(mergedGuest,'demo_session'))).json(),{customerId:guestId,guest:false,email:profileEmail});
   const applicantId = randomUUID();
   accountId = applicantId;
   role = 'agent';
@@ -325,7 +406,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   } finally { delete process.env.PASOFI_ONESA_STAFF_ONBOARDING; role = 'customer'; personEmail = undefined; }
   accountId=stable;
   await app.close();app=buildApp();outage=true;
-  assert.equal((await request('GET','session',undefined,browser)).json().customerId,customer);
+  assert.deepEqual((await request('GET','session',undefined,browser)).json(),{customerId:customer,guest:false});
   assert.equal((await request('GET','staff/session',undefined,staffCookie)).json().staffId,operator);
   assert.equal((await request('POST','onesa/start',{})).statusCode,503);
   await db.query("UPDATE customer_onesa_sessions SET expires_at=now()-interval '1 second' WHERE customer_id=$1",[customer]);

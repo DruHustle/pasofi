@@ -4,7 +4,7 @@ import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
-import { peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
+import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 
 type Props = {
   session: CustomerSessionStatus | null;
@@ -20,27 +20,40 @@ type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) =>
 
 export default function AccountMenu({ session, onSession, current, vouchers, open, recover, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
+  const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const check = useRef(0);
+  const check = useRef(0), profileRevision = useRef(0);
   const menuId = useId();
 
   function items() { return Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []); }
   function close(focusTrigger = true) {
-    setExpanded(false); setError('');
+    ++check.current; setExpanded(false); setChecking(false); setEmail(null); setError('');
     if (focusTrigger) requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
   }
   function toggle() {
     if (expanded) { close(); return; }
-    setExpanded(true); setError('');
+    setExpanded(true); setEmail(null); setError('');
     // Check only when asked: the public Home never looks up a session on load.
-    const attempt = ++check.current;
+    const attempt = ++check.current, profile = ++profileRevision.current;
     setChecking(session === null);
     peekCustomerSession()
-      .then(value => { if (attempt === check.current) onSession(value === null ? 'signed-out' : value.guest === true ? 'guest' : 'member'); })
-      .catch(reason => { if (attempt === check.current && reason instanceof ApiError && reason.status === 401) onSession('signed-out'); })
+      .then(value => {
+        if (attempt !== check.current) return;
+        if (profile === profileRevision.current) setEmail(value?.guest === false ? value.email ?? null : null);
+        onSession(value === null ? 'signed-out' : value.guest === true ? 'guest' : 'member');
+      })
+      .catch(reason => {
+        if (attempt !== check.current) return;
+        setEmail(null);
+        if (reason instanceof ApiError && reason.status === 401) onSession('signed-out');
+      })
       .finally(() => { if (attempt === check.current) setChecking(false); });
   }
+  useEffect(() => onCustomerProfileCleared(() => { ++profileRevision.current; setEmail(null); }), []);
+  useEffect(() => onSessionChange(() => close(false)), []);
+  useEffect(() => { if (session !== 'member') { ++check.current; setEmail(null); setChecking(false); } }, [session]);
+  useEffect(() => () => { ++check.current; }, []);
   useEffect(() => {
     if (!expanded) return;
     requestAnimationFrame(() => items()[0]?.focus({ preventScroll: true }));
@@ -70,7 +83,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   }
   async function signOut() {
     if (busy) return;
-    setBusy('sign-out'); setError('');
+    ++check.current; setEmail(null); setChecking(false); setBusy('sign-out'); setError('');
     try {
       const result = await signOutCustomer();
       onSession('signed-out'); close(false); signedOut(); followOnesaLogout(result);
@@ -109,7 +122,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Guest session' : 'Not signed in';
-  const detail = checking ? '' : session === 'member' ? 'Your PasoFi account' : session === 'guest' ? 'Purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
+  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined}>
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>

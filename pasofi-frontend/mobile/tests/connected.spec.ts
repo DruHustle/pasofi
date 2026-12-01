@@ -407,6 +407,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   const siteId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', orderId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const orderKeys: string[] = [];
   await mock(page, async (route, path, method, reply) => {
+    if (path === '/api/session') { await reply({ customerId, guest: true, email: 'guest-must-not-display@example.test' }); return true; }
     if (path === '/api/capabilities') { await reply({ ...capabilities, paymentMode: 'mock', paymentCheckout: true }); return true; }
     if (path === '/api/sites') { await reply({ sites: [{ id: siteId, name: 'Configured test site' }] }); return true; }
     if (path === '/api/payments/methods') { await reply({ enabled: true, methods: [{ code: 'mock', name: 'Mock provider', currency: 'USD', minMinor: 1, maxMinor: 100000 }] }); return true; }
@@ -431,6 +432,9 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-card').getByText('Guest access on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('guest-must-not-display@example.test', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();

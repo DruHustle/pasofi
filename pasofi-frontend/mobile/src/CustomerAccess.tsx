@@ -3,7 +3,7 @@ import { allowanceDataLabel, isTimeOnly, validProduct, type AllowanceTerms, type
 import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, parseAgentCheckout, readAgentCheckout, rememberAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, usesNativeCustomerApi } from './api';
-import { currentSession, ensureSession, announceSessionChange, clearSessionSecrets } from './session';
+import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { RecoverySetup } from './Recovery';
 import NetworkAccess from './NetworkAccess';
@@ -70,6 +70,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     return messageFor(error, fallback);
   }
   const [tab, setTab] = useState<CustomerTab>(selectedBundle ? capabilities.staffSales && capabilities.receiptPairing ? 'receipt' : 'purchase' : initialTab), [owner, setOwner] = useState<string | null>(null);
+  const [sessionProfile, setSessionProfile] = useState<CustomerSession | null>(null);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -101,6 +102,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [signout, setSignout] = useState(false), [agreed, setAgreed] = useState(false), [leaving, setLeaving] = useState(false);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null);
+  const profileRevision = useRef(0);
   const previousInitialTab = useRef(initialTab), previousBundle = useRef(selectedBundle?.id ?? requestedBundleId ?? null);
   const purchaseSiteLocked = agentMode || referencePending || !!order || checkoutPending || !!savedPurchase;
   const purchaseContext = usePurchaseContext({ owner, sessionLoading: loading, active: !purchaseSiteLocked && (tab === 'receipt' || tab === 'purchase'), channel: tab === 'receipt' ? 'cash' : 'online', publicContext: publicPurchaseContext, attempt: catalogueAttempt, invalid: invalidateAccount });
@@ -190,7 +192,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   function invalidateAccount(expectedOwner?: string) {
     if (expectedOwner && ownerRef.current !== expectedOwner) return;
     orderRecord.current = null; clearAgentPurchase();
-    ++generation.current; ownerRef.current = null; lastUsage.current = null; invoiceChoiceExplicit.current = false; clearSessionSecrets();
+    ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; invoiceChoiceExplicit.current = false; clearSessionSecrets();
+    if (live.current) setSessionProfile(null);
     if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery(defaultInvoiceDelivery(capabilities)); setRecoveryReminder(false); setAgreed(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
   }
   function mergeUsage(snapshot: UsageSnapshot) {
@@ -199,18 +202,23 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setAccess(previous => previous.map(item => withUsage(item, snapshot)));
   }
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
-  function remember(id: string) { ownerRef.current = id; if (live.current) setOwner(id); }
+  function remember(session: CustomerSession, profileRequest: number) {
+    ownerRef.current = session.customerId;
+    if (live.current) { setOwner(session.customerId); if (profileRevision.current === profileRequest) setSessionProfile(session); }
+  }
   useEffect(() => { if (usage.upgradeRequired) setUpgradeRequired(true); }, [usage.upgradeRequired]);
-  async function identity(create = false) {
-    const revision = generation.current;
+  async function identity(create = false, initialRead = false) {
+    const revision = generation.current, profileRequest = ++profileRevision.current;
     const creating = create && !ownerRef.current;
     try {
-      const id = create && !ownerRef.current ? await ensureSession() : await currentSession();
+      const session = creating ? await ensureCustomerSession() : await readCustomerSession();
+      const id = session.customerId;
       if (!isCurrent(revision)) throw new ApiError(401, 'session_changed');
       if (ownerRef.current && ownerRef.current !== id) throw new ApiError(401, 'session_changed');
-      remember(id); return id;
+      remember(session, profileRequest); return id;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401 && isCurrent(revision) && (!creating || ownerRef.current)) invalidateAccount();
+      if (isCurrent(revision)) { ++profileRevision.current; setSessionProfile(null); }
+      if (error instanceof ApiError && error.status === 401 && isCurrent(revision) && ((!creating && !initialRead) || ownerRef.current)) invalidateAccount();
       if (creating && error instanceof ApiError && error.status === 401 && error.code !== 'onesa_sign_in_required') throw new ApiError(400, 'cookie_not_kept');
       throw error;
     }
@@ -225,7 +233,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     live.current = true; const revision = generation.current;
     (async () => {
       try {
-        const id = await currentSession(); if (!isCurrent(revision)) return; remember(id);
+        const id = await identity(false, true); if (!isCurrent(revision)) return;
         try { const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`); if (saved) { setCheckoutPending(true); const draft = JSON.parse(JSON.parse(saved).payload) as PurchaseDetails; adoptPurchase(draft); invoiceChoiceExplicit.current = true; setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); restoredMethod.current = draft.methodCode; setBundleId(draft.bundleId); setSiteId(draft.siteId); setMethodCode(draft.methodCode); setCheckoutPending(true); selectTab('purchase', draft.bundleId); setMessage('Your unfinished checkout details were restored. Safely retry or check its verified status before starting another purchase.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
         const savedReference = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
         if (savedReference && agentPurchaseAvailable) { const draft = JSON.parse(JSON.parse(savedReference).payload) as { bundleId: string; siteId: string }; if (draft.bundleId && draft.siteId) { setReferencePending(true); setBundleId(draft.bundleId); setSiteId(draft.siteId); await createReference(id, draft, revision); } else { finishMutation(`customer:${id}`, 'receipt-pairing'); } }
@@ -504,6 +512,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   async function logout() {
     if (busy) return; const revision = generation.current; setBusy(true); setLeaving(true);
+    ++profileRevision.current; setSessionProfile(null);
     try {
       await api('/api/session', { method: 'DELETE' }); clearSessionSecrets();
       try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
@@ -650,8 +659,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </section>}
 
     {tab === 'recovery' && <>
-      <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p></div></section>
-      {owner ? <><div className="customer-account-grid"><RecoverySetup /></div><section className="workspace-card customer-signout-card"><h3>Sign out of this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details before you leave. Signing out does not end an active hotspot session; use the connection controls for that.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of customer account</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></> : <button className="secondary" onClick={() => setSignout(true)}>Sign out</button>}</section></> : <section className="workspace-card"><h3>Save or restore access</h3><p>Use your saved reference and recovery key to restore a guest purchase. Sign in to recover a registered account.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button></div></section>}
+      <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : sessionProfile?.guest === true ? 'Guest access on this device.' : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>
+      {owner ? <><div className="customer-account-grid"><RecoverySetup verify={identity} /></div><section className="workspace-card customer-signout-card"><h3>Sign out of this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details before you leave. Signing out does not end an active hotspot session; use the connection controls for that.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of customer account</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></> : <button className="secondary" onClick={() => setSignout(true)}>Sign out</button>}</section></> : <section className="workspace-card"><h3>Save or restore access</h3><p>Use your saved reference and recovery key to restore a guest purchase. Sign in to recover a registered account.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button></div></section>}
     </>}
     {flow && <PolicyNotice/>}
   </section>;

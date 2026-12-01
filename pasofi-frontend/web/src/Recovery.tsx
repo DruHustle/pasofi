@@ -4,12 +4,12 @@ import { announceSessionChange, clearSessionSecrets, currentSession } from './se
 
 type Status = { authentication?: 'onesa'; configured: boolean; accountReference?: string; version?: number };
 type Secret = { accountReference: string; recoveryKey: string };
-export function RecoverySetup() {
+export function RecoverySetup({ verifySession = currentSession }: { verifySession?: () => Promise<string> } = {}) {
   const [status, setStatus] = useState<Status | null>(null), [secret, setSecret] = useState<Secret | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [replace, setReplace] = useState(false);
   const mounted = useRef(false), owner = useRef<string | null>(null);
   async function loadStatus() {
-    const customerId = await currentSession();
+    const customerId = await verifySession();
     if (owner.current && owner.current !== customerId) throw new ApiError(401, 'session_changed');
     owner.current = customerId;
     const current = await api<Status>('/api/recovery/status');
@@ -34,7 +34,7 @@ export function RecoverySetup() {
     // A lost rotation response may already have invalidated the previously displayed key.
     setSecret(null);
     try {
-      if (!owner.current || await currentSession() !== owner.current) throw new ApiError(401, 'session_changed');
+      if (!owner.current || await verifySession() !== owner.current) throw new ApiError(401, 'session_changed');
       const result = status.configured
         ? await api<Secret>('/api/recovery/rotate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedVersion: status.version }) })
         : await api<Secret>('/api/recovery/setup', { method: 'POST' });

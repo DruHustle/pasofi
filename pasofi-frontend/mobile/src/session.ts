@@ -4,11 +4,16 @@ import { clearNetworkRequest } from './network-request';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
 const storageKey = 'pamofi.sessionCreationRetry';
-type Session = { customerId: string };
+export type CustomerSession = { customerId: string; guest?: boolean; email?: string };
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function validSession(value: Session): string {
+function validSession(value: CustomerSession): CustomerSession {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
-  return value.customerId;
+  const email = typeof value.email === 'string' ? value.email.trim() : '';
+  return {
+    customerId: value.customerId,
+    ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}),
+    ...(value.guest === false && email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? { email } : {}),
+  };
 }
 function retryKey(): string {
   const existing = sessionStorage.getItem(storageKey);
@@ -24,24 +29,26 @@ function retryKey(): string {
 }
 function clearCreationKey() { try { sessionStorage.removeItem(storageKey); } catch { /* An existing cookie still works without storage. */ } }
 
-export async function currentSession(): Promise<string> { return validSession(await api<Session>('/api/session')); }
-let creating: Promise<string> | null = null;
-export function ensureSession(): Promise<string> {
+export async function readCustomerSession(): Promise<CustomerSession> { return validSession(await api<CustomerSession>('/api/session')); }
+export async function currentSession(): Promise<string> { return (await readCustomerSession()).customerId; }
+let creating: Promise<CustomerSession> | null = null;
+export function ensureCustomerSession(): Promise<CustomerSession> {
   if (creating) return creating;
   creating = (async () => {
     // The native transport privately persists its own creation retry credential,
     // including across an ambiguous response or process restart.
     if (usesNativeCustomerApi) clearCreationKey();
-    try { const id = await currentSession(); clearCreationKey(); return id; }
+    try { const session = await readCustomerSession(); clearCreationKey(); return session; }
     catch (error) { if (!(error instanceof ApiError) || error.status !== 401 || error.code !== 'not_authenticated') throw error; }
-    const created = validSession(await api<Session>('/api/session', usesNativeCustomerApi ? { method: 'POST' } : { method: 'POST', headers: { 'Idempotency-Key': retryKey() } }));
-    const confirmed = await currentSession();
-    if (confirmed !== created) throw Error('session_changed');
+    const created = validSession(await api<CustomerSession>('/api/session', usesNativeCustomerApi ? { method: 'POST' } : { method: 'POST', headers: { 'Idempotency-Key': retryKey() } }));
+    const confirmed = await readCustomerSession();
+    if (confirmed.customerId !== created.customerId) throw Error('session_changed');
     clearCreationKey();
     return confirmed;
   })().finally(() => { creating = null; });
   return creating;
 }
+export async function ensureSession(): Promise<string> { return (await ensureCustomerSession()).customerId; }
 
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();

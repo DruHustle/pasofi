@@ -32,7 +32,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   const app = buildApp();
   t.after(() => app.close());
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  let assertion = active(), authQuery, tokenCalls = 0, providerOutage = false;
+  let assertion = active(), authQuery, tokenCalls = 0, inspectionCalls = 0, providerOutage = false;
   const token = randomBytes(32).toString('hex');
   const request = (method, path, payload, cookie) => app.inject({ method, url: '/v1/' + path,
     headers: { origin, ...(cookie ? { cookie } : {}) }, ...(payload ? { payload } : {}) });
@@ -53,6 +53,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
       return Response.json({ token_type: 'Bearer', access_token: token, id_token: id });
     }
     assert.equal(String(url), issuer + '/session');
+    inspectionCalls++;
     assert.deepEqual(JSON.parse(init.body), { token });
     return providerOutage ? new Response('unavailable',{status:503}) : Response.json(assertion);
   });
@@ -72,9 +73,15 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   assert.equal((await request('POST','onesa/complete',params,flowCookie)).statusCode,401);
   assert.equal(tokenCalls,1);
   const session = getCookie(verified,'pamofi_demo_session'), cookie = session.name + '=' + session.value;
+  const inspectionsBeforeRead = inspectionCalls;
   const loggedIn = await request('GET','session',undefined,cookie);
   assert.equal(loggedIn.statusCode,200,loggedIn.body);
   const customerId = loggedIn.json().customerId;
+  assert.equal(loggedIn.headers['cache-control'],'no-store');
+  assert.deepEqual(loggedIn.json(),{customerId,guest:false,email:assertion.email});
+  assert.equal(inspectionCalls,inspectionsBeforeRead+1,'display metadata reuses the verified session assertion');
+  assertion.email = 'updated-customer@example.invalid';
+  assert.deepEqual((await request('GET','session',undefined,cookie)).json(),{customerId,guest:false,email:assertion.email});
   assert.equal(verified.json().customerId,customerId);
   assert.equal(verified.json().returnTo,'/#wifi');
   assert.equal((await request('GET','staff/users',undefined,cookie)).statusCode,401);
