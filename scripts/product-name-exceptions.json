@@ -35,6 +35,11 @@
     "reason": "Preserves the original resource names in dated deployment, field or review evidence."
   },
   {
+    "path": "pasofi-backend/infra/backup-lab/test-offline-volume-copy.py",
+    "matchesSha256": "21f985b14858d0f153a44436ec0a2800f59bad367b6158cc6d335e999aedd9e0",
+    "reason": "The fault-injection test proves the old deployment cannot restart during the physical volume handover."
+  },
+  {
     "path": "pasofi-backend/infra/backup-production/backup.sh",
     "matchesSha256": "22486a0fb7f8bb6fd3809d949fdc5fd0d406baa17414f738e39c39b2abd14dc2",
     "reason": "Accepts the explicitly selected retained backup stanza until its successor has an independently verified restore."
@@ -158,6 +163,16 @@
     "path": "pasofi-backend/local-tools/manual deployment/hotspot-readiness.py",
     "matchesSha256": "dcdd9ea420eb1ca63bb8ac6cbeb6a2cebe21a998b9bff63da9c2a87e7cf634db",
     "reason": "Discovers and verifies the existing installation, cluster and protected configuration during the guarded name migration."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/OFFLINE_VOLUME_COPY.md",
+    "matchesSha256": "3da142fe2c06ce0ab54069244af7d42dd0803d806341c5559327e2fad0445193",
+    "reason": "The operator must identify the exact historical source volume for this one-time, verified transition."
+  },
+  {
+    "path": "pasofi-backend/local-tools/manual deployment/onesa/copy-offline-volume.py",
+    "matchesSha256": "e1ee5c97096643c77982ed5b308c18fd68290f74f88957adf1a793d3e2116e87",
+    "reason": "The controlled one-time volume migration must identify the exact retained source volume/project and distinguish it from the canonical destination."
   },
   {
     "path": "pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh",
