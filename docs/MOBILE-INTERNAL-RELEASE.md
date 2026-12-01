@@ -6,7 +6,8 @@ source and release-contract checks. Publication is an explicit `workflow_dispatc
 on **current main**, with the exact reviewed `source_sha`, a deliberately chosen
 unused positive `build_number`, and `android`, `ios`, or `both`.
 
-For `android` or `both`, an authorized operator must inspect this app's Google
+For automated Play publication (`android` or `both` with `android_artifact_only=false`),
+an authorized operator must inspect this app's Google
 Play Console Publishing overview immediately before dispatch. Confirm there are
 no unrelated changes ready to send for review and no concurrent Console/API writer.
 Set `play_console_reviewed=true` only after that fresh observation. The input
@@ -16,11 +17,27 @@ authorized operator or assistant can perform, not a request for new permission.
 If the Console state cannot be checked, leave the input false and do not dispatch
 Android. An iOS-only release does not require this Google Play observation.
 
-Android/both releases also require `GITHUB_RUN_ATTEMPT=1`. GitHub's **Re-run jobs**
+Automated Play uploads also require `GITHUB_RUN_ATTEMPT=1`. GitHub's **Re-run jobs**
 reuses old inputs, so it cannot supply a fresh Console observation. The early
 workflow gate and uploader both reject missing, malformed or later attempts.
 Inspect any previous provider outcome first, then make a new dispatch after
 checking the Console again. Do not use a rerun to replay an uncertain upload.
+
+For manual internal-track distribution, select `android_artifact_only=true`.
+The protected workflow verifies the current main SHA and CI results, applies the
+requested build number, signs the AAB with the existing Play upload key, and
+verifies its signature, package and embedded web assets. It retains the AAB and
+receipt without obtaining publisher credentials or creating a Google Play edit.
+`platform=both` can still send the matching iOS build to its internal TestFlight group.
+
+Download `internal-android-<source_sha>-<build_number>` from the successful
+workflow run. Check `receipt.json` for the expected source SHA, version, build
+number and `signed-not-uploaded`. Compare the SHA-256 of `upload.aab` with
+`artifactSha256`. In Play Console, choose the app's Internal testing track and
+confirm its release summary contains only the intended build before rolling out.
+If the Console also proposes submitting unrelated listing changes, preserve
+the draft and stop before submission. Verify the internal release in Play Console
+and on an eligible tester device.
 
 The workflow runs source checks first, then builds, signs, verifies and uploads the
 same artifact. Its protected environment is **mobile-internal**, restricted to main.

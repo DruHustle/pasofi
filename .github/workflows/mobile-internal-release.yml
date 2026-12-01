@@ -34,6 +34,11 @@ on:
         type: boolean
         default: false
         required: false
+      android_artifact_only:
+        description: Retain the upload-key-signed AAB for manual internal testing without contacting Google Play
+        type: boolean
+        default: false
+        required: false
 permissions:
   contents: read
   checks: read
@@ -56,7 +61,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require a fresh Google Play Console observation
-        if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'both' || inputs.platform == 'android')
+        if: github.event_name == 'workflow_dispatch' && !inputs.android_artifact_only && (inputs.platform == 'both' || inputs.platform == 'android')
         env:
           PLAY_CONSOLE_REVIEWED: ${{ inputs.play_console_reviewed }}
         run: |
@@ -82,7 +87,7 @@ jobs:
         run: bash scripts/mobile_release/build.sh quality
 
   android:
-    name: Sign and publish Google Play internal bundle
+    name: Sign Google Play internal bundle
     permissions:
       contents: read
       checks: read
@@ -95,6 +100,7 @@ jobs:
     env:
       RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
       RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+      ANDROID_ARTIFACT_ONLY: ${{ inputs.android_artifact_only }}
       ANDROID_PLAY_UPLOAD_ALIAS: ${{ vars.ANDROID_PLAY_UPLOAD_ALIAS }}
       ANDROID_PLAY_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_PLAY_UPLOAD_CERT_SHA256 }}
       GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER }}
@@ -112,8 +118,11 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
           ANDROID_PLAY_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_STORE_PASSWORD }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
-        run: python3 scripts/mobile_release/release.py preflight --platform android
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ !inputs.android_artifact_only && vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
+        run: |
+          options=()
+          if [[ "$ANDROID_ARTIFACT_ONLY" == 'true' ]]; then options+=(--sign-only); fi
+          python3 scripts/mobile_release/release.py preflight --platform android "${options[@]}"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.22.1'
@@ -132,6 +141,11 @@ jobs:
         run: bash scripts/mobile_release/build.sh prepare android "$RUNNER_TEMP/onesa-mobile-release"
       - name: Compile unsigned release bundle
         run: bash scripts/mobile_release/build.sh android android "$RUNNER_TEMP/onesa-mobile-release"
+      - name: Recheck current reviewed main before signing the manual artifact
+        if: inputs.android_artifact_only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" --build-number "$RELEASE_BUILD_NUMBER" --work "$RUNNER_TEMP/onesa-mobile-release"
       - name: Sign and verify the existing Play upload identity
         env:
           ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
@@ -140,7 +154,7 @@ jobs:
         run: python3 scripts/mobile_release/release.py sign --platform android --work "$RUNNER_TEMP/onesa-mobile-release"
       - name: Obtain short-lived Google Play upload credentials
         id: google_play_auth
-        if: vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER != ''
+        if: ${{ !inputs.android_artifact_only && vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER != '' }}
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER }}
@@ -151,6 +165,7 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
       - name: Upload verified bundle to existing internal track
+        if: ${{ !inputs.android_artifact_only }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
@@ -163,7 +178,7 @@ jobs:
         with:
           name: internal-android-${{ github.sha }}-${{ inputs.build_number }}
           path: ${{ runner.temp }}/onesa-mobile-release/artifacts/
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 7
       - name: Remove temporary release material
         if: always()
