@@ -113,6 +113,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await menu.getByRole('menuitem', { name: 'Account & devices' }).click();
   await expect(page).toHaveURL(/#account$/);
   const profile = page.locator('.customer-profile-card');
+  await expect(profile.getByRole('heading', { name: 'Your PasoFi account' })).toBeVisible();
   await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
   await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

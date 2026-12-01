@@ -12,7 +12,7 @@
   --mobile-line: #dae3da;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-bottom: 110px; }
+html { scroll-padding-bottom: 110px; }
 body { margin: 0; }
 button, input, a { font: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }

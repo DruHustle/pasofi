@@ -78,6 +78,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [publicPurchaseContext, setPublicPurchaseContext] = useState<PurchaseContext | null>(null);
   const [referencePending, setReferencePending] = useState(false);
   const agentPurchaseAvailable = capabilities.staffSales && capabilities.receiptPairing;
+  const showPurchaseOptions = !upgradeRequired && (tab === 'purchase' || (tab === 'receipt' && agentPurchaseAvailable));
   const [bundleListUnavailable, setBundleListUnavailable] = useState(false);
   const pairingRevision = useRef(0);
   const [methods, setMethods] = useState<PaymentMethod[]>([]), [methodCode, setMethodCode] = useState(''), [methodsLoading, setMethodsLoading] = useState(false);
@@ -254,6 +255,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     return () => { live.current = false; ++generation.current; clearInterval(timer); };
   }, []);
   useEffect(() => {
+    if (!showPurchaseOptions) { setCatalogueLoading(true); return; }
     const controller = new AbortController();
     const current = () => live.current && !controller.signal.aborted;
     setCatalogueLoading(true); setCatalogueError(false); setCatalogueLoaded(false); setPublicPurchaseContext(null);
@@ -262,7 +264,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (current()) { setSites(locations.sites); setPublicPurchaseContext(validPurchaseContext(locations.purchaseContext) ? locations.purchaseContext : null); setProducts(catalogue.products); setCatalogueLoaded(true); setBundleId(value => value || catalogue.products[0]?.id || ''); }
     }).catch(() => { if (current()) setCatalogueError(true); }).finally(() => { if (current()) setCatalogueLoading(false); });
     return () => controller.abort();
-  }, [catalogueAttempt]);
+  }, [catalogueAttempt, showPurchaseOptions]);
   const accessIds = access.map(item => item.id).join(',');
   useEffect(() => {
     if (!['access', 'history'].includes(tab) || !accessList.current || typeof IntersectionObserver === 'undefined') { setVisibleIds([]); return; }
@@ -551,7 +553,6 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const emptyBundleGuidance = capabilities.staffSales || capabilities.paymentCheckout || capabilities.vouchers
     ? 'No bundles are shown yet. Browse bundles to check current availability.'
     : 'No bundles are shown yet. Purchases and voucher redemption are not available yet. Browse bundles to check current availability.';
-  const showPurchaseOptions = !upgradeRequired && (tab === 'purchase' || (tab === 'receipt' && agentPurchaseAvailable));
   const bundleList = (history = false) => upgradeRequired ? null : <section className="workspace-card customer-bundles-panel">
     <div className="workspace-section-head"><div><div className="eyebrow">{history ? 'YOUR ACCOUNT ACTIVITY' : 'READY FOR YOUR EVERYDAY'}</div><h3>{history ? 'Bundle history' : 'Your bundles'}</h3></div>{owner && <button className="text-button" disabled={busy} onClick={() => reloadBundles()}>Refresh bundles</button>}</div>
     {bundleListUnavailable && <p className="notice" role="status">Your bundle list could not be refreshed. Select Refresh bundles to check it again.</p>}

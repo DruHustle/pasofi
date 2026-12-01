@@ -139,6 +139,32 @@ for (const width of [320, 390]) {
   });
 }
 
+test('a pending service check keeps rapid customer navigation on the selected screen', async ({ page }) => {
+  const state = await guestAvailability(page);
+  await page.goto('/#bundles');
+  await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
+  // Hold a deliberate refresh. In development StrictMode cancels the first
+  // mount request and immediately starts a second one.
+  state.holdNext.add('/api/capabilities');
+  await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
+  await expect.poll(() => state.held.length).toBe(1);
+  const reads = state.reads.capabilities;
+  const nav = navigation(page);
+  for (let visit = 0; visit < 10; visit++) {
+    for (const [tab, title] of [['Bundles', 'Find your fit.'], ['Account', 'Your account'], ['History', 'Your activity'], ['Bundles', 'Find your fit.']]) {
+      const button = nav.getByRole('button', { name: tab, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByRole('main').getByRole('heading', { name: title, exact: true })).toBeVisible();
+    }
+  }
+  expect(state.reads.capabilities).toBe(reads);
+  await json(state.held[0].route, state.held[0].body);
+  await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Bundles' })).toHaveAttribute('aria-current', 'page');
+  expect(state.mutations).toEqual([]);
+});
+
 test('refresh availability and returning to Bundles fetch both published offers and current sales capability', async ({ page }) => {
   const state = await guestAvailability(page); await page.goto('/#bundles');
   await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
