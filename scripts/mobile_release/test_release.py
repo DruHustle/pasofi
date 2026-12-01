@@ -265,12 +265,22 @@ class PlayTransactionTests(unittest.TestCase):
         self.assertNotIn("play_console_reviewed", receipt)
         self.assertEqual(sum(":commit?" in url for _, url, _ in self.calls), 1)
 
-    def test_duplicate_build_is_rejected_before_upload_and_owned_edit_deleted(self):
-        self.existing = "17"
-        with self.assertRaises(ValueError):
+    def test_duplicate_downgrade_and_unreadable_track_counter_refused_before_upload(self):
+        for existing in ("17", "101", "unknown"):
+            with self.subTest(existing=existing):
+                self.calls.clear()
+                self.existing = existing
+                with self.assertRaises(ValueError):
+                    upload.upload_google(self.record, self.artifact, "synthetic", call=self.call)
+                self.assertFalse(any("/bundles?" in url for _, url, _ in self.calls))
+                self.assertEqual(self.calls[-1][0], "DELETE")
+
+    def test_larger_production_counter_also_blocks_internal_downgrade(self):
+        self.record["buildNumber"] = "14"
+        self.existing = "13"
+        with self.assertRaisesRegex(ValueError, "greater than"):
             upload.upload_google(self.record, self.artifact, "synthetic", call=self.call)
         self.assertFalse(any("/bundles?" in url for _, url, _ in self.calls))
-        self.assertEqual(self.calls[-1][0], "DELETE")
 
     def test_wrong_uploaded_hash_never_updates_track(self):
         self.wrong_hash = True
