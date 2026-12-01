@@ -61,7 +61,14 @@ async function expectEmptyBundles(page: Page) {
   await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh availability', exact: true })).toBeEnabled();
   await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Bundle duration' }).getByRole('button')).toHaveCount(1);
+  const filters = page.getByRole('group', { name: 'Bundle duration' });
+  await expect(filters.getByRole('button')).toHaveCount(4);
+  for (const name of ['All bundles', 'Daily', 'Weekly', 'Monthly']) {
+    const filter = filters.getByRole('button', { name, exact: true });
+    await expect(filter).toBeEnabled();
+    await expect(filter).toHaveAttribute('aria-pressed', String(name === 'All bundles'));
+  }
+  await expect(page.getByRole('combobox', { name: 'Sort bundles', exact: true })).toBeEnabled();
   await expect(page.locator('.pf-bundle-card')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 }
