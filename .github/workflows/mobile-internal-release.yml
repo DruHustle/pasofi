@@ -38,8 +38,10 @@ permissions:
   contents: read
   checks: read
 concurrency:
-  group: mobile-internal-${{ github.repository }}
-  cancel-in-progress: false
+  # Store dispatches keep their existing lock. Each branch/PR can supersede
+  # its own credential-free checks without touching an upload or another ref.
+  group: ${{ github.event_name == 'workflow_dispatch' && format('mobile-internal-{0}', github.repository) || format('mobile-internal-check-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 env:
   CI: '1'
   EXPO_NO_TELEMETRY: '1'

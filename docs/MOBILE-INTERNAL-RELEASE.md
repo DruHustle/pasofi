@@ -181,7 +181,7 @@ new certificate issuance or signing-key export occurs. An ephemeral keychain and
 profile are removed in `finally`, including handled interruption, and the hosted
 runner's temporary release material is removed after artifact retention.
 
-The macOS runner requires Xcode 26+, CocoaPods and its `xcodeproj` Ruby dependency,
+The macOS release runner pins Xcode 27.2 (27B52) and the iOS 27.2 SDK, CocoaPods and its `xcodeproj` Ruby dependency,
 and an altool version supporting `--p8-file-path`; missing tooling fails closed.
 Only the IPA/AAB and a sanitized source/version/hash receipt are retained for seven
 days. Provisioning/keychain files, P12/P8/keystore files, passwords and provider
@@ -227,7 +227,8 @@ and [merchant/payment certificate setup](https://developer.apple.com/help/accoun
 
 Google Play requires its existing app record, initial console setup, Play App
 Signing/upload certificate and internal track. The helper creates one edit, checks
-existing tracks, uploads the hash-bound bundle, changes **only internal**, validates,
+all existing tracks and requires a version code greater than every code they advertise.
+It uploads the hash-bound bundle, changes **only internal**, validates,
 and commits with `changesInReviewBehavior=ERROR_IF_IN_REVIEW`. It does not replace
 production/closed tracks, cancel an active review, retry a failed commit, or fall
 back to a public track. However, Google's commit operation can also submit
@@ -252,7 +253,12 @@ Apple requires approved API access, the existing app and an existing **internal*
 TestFlight group. The helper checks the app's bundle ID and group ownership before
 upload. It validates/uploads with Apple's CLI, waits up to 30 minutes for the exact
 marketing/build version to process, and assigns that build to the verified internal
-group. It creates no groups/testers/invitations and makes no public App Review
+group. The receipt then records the assignment. For up to five minutes the job
+reads the build's TestFlight beta details. It records `internalBuildState` and
+passes only when Apple reports `IN_BETA_TESTING`. If this check fails, inspect
+the assigned build, export compliance and internal tester membership in App Store
+Connect before taking further action. A tester installation requires a device check.
+It creates no groups/testers/invitations and makes no public App Review
 submission. Apple export-compliance/account-policy requirements may still block
 processing or assignment and must be resolved in the owner's account.
 
