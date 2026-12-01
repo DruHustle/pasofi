@@ -45,6 +45,10 @@ export default defineConfig(({ mode }) => {
         if (portal === '1') return;
         const ios = process.env.PASOFI_ASSOCIATED_IOS_APP_ID;
         const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
+        const nativeEnabled = env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true';
+        if (process.env.VERCEL_ENV === 'production' && nativeEnabled && (!ios || !android)) {
+          throw Error('A production web build with native customer access requires PASOFI_ASSOCIATED_IOS_APP_ID and PASOFI_ANDROID_APP_LINK_CERT_SHA256');
+        }
         if (ios) {
           if (!/^[A-Z0-9]{10}\.com\.onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
           this.emitFile({ type: 'asset', fileName: '.well-known/apple-app-site-association', source: JSON.stringify({
