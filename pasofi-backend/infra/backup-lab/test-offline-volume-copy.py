@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 here = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location(
-    "offline", here / "onesa" / "copy-offline-volume.py"
+    "offline", here.parents[1] / "local-tools" / "manual deployment" / "onesa" / "copy-offline-volume.py"
 )
 copy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(copy)

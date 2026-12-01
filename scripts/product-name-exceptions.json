@@ -35,6 +35,11 @@
     "reason": "Preserves the original resource names in dated deployment, field or review evidence."
   },
   {
+    "path": "pasofi-backend/infra/backup-lab/test-offline-volume-copy.py",
+    "matchesSha256": "21f985b14858d0f153a44436ec0a2800f59bad367b6158cc6d335e999aedd9e0",
+    "reason": "The fault-injection test proves the old deployment cannot restart during the physical volume handover."
+  },
+  {
     "path": "pasofi-backend/infra/backup-production/backup.sh",
     "matchesSha256": "22486a0fb7f8bb6fd3809d949fdc5fd0d406baa17414f738e39c39b2abd14dc2",
     "reason": "Accepts the explicitly selected retained backup stanza until its successor has an independently verified restore."
@@ -213,11 +218,6 @@
     "path": "pasofi-backend/local-tools/manual deployment/test_deployment_restore.py",
     "matchesSha256": "1d4ac6e3f3fe8fc3e4b6b7f1bf71e0d21d7ae405586193f415a4eadc602e9387",
     "reason": "Exercises recovery from an existing backup repository and verifies isolation of its historical credentials or scheduler."
-  },
-  {
-    "path": "pasofi-backend/local-tools/manual deployment/test_offline_volume_copy.py",
-    "matchesSha256": "21f985b14858d0f153a44436ec0a2800f59bad367b6158cc6d335e999aedd9e0",
-    "reason": "The fault-injection test proves the old deployment cannot restart during the physical volume handover."
   },
   {
     "path": "pasofi-backend/local-tools/manual deployment/test_prepare_runtime_env.py",
