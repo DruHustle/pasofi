@@ -56,6 +56,25 @@ test('lab authority requires a scoped network token and durably binds accounting
   await assertReplayUnavailable();
   const duplicate=await post('/internal/v1/radius/accounting',event,accountToken);assert.equal(duplicate.json().chargedBytes,'4294967306');
   assert.equal((await pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0].consumed_bytes,'4294967306');
+  const queued = async () => {
+   const pending = await post('/internal/v1/radius/reconcile/pending', {}, await token('radius:reconcile'));
+   assert.equal(pending.statusCode, 200);
+   return pending.json().grants.some(row => row.grantId === grant.grantId);
+  };
+  assert.equal(await queued(), false, 'a fresh grant with paid data remaining stays connected');
+  const exhausted = {...event, kind:'interim', upload:'4999999990', download:'10'};
+  const finalUsage = await post('/internal/v1/radius/accounting', exhausted, accountToken);
+  assert.equal(finalUsage.json().chargedBytes, grant.reservedBytes);
+  assert.equal(await queued(), true, 'exhaustion schedules router disconnect before a Stop or timeout');
+  const disconnectTime = async () => (await pool.query(
+   'SELECT disconnect_requested_at::text AS requested FROM access_grants WHERE id=$1', [grant.grantId]
+  )).rows[0].requested;
+  const requested = await disconnectTime();
+  assert.ok(requested);
+  await post('/internal/v1/radius/accounting', exhausted, accountToken);
+  assert.equal(await disconnectTime(), requested, 'duplicate accounting preserves the original cutoff request');
+  await pool.query('UPDATE access_grants SET disconnect_requested_at=NULL WHERE id=$1', [grant.grantId]);
+  assert.equal(await queued(), true, 'already exhausted grants from previous builds are picked up');
   process.env.APP_ENV='production';const production=buildApp();try{assert.equal((await production.inject({method:'POST',url:'/internal/v1/radius/grants',payload:grantBody,headers:{authorization:`Bearer ${grantToken}`}})).statusCode,404);}finally{await production.close();}
  }finally{
   await app.close();await pool.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await pool.end();
