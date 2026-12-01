@@ -40,6 +40,17 @@ class GooglePlayAuthenticationTests(unittest.TestCase):
                 release.preflight("android", {**self.signing, **auth})
                 provider.assert_not_called()
 
+    def test_artifact_only_preflight_validates_the_signing_identity_without_google_auth(self):
+        with patch("release.google_play_auth_mode", side_effect=AssertionError("unexpected publisher preflight")):
+            release.preflight("android", self.signing, sign_only=True)
+            for name in self.signing:
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                    release.preflight("android", {**self.signing, name: ""}, sign_only=True)
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                release.preflight("android", {**self.signing, "ANDROID_PLAY_UPLOAD_CERT_SHA256": "bad"}, sign_only=True)
+            with self.assertRaisesRegex(ValueError, "Android"):
+                release.preflight("ios", {}, sign_only=True)
+
     def test_partial_wif_never_downgrades_to_existing_json(self):
         for missing in self.wif:
             env = {**self.signing, **self.wif, "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON": json.dumps(self.account)}

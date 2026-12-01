@@ -444,7 +444,7 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await expect(page.getByText('No account is active in this', { exact: false })).toBeVisible();
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
-  const buy = page.getByRole('button', { name: 'Buy flex bundle', exact: true });
+  const buy = page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true });
   await expect(buy).toBeEnabled();
   await page.evaluate(() => document.fonts.ready);
   const initialBounds = await buy.boundingBox();
@@ -476,7 +476,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
       return headerJourneyReply(request);
     });
     await page.goto(configuredBaseURL);
-    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
     const header = page.locator('.mobile-header');
     const baseline = await header.boundingBox();
     expect(baseline).not.toBeNull();
@@ -551,7 +551,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await story.getByRole('button', { name: 'Compare bundles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
     await stableHeader();
-    await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+    await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await stableHeader();
@@ -1124,7 +1124,7 @@ test('native payment-method read failure offers an explicit retry and distinguis
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
   await expect(page.getByText('Payment methods could not be loaded.', { exact: true })).toBeVisible();
@@ -1159,7 +1159,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
   await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
@@ -1206,7 +1206,7 @@ test('native private purchase-location failure cannot fall back to the public si
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByText('The purchase location could not be verified.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0);
@@ -1230,7 +1230,7 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
       return headerJourneyReply(request);
     });
     await page.goto(configuredBaseURL);
-    await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+    await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retry purchase location', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
@@ -1252,7 +1252,7 @@ test('native late cash-location response cannot replace the fresh online attribu
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
-  await page.getByRole('button', { name: 'Buy flex bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByText('Checking the purchase location…', { exact: true })).toBeVisible();
   online = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.locator('.purchase-location')).toContainText(selected.name);
@@ -1271,7 +1271,7 @@ test('native empty card offer explains the authoritative minimum without creatin
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
-  await page.getByRole('button', { name: 'Buy mini bundle', exact: true }).click();
+  await page.getByRole('button', { name: 'Buy 2 GB for 3 days', exact: true }).click();
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
@@ -1295,15 +1295,15 @@ for (const platform of ['ios', 'android'] as const) {
     await page.goto(configuredBaseURL);
     await page.getByRole('navigation', { name: 'Main navigation', exact: true }).getByRole('button', { name: 'Bundles', exact: true }).click();
     await expect(page.getByText('Showing 1 of 1 bundle', { exact: true })).toBeVisible();
-    await expect(page.locator('.pf-plan-name')).toHaveText(['flex']);
+    await expect(page.locator('.pf-plan-name')).toHaveText(['7 days']);
     await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
     const panel = page.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
-    const live = panel.getByRole('listitem', { name: '30 min', exact: true });
+    const live = panel.getByRole('listitem', { name: '30 mins', exact: true });
     await expect(live.locator('.pf-bundle-price strong')).toHaveText('$1.25');
     await expect(panel.getByText('Coming soon', { exact: true })).toHaveCount(5);
-    await expect(panel.getByRole('listitem', { name: 'Week', exact: true }).getByRole('button')).toHaveCount(0);
+    await expect(panel.getByRole('listitem', { name: '7 days', exact: true }).getByRole('button')).toHaveCount(0);
     await expect(page.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
-    await live.getByRole('button', { name: 'Buy 30 min unlimited bundle', exact: true }).click();
+    await live.getByRole('button', { name: 'Buy 30 mins unlimited bundle', exact: true }).click();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await expect(bundle).toHaveValue(unlimited.id);
     await expect(bundle.locator('option:checked')).toHaveText('UNLIMITED 30M · $1.25');
@@ -1343,7 +1343,7 @@ for (const failedPath of ['/api/capabilities', '/api/bundles']) {
     await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
     phase = 'return';
     await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
     expect(requests.filter(record => record.phase === 'return').map(record => record.request.path)).toEqual(['/api/bundles']);
     expect(requests.every(record => record.request.method === 'GET')).toBe(true);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
@@ -1365,7 +1365,7 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
   await expect(page.getByText('Purchase status unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('Purchases paused', { exact: true })).toHaveCount(0);
   await expect(page.locator('.pf-card-button')).toHaveText('Unavailable');
-  await expect(page.locator('.pf-card-button')).toHaveAccessibleName('flex purchase status unavailable');
+  await expect(page.locator('.pf-card-button')).toHaveAccessibleName('5 GB for 7 days purchase status unavailable');
   await expect(page.locator('.pf-card-button')).toBeDisabled();
   const failedReads = requests.filter(record => record.phase === 'failed');
   await page.clock.runFor(20_000);
@@ -1390,7 +1390,7 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
   await expect(page.locator('.pf-card-button')).toHaveText('Checking…');
   await expect(page.locator('.pf-card-button')).toBeDisabled();
   freshBundles.resolve(reply({ products: [recoveryBundle] }));
-  await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
   expect(requests.filter(record => record.phase === 'recovered').map(record => record.request.path)).toEqual(['/api/capabilities', '/api/bundles']);
   expect(requests.every(record => record.request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
@@ -1431,7 +1431,7 @@ for (const platform of ['ios', 'android'] as const) {
         return availableCatalogueReply(request);
       }, { platform, cancel: requestId => { cancelled.push(requestId); } });
       await page.goto(configuredBaseURL);
-      if (initialStatus === 'ready') await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+      if (initialStatus === 'ready') await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
       else {
         await expect(page.getByRole('status', { name: 'Loading bundle information' })).toBeVisible();
         await expect(page.locator('.pf-card-button')).toHaveCount(0);
@@ -1488,7 +1488,7 @@ for (const outcome of ['paused', 'unqualified', 'unavailable'] as const) {
       return availableCatalogueReply(request);
     });
     await page.goto(configuredBaseURL);
-    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
     refreshing = true; await page.clock.setFixedTime(startedAt + 16000);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toBeVisible();
@@ -1540,7 +1540,7 @@ test('rapid Account reentry cannot display a late response from an earlier custo
     return availableCatalogueReply(request);
   });
   await page.goto(configuredBaseURL);
-  await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
   const serviceReads = requests.filter(request => request.path === '/api/capabilities').length;
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByText('Checking your account…', { exact: true })).toBeVisible();
@@ -1571,7 +1571,7 @@ for (const boundary of ['signed_out', 'recovered', 'online'] as const) {
       return availableCatalogueReply(request);
     });
     await page.goto(configuredBaseURL);
-    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
     const initialReads = requests.filter(request => request.path === '/api/capabilities').length;
     changed = true;
     await page.evaluate(boundary => {
@@ -1601,7 +1601,7 @@ for (const event of ['visibilitychange', 'online'] as const) {
       return availableCatalogueReply(request);
     });
     await page.goto(configuredBaseURL);
-    await expect(page.getByRole('button', { name: 'Buy flex bundle', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
     await page.locator('.customer-session-notice').getByRole('button', { name: 'Recover an existing account', exact: true }).click();
     await page.getByLabel('Account reference', { exact: true }).fill('SYNTHETIC-REFERENCE');

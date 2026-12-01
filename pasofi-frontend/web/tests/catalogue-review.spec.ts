@@ -38,7 +38,12 @@ async function fixture(page: Page, products = catalogue, capabilityOverrides: Pa
   return state;
 }
 
-const names = (page: Page) => page.locator('.pf-bundle-card .pf-plan-name');
+const fixedCards = (page: Page) => page.locator('article.pf-bundle-card');
+async function expectOfferOrder(page: Page, names: readonly string[]) {
+  // Distinct published IDs can display the same rounded quota and duration.
+  await expect.poll(() => fixedCards(page).evaluateAll(items => items.map(item => item.getAttribute('data-bundle-id'))))
+    .toEqual(names.map(name => name.replaceAll(' ', '-')));
+}
 const count = (page: Page) => page.locator('.pf-result-count');
 const sort = (page: Page) => page.getByRole('combobox', { name: 'Sort bundles', exact: true });
 const filters = (page: Page) => page.getByRole('group', { name: 'Bundle duration' });
@@ -53,6 +58,12 @@ async function expectTimedBundles(page: Page) {
   await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true })).toHaveCount(0);
   await expect(fixed).toHaveAttribute('aria-selected', 'true');
   const fixedCard = (await catalogue.locator('.pf-bundle-card').first().boundingBox())!;
+  const quantityStyle = (element: Element) => [element, element.querySelector('span')!].map(part => {
+    const style = getComputedStyle(part);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
+  });
+  const fixedType = await catalogue.locator('.pf-bundle-card h3').first().evaluate(quantityStyle);
+  await expect(catalogue.locator('.pf-duration-pill')).toHaveCount(0);
   const tabBoxes = await tabs.getByRole('tab').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect(); return { width: box.width, height: box.height };
   }));
@@ -69,7 +80,9 @@ async function expectTimedBundles(page: Page) {
   await expect(catalogue.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
   await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(0);
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
-  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 minutes', '1 hour', '5 hours', '24 hours', '7 days', '30 days']);
+  await expect(section.getByText('Unlimited data at your fingertips.', { exact: true })).toBeVisible();
+  expect(await row.locator('h3').first().evaluate(quantityStyle)).toEqual(fixedType);
+  await expect(row.getByRole('heading', { level: 3 })).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
   await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
   await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
@@ -106,7 +119,7 @@ async function expectTimedBundles(page: Page) {
 test('customers can compare exact published prices, byte allowances and validity without a fabricated recommendation', async ({ page }) => {
   const state = await fixture(page); await page.goto('/#bundles');
   await expect(count(page)).toHaveText('Showing 5 of 5 bundles');
-  await expect(names(page)).toHaveText(['month', 'large low', 'day', 'large high', 'week']);
+  await expectOfferOrder(page, ['month', 'large low', 'day', 'large high', 'week']);
   await expect(page.getByText('Our pick', { exact: true })).toHaveCount(0);
 
   for (const [value, expected] of [
@@ -119,15 +132,15 @@ test('customers can compare exact published prices, byte allowances and validity
     ['published', ['month', 'large low', 'day', 'large high', 'week']],
   ] as const) {
     await sort(page).selectOption(value);
-    await expect(names(page)).toHaveText([...expected]);
+    await expectOfferOrder(page, [...expected]);
   }
   // Adjacent amounts above Number.MAX_SAFE_INTEGER must retain their true order.
   await sort(page).selectOption('data-desc');
-  await expect(names(page).first()).toHaveText('large high');
+  await expect(fixedCards(page).first()).toHaveAttribute('data-bundle-id', 'large-high');
   await filters(page).getByRole('button', { name: 'Weekly', exact: true }).click();
-  await expect(names(page)).toHaveText(['week']);
+  await expectOfferOrder(page, ['week']);
   await expect(count(page)).toHaveText('Showing 1 of 5 bundles');
-  await expect(page.getByRole('button', { name: 'Buy week from an agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
   await expect(page.locator('.pf-bundle-card .pf-bundle-price')).toHaveText('$1.00');
   // Unlimited offers have their own prices without altering published filters or checkout.
   await expectTimedBundles(page);
@@ -135,7 +148,7 @@ test('customers can compare exact published prices, byte allowances and validity
   await expect(filters(page).getByRole('button', { name: 'Weekly', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(sort(page)).toHaveValue('data-desc');
   await expect(count(page)).toHaveText('Showing 1 of 5 bundles');
-  await expect(page.getByRole('button', { name: 'Buy week from an agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
 });
 
@@ -145,20 +158,21 @@ test('Unlimited uses exact published time-only terms while planned offers cannot
   const state = await fixture(page, [product('day', 25, '1000000000', 1), revised, extra], { allowanceContractVersion: 2 });
   await page.goto('/#bundles');
   await expect(count(page)).toHaveText('Showing 1 of 1 bundle');
-  await expect(names(page)).toHaveText(['day']);
+  await expectOfferOrder(page, ['day']);
   await sort(page).selectOption('data-desc');
   await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
   const panel = page.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
-  const revisedCard = panel.getByRole('listitem', { name: '45 minutes', exact: true });
+  const revisedCard = panel.getByRole('listitem', { name: '45 mins', exact: true });
   await expect(revisedCard.locator('.pf-bundle-price strong')).toHaveText('$0.75');
-  await expect(revisedCard.locator('.pf-timed-duration')).toHaveText('45 minutes');
+  await expect(revisedCard.getByRole('heading', { level: 3 })).toHaveText('45 mins');
+  await expect(revisedCard.getByRole('heading').locator('span')).toHaveText('mins');
   await expect(panel.getByRole('listitem', { name: '2 hours', exact: true }).locator('.pf-timed-currency')).toHaveText('ZAR');
   await expect(panel.getByRole('listitem')).toHaveCount(7);
   await expect(panel.getByText('Coming soon', { exact: true })).toHaveCount(5);
-  await expect(panel.getByRole('listitem', { name: 'Day', exact: true }).getByRole('button')).toHaveCount(0);
+  await expect(panel.getByRole('listitem', { name: '1 day', exact: true }).getByRole('button')).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Bundle duration' })).toHaveCount(0);
   await expect(count(page)).toHaveCount(0);
-  await revisedCard.getByRole('button', { name: 'Buy 45 minutes unlimited bundle', exact: true }).click();
+  await revisedCard.getByRole('button', { name: 'Buy 45 mins unlimited bundle', exact: true }).click();
   await expect(page).toHaveURL(/#receipt\?bundle=unlimited-30m-v1$/);
   expect(state.reads).toContain('/api/v2/bundles');
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
@@ -170,8 +184,8 @@ test('published Unlimited prices do not override an authoritative sales pause', 
   await page.goto('/#bundles');
   await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
   const panel = page.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
-  const day = panel.getByRole('listitem', { name: 'Day', exact: true });
-  await expect(day.getByRole('button', { name: 'Day unlimited bundle purchasing is not available', exact: true })).toBeDisabled();
+  const day = panel.getByRole('listitem', { name: '1 day', exact: true });
+  await expect(day.getByRole('button', { name: '1 day unlimited bundle purchasing is not available', exact: true })).toBeDisabled();
   await expect(day.getByRole('button')).toHaveText('Paused');
   await expect(panel.getByText('Coming soon', { exact: true })).toHaveCount(5);
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
@@ -185,30 +199,30 @@ test('catalogue refresh preserves sorting and a valid duration, then safely fall
   const state = await fixture(page, [weekLow, day, weekHigh]); await page.goto('/#bundles');
   await filters(page).getByRole('button', { name: 'Weekly', exact: true }).click();
   await sort(page).selectOption('price-desc');
-  await expect(names(page)).toHaveText(['week high', 'week low']);
+  await expectOfferOrder(page, ['week high', 'week low']);
 
   state.products = [day, { ...weekLow, price_minor: 75 }, weekHigh]; await refresh(page);
   await expect(filters(page).getByRole('button', { name: 'Weekly', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(sort(page)).toHaveValue('price-desc');
   await expect(count(page)).toHaveText('Showing 2 of 3 bundles');
-  await expect(names(page)).toHaveText(['week high', 'week low']);
+  await expectOfferOrder(page, ['week high', 'week low']);
   await expect(page.locator('.pf-bundle-card .pf-bundle-price strong')).toHaveText(['$2.00', '$0.75']);
 
   state.products = [day, month]; await refresh(page);
   await expect(filters(page).getByRole('button', { name: 'All bundles', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(filters(page).getByRole('button', { name: 'Weekly', exact: true })).toHaveCount(0);
-  await expect(names(page)).toHaveText(['month', 'day']);
+  await expectOfferOrder(page, ['month', 'day']);
   await expect(count(page)).toHaveText('Showing 2 of 2 bundles');
 
   state.products = []; await refresh(page);
   await expect(count(page)).toHaveText('Showing 0 of 0 bundles');
   await expect(sort(page)).toBeDisabled();
   await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.', { exact: true })).toBeVisible();
-  await expect(names(page)).toHaveCount(0);
+  await expect(fixedCards(page)).toHaveCount(0);
 
   state.products = [day, month]; await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
   await expect(sort(page)).toHaveValue('price-desc');
-  await expect(names(page)).toHaveText(['month', 'day']);
+  await expectOfferOrder(page, ['month', 'day']);
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
 });
 
@@ -217,11 +231,11 @@ test('a catalogue error has a safe retry and does not leave stale results or an 
   await sort(page).selectOption('validity-desc');
   state.failed = true; await refresh(page);
   await expect(page.getByRole('button', { name: 'Retry bundles', exact: true })).toBeVisible();
-  await expect(names(page)).toHaveCount(0); await expect(count(page)).toHaveCount(0);
+  await expect(fixedCards(page)).toHaveCount(0); await expect(count(page)).toHaveCount(0);
   await expect(sort(page)).toBeDisabled();
   state.failed = false; await page.getByRole('button', { name: 'Retry bundles', exact: true }).click();
   await expect(sort(page)).toHaveValue('validity-desc');
-  await expect(names(page)).toHaveText(['month', 'large high', 'week', 'large low', 'day']);
+  await expectOfferOrder(page, ['month', 'large high', 'week', 'large low', 'day']);
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
 });
 
@@ -233,10 +247,10 @@ test('price comparison groups currencies instead of treating their face values a
     product('usd-low', 100, '2000000000', 7),
   ]);
   await page.goto('/#bundles'); await sort(page).selectOption('price-asc');
-  await expect(names(page)).toHaveText(['usd low', 'usd high', 'zar low', 'zar high']);
+  await expectOfferOrder(page, ['usd low', 'usd high', 'zar low', 'zar high']);
   await expect(page.getByText('Prices are grouped by currency, then sorted within each currency.', { exact: true })).toBeVisible();
   state.products = state.products.filter(item => item.currency === 'USD'); await refresh(page);
-  await expect(names(page)).toHaveText(['usd low', 'usd high']);
+  await expectOfferOrder(page, ['usd low', 'usd high']);
   await expect(page.locator('.pf-sort-note')).toHaveCount(0);
   expect(state.mutations).toEqual([]);
 });
@@ -249,14 +263,14 @@ for (const width of [320, 390, 700, 1280]) {
     await expect(count(page)).toHaveText('Showing 3 of 3 bundles');
     await sort(page).focus(); await expect(sort(page)).toBeFocused();
     await sort(page).selectOption('price-asc');
-    await expect(names(page)).toHaveText(['day', 'week', 'month']);
-    for (const control of [sort(page), filters(page).getByRole('button', { name: 'All bundles', exact: true }), page.getByRole('button', { name: 'Buy day from an agent', exact: true })]) {
+    await expectOfferOrder(page, ['day', 'week', 'month']);
+    for (const control of [sort(page), filters(page).getByRole('button', { name: 'All bundles', exact: true }), page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true })]) {
       const box = await control.boundingBox(); expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(await filters(page).evaluate(row => row.scrollWidth <= row.clientWidth && new Set([...row.children].map(chip => Math.round(chip.getBoundingClientRect().top))).size === 1), 'bundle filters stay on one line').toBe(true);
-    for (const selector of ['.pf-validity', '.pf-bundle-price strong', '.pf-bundle-terms p', '.pf-catalogue-caption']) {
+    for (const selector of ['.pf-plan-name', '.pf-bundle-price strong', '.pf-bundle-terms p', '.pf-catalogue-caption']) {
       expect(await page.locator(selector).first().evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(12);
     }
     const timedBundles = await expectTimedBundles(page);
@@ -266,7 +280,7 @@ for (const width of [320, 390, 700, 1280]) {
     if (width !== 320) {
       await page.goto('/');
       await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-      await expect(names(page)).toHaveCount(3);
+      await expect(fixedCards(page)).toHaveCount(3);
       await expectTimedBundles(page);
       await page.screenshot({ path: testInfo.outputPath(`home-${width}.png`), fullPage: true });
     }
@@ -366,7 +380,7 @@ for (const width of [320, 390, 1280]) {
   test(`all five offers are easy to compare with a compact homepage at ${width}px`, async ({ page }, testInfo) => {
     await fixture(page, [product('mini',50,'5000000000',3), product('flex',100,'10000000000',7), product('week',300,'30000000000',7), product('fortnight',500,'50000000000',14), product('month',1000,'100000000000',30)]);
     await page.setViewportSize({width,height:844}); await page.goto('/');
-    await expect(names(page)).toHaveCount(5);
+    await expect(fixedCards(page)).toHaveCount(5);
     const cards = page.locator('.pf-bundle-card');
     const first = await cards.first().boundingBox(), last = await cards.last().boundingBox();
     await expect(page.locator('.pasofi-home-hero')).toBeVisible();
@@ -381,7 +395,7 @@ for (const width of [320, 390, 1280]) {
       const box = await card.boundingBox(); expect(box!.height).toBeLessThan(width < 700 ? 200 : 240);
       const button = await card.getByRole('button').boundingBox(); expect(button!.height).toBeGreaterThanOrEqual(44); expect(button!.width).toBeGreaterThanOrEqual(44);
     }
-    await expect(cards.last().locator('h3')).toHaveText('100GB');
+    await expect(cards.last().locator('h3')).toHaveText('100 GB');
     await expect(cards.last().locator('.pf-bundle-price strong')).toHaveText('$10.00');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath(`compact-home-${width}.png`),fullPage:true});

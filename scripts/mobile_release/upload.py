@@ -110,6 +110,8 @@ def release_track(record):
 
 
 def require_play_console_reviewed():
+    require(os.environ.get("ANDROID_ARTIFACT_ONLY", "false") == "false",
+            "This dispatch permits Android artifact signing only")
     # An edit commit can also submit unrelated Console changes ready for review.
     # This is a fresh operator observation for this dispatch, never a saved flag.
     require(os.environ.get("PLAY_CONSOLE_REVIEWED") == "true",

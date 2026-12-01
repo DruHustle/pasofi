@@ -222,14 +222,16 @@ def google_play_auth_mode(env=os.environ):
     return "service_account_json"
 
 
-def preflight(platform, env=os.environ, *, config=None):
+def preflight(platform, env=os.environ, *, config=None, sign_only=False):
+    require(not sign_only or platform == "android", "Sign-only artifacts are available for Android")
     required = SECRET_NAMES[platform] + VARIABLE_NAMES[platform]
     if platform == "android":
         required = tuple(key for key in required if key != "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON")
     missing = [key for key in required if not env.get(key, "").strip()]
     require(not missing, "Missing protected mobile-internal inputs: " + ", ".join(missing))
     if platform == "android":
-        google_play_auth_mode(env)
+        if not sign_only:
+            google_play_auth_mode(env)
         fingerprint(env["ANDROID_PLAY_UPLOAD_CERT_SHA256"])
         require(re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", env["ANDROID_PLAY_UPLOAD_ALIAS"]), "Invalid upload-key alias")
     else:
@@ -642,20 +644,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("contract", "source", "preflight", "context", "checkpoint", "stamp", "sign", "upload"))
     parser.add_argument("--platform", choices=("android", "ios"))
+    parser.add_argument("--sign-only", action="store_true", help="Check Android artifact signing inputs without publisher credentials")
     parser.add_argument("--work", type=Path)
     parser.add_argument("--build-number")
     parser.add_argument("--source-sha")
     parser.add_argument("--stage", choices=("verify", "native-sync", "pods"), default="verify")
     args = parser.parse_args()
+    require(not args.sign_only or args.command == "preflight", "--sign-only is a preflight option")
     config = load_config()
     if args.command == "contract":
         print(config["repository"], config["appId"], source_version(config))
     elif args.command == "source":
-        check_source(config, args.source_sha)
+        check_source(config, args.source_sha, work=args.work)
         build_number(args.build_number)
     elif args.command == "preflight":
-        preflight(args.platform, config=config)
-        print("Protected signing/upload input names are present; provider acceptance remains separate.")
+        preflight(args.platform, config=config, sign_only=args.sign_only)
+        print("Required protected inputs are present.")
     elif args.command == "context":
         write_context(config, args.work, args.build_number)
     else:
