@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {RouterOS,configuredRouters} from '../dist/routeros.js';
 
-test('RouterOS requires validated HTTPS and independently confirms removal',{timeout:30000},async()=>{
+test('RouterOS uses direct validated HTTPS and independently confirms removal',{timeout:30000},async(t)=>{
  const dir=mkdtempSync(join(tmpdir(),'pamofi-router-rest-'));let server;
  try {
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'key'),'-out',join(dir,'cert'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:router.invalid,IP:127.0.0.1'],{stdio:'ignore'});
@@ -48,6 +48,7 @@ test('RouterOS requires validated HTTPS and independently confirms removal',{tim
   assert.throws(()=>new RouterOS({...config,caFile:oversizedCA},testResolution),{message:'router_unavailable'});
   const privateCA=join(dir,'private-ca');writeFileSync(privateCA,'-----BEGIN CERTIFICATE-----\\n-----BEGIN PRIVATE KEY-----',{mode:0o444});
   assert.throws(()=>new RouterOS({...config,caFile:privateCA},testResolution),{message:'router_unavailable'});
+  t.mock.method(https.globalAgent,'addRequest',()=>assert.fail('Private RouterOS traffic must bypass the shared HTTPS agent'));
   assert.equal((await router.disconnect(username)).absent,true);assert.equal(deletes,1);assert.equal(requests,3);
   active=true;mode='retained';assert.equal((await router.disconnect(username)).absent,false);
   mode='foreign';const before=deletes;await assert.rejects(router.disconnect(username),{message:'router_unavailable'});assert.equal(deletes,before);

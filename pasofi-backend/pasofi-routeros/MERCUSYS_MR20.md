@@ -43,6 +43,14 @@ gateway owns each customer subnet. Passing customers through two captive
 portals or merging management and customer networks is not an acceptable
 substitute for that inventory.
 
+## Test both SSIDs across the Tenda link
+
+At Goromonzi, run the path from G0 through the Tenda transmitter and receiver to each Mercusys access point. Use a transparent bridge across the Tenda pair and verify that G0 can see separate client MAC addresses through it.
+
+Keep `PasoFi` on the captive guest network and `PasoFi-IoT` on the separate protected IoT network. For a shared Ethernet link, prove that both VLANs cross the Tenda bridge and that each Mercusys SSID maps to its own VLAN in AP mode. The MR20 guide documents native AP mode and router-mode IPTV/VLAN settings. Confirm SSID-to-VLAN support on the actual firmware before assigning both networks to one device. If the firmware cannot map each SSID, use a VLAN-aware access point or separate access points fed by distinct untagged VLAN ports at the receiver.
+
+Join each SSID at the receiver end and check its DHCP subnet, isolation, and access. `PasoFi` should reach the G0 captive portal and allow paid accounting after login. `PasoFi-IoT` should reach its allowed services with no access to the guest or management network.
+
 ## Commission one access point at a time
 
 1. Read the MikroTik interface, bridge/VLAN, addressing, routes, DHCP, firewall,

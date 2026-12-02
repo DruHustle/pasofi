@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { build, preview, type PreviewServer } from 'vite';
 import type { Capabilities, Product } from '../src/business';
 
@@ -108,25 +108,35 @@ test.describe('narrow hotspot catalogue', () => {
           part.getBoundingClientRect().height <= parseFloat(getComputedStyle(part).lineHeight) + 1)), 'price digits must stay on one line').toBe(true);
       }
 
-      const expectAllRowsInView = async () => {
-        expect(await page.evaluate(() => ({
-          scroll: window.scrollY,
-          overflow: document.documentElement.scrollWidth - window.innerWidth,
-        }))).toEqual({ scroll: 0, overflow: 0 });
-        const nav = await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox();
-        const bounds = await rows.evaluateAll(items => items.map(item => {
+      const expectScrollableCards = async (cards: Locator) => {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const bounds = await cards.evaluateAll(items => items.map(item => {
           const box = item.getBoundingClientRect();
-          return { top: box.top, bottom: box.bottom, overflow: item.scrollWidth - item.clientWidth };
+          return { top: box.top, bottom: box.bottom, height: box.height,
+            radius: parseFloat(getComputedStyle(item).borderTopLeftRadius), overflow: item.scrollWidth - item.clientWidth };
         }));
         expect(bounds).toHaveLength(plans.length);
-        for (const row of bounds) {
-          expect(row.top).toBeGreaterThanOrEqual(0);
-          expect(row.bottom).toBeLessThanOrEqual(nav!.y);
-          expect(row.overflow).toBeLessThanOrEqual(0);
+        for (const [index, card] of bounds.entries()) {
+          expect(card.height).toBeGreaterThanOrEqual(76);
+          expect(card.radius).toBeGreaterThanOrEqual(12);
+          expect(card.overflow).toBeLessThanOrEqual(0);
+          if (index > 0) expect(card.top - bounds[index - 1].bottom).toBeGreaterThanOrEqual(8);
         }
+        await cards.last().evaluate(card => card.scrollIntoView({ block: 'center' }));
+        const last = await cards.last().boundingBox();
+        const nav = await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox();
+        expect(last!.y).toBeGreaterThanOrEqual(0);
+        expect(last!.y + last!.height).toBeLessThanOrEqual(nav!.y);
+        await page.evaluate(() => window.scrollTo(0, 0));
       };
-      await expectAllRowsInView();
+      await expectScrollableCards(rows);
       await page.screenshot({ path: testInfo.outputPath(`captive-bundles-${width}.png`) });
+      await catalogue.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
+      const timedCards = catalogue.getByRole('list', { name: 'Unlimited bundles' }).getByRole('listitem');
+      await expect(timedCards.getByText('Coming soon', { exact: true })).toHaveCount(plans.length);
+      await expectScrollableCards(timedCards);
+      await page.screenshot({ path: testInfo.outputPath(`captive-unlimited-${width}.png`) });
+      await catalogue.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
 
       const options = catalogue.locator('summary');
       const sort = catalogue.getByRole('combobox', { name: 'Sort bundles', exact: true });
@@ -163,7 +173,8 @@ test.describe('narrow hotspot catalogue', () => {
       const action = catalogue.getByRole('button', { name: cash ? 'Buy 2 GB for 3 days from an agent' : 'Buy 2 GB for 3 days online' });
       await expect(action).toBeEnabled();
       await expect(rows.getByRole('button')).toHaveCount(plans.length);
-      await expectAllRowsInView();
+      await expectScrollableCards(rows);
+      await page.screenshot({ path: testInfo.outputPath(`captive-fixed-sales-${width}.png`) });
       const target = await action.boundingBox();
       expect(target!.width).toBeGreaterThanOrEqual(44);
       expect(target!.height).toBeGreaterThanOrEqual(44);

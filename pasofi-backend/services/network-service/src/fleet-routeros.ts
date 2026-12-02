@@ -154,7 +154,8 @@ export class FleetRouter {
  private call(path:string,method:'GET'|'POST'|'PATCH'|'PUT'|'DELETE',signal:AbortSignal,body?:Values):Promise<unknown>{
   return new Promise((resolve,reject)=>{
    const fail=()=>new FleetError('router_unavailable',503),data=body===undefined?undefined:JSON.stringify(body);
-   const req=httpsRequest(new URL(path,this.base),{method,ca:this.ca,rejectUnauthorized:true,auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json',...(data===undefined?{}:{'content-type':'application/json','content-length':Buffer.byteLength(data)})},timeout:5000,signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),lookup:(hostname,options,callback)=>{
+   // Bypass the global HTTPS agent so the private-address check controls the connection.
+   const req=httpsRequest(new URL(path,this.base),{method,agent:false,ca:this.ca,rejectUnauthorized:true,auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json',...(data===undefined?{}:{'content-type':'application/json','content-length':Buffer.byteLength(data)})},timeout:5000,signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),lookup:(hostname,options,callback)=>{
     dnsLookup(hostname,{all:true},(error,addresses)=>{
      if(error||!addresses.length||addresses.some(address=>!privateAddress(address.address,this.config.demo)))return callback(fail(),[],undefined);
      const selected=addresses[0];
