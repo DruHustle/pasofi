@@ -29,7 +29,11 @@ test('wiring is K0 K1/K2/K3 and LAN4 empty, G0 connected upstream is accurately 
  assert.equal(g.plannedTopology.ports[0].target,'G1');
  assert.equal(g.plannedTopology.ports[1].target,'CPE1');
  assert.equal(g.plannedTopology.branchToG2.medium,null);
- for(const label of ['K2','K3'])assert.equal(k.nodes.find(n=>n.label===label).device,'Tenda OS3 5GHz 12dBi outdoor CPE');
+ const k2=k.nodes.find(n=>n.label==='K2');
+ assert.equal(k2.managementName,'XV2-2T0-30029C');
+ assert.deepEqual(k2.wirelessBandsGHz,[2.4,5]);
+ assert.equal(k.ports[1].physicalVerified,false);
+ assert.equal(k.nodes.find(n=>n.label==='K3').device,'Tenda OS3 5GHz 12dBi outdoor CPE');
 });
 test('reject obsolete diagrams and premature HotSpot/customer go',()=>{
  const failures={
@@ -37,7 +41,11 @@ test('reject obsolete diagrams and premature HotSpot/customer go',()=>{
   k0InventoryOverclaim:d=>{d.sites[0].gateway.present=true;},
   k0Lan4ToG0:d=>{const p=d.sites[0].ports[3];p.present=true;p.target='G0';p.purpose='guest';},
   k0Lan4Busy:d=>{d.sites[0].ports[3].present=true;},
-  wrongK2Radio:d=>{d.sites[0].nodes.find(n=>n.label==='K2').device='Tenda O1-5G';},
+  wrongK2Radio:d=>{d.sites[0].nodes.find(n=>n.label==='K2').device='Tenda OS3 5GHz 12dBi outdoor CPE';},
+  wrongK2Identity:d=>{d.sites[0].nodes.find(n=>n.label==='K2').managementName='XV2-2T0-3000F6';},
+  assumedK2Port:d=>{d.sites[0].ports[1].physicalVerified=true;},
+  outdatedBenchK2Port:d=>{d.wiringEvidence.kuwadzanaBench.taggedUplinks.K2='ether3';},
+  assumedBenchCustomerForwarding:d=>{d.wiringEvidence.kuwadzanaBench.customerForwardingQualified=true;},
   claimRadioPass:d=>{d.sites[0].nodes.find(n=>n.label==='K3').physicalVerified=true;},
   g0AssumedK0:d=>{d.sites[1].gateway.upstream='K0:LAN4';},
   g0WrongWAN:d=>{d.sites[1].gateway.wan=null;},

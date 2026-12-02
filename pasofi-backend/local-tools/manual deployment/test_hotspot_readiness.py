@@ -76,6 +76,10 @@ class ReadinessTests(unittest.TestCase):
             return READINESS.collect(project)
 
     def test_inventory_is_read_only_and_never_exports_environment_or_raw_command_data(self):
+        environments = {row["Config"]["Labels"][READINESS.LABEL + "service"]: row["Config"]["Env"] for row in self.rows}
+        environments["prepaid-access"].extend(["PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED=true", "PAMOFI_TIME_ONLY_SALES_ENABLED=false"])
+        environments["network"].append("PAMOFI_TIME_ONLY_NETWORK_ENABLED=true")
+        environments["radius-api"].extend(["PAMOFI_TIME_ONLY_NETWORK_ENABLED=false", "PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=" + SECRET])
         before = {path: path.read_bytes() for path in self.root.iterdir()}
         report = self.collect()
         self.assertEqual(report["project"], "pasofi-production")
@@ -85,6 +89,10 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(report["physical_checks"], "not_performed")
         self.assertNotIn(SECRET, json.dumps(report))
         self.assertEqual(report["flags"]["network"]["ROUTER_FLEET_ENABLED"], "unknown")
+        self.assertIs(report["flags"]["prepaid-access"]["PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED"], True)
+        self.assertIs(report["flags"]["prepaid-access"]["PAMOFI_TIME_ONLY_SALES_ENABLED"], False)
+        self.assertIs(report["flags"]["network"]["PAMOFI_TIME_ONLY_NETWORK_ENABLED"], True)
+        self.assertIs(report["flags"]["radius-api"]["PAMOFI_TIME_ONLY_NETWORK_ENABLED"], False)
         self.assertEqual(before, {path: path.read_bytes() for path in self.root.iterdir()})
         for argv, _ in self.calls:
             self.assertIn(argv[:2], (["docker", "ps"], ["docker", "inspect"], ["docker", "exec"]))

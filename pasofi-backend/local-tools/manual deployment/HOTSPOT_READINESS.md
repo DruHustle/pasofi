@@ -19,7 +19,7 @@ Python 3.9+, OpenSSH, an available SSH key/agent and trusted server host records
 | Environment references | Ordered environment-file paths only when all containers carry a consistent record |
 | Database identity | Independently retained identifier compared with the running cluster |
 | Services | Presence, running/health state and recorded source revisions |
-| Feature gates | An allowlist of boolean cash, network, RADIUS and fleet gates; other values remain unknown |
+| Feature gates | Allowlisted booleans for sales, the v2 allowance contract, time-only issuance, RADIUS and fleet configuration. Check the prepaid, network and RADIUS API settings separately. |
 | NAS registry | Aggregate gateway/site counts through a read-only query, with no router credentials or customer data |
 | Remaining work | Missing records and actual device/customer acceptance still required |
 

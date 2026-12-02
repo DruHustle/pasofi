@@ -32,7 +32,8 @@
           "interface": "ether3",
           "target": "K2",
           "purpose": "guest",
-          "present": true
+          "present": true,
+          "physicalVerified": false
         },
         {
           "name": "LAN3",
@@ -66,26 +67,20 @@
         },
         {
           "label": "K2",
-          "device": "Tenda OS3 5GHz 12dBi outdoor CPE",
+          "device": "Cambium XV2-2T0",
+          "managementName": "XV2-2T0-30029C",
           "role": "guest-access-point",
           "present": true,
-          "targetMode": "5GHz directional AP, phone coverage to be tested",
+          "targetMode": "bridge-ap",
           "dhcp": false,
           "nat": false,
           "hotspot": false,
           "radius": false,
           "wirelessBandsGHz": [
+            2.4,
             5
           ],
-          "antenna": {
-            "gainDbi": 12,
-            "horizontalBeamwidthDegrees": 30
-          },
-          "ethernetPorts": "4x10/100",
-          "physicalVerified": false,
-          "currentDevice": "Tenda OS3 5GHz 12dBi outdoor CPE",
-          "targetDevice": "Tenda OS3 5GHz 12dBi outdoor CPE",
-          "migrationStatus": "owner-reported-connected-config-unverified"
+          "physicalVerified": false
         },
         {
           "label": "K3",
@@ -159,7 +154,7 @@
           "physicalVerified": false
         }
       ],
-      "notes": "Starlink -> K0 WAN. Owner-reported: LAN1/ether2 -> K1 hAP lite; LAN2/ether3 -> K2 Tenda OS3; LAN3/ether4 -> K3 Tenda OS3; LAN4/ether5 EMPTY. K4/K5 repeater links not verified. RouterOS bridge, RADIUS, DHCP, management and RF require readback."
+      "notes": "The ports array records the prior site design. On the bench, K0 VLAN 20 is active on ether2 to K1 and ether5 to K2. Record client forwarding and paid service separately."
     },
     {
       "slug": "goromonzi",
@@ -371,9 +366,9 @@
     }
   ],
   "radioReassignment": {
-    "status": "Kuwadzana-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed",
+    "status": "Kuwadzana-K3-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed",
     "currentKuwadzana": [
-      "K2 Tenda OS3",
+      "K2 Cambium XV2-2T0",
       "K3 Tenda OS3"
     ],
     "plannedGoromonzi": [
@@ -394,6 +389,13 @@
     "radioQualified": false,
     "hotspotQualified": false,
     "customerGo": false,
-    "observedG0RouterReadback": "partial-wan-lan-dhcp-bridges-hotspot-radius-wg-2026-11-19; complete serial and Oracle NAS comparison pending"
+    "observedG0RouterReadback": "partial-wan-lan-dhcp-bridges-hotspot-radius-wg-2026-11-19; complete serial and Oracle NAS comparison pending",
+    "kuwadzanaBench": {
+      "observedOn": "2026-12-02",
+      "gateway": "K0",
+      "vlanId": 20,
+      "taggedUplinks": { "K1": "ether2", "K2": "ether5" },
+      "customerForwardingQualified": false
+    }
   }
 }

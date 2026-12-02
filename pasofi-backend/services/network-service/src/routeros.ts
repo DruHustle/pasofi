@@ -74,7 +74,12 @@ export class RouterOS {
   };
   return new Promise((resolve,reject)=>{
    const deadline=AbortSignal.timeout(5000);
-   const req=httpsRequest(new URL(path,this.base),{method,ca:this.ca,rejectUnauthorized:true,auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json'},lookup:pinnedLookup,timeout:5000,signal:signal?AbortSignal.any([signal,deadline]):deadline},response=>{
+   // Keep the connection on the validated private route, including when Node enables a global proxy.
+   const req=httpsRequest(new URL(path,this.base),{
+    method,agent:false,ca:this.ca,rejectUnauthorized:true,
+    auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json'},
+    lookup:pinnedLookup,timeout:5000,signal:signal?AbortSignal.any([signal,deadline]):deadline,
+   },response=>{
     if(!response.statusCode||response.statusCode<200||response.statusCode>=300){response.resume();reject(new RouterUnavailable());return;}
     let length=0;const chunks:Buffer[]=[];
     response.on('data',(chunk:Buffer)=>{length+=chunk.length;if(length>1024*1024){response.destroy();reject(new RouterUnavailable());}else chunks.push(chunk);});

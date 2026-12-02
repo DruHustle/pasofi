@@ -10,8 +10,6 @@ import {validateBaseline} from './baseline.mjs';
 export function validateCurrentSiteWiring(siteLabel,topology,baselineInput,commissioningPlan){
  validateTargetTopology(topology);
  if(siteLabel!=='K0'&&siteLabel!=='G0')throw Error('site_must_be_current_K0_or_G0');
- const selected=topology.sites.find(s=>s.gateway.label===siteLabel);
- if(!selected)throw Error('site_not_in_topology');
  const baseline=validateBaseline(baselineInput);
  // G0 ether2 currently carries a CPE through the management bridge, while the
  // only enabled HotSpot is on a separate pilot bridge whose Wi-Fi port is inactive. Neither the
@@ -20,15 +18,14 @@ export function validateCurrentSiteWiring(siteLabel,topology,baselineInput,commi
  // Commission a separately inspected VLAN/guest bridge with management
  // recovery, then update this gate from verified live acceptance evidence.
  if(siteLabel==='G0')throw Error('g0_current_cpe1_transit_on_management_bridge_not_qualified_for_guest_hotspot');
- const expected=['ether2','ether3','ether4'];
+ // The earlier site design is separate from the current tagged bench paths.
+ const expected=Object.values(topology.wiringEvidence.kuwadzanaBench.taggedUplinks).sort();
  if(baseline.router.wanPort!=='ether1')throw Error('actual_WAN_must_be_reconciled_before_using_port_contract');
  const interfaces=commissioningPlan?.customer?.interfaces;
  if(!Array.isArray(interfaces)||interfaces.length!==expected.length||new Set(interfaces).size!==expected.length||
    expected.some(port=>!interfaces.includes(port)))throw Error('guest_interfaces_do_not_match_current_wiring');
  const protectedInterfaces=[baseline.router.wanPort,baseline.router.managementBridge,baseline.router.cpeTransitPort,baseline.router.recoveryPort];
  if(interfaces.some(port=>protectedInterfaces.includes(port)))throw Error('guest_interface_overlaps_protected_path');
- if(siteLabel==='K0'&&selected.ports[3].present!==false)throw Error('K0_LAN4_must_be_empty');
- if(siteLabel==='G0'&&selected.plannedTopology?.status!=='proposed-not-installed')throw Error('G0_future_not_installed');
  return {status:'plan-review-only',siteLabel,expectedGuestInterfaces:expected,routerChangesPerformed:false,physicalAcceptance:false,paymentActivation:false};
 }
 

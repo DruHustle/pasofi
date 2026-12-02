@@ -32,7 +32,7 @@ test('K0 first contact only reads public RouterOS state and emits private output
   assert.ok(!script.includes('/system backup') && !script.includes('/export'));
 });
 
-test('K0 OS3 is owner-reported connected but not yet accepted', () => {
+test('K0 commissioning records the Cambium K2 and owner-reported OS3 K3 without field acceptance', () => {
   const result = validateTargetTopology(target);
   assert.equal(result.physicalAcceptance, false);
   assert.equal(result.routersChanged, false);
@@ -40,13 +40,14 @@ test('K0 OS3 is owner-reported connected but not yet accepted', () => {
   const site = target.sites.find(site => site.slug === 'kuwadzana');
   assert.equal(site.gateway.label, 'K0');
   assert.equal(site.gateway.device, 'MikroTik hEX');
-  for (const label of ['K2', 'K3']) {
-    const node = site.nodes.find(node => node.label === label);
-    assert.equal(node.targetDevice, 'Tenda OS3 5GHz 12dBi outdoor CPE');
-    assert.equal(node.migrationStatus, 'owner-reported-connected-config-unverified');
-    assert.equal(node.physicalVerified, false);
-  }
-  assert.equal(target.radioReassignment.status, 'Kuwadzana-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed');
+  const k2 = site.nodes.find(node => node.label === 'K2');
+  assert.equal(k2.managementName, 'XV2-2T0-30029C');
+  assert.equal(k2.physicalVerified, false);
+  const k3 = site.nodes.find(node => node.label === 'K3');
+  assert.equal(k3.targetDevice, 'Tenda OS3 5GHz 12dBi outdoor CPE');
+  assert.equal(k3.migrationStatus, 'owner-reported-connected-config-unverified');
+  assert.equal(k3.physicalVerified, false);
+  assert.equal(target.radioReassignment.status, 'Kuwadzana-K3-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed');
   assert.equal(site.ports[3].present,false);
   assert.equal(site.ports[3].target,null);
 });
