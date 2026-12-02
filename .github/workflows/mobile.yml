@@ -72,6 +72,7 @@ jobs:
             pasofi-frontend/mobile/package-lock.json
             pasofi-frontend/mobile/android/**/*.gradle
             pasofi-frontend/mobile/android/gradle/wrapper/gradle-wrapper.properties
+            pasofi-frontend/mobile/scripts/maven-central-ci.init.gradle
       - name: Install locked web and Capacitor dependencies
         run: npm ci --no-audit --no-fund
       - name: Build and sync fresh Android assets
