@@ -221,6 +221,7 @@ function App() {
     <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{tabHeading}</h2></div></div>
     <p role="status">Loading…</p>
   </section> : <div className="pf-workspace-loading" role="status"><span/><span/><span/>Loading your workspace…</div>;
+  // Keep the capability placeholder outside Suspense so only one loading panel is mounted.
   const workspaceContent = workspace === 'staff'
     ? <StaffWorkspace close={closeWorkspace} capabilities={capabilities}/>
     : workspace === 'handoff'
