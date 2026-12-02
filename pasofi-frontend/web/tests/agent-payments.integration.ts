@@ -32,12 +32,50 @@ async function provider(path:string,body:unknown){
 }
 async function syntheticStripe(page:Page){
  await page.addInitScript(()=>{
-  const runtime=window as any;runtime.paymentConfirmations=0;
-  runtime.Stripe=()=>({_registerWrapper(){},registerAppInfo(){},elements:(input:{clientSecret:string})=>({
-   create:(_kind:string,options:unknown)=>{runtime.walletOptions=options;const handlers:Record<string,()=>void>={};let node:HTMLElement;
-    return {on:(name:string,callback:()=>void)=>{handlers[name]=callback;},mount:(target:HTMLElement)=>{node=document.createElement('div');node.textContent='Synthetic Stripe transport for service acceptance';target.append(node);queueMicrotask(()=>handlers.ready?.());},destroy:()=>node?.remove()};},
-   intent:input.clientSecret.split('_secret_')[0]
-  }),confirmPayment:async({elements}:{elements:{intent:string}})=>{runtime.paymentConfirmations++;return {paymentIntent:{id:elements.intent,status:'succeeded'}};}});
+  const runtime=window as any;
+  runtime.paymentConfirmations=0;
+  let paymentTransport='card';
+  runtime.Stripe=()=>({
+   _registerWrapper(){},registerAppInfo(){},
+   elements:(input:{clientSecret:string})=>({
+    intent:input.clientSecret.split('_secret_')[0],
+    submit:async()=>({}),
+    create:(kind:string,options:unknown)=>{
+     const express=kind==='expressCheckout';
+     if(express)runtime.expressOptions=options;
+     else runtime.cardOptions=options;
+     const handlers:Record<string,(event?:unknown)=>void>={};
+     let node:HTMLDivElement;
+     return {
+      on:(name:string,callback:(event?:unknown)=>void)=>{handlers[name]=callback;},
+      mount:(target:HTMLElement)=>{
+       node=document.createElement('div');
+       if(express){
+        for(const [transport,label] of [['apple_pay','Apple Pay'],['google_pay','Google Pay']]){
+         const button=document.createElement('button');
+         button.type='button';button.textContent=label;
+         button.addEventListener('click',()=>{
+          paymentTransport=transport;
+          handlers.confirm?.({paymentFailed:()=>{},expressPaymentType:transport});
+         });
+         node.append(button);
+        }
+       }else{
+        node.textContent='Synthetic Stripe card transport for service acceptance';
+       }
+       target.append(node);
+       queueMicrotask(()=>handlers.ready?.(express?{availablePaymentMethods:{applePay:true,googlePay:true}}:undefined));
+      },
+      destroy:()=>node?.remove(),
+     };
+    },
+   }),
+   confirmPayment:async({elements}:{elements:{intent:string}})=>{
+    runtime.paymentConfirmations++;
+    runtime.paymentTransport=paymentTransport;
+    return {paymentIntent:{id:elements.intent,status:'succeeded'}};
+   },
+  });
  });
  await page.route('https://js.stripe.com/**',route=>route.fulfill({contentType:'application/javascript',body:''}));
 }
@@ -88,10 +126,12 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     const orderId=new URL(prepareResponse.url()).pathname.split('/')[3];
     const reference=preparedBody.stripe.clientSecret.split('_secret_')[0];
     await expect(page.getByRole('form',{name:'Secure payment',exact:true})).toBeVisible();
-    expect(await page.evaluate(()=>(window as any).walletOptions.wallets)).toEqual({applePay:'auto',googlePay:'auto',link:'never'});
+    await expect.poll(()=>page.evaluate(()=>(window as any).cardOptions?.wallets)).toEqual({applePay:'never',googlePay:'never',link:'never'});
+    await expect.poll(()=>page.evaluate(()=>(window as any).expressOptions?.paymentMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
     const before=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(before.entitlements).toHaveLength(0);
-    await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
+    await page.getByRole('button',{name:choice==='card'?'Pay $1.00':choice==='apple_pay'?'Apple Pay':'Google Pay',exact:true}).click();
     await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+    expect(await page.evaluate(()=>[(window as any).paymentTransport,(window as any).paymentConfirmations])).toEqual([choice,1]);
     expect((await (await page.request.get(new URL('/api/access',baseURL).href)).json()).entitlements).toHaveLength(0);
     if(checkoutId){
      const pending=await (await agentPage.request.get(new URL('/api/staff/agent-checkouts/'+checkoutId,baseURL).href)).json();
