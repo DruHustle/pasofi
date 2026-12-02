@@ -4,10 +4,10 @@ For the proposed Onesa access after welcome expiry, see the
 [exact-host inventory and site validation plan](free-access/README.md).
 It is review-only and applies no router configuration.
 
-`rlogin.html` is the RouterOS HotSpot redirect page for an unauthenticated
-visitor. It directs them to the Pasofi welcome page without passing the
-original destination, a device identifier or credentials in the URL. The
-manual link provides a fallback if automatic redirection is unavailable.
+`rlogin.html` gives unauthenticated HotSpot visitors a choice between the
+dedicated PasoFi welcome page and voucher redemption. Both links are visible
+after a trial ends and use fixed URLs without the original destination,
+device identifier or credentials.
 
 This page is **not yet installed or physically qualified**. Before installing,
 prepare a separate copy of the router's complete existing HotSpot HTML
