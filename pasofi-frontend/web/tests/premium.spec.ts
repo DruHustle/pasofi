@@ -174,7 +174,7 @@ test('fixed cards put the exact validity above the allowance and keep its unit w
     const kicker = (await card.locator('.pf-plan-name').boundingBox())!;
     const figure = (await card.getByRole('heading').boundingBox())!;
     expect(kicker.y + kicker.height).toBeLessThanOrEqual(figure.y + 1);
-    const colours = await card.locator('h3').evaluate(figure => [getComputedStyle(figure).color, getComputedStyle(figure.querySelector('span')!).color]);
+    const colours = await card.getByRole('heading').evaluate(figure => [getComputedStyle(figure).color, getComputedStyle(figure.querySelector('span')!).color]);
     expect(colours[1]).toBe(colours[0]);
   }
 });
