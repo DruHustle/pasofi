@@ -212,8 +212,24 @@ test('guest cash purchase creates an account only after explicit receipt pairing
 test('cross-tab sign-out returns private History to usable Home without silently restoring an account', async ({ page }) => {
   await page.clock.install();
   const state = await fixture(page);
+  const capabilitiesReady = Promise.withResolvers<void>();
+  const workspaceReady = Promise.withResolvers<void>();
+  await page.route('**/api/capabilities', async route => {
+    await capabilitiesReady.promise;
+    await json(route, capabilities);
+  });
+  await page.route('**/src/CustomerAccess.tsx*', async route => {
+    await workspaceReady.promise;
+    await route.continue();
+  });
   await page.goto('/#history');
   await expect(page.locator('.customer-workspace')).toBeVisible();
+  const workspaceRequest = page.waitForRequest('**/src/CustomerAccess.tsx*');
+  capabilitiesReady.resolve();
+  await workspaceRequest;
+  await page.clock.runFor(500);
+  await expect(page.locator('.customer-workspace')).toBeVisible();
+  workspaceReady.resolve();
   await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible();
   await page.evaluate(() => {
     const channel = new BroadcastChannel('pamofi.session');
