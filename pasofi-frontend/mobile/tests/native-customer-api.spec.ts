@@ -1168,7 +1168,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
   oldMethods.resolve(reply({ enabled: true, methods: [offeredCard] }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
-  await expect(method.getByRole('option', { name: 'Card or mobile wallet', exact: true })).toHaveCount(0);
+  await expect(method.getByRole('option', { name: 'Card', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -1271,9 +1271,11 @@ test('native empty card offer explains the authoritative minimum without creatin
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 2 GB for 3 days', exact: true }).click();
-  await expect(page.getByLabel('Cash bundle').locator('option[value="mini"]')).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('mini');
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
-  await expect(page.getByLabel('Bundle', { exact: true }).locator('option[value="mini"]')).toBeDisabled();
+  const onlineBundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
+  await expect(onlineBundle.locator('option[value="mini"]')).toHaveAttribute('disabled', '');
+  await expect(onlineBundle).toHaveValue('');
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
