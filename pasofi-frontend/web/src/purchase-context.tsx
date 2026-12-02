@@ -55,7 +55,11 @@ export function PurchaseLocation({ name, locked, selection, asOf, loading, faile
     <span>Purchase location</span>
     {locked ? <><strong>{name || 'Original purchase location'}</strong><small>Kept with this saved purchase or agent offer.</small></>
       : loading ? <p>Checking the purchase location…</p>
-        : selection?.status === 'ready' ? <><strong>{selection.site.name}</strong><small>{selection.source === 'network_session' ? 'Matched to your PasoFi connection at the last check.' : 'Assigned for this purchase. This does not identify your current location.'}</small>{asOf && <small>Checked {localDate(asOf)}</small>}</>
+        : selection?.status === 'ready' ? <>
+          <strong>{selection.site.name}</strong>
+          {selection.source === 'network_session' && <small>Matched to your PasoFi connection at the last check.</small>}
+          {asOf && <small>Checked {localDate(asOf)}</small>}
+        </>
           : <><p>{failed ? 'The purchase location could not be verified.' : selection?.status === 'unavailable' && selection.reason === 'no_qualified_site' ? 'No purchase location is currently available.' : 'The purchase location cannot be determined automatically. Connect to PasoFi Wi-Fi or ask an agent for help.'}</p><button type="button" className="secondary" disabled={disabled} onClick={retry}>Retry purchase location</button></>}
     <small>Bundles can be used at participating PasoFi hotspots, subject to current access and availability.</small>
   </div>;

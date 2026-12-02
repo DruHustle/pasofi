@@ -32,6 +32,12 @@ function render(source, vars, response = {}) {
     return active ? (vars[token] ?? '') : '';
   }).join('');
 }
+test('the legacy captive fallback keeps voucher redemption visible on the dedicated portal', async () => {
+  const page = await read('../rlogin.html');
+  assert.match(page, /href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect"[^>]*>Continue to PasoFi<\/a>/);
+  assert.match(page, /href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#voucher"[^>]*>Redeem voucher<\/a>/);
+  assert.doesNotMatch(page, /http-equiv="refresh"|<script/);
+});
 test('welcome auto-connects only when trial is eligible, with manual fallback and no error loop', async () => {
   const source = await read('login.html');
   const eligible = render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' });
