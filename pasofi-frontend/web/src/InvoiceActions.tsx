@@ -13,6 +13,9 @@ const invoiceFailure = (error: unknown) => error instanceof ApiError && [404, 40
 export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false }: {
   value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean;
 }) {
+  if (!emailEnabled && !smsEnabled && value.channel === 'download') {
+    return <p>Your paid invoice will be available in History.</p>;
+  }
   return <div className="invoice-preference">
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
       <option value="download">Download PDF</option>
@@ -25,7 +28,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
       value={value.recipient ?? ''} placeholder={value.channel === 'email' ? 'you@example.com' : '+263…'}
       onChange={event => onChange({ ...value, recipient: event.target.value })}
     /></label>}
-    <small>{value.channel === 'download' ? 'The paid PDF will be available with your receipt.' : value.channel === 'email' ? 'Email PDF requested after payment. A copy stays with your receipt.' : 'Private SMS link requested after payment; valid for 7 days.'}</small>
+    <small>{value.channel === 'download' ? 'Your paid invoice stays in History. Download or share the PDF there.' : value.channel === 'email' ? 'Email PDF requested after payment. A copy stays with your receipt.' : 'Private SMS link requested after payment; valid for 7 days.'}</small>
   </div>;
 }
 

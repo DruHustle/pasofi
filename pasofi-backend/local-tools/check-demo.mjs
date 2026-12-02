@@ -4,7 +4,7 @@ const expected = [
   ['flex', 100, '5000000000', 604800],
   ['week', 300, '20000000000', 604800],
   ['fortnight', 500, '35000000000', 1209600],
-  ['month', 1000, '75000000000', 2592000]
+  ['month-80gb-v1', 1000, '80000000000', 2592000]
 ];
 const response = await fetch('http://127.0.0.1:18082/v1/bundles');
 assert.equal(response.status, 200);

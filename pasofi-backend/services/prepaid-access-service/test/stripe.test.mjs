@@ -28,7 +28,7 @@ test('Stripe configuration fails closed across environment, key mode, merchant a
  try{
   Object.assign(process.env,env);assert.deepEqual(paymentConfiguration(true),{enabled:true,mode:'sandbox'});
   delete process.env.STRIPE_MINIMUM_USD_MINOR;
-  assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'0.50','existing USD merchants retain the default floor');
+  assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'0.50','isolated checkout retains the $0.50 test floor');
   process.env.STRIPE_MINIMUM_USD_MINOR='100';
   assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'1.00','the settlement-currency floor controls method eligibility');
   for(const value of ['', '0', '49', '050', '-100', '1.00', '100.5', '1e2', '100000000', 'invalid']){
@@ -50,6 +50,13 @@ test('Stripe configuration fails closed across environment, key mode, merchant a
   Object.assign(process.env,env,{PAMOFI_PAYMENT_MODE:'production',APP_ENV:'production',NODE_ENV:'production',STRIPE_SECRET_KEY:synthetic('sk','live'),STRIPE_PUBLISHABLE_KEY:synthetic('pk','live')});
   assert.equal(stripeConfiguration(false),null,'credentials alone cannot qualify live checkout');
   process.env.STRIPE_PRODUCTION_QUALIFIED='true';
+  delete process.env.STRIPE_MINIMUM_USD_MINOR;
+  assert.equal(stripeMethod(stripeConfiguration(false)).minimumAmount,'1.00');
+  process.env.STRIPE_MINIMUM_USD_MINOR='50';
+  assert.equal(stripeMethod(stripeConfiguration(false)).minimumAmount,'1.00','old production configuration cannot reopen sub-dollar online checkout');
+  process.env.STRIPE_MINIMUM_USD_MINOR='125';
+  assert.equal(stripeMethod(stripeConfiguration(false)).minimumAmount,'1.25');
+  process.env.STRIPE_MINIMUM_USD_MINOR='100';
   assert.ok(stripeConfiguration(false),'verified merchant configuration remains available for existing-money reconciliation');
   for(const gate of ['PAMOFI_CUSTOMER_NETWORK_ENABLED','PAMOFI_RADIUS_QUALIFIED','PAMOFI_ROUTER_CONTROL_QUALIFIED']){
    for(const value of ['false',undefined]){

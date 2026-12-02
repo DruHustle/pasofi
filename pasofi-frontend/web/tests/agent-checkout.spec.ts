@@ -207,7 +207,7 @@ for (const status of ['claimed', 'expired', 'disabled']) test(`${status} agent o
   expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
 });
 
-test('malformed fragments and foreign pasted links fail closed without exposing their token in a request', async ({ page, checkoutBaseURL }) => {
+test('malformed checkout links fail closed without exposing their token in a request', async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL);
   await page.goto(checkoutBaseURL + '/' + link() + '&agentCheckout=' + otherOffer + '.' + otherCode);
   await expect(page.getByText('This agent checkout link is invalid.', { exact: false })).toBeVisible();
@@ -215,11 +215,7 @@ test('malformed fragments and foreign pasted links fail closed without exposing 
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
   await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Remove agent link', exact: true }).click();
-  const details = page.locator('details').filter({ has: page.getByText('Have an agent checkout link?', { exact: true }) });
-  if (!(await page.getByLabel('Paste agent checkout link').isVisible())) await details.locator('summary').click();
-  await page.getByLabel('Paste agent checkout link').fill('https://untrusted.example/' + link());
-  await page.getByRole('button', { name: 'Review agent checkout', exact: true }).click();
-  await expect(page.getByText('This agent checkout link is invalid.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel('Paste agent checkout link')).toHaveCount(0);
   expect(f.calls.previews).toHaveLength(0); expect(f.calls.orders).toHaveLength(0);
 });
 
@@ -229,17 +225,6 @@ test('changing customer ownership clears the private offer before any order or p
   await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
-});
-
-test('an approved pasted link opens the same locked offer without navigating to the pasted URL', async ({ page, checkoutBaseURL }) => {
-  const f = await fixture(page, checkoutBaseURL); await page.goto(checkoutBaseURL + '/#checkout');
-  await page.getByText('Have an agent checkout link?', { exact: true }).click();
-  await page.getByLabel('Paste agent checkout link').fill('https://pasofi.mobile.onesa.eu/' + link());
-  await page.getByRole('button', { name: 'Review agent checkout', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
-  expect(new URL(page.url()).origin).toBe(checkoutBaseURL);
-  await prepare(page); await expect.poll(() => f.calls.orders.length).toBe(1);
-  expect(f.calls.orders[0].body.agentCheckout).toEqual({ id: offerId, code });
 });
 
 if (!mobile) test('Onesa sign-in receives only the bare checkout return and restores the unclaimed offer', async ({ page, checkoutBaseURL }) => {

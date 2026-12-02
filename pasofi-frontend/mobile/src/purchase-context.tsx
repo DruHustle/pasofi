@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
-import { localDate } from './business';
-import './purchase-context.css';
 
 export type PurchaseSelection = { status: 'ready'; site: { id: string; name: string }; source: 'network_session' | 'sole_qualified_site' }
   | { status: 'unavailable'; reason: 'no_qualified_site' | 'ambiguous_sites' | 'ambiguous_session' };
@@ -48,15 +46,12 @@ export function usePurchaseContext({ owner, sessionLoading, active, channel, pub
   const context = !active || sessionLoading ? null : owner ? privateResult?.context ?? null : publicContext;
   return { selection: context?.[channel] ?? null, asOf: context?.asOf ?? null, loading: active && (sessionLoading || !!owner && (!privateResult || privateResult.loading)), failed: active && !sessionLoading && (owner ? privateResult?.failed ?? false : !publicContext) };
 }
-export function PurchaseLocation({ name, locked, selection, asOf, loading, failed, retry, disabled }: {
-  name?: string; locked: boolean; selection: PurchaseSelection | null; asOf: string | null; loading: boolean; failed: boolean; retry: () => void; disabled: boolean;
+export function PurchaseContextNotice({ show, loading, retry }: {
+  show: boolean; loading: boolean; retry: () => void;
 }) {
-  return <div className="purchase-location" aria-live="polite">
-    <span>Purchase location</span>
-    {locked ? <><strong>{name || 'Original purchase location'}</strong><small>Kept with this saved purchase or agent offer.</small></>
-      : loading ? <p>Checking the purchase location…</p>
-        : selection?.status === 'ready' ? <><strong>{selection.site.name}</strong><small>{selection.source === 'network_session' ? 'Matched to your PasoFi connection at the last check.' : 'Assigned for this purchase. This does not identify your current location.'}</small>{asOf && <small>Checked {localDate(asOf)}</small>}</>
-          : <><p>{failed ? 'The purchase location could not be verified.' : selection?.status === 'unavailable' && selection.reason === 'no_qualified_site' ? 'No purchase location is currently available.' : 'The purchase location cannot be determined automatically. Connect to PasoFi Wi-Fi or ask an agent for help.'}</p><button type="button" className="secondary" disabled={disabled} onClick={retry}>Retry purchase location</button></>}
-    <small>Bundles can be used at participating PasoFi hotspots, subject to current access and availability.</small>
+  if (!show) return null;
+  return <div className="notice" role="status">
+    <p>{loading ? 'Checking checkout availability…' : 'Checkout is unavailable here. Try again or ask an agent for help.'}</p>
+    {!loading && <button type="button" className="secondary" onClick={retry}>Retry checkout</button>}
   </div>;
 }

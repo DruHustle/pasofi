@@ -10,7 +10,7 @@ export type StripeConfiguration={secretKey:string;publishableKey:string;webhookS
 export type StripePresentation={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:'PasoFi';applePayMerchantId:string|null;googlePay:boolean};
 export function stripeMethod(config:Pick<StripeConfiguration,'minimumUsdMinor'>){
- return {active:true,code:'STRIPE_CARD',name:'Card or mobile wallet',currencies:['USD'],minimumAmount:(config.minimumUsdMinor/100).toFixed(2),maximumAmount:'999999.99'};
+ return {active:true,code:'STRIPE_CARD',name:'Card',currencies:['USD'],minimumAmount:(config.minimumUsdMinor/100).toFixed(2),maximumAmount:'999999.99'};
 }
 
 export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
@@ -34,13 +34,13 @@ export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
  if(!/^acct_[A-Za-z0-9]{8,128}$/.test(accountId)||!/^[A-Z]{2}$/.test(country))return null;
  // Settlement currency and conversion can make a merchant's USD minimum
  // higher than USD 0.50. This filters digital eligibility, never bundle prices.
- const minimum=env.STRIPE_MINIMUM_USD_MINOR??'50',minimumUsdMinor=Number(minimum);
+ const minimum=env.STRIPE_MINIMUM_USD_MINOR??(live?'100':'50'),minimumUsdMinor=Number(minimum);
  if(!/^[1-9]\d{1,7}$/.test(minimum)||!Number.isSafeInteger(minimumUsdMinor)||minimumUsdMinor<50||minimumUsdMinor>99999999)return null;
  let sites:unknown;try{sites=JSON.parse(env.STRIPE_QUALIFIED_SITE_IDS_JSON??'null');}catch{return null;}
  if(!Array.isArray(sites)||!sites.length||sites.length>1000||!sites.every(id=>typeof id==='string'&&uuid.test(id))||new Set(sites).size!==sites.length)return null;
  const apple=env.STRIPE_APPLE_PAY_ENABLED==='true',merchant=env.STRIPE_APPLE_PAY_MERCHANT_ID??'';
  if(apple&&!/^merchant\.[A-Za-z0-9.-]{3,180}$/.test(merchant))return null;
- return {secretKey,publishableKey,webhookSecret,accountId,country,live,siteIds:new Set(sites),minimumUsdMinor,
+ return {secretKey,publishableKey,webhookSecret,accountId,country,live,siteIds:new Set(sites),minimumUsdMinor:live?Math.max(100,minimumUsdMinor):minimumUsdMinor,
   applePayMerchantId:apple?merchant:null,googlePay:env.STRIPE_GOOGLE_PAY_ENABLED==='true'};
 }
 

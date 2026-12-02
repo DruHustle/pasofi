@@ -6,16 +6,42 @@ const customerId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',siteId='dddddddd-dddd-4d
 const orderId='ffffffff-ffff-4fff-8fff-ffffffffffff',attemptId='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const secret='pi_SyntheticPayment123_secret_SYNTHETIC';
 async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
- let verified=false,owner=customerId;const checkoutKeys:string[]=[];
+ let verified=false,owner=customerId,retired=false;const checkoutKeys:string[]=[];
  const bundleId=minimumRejection?'mini':'flex',priceMinor=minimumRejection?50:500;
  const order={id:orderId,bundle_id:bundleId,price_minor:priceMinor,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString(),purchase_mode:'checkout'};
  await page.addInitScript(()=>{
   const runtime=window as any;runtime.stripeConfirmCount=0;runtime.stripeDecline=false;
-  runtime.Stripe=()=>({_registerWrapper(){},registerAppInfo(){},elements:()=>({create:(_kind:string,options:Record<string,unknown>)=>{
-   runtime.stripeWallets=options.wallets;
-   const callbacks:Record<string,()=>void>={};let node:HTMLElement;
-   return {on:(name:string,callback:()=>void)=>{callbacks[name]=callback;},mount:(target:HTMLElement)=>{node=document.createElement('div');node.textContent='Synthetic secure card iframe';target.append(node);queueMicrotask(()=>callbacks.ready?.());},destroy:()=>node?.remove()};
-  }}),confirmPayment:async()=>{runtime.stripeConfirmCount++;return runtime.stripeDecline?{error:{type:'card_error',message:'Your card was declined.'}}:{paymentIntent:{id:'pi_SyntheticPayment123',status:'succeeded'}};}});
+  runtime.stripeWalletSubmits=0;
+  runtime.Stripe=()=>({
+   _registerWrapper(){},registerAppInfo(){},
+   elements:()=>({
+    submit:async()=>{runtime.stripeWalletSubmits++;return {};},
+    create:(kind:string,options:Record<string,unknown>)=>{
+     const express=kind==='expressCheckout';
+     if(express)runtime.stripeExpressMethods=options.paymentMethods;
+     else runtime.stripeWallets=options.wallets;
+     const callbacks:Record<string,(event?:unknown)=>void>={};
+     let node:HTMLElement;
+     return {
+      on:(name:string,callback:(event?:unknown)=>void)=>{callbacks[name]=callback;},
+      mount:(target:HTMLElement)=>{
+       if(express){
+        const button=document.createElement('button');
+        button.type='button';button.textContent='Apple Pay';
+        button.addEventListener('click',()=>callbacks.confirm?.({paymentFailed:()=>{}}));
+        node=button;
+       }else{
+        node=document.createElement('div');node.textContent='Synthetic secure card iframe';
+       }
+       target.append(node);
+       queueMicrotask(()=>callbacks.ready?.(express?{availablePaymentMethods:{applePay:true}}:undefined));
+      },
+      destroy:()=>node?.remove(),
+     };
+    },
+   }),
+   confirmPayment:async()=>{runtime.stripeConfirmCount++;return runtime.stripeDecline?{error:{type:'card_error',message:'Your card was declined.'}}:{paymentIntent:{id:'pi_SyntheticPayment123',status:'succeeded'}};},
+  });
  });
  await page.route('https://js.stripe.com/**',route=>route.fulfill({contentType:'application/javascript',body:''}));
  await page.route('**/api/**',async route=>{
@@ -23,14 +49,14 @@ async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
   const json=(body:unknown,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
   if(path==='/api/capabilities')return json({demo:true,paymentMode:'sandbox',paymentCheckout:true,vouchers:true,receiptPairing:false,staffSales:false,deliverySms:false,networkAccess:false,mobileCookies:false});
   if(path==='/api/session')return json({customerId:owner});
-  if(path==='/api/bundles')return json({products:[{id:bundleId,price_minor:priceMinor,currency:'USD',byte_limit:minimumRejection?'2000000000':'5000000000',validity_seconds:minimumRejection?259200:604800}]});
+  if(path==='/api/bundles')return json({products:retired?[]:[{id:bundleId,price_minor:priceMinor,currency:'USD',byte_limit:minimumRejection?'2000000000':'5000000000',validity_seconds:minimumRejection?259200:604800}]});
   if(path==='/api/sites')return json({sites:[{id:siteId,name:'Synthetic payment site'}],purchaseContext:purchaseContext([{id:siteId,name:'Synthetic payment site'}])});
   if(path==='/api/network/session')return json({customerId:owner,session:null,purchaseContext:purchaseContext([{id:siteId,name:'Synthetic payment site'}])});
   if(path==='/api/help')return json({articles:[]});
   if(path==='/api/recovery/status')return json({configured:false});
   if(path==='/api/usage')return json(usageSnapshot('0',{allowanceBytes:'0'}));
   if(path==='/api/access')return json({customerId:owner,entitlements:[],hasMore:false,nextOffset:null});
-  if(path==='/api/payments/methods')return json({enabled:true,mode:'sandbox',simulation:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}]});
+  if(path==='/api/payments/methods')return retired?json({error:'site_or_bundle_unavailable'},404):json({enabled:true,mode:'sandbox',simulation:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}]});
   if(path==='/api/orders')return json(request.method()==='POST'?{order}:{customerId:owner,lookupKey:url.searchParams.get('requestKey'),orders:[order]});
   if(path===`/api/orders/${orderId}/checkout`){
    checkoutKeys.push(request.headers()['idempotency-key']);expect(request.postDataJSON()).toEqual({siteId,methodCode:'STRIPE_CARD'});
@@ -45,12 +71,13 @@ async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
  await page.goto('/#checkout?bundle='+bundleId);
  await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
  if(!minimumRejection)await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
- return {checkoutKeys,verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
+ return {checkoutKeys,retire:()=>{retired=true;},verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
 }
 
 test('Stripe completion cannot grant access until the server verifies the saved order',async({page})=>{
  const f=await fixture(page);
- expect(await page.evaluate(()=>(window as any).stripeWallets)).toEqual({applePay:'auto',googlePay:'auto',link:'never'});
+ expect(await page.evaluate(()=>(window as any).stripeWallets)).toEqual({applePay:'never',googlePay:'never',link:'never'});
+ expect(await page.evaluate(()=>(window as any).stripeExpressMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
  await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
@@ -99,4 +126,26 @@ test('a changed customer session cannot confirm a previously prepared Stripe pay
  const f=await fixture(page);f.changeOwner();await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
  expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(0);
+});
+
+test('a wallet is separate from the card and still requires server verification',async({page})=>{
+ const f=await fixture(page);
+ await expect(page.getByRole('heading',{name:'Pay by card'})).toBeVisible();
+ await page.getByRole('button',{name:'Apple Pay',exact:true}).click();
+ await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);
+ expect(await page.evaluate(()=>(window as any).stripeWalletSubmits)).toBe(1);
+ expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(1);
+ f.verify();await page.getByRole('button',{name:'Check verified payment status'}).click();
+ await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+ expect(f.checkoutKeys).toHaveLength(1);
+});
+
+test('checkout can recover its original Stripe attempt after the offer is retired',async({page})=>{
+ const f=await fixture(page);f.retire();
+ await page.reload();
+ await page.getByRole('checkbox',{name:/reviewed the price/}).check();
+ await page.getByRole('button',{name:'Retry this checkout safely'}).click();
+ await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
+ expect(f.checkoutKeys).toHaveLength(2);expect(new Set(f.checkoutKeys).size).toBe(1);
 });

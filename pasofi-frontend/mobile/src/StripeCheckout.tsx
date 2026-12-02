@@ -12,14 +12,14 @@ const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{appl
 export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted}:StripeCheckoutProps){
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
- const [wallet,setWallet]=useState('');
+ const [wallets,setWallets]=useState({applePay:false,googlePay:false});
  useEffect(()=>{
-  mounted.current=true;generation.current+=1;let current=true;setReady(false);setMessage('');setWallet('');
+  mounted.current=true;generation.current+=1;let current=true;setReady(false);setMessage('');setWallets({applePay:false,googlePay:false});
   if(!Capacitor.isNativePlatform()||!Capacitor.isPluginAvailable('PasoFiStripe'))setMessage('Secure app payments are available in the installed PasoFi app. Your saved order is unchanged.');
   else{
    const {publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}=payment;
    void native.availability({publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}).then(result=>{
-    if(current){setWallet(result.applePay?'Apple Pay':result.googlePay?'Google Pay':'');setReady(true);}
+    if(current){setWallets(result);setReady(true);}
    }).catch(()=>{if(current)setMessage('Secure payment options are unavailable. Retry this saved checkout.');});
   }
   return()=>{current=false;mounted.current=false;};
@@ -41,8 +41,13 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
   finally{if(operation.current===token){operation.current=null;if(mounted.current)setBusy(false);onBusy(false);}}
  }
  return <section className="form-grid stripe-checkout" aria-label="Secure app payment">
-  <h4>Pay securely{wallet?` with ${wallet} or card`:' by card'}</h4>
+  <h4>Pay securely</h4>
   {payment.testMode&&<p role="status">Stripe test payment · no real money is collected.</p>}
+  {ready&&<ul className="checkout-payment-methods" aria-label="Available payment methods">
+   {wallets.applePay&&<li>Apple Pay</li>}
+   {wallets.googlePay&&<li>Google Pay</li>}
+   <li>Card</li>
+  </ul>}
   <button className="primary" disabled={busy||disabled||!ready} onClick={pay}>{busy?'Confirming payment…':`Pay ${amount}`}</button>
   {message&&<p role="status">{message}</p>}
  </section>;
