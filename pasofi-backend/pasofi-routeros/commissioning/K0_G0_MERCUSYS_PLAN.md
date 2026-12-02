@@ -9,7 +9,7 @@
 | K0 MikroTik hEX | Starlink, `ether1` expected | K1 hAP lite, `ether2` | K2 Cambium XV2-2T0-30029C, `ether3` planned | K3 OS3, `ether4` | **Empty `ether5`** |
 | G0 MikroTik hAP lite | Main router `192.168.0.1` → `ether1` (DHCP `192.168.0.219`) | **CPE1 on `ether2`, live Ethernet only** | `ether3` inactive at last readback | `ether4` linked; far-end unknown | Not a LAN on this model |
 
-On 2 December 2026, cnMaestro showed K2 online with both radios enabled and the open `PasoFi` SSID assigned to VLAN 20. On the bench, K0 learned the K2 management MAC on LAN4/`ether5`, and its VLAN table showed active tagged membership on `ether2` and `ether5`. K1 is on `ether2`. A phone still needs to confirm end-to-end forwarding to K0 and paid access through each AP.
+On 2 December 2026, cnMaestro showed K2 online with both radios enabled and the open `PasoFi` SSID assigned to VLAN 20. On the bench, K0 learned the K2 management MAC on LAN4/`ether5`, and its VLAN table showed active tagged membership on `ether2` and `ether5`. K1 is on `ether2`. The test phone reached the captive catalogue through K2 and opened the Kuwadzana checkout through K1. K0 matched those guest connections to `ether5` and `ether2`. Paid admission and accounting still require bench verification.
 
 Previously reported G2 LAN1 → G3 MR20 as **wired**. After CPE1 was connected to G0 LAN1, the physical path from CPE1 to G2 has **not** been verified. Preserve any remaining wired G2–G3 link and never assume that CPE1 transparently forwards separate client MACs.
 
