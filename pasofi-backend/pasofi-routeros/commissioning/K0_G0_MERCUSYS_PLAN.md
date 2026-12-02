@@ -6,8 +6,10 @@
 
 | Gateway | WAN | LAN1 | LAN2 | LAN3 | LAN4 |
 |---|---|---|---|---|---|
-| K0 MikroTik hEX | Starlink, `ether1` expected | K1 hAP lite, `ether2` | K2 OS3, `ether3` | K3 OS3, `ether4` | **Empty `ether5`** |
+| K0 MikroTik hEX | Starlink, `ether1` expected | K1 hAP lite, `ether2` | K2 Cambium XV2-2T0-30029C, `ether3` planned | K3 OS3, `ether4` | **Empty `ether5`** |
 | G0 MikroTik hAP lite | Main router `192.168.0.1` → `ether1` (DHCP `192.168.0.219`) | **CPE1 on `ether2`, live Ethernet only** | `ether3` inactive at last readback | `ether4` linked; far-end unknown | Not a LAN on this model |
+
+On 2 December 2026, cnMaestro showed K2 online with both radios enabled and the open `PasoFi` SSID assigned to VLAN 20. K0 port membership, forwarding to the K0 captive portal and a paid phone session remain unverified from this readback.
 
 Previously reported G2 LAN1 → G3 MR20 as **wired**. After CPE1 was connected to G0 LAN1, the physical path from CPE1 to G2 has **not** been verified. Preserve any remaining wired G2–G3 link and never assume that CPE1 transparently forwards separate client MACs.
 
@@ -55,7 +57,7 @@ G0 LAN1 -> G1 (device TBD); G0 LAN2 -> CPE1 Tenda O1-5G; CPE1 -> G2 via an **unv
 2. Back up each router and verify rollback, SSH/WinBox and current customer connectivity. Do not reset, force-disable, enable HotSpot or modify a remote bridge during initial inventory.
 3. Prepare a serial-pinned private `baseline.json` and commissioning plan through existing `prepare.mjs` tooling. Run the **site-wiring gate** before generating a reviewed package; it prevents K0 `ether5` and planned G0 CPE interfaces from being accidentally added to today's guest bridge.
 4. For K0, the *intended* customer-facing interfaces are `ether2,ether3,ether4`. For G0 the **observed** CPE1 uplink is `ether2` on the **management** bridge; `ether4` also has a live, unidentified link. **Do not treat G0 `ether2` as a qualified guest interface** or move it into a new bridge without separately verifying the connected CPE, alternate management recovery and client isolation. The downstream G2/G3 pathway must be mapped with a phone before release.
-5. On the actual MR20 firmware select the documented AP/bridge mode and verify no competing NAT/DHCP; test two independent phone MAC/IP identities. Test OS3 AP client compatibility at K2/K3.
+5. On the actual MR20 firmware select the documented AP/bridge mode and verify no competing NAT/DHCP. Test two independent phone MAC/IP identities. Test the Cambium guest VLAN and phone path at K2, and the OS3 phone path at K3 if installed.
 6. Commission separate RouterOS captive portals, certificate trust, private RADIUS `/32` identity, interim accounting and disconnect controls only after source-pinned Oracle tests and operator-approved rollback.
 7. Run one supervised cash sale with an approved agent/open shift/exact physical USD/stock, deliver and redeem one voucher, then test real HTTPS, accounting and quota on each site. Keep EcoCash SMS, Stripe, Apple Pay and Google Pay provider-gated until independent acceptance.
 

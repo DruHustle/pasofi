@@ -31,10 +31,14 @@ export function validateTargetTopology(d){
  for(const [i,name] of ['K1','K2','K3'].entries()){port(k,i,name,'guest',true);must(get(k,name)?.role==='guest-access-point','guest_ap_missing');}
  port(k,3,null,'reserved',false);
  must(get(k,'K1').device==='MikroTik hAP lite','k1_wrong');
- for(const name of ['K2','K3']){
-  const n=get(k,name);
-  must(n.device==='Tenda OS3 5GHz 12dBi outdoor CPE'&&n.currentDevice===n.device&&n.targetDevice===n.device&&n.ethernetPorts==='4x10/100'&&n.migrationStatus==='owner-reported-connected-config-unverified'&&n.physicalVerified===false&&n.antenna?.gainDbi===12&&n.wirelessBandsGHz?.[0]===5,'os3_unverified_owner_report_required');
- }
+ const k2=get(k,'K2');
+ must(k2.device==='Cambium XV2-2T0'&&k2.managementName==='XV2-2T0-30029C'&&k2.targetMode==='bridge-ap'&&
+  k2.wirelessBandsGHz?.join(',')==='2.4,5'&&k2.physicalVerified===false&&k.ports[1].physicalVerified===false,
+  'k2_cambium_identity_and_unverified_uplink_required');
+ const k3=get(k,'K3');
+ must(k3.device==='Tenda OS3 5GHz 12dBi outdoor CPE'&&k3.currentDevice===k3.device&&k3.targetDevice===k3.device&&
+  k3.ethernetPorts==='4x10/100'&&k3.migrationStatus==='owner-reported-connected-config-unverified'&&
+  k3.physicalVerified===false&&k3.antenna?.gainDbi===12&&k3.wirelessBandsGHz?.[0]===5,'k3_os3_owner_report_required');
  for(const [name,model] of [['K4','Technicolor TG789vac v2'],['K5','Mercusys MW301R']]){
   const n=get(k,name);
   must(n?.device===model&&n.role==='wireless-repeater'&&n.upstream===null&&n.upstreamVerified===false&&n.physicalVerified===false,'repeaters_not_verified');
@@ -57,7 +61,7 @@ export function validateTargetTopology(d){
  must(p.radioLinks?.length===1&&p.radioLinks[0].from==='CPE1'&&p.radioLinks[0].to==='CPE2'&&p.radioLinks[0].bandGHz===5&&p.radioLinks[0].qualified===false,'future_rf_not_qualified');
  must(p.wiredLinks?.length===1&&p.wiredLinks[0].from==='CPE2'&&p.wiredLinks[0].to==='G3'&&p.wiredLinks[0].qualified===false,'future_g3_not_qualified');
  must(p.cutover==='Preserve observed G0-ether2-CPE1 and any functioning G2-G3 Ethernet until alternate isolated guest path and recovery are verified','must_preserve_g0_current_uplink');
- must(d.radioReassignment?.status==='Kuwadzana-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed','goromonzi_radio_migration_not_live');
+ must(d.radioReassignment?.status==='Kuwadzana-K3-OS3-owner-reported; Goromonzi-O1-5G-proposed-not-installed','goromonzi_radio_migration_not_live');
  return {status:'design-unverified',sites:['kuwadzana','goromonzi'],physicalAcceptance:false,routersChanged:false,commerceEnabled:false};
 }
 const self=process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1];
