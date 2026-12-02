@@ -414,7 +414,10 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
     if (path === '/api/payments/methods') { await reply({ enabled: true, methods: [{ code: 'mock', name: 'Mock provider', currency: 'USD', minMinor: 1, maxMinor: 100000 }] }); return true; }
     if (path === '/api/recovery/status') { await reply({ configured: false }); return true; }
     if (path === '/api/orders' && method === 'POST') { orderKeys.push(route.request().headers()['idempotency-key']); await reply({ order: { id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 60_000).toISOString() } }); return true; }
-    if (path === `/api/orders/${orderId}/checkout`) { await reply({ attemptId: entitlementId, state: 'unknown', redirectUrl: null, simulation: true }); return true; }
+    if (path === `/api/orders/${orderId}/checkout`) {
+      expect(route.request().postDataJSON()).toEqual({ siteId, methodCode: 'mock' });
+      await reply({ attemptId: entitlementId, state: 'unknown', redirectUrl: null, simulation: true }); return true;
+    }
     return false;
   });
   await page.setViewportSize({ width: 360, height: 780 });
@@ -441,7 +444,6 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
-  await expect(page.locator('.purchase-location')).toContainText('Configured test site');
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
   expect(orderKeys).toHaveLength(1);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
