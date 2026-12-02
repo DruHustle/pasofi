@@ -207,7 +207,8 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     });
     await openCheckout(page,configuredBaseURL);
     await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
-    await expect(page.getByRole('heading',{name:`Pay securely with ${platform==='ios'?'Apple Pay':'Google Pay'} or card`})).toBeVisible();
+    const methods = page.getByRole('list', { name: 'Available payment methods' });
+    await expect(methods.getByRole('listitem')).toHaveText([platform === 'ios' ? 'Apple Pay' : 'Google Pay', 'Card']);
     const statusReadsBeforeSheet=verifiedStatusCalls;
     await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
     const confirming=page.getByRole('button',{name:'Confirming payment…',exact:true});

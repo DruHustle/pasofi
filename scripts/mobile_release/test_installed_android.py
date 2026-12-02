@@ -35,11 +35,11 @@ class InstalledAndroidGuestTests(unittest.TestCase):
 
     def test_form_labels_alone_do_not_establish_card_eligibility(self):
         nodes = [ET.Element("node", {"text": label, "bounds": "[1,1][20,20]"})
-                 for label in ("Purchase site", "Payment method", "Card or mobile wallet")]
+                 for label in ("Purchase site", "Payment method", "Card")]
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
         nodes.append(ET.Element("node", {"text": "Provider limits: ", "bounds": "[1,21][20,40]"}))
         self.assertTrue(HELPER["card_eligibility_ready"](nodes))
-        nodes[2].set("text", "Card or mobile wallet unavailable")
+        nodes[2].set("text", "Card unavailable")
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
 
     def payment_nodes(self):
@@ -57,7 +57,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
             node.set("bounds", f"[{x1},{y1 + offset}][{x2},{y2 + offset}]")
         return self.chrome_nodes() + nodes
 
-    def native_options(self, label="Card or mobile wallet"):
+    def native_options(self, label="Card"):
         view = ET.Element("node", {"class": "android.widget.ListView", "package": "com.onesa.pasofi",
                                    "bounds": "[20,230][300,390]"})
         ET.SubElement(view, "node", {"text": label, "class": "android.widget.CheckedTextView",

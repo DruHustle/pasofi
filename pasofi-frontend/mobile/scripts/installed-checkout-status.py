@@ -65,7 +65,7 @@ def offered_catalogue_retry(nodes):
 
 
 def card_eligibility_ready(nodes):
-    return (locate("Card or mobile wallet", exact=True, nodes=nodes) is not None
+    return (locate("Card", exact=True, nodes=nodes) is not None
             and locate("Provider limits:", nodes=nodes) is not None)
 
 
@@ -229,7 +229,7 @@ def inspect_payment_method(nodes):
         end = time.monotonic() + 8
         while time.monotonic() < end:
             options = native_payment_options(screen())
-            if locate("Card or mobile wallet", exact=True, nodes=options) is not None:
+            if locate("Card", exact=True, nodes=options) is not None:
                 offered = True
                 break
             time.sleep(0.5)
@@ -241,7 +241,7 @@ def inspect_payment_method(nodes):
         if native_payment_options(current):
             adb("shell", "input", "keyevent", "4")
     if not offered:
-        raise RuntimeError("The native payment options did not expose the offered Card or mobile wallet method")
+        raise RuntimeError("The native payment options did not expose the offered Card method")
     end = time.monotonic() + 8
     while time.monotonic() < end:
         current = screen()
