@@ -11,6 +11,7 @@ export function durationQuantity(seconds: number): Quantity {
   return { amount: seconds, unit: seconds === 1 ? 'sec' : 'secs' };
 }
 
-export default function BundleQuantity({ amount, unit, id }: Quantity & { id?: string }) {
-  return <h3 id={id}>{amount}{' '}<span>{unit}</span></h3>;
+export default function BundleQuantity({ amount, unit, id, headingLevel = 3 }: Quantity & { id?: string; headingLevel?: 2 | 3 }) {
+  const Heading = headingLevel === 2 ? 'h2' : 'h3';
+  return <Heading className="pf-bundle-quantity" id={id}>{amount}{' '}<span>{unit}</span></Heading>;
 }

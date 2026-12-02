@@ -106,8 +106,8 @@ test('account settings link directly to Onesa account closure', async ({ page })
   await expect(page.getByRole('link', { name: 'Delete your Onesa account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
 });
 
-test('bundle filters use published validity and never invent unlimited offers', async ({ page }) => {
-  await fixture(page); await page.goto('/#bundles');
+test('shared duration filters keep fixed offers exact and planned unlimited offers non-purchasable', async ({ page }) => {
+  const state = await fixture(page); await page.goto('/#bundles');
   const filters = page.getByRole('group', { name: 'Bundle duration' });
   await filters.getByRole('button', { name: 'Daily', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true })).toBeVisible();
@@ -120,9 +120,34 @@ test('bundle filters use published validity and never invent unlimited offers', 
   await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Buy .+ GB for .+ days? from an agent$/ })).toHaveCount(5);
   await expect(filters.getByRole('button', { name: /unlimited/i })).toHaveCount(0);
-  await fixture(page, { products: products.filter(product => product.id === 'flex') }); await page.reload();
-  await expect(filters.getByRole('button', { name: 'Daily', exact: true })).toHaveCount(0);
-  await expect(filters.getByRole('button', { name: 'Monthly', exact: true })).toHaveCount(0);
+  const weeklyOnly = await fixture(page, { products: products.filter(product => product.id === 'flex') }); await page.reload();
+  await expect(filters.getByRole('button')).toHaveCount(4);
+  for (const name of ['All bundles', 'Daily', 'Weekly', 'Monthly']) {
+    await expect(filters.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+  const fixed = page.getByRole('tabpanel', { name: 'Fixed Bundles', exact: true });
+  const unlimited = page.getByRole('tabpanel', { name: 'Unlimited Bundles', exact: true });
+  for (const [name, plannedCount] of [['Daily', 4], ['Monthly', 1]] as const) {
+    await filters.getByRole('button', { name, exact: true }).click();
+    await expect(fixed.locator('.pf-bundle-card')).toHaveCount(0);
+    await expect(fixed.getByRole('heading', { name: 'No bundles match this duration.', exact: true })).toBeVisible();
+    await expect(page.locator('.pf-result-count')).toHaveText('Showing 0 of 1 bundle');
+    await page.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
+    await expect(filters.getByRole('button')).toHaveCount(4);
+    await expect(filters.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(unlimited.getByRole('listitem')).toHaveCount(plannedCount);
+    await expect(unlimited.getByText('Coming soon', { exact: true })).toHaveCount(plannedCount);
+    await expect(unlimited.getByRole('button')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
+    await expect(filters.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(fixed.locator('.pf-bundle-card')).toHaveCount(0);
+    await expect(fixed.getByRole('heading', { name: 'No bundles match this duration.', exact: true })).toBeVisible();
+  }
+  await filters.getByRole('button', { name: 'All bundles', exact: true }).click();
+  await expect(fixed.locator('.pf-bundle-card')).toHaveCount(1);
+  await expect(fixed.locator('.pf-bundle-card')).toHaveAttribute('data-bundle-id', 'flex');
+  await expect(fixed.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true })).toBeEnabled();
+  expect(state.mutations).toEqual([]); expect(weeklyOnly.mutations).toEqual([]);
 });
 
 test('signed-out Usage says "New to PasoFi" once and still offers bundles', async ({ page }) => {
@@ -149,7 +174,7 @@ test('fixed cards put the exact validity above the allowance and keep its unit w
     const kicker = (await card.locator('.pf-plan-name').boundingBox())!;
     const figure = (await card.getByRole('heading').boundingBox())!;
     expect(kicker.y + kicker.height).toBeLessThanOrEqual(figure.y + 1);
-    const colours = await card.locator('h3').evaluate(figure => [getComputedStyle(figure).color, getComputedStyle(figure.querySelector('span')!).color]);
+    const colours = await card.getByRole('heading').evaluate(figure => [getComputedStyle(figure).color, getComputedStyle(figure.querySelector('span')!).color]);
     expect(colours[1]).toBe(colours[0]);
   }
 });

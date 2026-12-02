@@ -78,7 +78,7 @@ async function fixture(page: Page) {
 test.describe('narrow hotspot catalogue', () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   for (const { width, cash } of [{ width: 320, cash: false }, { width: 390, cash: true }]) {
-    test(`shows all five bundles above the navigation at ${width}×700`, async ({ page }, testInfo) => {
+    test(`keeps all six bundles and shared controls usable at ${width}×700`, async ({ page }, testInfo) => {
       const { capabilities, mutations } = await fixture(page);
       await page.setViewportSize({ width, height: 700 });
       await page.goto(`${origin}/connect`);
@@ -104,6 +104,8 @@ test.describe('narrow hotspot catalogue', () => {
         await expect(row.getByRole('heading')).toHaveText(`${plan.data} GB`);
         await expect(row.getByText(`${plan.days} days`, { exact: true })).toBeVisible();
         await expect(row.locator('.pf-bundle-price')).toHaveText(plan.price);
+        expect(await row.locator('.pf-bundle-price strong > span').evaluateAll(parts => parts.every(part =>
+          part.getBoundingClientRect().height <= parseFloat(getComputedStyle(part).lineHeight) + 1)), 'price digits must stay on one line').toBe(true);
       }
 
       const expectAllRowsInView = async () => {
@@ -135,6 +137,20 @@ test.describe('narrow hotspot catalogue', () => {
       await sort.selectOption('price-desc');
       await expect(rows.first()).toHaveAccessibleName('75 GB 30 days');
       await catalogue.getByRole('button', { name: 'Weekly', exact: true }).click();
+      await expect(rows).toHaveCount(2);
+      const disclosure = await catalogue.locator('.pf-catalogue-options').elementHandle();
+      const sharedSort = await sort.elementHandle();
+      const filterLabels = await catalogue.getByRole('group', { name: 'Bundle duration' }).getByRole('button').allTextContents();
+      await catalogue.getByRole('tab', { name: 'Unlimited Bundles', exact: true }).click();
+      expect(await disclosure!.evaluate(element => element.isConnected && (element as HTMLDetailsElement).open)).toBe(true);
+      expect(await sharedSort!.evaluate(element => element.isConnected)).toBe(true);
+      await expect(sort).toBeVisible();
+      await expect(sort).toHaveValue('price-desc');
+      expect(await catalogue.getByRole('group', { name: 'Bundle duration' }).getByRole('button').allTextContents()).toEqual(filterLabels);
+      await expect(catalogue.locator('.pf-result-count')).toHaveText('Showing 1 of 6 bundles');
+      await expect(catalogue.getByRole('listitem', { name: '7 days', exact: true })).toBeVisible();
+      await expect(pause).toHaveCount(1);
+      await catalogue.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
       await expect(rows).toHaveCount(2);
       await catalogue.getByRole('button', { name: 'All bundles', exact: true }).click();
       await options.click();
