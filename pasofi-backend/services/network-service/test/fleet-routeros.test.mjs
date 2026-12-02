@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {chmodSync,symlinkSync,writeFileSync} from 'node:fs';
+import https from 'node:https';
 import {FleetRouter,configuredFleet,normalizeValues,validateFleetRows} from '../dist/fleet-routeros.js';
 import {fleetFixture} from './fleet-fixture.mjs';
 
-test('fleet adapter verifies the enrolled serial and writes only exact allowlisted settings over trusted HTTPS',{timeout:30000},async()=>{
+test('fleet adapter verifies the enrolled serial and writes only exact allowlisted settings over direct trusted HTTPS',{timeout:30000},async(t)=>{
  const fixture=await fleetFixture(),{state,config}=fixture;
  try {
+  t.mock.method(https.globalAgent,'addRequest',()=>assert.fail('Private router fleet traffic must bypass the shared HTTPS agent'));
   const router=new FleetRouter(config),before=await router.snapshot();
   assert.equal(before.device.serial,config.expectedSerial);assert.equal(before.targets.length,5);
   for(const target of before.targets){assert.match(target.target.revision,/^[a-f0-9]{64}$/);assert.equal(target.target.fields.length,Object.keys(target.target.values).length);}
