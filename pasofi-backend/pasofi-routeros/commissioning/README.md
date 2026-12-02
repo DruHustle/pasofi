@@ -4,7 +4,7 @@ The [19 November G0 readback](K0_G0_MERCUSYS_PLAN.md) showed a live link to CPE1
 
 ## Current K0/G0 design intake
 
-The [K0/G0 port plan](K0_G0_MERCUSYS_PLAN.md) identifies K2 as Cambium `XV2-2T0-30029C`. Confirm its physical uplink and guest forwarding on K0 before accepting the K2 path. Validate the design with `node pasofi-backend/pasofi-routeros/commissioning/topology.mjs` and use the serial-pinned router baseline for any commissioning changes. Use G0 as the Goromonzi NAS and verify its customer path independently of K0.
+The [K0/G0 port plan](K0_G0_MERCUSYS_PLAN.md) identifies K2 as Cambium `XV2-2T0-30029C`. Bench readback puts K2 on K0 ether5 and K1 on ether2, both carrying VLAN 20. Verify paid guest forwarding before accepting either path. Validate the design with `node pasofi-backend/pasofi-routeros/commissioning/topology.mjs` and use the serial-pinned router baseline for any commissioning changes. Use G0 as the Goromonzi NAS and verify its customer path independently of K0.
 
 
 This package uses a **private inspected router baseline** to prepare a
@@ -151,7 +151,7 @@ replacement plan; do not remove an observed route merely to satisfy validation.
 
 ## Keep customer and management paths separate
 
-**G0 live safety interlock (19 November):** `field-wiring-gate.mjs` now rejects G0 guest-bridge plans unconditionally while `ether2` carries CPE1 on the existing management `bridge`, `ether4` remains unidentified and the only enabled HotSpot is on a separate pilot bridge whose Wi-Fi member is inactive. This prevents an operator from treating the current CPE Ethernet link as a verified customer HotSpot. Do not bypass the gate or relocate the pilot HotSpot to the management bridge. First design/verify an independently recoverable management path and isolated customer bridge/VLAN, confirm the CPE receiving path and G0's unique Oracle NAS identity, then update the gate with accepted on-site evidence. The **G0_FIRST_CONTACT.rsc** collector is read-only and prints explicitly limited RADIUS/WireGuard metadata, never secrets; its output contains private network information and must not be posted publicly.
+**G0 live safety interlock (19 November):** `field-wiring-gate.mjs` now rejects G0 guest-bridge plans unconditionally while `ether2` carries CPE1 on the existing management `bridge`, `ether4` remains unidentified and the path to the receiving access points remains unqualified. In the 2 December bench readback, both the LAN and pilot profiles were active with RADIUS accounting configured. This prevents an operator from treating the current CPE Ethernet link as a verified customer HotSpot. Do not bypass the gate or relocate the pilot HotSpot to the management bridge. First design/verify an independently recoverable management path and isolated customer bridge/VLAN, confirm the CPE receiving path and G0's unique Oracle NAS identity, then update the gate with accepted on-site evidence. The **G0_FIRST_CONTACT.rsc** collector is read-only and prints explicitly limited RADIUS/WireGuard metadata, never secrets; its output contains private network information and must not be posted publicly.
 
 
 The validator preserves the baseline's management bridge, WAN, recovery and

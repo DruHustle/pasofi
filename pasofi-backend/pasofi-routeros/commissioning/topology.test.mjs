@@ -44,6 +44,8 @@ test('reject obsolete diagrams and premature HotSpot/customer go',()=>{
   wrongK2Radio:d=>{d.sites[0].nodes.find(n=>n.label==='K2').device='Tenda OS3 5GHz 12dBi outdoor CPE';},
   wrongK2Identity:d=>{d.sites[0].nodes.find(n=>n.label==='K2').managementName='XV2-2T0-3000F6';},
   assumedK2Port:d=>{d.sites[0].ports[1].physicalVerified=true;},
+  outdatedBenchK2Port:d=>{d.wiringEvidence.kuwadzanaBench.taggedUplinks.K2='ether3';},
+  assumedBenchCustomerForwarding:d=>{d.wiringEvidence.kuwadzanaBench.customerForwardingQualified=true;},
   claimRadioPass:d=>{d.sites[0].nodes.find(n=>n.label==='K3').physicalVerified=true;},
   g0AssumedK0:d=>{d.sites[1].gateway.upstream='K0:LAN4';},
   g0WrongWAN:d=>{d.sites[1].gateway.wan=null;},

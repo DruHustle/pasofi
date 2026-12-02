@@ -154,7 +154,7 @@
           "physicalVerified": false
         }
       ],
-      "notes": "Starlink -> K0 WAN. The port plan is LAN1/ether2 -> K1 hAP lite; LAN2/ether3 -> K2; LAN3/ether4 -> K3 Tenda OS3; LAN4/ether5 empty. K2 is the Cambium AP observed in cnMaestro. Its K0 port, guest VLAN forwarding and phone acceptance require live verification."
+      "notes": "The ports array records the prior site design. On the bench, K0 VLAN 20 is active on ether2 to K1 and ether5 to K2. Record client forwarding and paid service separately."
     },
     {
       "slug": "goromonzi",
@@ -389,6 +389,13 @@
     "radioQualified": false,
     "hotspotQualified": false,
     "customerGo": false,
-    "observedG0RouterReadback": "partial-wan-lan-dhcp-bridges-hotspot-radius-wg-2026-11-19; complete serial and Oracle NAS comparison pending"
+    "observedG0RouterReadback": "partial-wan-lan-dhcp-bridges-hotspot-radius-wg-2026-11-19; complete serial and Oracle NAS comparison pending",
+    "kuwadzanaBench": {
+      "observedOn": "2026-12-02",
+      "gateway": "K0",
+      "vlanId": 20,
+      "taggedUplinks": { "K1": "ether2", "K2": "ether5" },
+      "customerForwardingQualified": false
+    }
   }
 }

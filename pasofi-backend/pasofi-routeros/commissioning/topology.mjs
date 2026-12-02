@@ -11,6 +11,11 @@ export function validateTargetTopology(d){
  must(d?.schemaVersion===2&&d.status==='design-unverified'&&d.releaseGate==='physical-acceptance-required','must_remain_non_activating');
  const e=d.wiringEvidence;
  must(e?.kind==='owner-reported'&&e.routerConfigReadback===false&&e.radioQualified===false&&e.hotspotQualified===false&&e.customerGo===false,'must_not_claim_live_acceptance');
+ const bench=e.kuwadzanaBench;
+ must(bench?.observedOn==='2026-12-02'&&bench.gateway==='K0'&&bench.vlanId===20&&
+  bench.taggedUplinks?.K1==='ether2'&&bench.taggedUplinks?.K2==='ether5'&&
+  Object.keys(bench.taggedUplinks).length===2&&bench.customerForwardingQualified===false,
+  'k0_bench_vlan_readback_must_match_observed_uplinks');
  must(d.sites?.length===2,'two_logical_sites_required');
  const k=d.sites.find(s=>s.slug==='kuwadzana'),g=d.sites.find(s=>s.slug==='goromonzi');
  must(k&&g&&d.sites.every(s=>['kuwadzana','goromonzi'].includes(s.slug)),'unexpected_site');
