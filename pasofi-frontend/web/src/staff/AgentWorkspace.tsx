@@ -42,7 +42,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   }, [loaded, busy, pending, delivery, capabilities?.invoices, capabilities?.invoiceEmail, capabilities?.invoiceSms]);
   const live = useRef(false), savedPayload = useRef<SalePayload | null>(null), printCleanup = useRef<(() => void) | null>(null), owner = `staff:${staff.staffId}`;
   const siteAllowsCash = (site: Site) => capabilities?.demo === true || site.cashSalesApproved === true;
-  const siteId = pending && savedPayload.current ? savedPayload.current.siteId : sellingSiteId(sites, selectedSiteId, siteAllowsCash);
+  const siteId = pending && savedPayload.current ? savedPayload.current.siteId
+    : sellingSiteId(sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined);
   const siteCashApproved = sites.some(site => site.id === siteId && site.enabled !== false && siteAllowsCash(site));
   const digitalOwner = useRef('');
   digitalOwner.current = staff.staffId + ':' + staff.version;

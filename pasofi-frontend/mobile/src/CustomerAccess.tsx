@@ -82,7 +82,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const agentPurchaseAvailable = capabilities.staffSales && capabilities.receiptPairing;
   const agentCashPairingAvailable = agentPurchaseAvailable && capabilities.agentCashPairing === true;
   const onlineCheckout = tab === 'purchase';
-  const showPurchaseOptions = !upgradeRequired && (onlineCheckout || (tab === 'receipt' && (agentCashPairingAvailable || referencePending)));
+  const showPurchaseOptions = !upgradeRequired && (onlineCheckout || (tab === 'receipt' && (agentPurchaseAvailable || referencePending)));
   const [bundleListUnavailable, setBundleListUnavailable] = useState(false);
   const pairingRevision = useRef(0);
   const [methods, setMethods] = useState<PaymentMethod[]>([]), [methodCode, setMethodCode] = useState(''), [methodsLoading, setMethodsLoading] = useState(false);
