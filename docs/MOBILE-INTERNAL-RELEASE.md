@@ -30,15 +30,33 @@ verifies its signature, package and embedded web assets. It retains the AAB and
 receipt without obtaining publisher credentials or creating a Google Play edit.
 `platform=both` can still send the matching iOS build to its internal TestFlight group.
 
-Download the raw `upload.aab` artifact and the receipt in
-`internal-android-<source_sha>-<build_number>` from the same successful run.
-Check `receipt.json` for the expected source SHA, version, build
-number and `signed-not-uploaded`. Compare the SHA-256 of `upload.aab` with
-`artifactSha256`. In Play Console, choose the app's Internal testing track and
+On the computer that will attach the bundle in Play Console, run the handoff
+command with an authenticated GitHub CLI session and Python 3.11 or later.
+Supply the reviewed run ID, source SHA, marketing version, and build counter.
+
+```sh
+python3 scripts/mobile_release/download_android_handoff.py \
+  --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --version "$MARKETING_VERSION" --build-number "$BUILD_NUMBER" \
+  --output "$HOME/Downloads/pasofi-${MARKETING_VERSION}-${BUILD_NUMBER}.aab"
+```
+
+The command downloads the raw bundle and receipt from the same successful
+protected dispatch. It checks GitHub's digests, the signed release receipt,
+and the Android bundle structure before installing the file. It uses read-only
+GitHub access. In Play Console, choose the app's Internal testing track and
 confirm its release summary contains only the intended build before rolling out.
 If the Console also proposes submitting unrelated listing changes, preserve
 the draft and stop before submission. Verify the internal release in Play Console
 and on an eligible tester device.
+
+Play Console also offers Internal App Sharing as a separate tester delivery
+option. It uses a different signing certificate, install links, and a
+device opt-in. Before considering a sharing upload, confirm the approved
+downloaders are restricted by email list in Play Console. The Android Publisher
+API can upload to Internal App Sharing but provides no readback of its audience
+setting. Use the existing Internal testing track for in-place updates to the
+installed track build.
 
 The workflow runs source checks first, then builds, signs, verifies and uploads the
 same artifact. Its protected environment is **mobile-internal**, restricted to main.
