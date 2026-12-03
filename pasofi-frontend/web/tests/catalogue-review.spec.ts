@@ -58,6 +58,7 @@ async function expectTimedBundles(page: Page) {
   await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true })).toHaveCount(0);
   await expect(fixed).toHaveAttribute('aria-selected', 'true');
   const fixedCard = (await catalogue.locator('.pf-bundle-card').first().boundingBox())!;
+  const fixedQuantity = (await catalogue.locator('.pf-bundle-quantity').first().boundingBox())!;
   const quantityStyle = (element: Element) => [element, element.querySelector('span')!].map(part => {
     const style = getComputedStyle(part);
     return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
@@ -87,7 +88,9 @@ async function expectTimedBundles(page: Page) {
   expect(await row.locator('.pf-bundle-quantity').first().evaluate(quantityStyle)).toEqual(fixedType);
   await expect(row.getByRole('heading')).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);
-  await expect(row.locator('.pf-timed-currency')).toHaveText(['USD', 'USD', 'USD', 'USD', 'USD', 'USD']);
+  const timedCard = (await row.getByRole('listitem').first().boundingBox())!;
+  const timedQuantity = (await row.locator('.pf-bundle-quantity').first().boundingBox())!;
+  expect(Math.abs((timedQuantity.x - timedCard.x) - (fixedQuantity.x - fixedCard.x))).toBeLessThanOrEqual(1);
   await expect(row.getByText('Coming soon', { exact: true })).toHaveCount(6);
   await expect(section.getByRole('button')).toHaveCount(0);
   await expect(section.getByRole('link')).toHaveCount(0);
@@ -167,7 +170,7 @@ test('Unlimited uses exact published time-only terms while planned offers cannot
   await expect(revisedCard.locator('.pf-bundle-price strong')).toHaveText('$0.75');
   await expect(revisedCard.getByRole('heading')).toHaveText('45 mins');
   await expect(revisedCard.getByRole('heading').locator('span')).toHaveText('mins');
-  await expect(panel.getByRole('listitem', { name: '2 hours', exact: true }).locator('.pf-timed-currency')).toHaveText('ZAR');
+  await expect(panel.getByRole('listitem', { name: '2 hours', exact: true }).locator('.pf-bundle-price')).toHaveText(/ZAR\s+25\.00/);
   await expect(panel.getByRole('listitem')).toHaveCount(7);
   await expect(panel.getByText('Coming soon', { exact: true })).toHaveCount(5);
   await expect(panel.getByRole('listitem', { name: '1 day', exact: true }).getByRole('button')).toHaveCount(0);

@@ -61,6 +61,16 @@ async function expectTimedBundles(page: Page) {
   expect(sizes.every(box => Math.abs(box.width - fixedCard.width) <= 1)).toBe(true);
   expect(sizes.every(box => Math.abs(box.height - fixedCard.height) <= 1)).toBe(true);
   expect(sizes.every(box => box.labelOverflow <= 1)).toBe(true);
+  if (!preview) {
+    const offsets = await row.getByRole('listitem').evaluateAll(cards => cards.map(card => {
+      const center = (selector: string) => {
+        const bounds = card.querySelector(selector)!.getBoundingClientRect();
+        return bounds.top + bounds.height / 2;
+      };
+      return Math.abs(center('.pf-bundle-quantity') - center('.pf-timed-coming-soon'));
+    }));
+    expect(offsets.every(offset => offset <= 2)).toBe(true);
+  }
   await row.focus(); await expect(row).toBeFocused();
   if (preview && (await page.locator('.mobile-app').count() > 0 || (page.viewportSize()?.width ?? 0) < 700)) {
     expect(await row.evaluate(element => ({
