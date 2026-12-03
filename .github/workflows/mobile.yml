@@ -127,7 +127,9 @@ jobs:
     # Preserve the current Intel qualification environment by default. The
     # standard xcode-27 runner is an explicit, separate manual qualification.
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}
-    timeout-minutes: 55
+    # A cold Intel run spent the old 55-minute job budget in the first
+    # Release build. Leave headroom for archive and configured simulator checks.
+    timeout-minutes: 120
     env:
       PASOFI_IOS_TOOLCHAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain || 'current' }}
     steps:
@@ -233,6 +235,7 @@ jobs:
           mkdir -p native-build
           cp ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved native-build/ios-package-resolved.json
       - name: Compile unsigned Release simulator app
+        timeout-minutes: 65
         run: |
           # Stripe's source package prints analytics payloads under DEBUG.
           # Compile the tested simulator build in Release, with API still unconfigured.
@@ -245,7 +248,7 @@ jobs:
             -disablePackageRepositoryCache -disableAutomaticPackageResolution \
             -scmProvider system \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
-            DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO build
+            DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO -showBuildTimingSummary build
           cmp native-build/ios-package-resolved.json ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Verify simulator executable and report its checksum
         run: |
@@ -260,6 +263,7 @@ jobs:
             echo 'required=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Archive unsigned iPhoneOS Release with production web assets
+        timeout-minutes: 45
         if: steps.device_archive.outputs.required == 'true'
         env:
           VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
@@ -272,7 +276,7 @@ jobs:
             -clonedSourcePackagesDirPath "$PASOFI_SWIFTPM_DIRECTORY/SourcePackages" \
             -packageCachePath "$PASOFI_SWIFTPM_DIRECTORY/Cache" -disablePackageRepositoryCache \
             -disableAutomaticPackageResolution -scmProvider system ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= archive
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= -showBuildTimingSummary archive
           cmp native-build/ios-package-resolved.json ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Verify physical iOS archive identity and architecture
         if: steps.device_archive.outputs.required == 'true'
@@ -356,6 +360,7 @@ jobs:
           retention-days: 3
 
       - name: Compile and retain the HTTPS-configured iPhone simulator Release
+        timeout-minutes: 35
         id: configured
         env:
           VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
@@ -368,7 +373,7 @@ jobs:
             -packageCachePath "$PASOFI_SWIFTPM_DIRECTORY/Cache" -disablePackageRepositoryCache \
             -disableAutomaticPackageResolution -scmProvider system CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO \
-            PASOFI_SIMULATOR_ENTITLEMENTS="$PWD/ios/Tests/SimulatorKeychain.entitlements" build
+            PASOFI_SIMULATOR_ENTITLEMENTS="$PWD/ios/Tests/SimulatorKeychain.entitlements" -showBuildTimingSummary build
           app="native-build/ios/Build/Products/Release-iphonesimulator/App.app"
           # Simulator securityd reads Xcode's link-time simulated entitlements.
           # Reject a build that merely carries an after-the-fact signature.
