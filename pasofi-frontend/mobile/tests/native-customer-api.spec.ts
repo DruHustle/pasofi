@@ -175,6 +175,34 @@ test('failed Android return setup offers web sign-in without a code transfer', a
   await expect(page.getByText('Preparing the secure sign-in return…')).toHaveCount(0);
 });
 
+test('iOS shows a working web fallback when the sign-in page fails to open', async ({ page, configuredBaseURL }) => {
+  const issuer = 'https://id.pasofi.test/';
+  await page.route(issuer + '.well-known/openid-configuration', route => route.fulfill({
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
+      response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] },
+  }));
+  const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+    : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: 'pasofi_apple_test_client' } })
+    : reply({ error: 'not_authenticated' }, 401), {
+    authenticate: async () => { throw Error('Synthetic native browser failure'); },
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  const webLink = signIn.getByRole('link', { name: 'Open PasoFi on the web' });
+  const button = signIn.getByRole('button', { name: 'Sign in', exact: true });
+  await expect(button).toBeEnabled();
+  await expect(webLink).toHaveCount(0);
+  await button.click();
+  await expect(signIn.getByRole('status')).toHaveText('The sign-in page could not be opened.');
+  await expect(webLink).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
+  await expect(button).toBeEnabled();
+  expect(calls.filter(call => call.method === 'authenticate')).toHaveLength(1);
+  expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
+});
+
 for (const platform of ['ios', 'android'] as const) {
   test(`${platform} managed browser callback returns to protected history and the verified account email`, async ({page,configuredBaseURL})=>{
     const issuer='https://id.pasofi.test/', callback='com.onesa.pasofi.identity://login/callback';

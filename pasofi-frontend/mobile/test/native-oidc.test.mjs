@@ -93,6 +93,12 @@ for (const [platform, redirect] of [['ios',callback],['android',callback],['ios'
     await assert.rejects(finishNativeSignIn(registration,platform,alternate+'?code=x&state='+auth.get('state'),storage,()=>assert.fail(),fetch));
     assert.equal(exchanges, 0);
     assert.ok(storage.getItem(flowKey));
+    const savedFlow = JSON.parse(storage.getItem(flowKey));
+    storage.setItem(flowKey, JSON.stringify({ ...savedFlow, created: Date.now() - 15 * 60 * 1000 }));
+    await assert.rejects(finishNativeSignIn(registration, platform, deep, storage, () => assert.fail(), fetch));
+    assert.equal(exchanges, 0);
+    // Completing an email verification or another identity step can take longer than five minutes.
+    storage.setItem(flowKey, JSON.stringify({ ...savedFlow, created: Date.now() - 10 * 60 * 1000 }));
     let received;
     assert.equal(
       await finishNativeSignIn(

@@ -12,8 +12,9 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const platform=nativePlatform();
   const direct=Boolean(managedReturnReady && native && platform && native[platform]);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [attempt, setAttempt] = useState(0);
+  const [browserFailed, setBrowserFailed] = useState(false);
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage('');
+    const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage(''); setBrowserFailed(false);
     api<{ origin: string | null; handoff?: boolean; native?: NativeRegistration }>('/api/onesa/availability', { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) {
         setAvailable(value.origin === mobileApiOrigin);
@@ -32,7 +33,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   },[resumeRegistration,available,direct,loading]);
   async function openBrowser(reauthenticate: boolean) {
     if (busy || !available || !mobileApiOrigin || !direct || !native || !platform) return;
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); setBrowserFailed(false);
     try {
       const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate});
       if (platform === 'ios') {
@@ -43,17 +44,17 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
         await Browser.open({url});
         setMessage('Complete sign-in in your browser to return to this screen.');
       }
-    } catch { setMessage('Your browser could not be opened. Retry, or open the PasoFi address shown below in your browser.'); }
+    } catch { setBrowserFailed(true); setMessage('The sign-in page could not be opened.'); }
     finally { setBusy(false); }
   }
   return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
     <div className="purchase-head"><h2 id="onesa-app-heading">Sign in</h2><button className="close-button" onClick={close} aria-label="Close sign-in">×</button></div>
     {loading ? <p role="status">Preparing sign-in…</p> : !available || !direct
       ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
-        <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>Retry app sign-in</button></>
       : <><p>PasoFi will reopen this screen when you sign in.</p>
         <button className="primary" disabled={busy} onClick={() => openBrowser(true)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button></>}
     {message && <p role="status">{message}</p>}
+    {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}
   </section>;
 }

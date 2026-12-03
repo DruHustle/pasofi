@@ -6,6 +6,7 @@ import type { CustomerTab } from './CustomerAccess';
 export const callback = 'com.onesa.pasofi.identity://login/callback';
 export const verifiedCallback = 'https://pasofi.mobile.onesa.eu/native/onesa-callback.html';
 export const flowKey = 'pasofi-native-oidc-v1';
+const signInLifetimeMs = 15 * 60 * 1000;
 export type NativeRegistration = { issuer: string; audience: string; ios: string | null; android: string | null; verifiedCallback?: string; renewal?: boolean };
 export type Platform = 'ios' | 'android';
 type Flow = {
@@ -114,7 +115,7 @@ export function pendingNativeDestination(storage: Storage): CustomerTab | null {
     if (
       flow &&
       Date.now() >= flow.created &&
-      Date.now() - flow.created < 300000 &&
+      Date.now() - flow.created < signInLifetimeMs &&
       destinations.has(flow.destination)
     )
       return flow.destination;
