@@ -207,7 +207,8 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     });
     await openCheckout(page,configuredBaseURL);
     await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
-    await expect(page.getByRole('heading',{name:`Pay securely with ${platform==='ios'?'Apple Pay':'Google Pay'} or card`})).toBeVisible();
+    const methods = page.getByRole('list', { name: 'Available payment methods' });
+    await expect(methods.getByRole('listitem')).toHaveText([platform === 'ios' ? 'Apple Pay' : 'Google Pay', 'Card']);
     const statusReadsBeforeSheet=verifiedStatusCalls;
     await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
     const confirming=page.getByRole('button',{name:'Confirming payment…',exact:true});
@@ -399,7 +400,7 @@ test('mobile refuses to discard a saved quote when a provider payment attempt ex
     if (path === `/api/orders/${orderId}/expire-unused`) { closures++; expect(method).toBe('POST'); expect(route.request().postDataJSON()).toEqual({}); await reply({ error: 'payment_attempt_exists' }, 409); return true; }
     return false;
   });
-  await openCheckout(page, configuredBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByRole('button', { name: 'Review a fresh quote' })).toHaveCount(0);
+  await openCheckout(page, configuredBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0); await expect(page.getByRole('button', { name: 'Review a fresh quote' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Retry this checkout safely' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(orderKeys).toHaveLength(2); expect(new Set(orderKeys).size).toBe(1);
 });
 
@@ -413,7 +414,10 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
     if (path === '/api/payments/methods') { await reply({ enabled: true, methods: [{ code: 'mock', name: 'Mock provider', currency: 'USD', minMinor: 1, maxMinor: 100000 }] }); return true; }
     if (path === '/api/recovery/status') { await reply({ configured: false }); return true; }
     if (path === '/api/orders' && method === 'POST') { orderKeys.push(route.request().headers()['idempotency-key']); await reply({ order: { id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 60_000).toISOString() } }); return true; }
-    if (path === `/api/orders/${orderId}/checkout`) { await reply({ attemptId: entitlementId, state: 'unknown', redirectUrl: null, simulation: true }); return true; }
+    if (path === `/api/orders/${orderId}/checkout`) {
+      expect(route.request().postDataJSON()).toEqual({ siteId, methodCode: 'mock' });
+      await reply({ attemptId: entitlementId, state: 'unknown', redirectUrl: null, simulation: true }); return true;
+    }
     return false;
   });
   await page.setViewportSize({ width: 360, height: 780 });
@@ -440,8 +444,7 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
-  await expect(page.locator('.purchase-location')).toContainText('Configured test site');
-  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
   expect(orderKeys).toHaveLength(1);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
   // Returning from the app's screens remounts checkout, so the price is confirmed again.

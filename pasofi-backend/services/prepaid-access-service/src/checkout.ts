@@ -57,7 +57,10 @@ function offered(adapters:PaymentAdapter[],ecocashOpen:boolean):Offered[]{
  const list:Offered[]=[];
  for(const adapter of adapters){
   if(adapter instanceof StripeAdapter)list.push({adapter,item:stripeMethod(adapter.config),siteQualified:siteId=>adapter.config.siteIds.has(siteId)});
-  else if(adapter instanceof EcoCashCheckoutAdapter){if(ecocashOpen)list.push({adapter,item:ECOCASH_METHOD,siteQualified:siteId=>adapter.config.siteIds.has(siteId.toLowerCase())});}
+  else if(adapter instanceof EcoCashCheckoutAdapter&&ecocashOpen){
+   const item=adapter.config.live?{...ECOCASH_METHOD,minimumAmount:'1.00'}:ECOCASH_METHOD;
+   list.push({adapter,item,siteQualified:siteId=>adapter.config.siteIds.has(siteId.toLowerCase())});
+  }
   else if(adapter.provider==='mock')list.push({adapter,item:{active:true,code:'MOCKPAY',name:'Simulated payment',currencies:['USD'],minimumAmount:'0.01',maximumAmount:'10000000.00'},siteQualified:()=>true});
  }
  return list;

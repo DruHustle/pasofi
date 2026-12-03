@@ -338,7 +338,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     Thread.sleep(forTimeInterval: 0.5)
                     continue
                 }
-                let card = text(app, "Card or mobile wallet", exact: true)
+                let card = text(app, "Card", exact: true)
                 let limits = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Provider limits:")).firstMatch
                 if card.exists && card.isHittable && limits.exists && limits.isHittable {
                     print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method and provider limits are visible; no order, pairing, payment or wallet authorization was attempted.")

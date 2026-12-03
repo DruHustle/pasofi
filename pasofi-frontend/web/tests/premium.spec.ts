@@ -11,7 +11,7 @@ const products = [
   { id: 'fortnight', price_minor: 500, currency: 'USD', byte_limit: '35000000000', validity_seconds: 1209600 },
   { id: 'month', price_minor: 1000, currency: 'USD', byte_limit: '75000000000', validity_seconds: 2592000 },
 ];
-const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
+const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 /** Isolated API responses. No paid provider, public account, or router is contacted. */
@@ -45,7 +45,7 @@ async function fixture(page: Page, options: { guest?: boolean; queued?: boolean;
     if (path === '/api/orders') return json(route, { customerId, orders: [] });
     if (path === '/api/receipt-pairings' && request.method() === 'POST') {
       state.pairings++;
-      const selection = request.postDataJSON(); expect(selection.siteId).toBe(siteId); expect(products.some(item => item.id === selection.bundleId)).toBe(true);
+      const selection = request.postDataJSON(); expect(products.some(item => item.id === selection.bundleId)).toBe(true); expect(selection).toEqual({ bundleId: selection.bundleId });
       return json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 600000).toISOString() } }, 201);
     }
     if (path === `/api/receipt-pairings/${pairingId}`) return json(route, { status: 'pending' });
@@ -298,7 +298,7 @@ test('cash reference keeps the selected terms through a lost response, reload an
     if (req.method() === 'GET') return json(route, { status: cancelled ? 'cancelled' : 'pending' });
     const body = req.postDataJSON(); requests.push({ key: req.headers()['idempotency-key'], body });
     if (requests.length === 1) return route.abort();
-    return json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 300000).toISOString(), status: 'pending', quote: { bundleId: body.bundleId, siteId, siteName: 'Kuwadzana test hotspot', priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800 } }, replayed: true });
+    return json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 300000).toISOString(), status: 'pending', quote: { bundleId: body.bundleId, siteId: null, siteName: null, priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800 } }, replayed: true });
   });
   await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click();
   await page.getByRole('button', { name: 'Create private pairing code' }).click();
@@ -306,8 +306,9 @@ test('cash reference keeps the selected terms through a lost response, reload an
   await expect(page.getByLabel('Cash bundle')).toBeDisabled();
   await page.reload();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
-  expect(requests).toHaveLength(2); expect(requests[1]).toEqual(requests[0]); expect(requests[0].body).toEqual({ bundleId: 'flex', siteId });
-  await expect(page.getByText('Kuwadzana test hotspot · FLEX · $1.00')).toBeVisible();
+  expect(requests).toHaveLength(2); expect(requests[1]).toEqual(requests[0]); expect(requests[0].body).toEqual({ bundleId: 'flex' });
+  await expect(page.locator('.pairing-card')).toContainText('FLEX · $1.00');
+  await expect(page.locator('.pairing-card')).not.toContainText('Kuwadzana');
   await page.getByRole('button', { name: 'Cancel unpaid reference' }).click();
   await expect(page.getByLabel('Cash bundle')).toBeEnabled();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);

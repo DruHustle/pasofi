@@ -21,17 +21,6 @@ export function validAgentCheckout(value: unknown): value is AgentCheckoutIntent
 export function sameAgentCheckout(a: AgentCheckoutIntent | undefined | null, b: AgentCheckoutIntent | undefined | null) {
   return (!a && !b) || (!!a && !!b && a.id === b.id && a.code === b.code);
 }
-export function parseAgentCheckout(value: string): AgentCheckoutIntent | null {
-  const raw = value.trim();
-  const match = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/i.exec(raw);
-  if (match) return { id: match[1].toLowerCase(), code: match[2] };
-  // A pasted link is never navigated. Only the public PasoFi checkout origin is accepted.
-  try {
-    const url = new URL(raw);
-    if (url.origin !== 'https://pasofi.mobile.onesa.eu' || url.username || url.password || url.pathname !== '/' || url.search) return null;
-    return intentFromHash(url.hash);
-  } catch { return null; }
-}
 function intentFromHash(hash: string): AgentCheckoutIntent | null {
   if (!hash.startsWith('#checkout?')) return null;
   const query = new URLSearchParams(hash.slice('#checkout?'.length));
@@ -47,7 +36,7 @@ function save(entry: AgentCheckoutEntry): AgentCheckoutEntry {
   changed();
   return storageFailure ?? entry;
 }
-export function rememberAgentCheckout(intent: AgentCheckoutIntent): AgentCheckoutEntry {
+function rememberAgentCheckout(intent: AgentCheckoutIntent): AgentCheckoutEntry {
   if (!validAgentCheckout(intent)) return save({ error: 'invalid_agent_checkout' });
   return save({ intent, ownerId: null, expiresAt: Date.now() + lifetime });
 }

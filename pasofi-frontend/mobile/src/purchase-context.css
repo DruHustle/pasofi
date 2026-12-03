@@ -1,5 +1,0 @@
-.purchase-location { display: grid; gap: 7px; min-width: 0; padding: 12px 14px; border: 1px solid #d2e0d7; border-radius: 12px; background: #f7fafc; }
-.purchase-location > span { color: #36594a; font-size: 13px; font-weight: 600; }
-.purchase-location > strong { color: #103c35; font-size: 16px; }
-.purchase-location > small { display: block; color: #55697a; line-height: 1.5; }
-.purchase-location > p { margin: 0; }

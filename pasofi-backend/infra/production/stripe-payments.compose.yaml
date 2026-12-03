@@ -10,7 +10,7 @@ services:
       STRIPE_PRODUCTION_QUALIFIED: '${STRIPE_PRODUCTION_QUALIFIED:-false}'
       STRIPE_ACCOUNT_ID: '${STRIPE_ACCOUNT_ID:?Set the verified merchant account ID}'
       STRIPE_MERCHANT_COUNTRY: '${STRIPE_MERCHANT_COUNTRY:?Set the actual Stripe merchant country}'
-      STRIPE_MINIMUM_USD_MINOR: '${STRIPE_MINIMUM_USD_MINOR:-50}'
+      STRIPE_MINIMUM_USD_MINOR: '${STRIPE_MINIMUM_USD_MINOR:-100}'
       STRIPE_PUBLISHABLE_KEY: '${STRIPE_PUBLISHABLE_KEY:?Set the matching live publishable key}'
       STRIPE_QUALIFIED_SITE_IDS_JSON: '${STRIPE_QUALIFIED_SITE_IDS_JSON:?Set the reviewed site UUID list}'
       STRIPE_SECRET_KEY_FILE: /run/secrets/stripe_secret_key

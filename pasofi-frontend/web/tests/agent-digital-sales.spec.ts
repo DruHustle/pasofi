@@ -7,6 +7,7 @@ const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', checkoutId = '11111111-11
 const orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff', token = 'S'.repeat(43);
 const handoff = { code: token, url: `https://pasofi.mobile.onesa.eu/#checkout?agentCheckout=${checkoutId}.${token}` };
 const product = { id: 'flex', price_minor: 500, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
+const defaultSite = { id: siteId, name: 'Synthetic agent site', cashSalesApproved: true };
 const staff = { staffId, email: 'synthetic-agent@example.invalid', displayName: 'Synthetic agent', status: 'approved', role: 'agent', siteIds: [siteId], version: 1, mfaEnrolled: true, mfaVerified: true };
 const capabilities = { demo: false, paymentMode: 'sandbox', paymentCheckout: true, staffSales: false, agentDigitalSales: true, agentCheckoutRecovery: true,
   vouchers: false, receiptPairing: false, cashReceiptRecovery: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -15,30 +16,33 @@ const newCheckout = () => ({
   createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 600000).toISOString(), paidAt: null as string | null,
   simulation: true, stockState: 'none', status: 'unclaimed', commission: { basisPoints: 1000, amountMinor: 50, currency: 'USD', state: 'unearned' },
 });
-async function fixture(page: Page) {
-  const state = { staff: { ...staff }, created: false, loseReply: false, selling: true, checkout: newCheckout() };
+async function fixture(page: Page, sites = [defaultSite], cashSales = false) {
+  const state = { staff: { ...staff, siteIds: sites.map(site => site.id) }, created: false, loseReply: false, selling: true, checkout: newCheckout() };
   const calls = { creates: [] as { key: string; body: unknown }[], details: [] as string[], mutations: [] as string[], inventory: 0 };
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (request.method() !== 'GET') calls.mutations.push(path);
-    if (path === '/api/capabilities') return json({ ...capabilities, agentDigitalSales: state.selling });
+    if (path === '/api/capabilities') return json({ ...capabilities, agentDigitalSales: state.selling, staffSales: cashSales });
     if (path === '/api/help') return json({ articles: [] });
     if (path === '/api/session') return json({ error: 'not_authenticated' }, 401);
     if (path === '/api/staff/session') return json(state.staff);
     if (path === '/api/staff/onesa/availability') return json({ origin: null });
     if (path === '/api/staff/password-reset/availability') return json({ enabled: false });
     if (path === '/api/bundles') return json({ products: [product], candidate: false });
-    if (path === '/api/sites' || path === '/api/staff/sites') return json({ sites: [{ id: siteId, name: 'Synthetic agent site' }] });
-    if (path === '/api/staff/inventory') { calls.inventory++; return json({ inventory: [{ agentId: staffId, siteId, siteName: 'Synthetic agent site', bundleId: 'flex', quantity: state.checkout.stockState === 'none' ? 5 : 4 }] }); }
+    if (path === '/api/sites' || path === '/api/staff/sites') return json({ sites });
+    if (path === '/api/staff/inventory') { calls.inventory++; return json({ inventory: sites.map(site => ({ agentId: staffId, siteId: site.id, siteName: site.name, bundleId: 'flex', quantity: state.checkout.stockState === 'none' ? 5 : 4 })) }); }
     if (path === '/api/staff/sales') return json({ sales: [], hasMore: false, nextOffset: null });
     if (path === '/api/staff/cash-shifts') return json({ shifts: [], currencies: ['USD'] });
     if (path === '/api/staff/cash-refunds') return json({ refunds: [] });
     if (path === '/api/staff/agent-checkouts') {
       if (request.method() === 'GET') return json({ checkouts: state.created ? [state.checkout] : [], hasMore: false, nextOffset: null });
       expect(request.method()).toBe('POST');
-      calls.creates.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+      const body = request.postDataJSON() as { siteId: string };
+      calls.creates.push({ key: request.headers()['idempotency-key'], body });
       const replayed = state.created; state.created = true;
+      const location = sites.find(site => site.id === body.siteId);
+      if (!replayed && location) state.checkout.quote = { ...state.checkout.quote, siteId: location.id, siteName: location.name };
       if (state.loseReply) { state.loseReply = false; return route.abort('failed'); }
       return json({ checkout: state.checkout, handoff: state.checkout.status === 'unclaimed' ? handoff : null, replayed });
     }
@@ -50,7 +54,7 @@ async function fixture(page: Page) {
   });
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeEnabled();
+  if (sites.length === 1) await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeEnabled();
   return { state, calls };
 }
 const selected = (page: Page) => page.locator('[aria-label="Selected card or wallet sale"]');
@@ -58,6 +62,29 @@ async function create(page: Page) {
   await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
 }
+
+test('multi-site agents choose the location for shifts, cash sales and payment links', async ({ page }) => {
+  const goromonzi = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', name: 'Goromonzi', cashSalesApproved: true };
+  const { calls } = await fixture(page, [{ ...defaultSite, name: 'Kuwadzana' }, goromonzi], true);
+  const cash = page.getByRole('combobox', { name: 'Sale site', exact: true });
+  const digital = page.getByRole('combobox', { name: 'Digital sale site', exact: true });
+  const shift = page.getByRole('combobox', { name: 'Shift site', exact: true });
+  for (const picker of [cash, digital, shift]) {
+    await expect(picker.locator('option')).toHaveCount(3);
+    await expect(picker).toHaveValue('');
+  }
+  await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check();
+  await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
+  for (const picker of [cash, digital, shift]) await picker.selectOption(goromonzi.id);
+  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
+  await page.getByRole('button', { name: 'Refresh shifts' }).click();
+  for (const picker of [cash, digital, shift]) await expect(picker).toHaveValue(goromonzi.id);
+  await create(page);
+  expect(calls.creates[0].body).toEqual({ siteId: goromonzi.id, bundleId: 'flex' });
+  await expect(selected(page)).toContainText('Goromonzi');
+});
 
 for (const width of [390, 1280]) test(`agent creates a customer link and QR without charging or adding shift cash at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 });

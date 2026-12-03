@@ -12,6 +12,56 @@ HELPER = runpy.run_path(str(ROOT / "pasofi-frontend/mobile/scripts/installed-che
 FIXTURE = Path(__file__).with_name("fixtures") / "installed-android-guest-fragments.xml"
 
 
+
+class EmulatorLauncherAnrTests(unittest.TestCase):
+    def dialog(self, title="Pixel Launcher isn't responding", package="android"):
+        return [ET.Element("node", {"text": title, "package": package, "bounds": "[1,1][30,10]"}),
+                ET.Element("node", {"text": "Close app", "package": package, "bounds": "[5,10][25,30]",
+                                    "resource-id": "android:id/aerr_close", "enabled": "true", "clickable": "true"})]
+
+    def test_only_hosted_android_framework_launcher_dialog_is_dismissed(self):
+        adb = Mock(return_value="emulator-5554\n")
+        dismiss = HELPER["dismiss_emulator_launcher_anr"]
+        with patch.dict(dismiss.__globals__, {"adb": adb}):
+            with patch.dict("os.environ", {"GITHUB_ACTIONS": "false"}):
+                self.assertFalse(dismiss(self.dialog()))
+            with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
+                self.assertFalse(dismiss(self.dialog("PasoFi isn't responding")))
+                self.assertFalse(dismiss(self.dialog(package="com.onesa.pasofi")))
+                nodes = self.dialog()
+                nodes[1].set("resource-id", "android:id/aerr_wait")
+                self.assertFalse(dismiss(nodes))
+                adb.assert_not_called()
+                adb.return_value = "R52T12345\n"
+                self.assertFalse(dismiss(self.dialog()))
+                adb.assert_called_once_with("get-serialno")
+                adb.reset_mock()
+                adb.return_value = "emulator-5554\n"
+                self.assertTrue(dismiss(self.dialog()))
+                self.assertEqual(adb.call_args_list, [call("get-serialno"), call("shell", "input", "tap", "15", "20")])
+
+    def test_repeated_launcher_overlay_does_not_pass_or_extend_account_check(self):
+        observe = HELPER["account_return_state"]
+        recovery = Mock(return_value=True)
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 1, 2, 60]
+        with patch.dict(observe.__globals__, {"time": clock, "dismiss_emulator_launcher_anr": recovery,
+                        "adb": Mock(return_value="topResumedActivity=com.onesa.pasofi/.MainActivity"),
+                        "screen": Mock(return_value=self.dialog())}):
+            with self.assertRaisesRegex(RuntimeError, "did not expose the account handoff"):
+                observe()
+        recovery.assert_called_once()
+
+    def test_dismissal_must_be_followed_by_a_real_handoff(self):
+        observe = HELPER["account_return_state"]
+        recovery = Mock(side_effect=[True])
+        handoff = [ET.Element("node", {"text": "Enter a sign-in code", "bounds": "[1,1][30,10]"})]
+        with patch.dict(observe.__globals__, {"dismiss_emulator_launcher_anr": recovery,
+                        "adb": Mock(return_value="topResumedActivity=com.onesa.pasofi/.MainActivity"),
+                        "screen": Mock(side_effect=[self.dialog(), handoff])}):
+            observe()
+        recovery.assert_called_once()
+
 class InstalledAndroidGuestTests(unittest.TestCase):
     def setUp(self):
         self.nodes = list(ET.parse(FIXTURE).getroot().iter("node"))
@@ -35,11 +85,11 @@ class InstalledAndroidGuestTests(unittest.TestCase):
 
     def test_form_labels_alone_do_not_establish_card_eligibility(self):
         nodes = [ET.Element("node", {"text": label, "bounds": "[1,1][20,20]"})
-                 for label in ("Purchase site", "Payment method", "Card or mobile wallet")]
+                 for label in ("Purchase site", "Payment method", "Card")]
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
         nodes.append(ET.Element("node", {"text": "Provider limits: ", "bounds": "[1,21][20,40]"}))
         self.assertTrue(HELPER["card_eligibility_ready"](nodes))
-        nodes[2].set("text", "Card or mobile wallet unavailable")
+        nodes[2].set("text", "Card unavailable")
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
 
     def payment_nodes(self):
@@ -47,6 +97,34 @@ class InstalledAndroidGuestTests(unittest.TestCase):
 
     def chrome_nodes(self):
         return list(ET.parse(FIXTURE.with_name("installed-android-fixed-chrome.xml")).getroot().iter("node"))
+
+    def test_catalogue_search_reverses_at_terms_and_reaches_the_weekly_filter(self):
+        chrome = self.chrome_nodes()
+        next(node for node in chrome if node.get("text") == "Account navigation").set("text", "Main navigation")
+        # At the end of the installed catalogue WebView reported no Buy control
+        # descendants under the Fixed Bundles panel, but exposed the terms control.
+        end = chrome + [ET.Element("node", {"text": "Service terms, refunds & privacy", "bounds": "[17,448][303,494]"})]
+        start = chrome + [ET.Element("node", {"text": "Weekly", "bounds": "[158,272][216,317]"})]
+        scan = HELPER["scan_catalogue"]
+        adb = Mock()
+        with patch.dict(scan.__globals__, {"adb": adb}):
+            toward_start = scan(end, False)
+            self.assertTrue(toward_start)
+            self.assertTrue(scan(chrome, toward_start))
+            self.assertFalse(scan(start, toward_start))
+        self.assertEqual(adb.call_args_list, [
+            call("shell", "input", "swipe", "4", "316", "4", "425", "600"),
+            call("shell", "input", "swipe", "4", "316", "4", "425", "600"),
+            call("shell", "input", "swipe", "4", "316", "4", "207", "600"),
+        ])
+
+    def test_catalogue_search_waits_without_a_verified_viewport(self):
+        adb, sleep = Mock(), Mock()
+        scan = HELPER["scan_catalogue"]
+        with patch.dict(scan.__globals__, {"adb": adb, "time": Mock(sleep=sleep)}):
+            self.assertTrue(scan([], True))
+        adb.assert_not_called()
+        sleep.assert_called_once_with(1)
 
     def positioned_review(self, offset=40):
         # Positioning model combines the historical checkout controls with the
@@ -57,7 +135,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
             node.set("bounds", f"[{x1},{y1 + offset}][{x2},{y2 + offset}]")
         return self.chrome_nodes() + nodes
 
-    def native_options(self, label="Card or mobile wallet"):
+    def native_options(self, label="Card"):
         view = ET.Element("node", {"class": "android.widget.ListView", "package": "com.onesa.pasofi",
                                    "bounds": "[20,230][300,390]"})
         ET.SubElement(view, "node", {"text": label, "class": "android.widget.CheckedTextView",

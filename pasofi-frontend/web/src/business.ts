@@ -7,7 +7,7 @@ export type { AllowanceTerms, CamelAllowanceTerms, AllowanceType } from './allow
 export type Capabilities = {
   allowanceContractVersion?: 2;
   demo: boolean; paymentMode: 'disabled' | 'mock' | 'sandbox' | 'production';
-  paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; cashReceiptRecovery?: boolean;
+  paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
   routerFleet?: boolean; routerFleetWrite?: boolean;

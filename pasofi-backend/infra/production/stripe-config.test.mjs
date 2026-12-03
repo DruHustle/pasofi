@@ -26,7 +26,7 @@ test('actual Compose merge adds explicit provider egress only to prepaid and kee
  assert.deepEqual(Object.keys(prepaid.networks).sort(),['database','services','stripe_egress']);
  assert.equal(prepaid.networks.stripe_egress.gw_priority,1);assert.equal(prepaid.ports?.length??0,0);
  assert.equal(prepaid.environment.PAMOFI_PAYMENTS_ENABLED,'false');assert.equal(prepaid.environment.STRIPE_PRODUCTION_QUALIFIED,'false');
- assert.equal(prepaid.environment.STRIPE_MINIMUM_USD_MINOR,'50');
+ assert.equal(prepaid.environment.STRIPE_MINIMUM_USD_MINOR,'100');
  const merchantMinimum=render(true,{...env,STRIPE_MINIMUM_USD_MINOR:'100'});assert.equal(merchantMinimum.status,0,merchantMinimum.stderr);
  assert.equal(JSON.parse(merchantMinimum.stdout).services['prepaid-access'].environment.STRIPE_MINIMUM_USD_MINOR,'100');
  assert.equal(prepaid.environment.PAMOFI_CUSTOMER_NETWORK_ENABLED,'false');assert.equal(prepaid.environment.PAMOFI_RADIUS_QUALIFIED,'false');

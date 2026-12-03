@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {api, ApiError} from '../api';
 import {type Staff, type Site, cashListUrl,finishMutation, localDate, messageFor, mutationIntent} from '../business';
+import {sellingSiteId} from './selling-site';
 
 type RefundOption = {siteId:string;siteName:string;currency:string};
 type Shift = {id:string;refundOnly?:boolean;agentId:string;siteId:string;currency:string;openingMinor:string;openedAt:string;closedAt:string|null;countedMinor:string|null;expectedMinor:string;differenceMinor:string|null;closeNote:string|null;saleCount:string;salesMinor:string;commissionMinor:string;refundsMinor:string;commissionReversedMinor:string};
@@ -10,11 +11,12 @@ function amount(value:string) { if(!/^\d{1,11}(?:\.\d{1,2})?$/.test(value))throw
 export default function CashShifts({staff,selling}:{staff:Staff;selling:boolean}) {
  const [shifts,setShifts]=useState<Shift[]>([]),[sites,setSites]=useState<Site[]>([]),[currencies,setCurrencies]=useState<string[]>([]);
  const [refundOptions,setRefundOptions]=useState<RefundOption[]>([]),[refund,setRefund]=useState<RefundOption|null>(null);
- const [siteId,setSiteId]=useState(''),[currency,setCurrency]=useState(''),[opening,setOpening]=useState('0.00');
+ const [selectedSiteId,setSiteId]=useState(''),[currency,setCurrency]=useState(''),[opening,setOpening]=useState('0.00');
  const [closing,setClosing]=useState<Shift|null>(null),[counted,setCounted]=useState(''),[note,setNote]=useState('');
  const [draft,setDraft]=useState<Draft|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [activeOnly,setActiveOnly]=useState(false),[nextCursor,setNextCursor]=useState<string|null>(null),[canFilter,setCanFilter]=useState(false);
  const live=useRef(false),owner=`staff:${staff.staffId}`;
+ const siteId=sellingSiteId(sites,selectedSiteId);
  async function verify() { const current=await api<Staff>('/api/staff/session');if(current.staffId!==staff.staffId||current.version!==staff.version||current.role!==staff.role||current.status!=='approved')throw new ApiError(401,'staff_changed'); }
  async function refresh(active=activeOnly,before:string|null=null) {
   await verify();
@@ -27,7 +29,7 @@ export default function CashShifts({staff,selling}:{staff:Staff;selling:boolean}
   setCanFilter(result.nextCursor!==undefined);setNextCursor(result.nextCursor??null);setActiveOnly(active);
   const options=result.refundOptions??[];
   setRefundOptions(options);setRefund(selected=>options.find(option=>option.siteId===selected?.siteId && option.currency===selected.currency)??null);
-  setCurrencies(result.currencies);setSites(locations.sites);setCurrency(value=>value||result.currencies[0]||'');setSiteId(value=>value||locations.sites[0]?.id||'');
+  setCurrencies(result.currencies);setSites(locations.sites);setCurrency(value=>value||result.currencies[0]||'');
  }
  async function showPage(active:boolean,before:string|null=null){
   const previousFilter=activeOnly;
@@ -44,7 +46,7 @@ export default function CashShifts({staff,selling}:{staff:Staff;selling:boolean}
  async function load() { setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pamofi.operation:${owner}:cash-shift`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setShifts([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);} }
  useEffect(()=>{live.current=true;void load();return()=>{live.current=false;};},[staff.staffId,staff.version]);
  async function submit(event:React.FormEvent) {
-  event.preventDefault();if(busy||!confirmed)return;
+  event.preventDefault();if(busy||!confirmed||(!draft&&!closing&&!refund&&(!selling||!siteId||!currency)))return;
   let request:Draft;
   if(!draft && closing && note.trim().length<10){setMessage('Enter a reconciliation note of at least 10 characters.');return;}
   try{request=draft??(closing?{path:`/api/staff/cash-shifts/${closing.id}/close`,body:{countedMinor:amount(counted),note:note.trim()}}:{path:'/api/staff/cash-shifts',body:{siteId:refund?.siteId??siteId,currency:refund?.currency??currency,openingMinor:amount(opening),...(refund?{refundOnly:true as const}:{})}});}catch(error){setMessage((error as Error).message);return;}
@@ -73,7 +75,7 @@ export default function CashShifts({staff,selling}:{staff:Staff;selling:boolean}
   {message&&<p role="status" className="feedback">{message}</p>}
   {staff.role==='agent'&&<form className="form-grid" onSubmit={submit}><h4>{draft?'Recover saved shift request':closing?'Close cash shift':refund?'Open refund-only shift':'Open cash shift'}</h4>
    {!draft&&!closing&&!refund&&refundOptions.length>0&&<div><p>An approved refund needs a cash shift. Count the cash available for the return.</p>{refundOptions.map(option=><button type="button" className="secondary" key={option.siteId+option.currency} disabled={busy} onClick={()=>{setRefund(option);setConfirmed(false);setOpening('0.00');}}>Open refund shift for {option.siteName} · {option.currency}</button>)}</div>}
-   {draft?<p className="notice">The original request is saved. Retry it without opening a second shift or changing your counted cash.</p>:<fieldset disabled={busy} onChange={()=>setConfirmed(false)}>{closing?<><p>{sites.find(site=>site.id===closing.siteId)?.name??closing.siteId} · {closing.currency}</p><label>Counted cash<input required inputMode="decimal" value={counted} onChange={event=>setCounted(event.target.value)}/></label><label>Reconciliation note<textarea required minLength={10} maxLength={500} value={note} onChange={event=>setNote(event.target.value)}/></label></>:<>{refund?<p>{refund.siteName} · {refund.currency} · Refunds only</p>:<><label>Shift site<select required value={siteId} onChange={event=>setSiteId(event.target.value)}>{sites.map(site=><option key={site.id} value={site.id}>{site.name}</option>)}</select></label><label>Shift currency<select required value={currency} onChange={event=>setCurrency(event.target.value)}>{currencies.map(value=><option key={value}>{value}</option>)}</select></label></>}<label>Opening cash float<input required inputMode="decimal" value={opening} onChange={event=>setOpening(event.target.value)}/></label></>}</fieldset>}
+   {draft?<p className="notice">The original request is saved. Retry it without opening a second shift or changing your counted cash.</p>:<fieldset disabled={busy} onChange={()=>setConfirmed(false)}>{closing?<><p>{sites.find(site=>site.id===closing.siteId)?.name??closing.siteId} · {closing.currency}</p><label>Counted cash<input required inputMode="decimal" value={counted} onChange={event=>setCounted(event.target.value)}/></label><label>Reconciliation note<textarea required minLength={10} maxLength={500} value={note} onChange={event=>setNote(event.target.value)}/></label></>:<>{refund?<p>{refund.siteName} · {refund.currency} · Refunds only</p>:<><label>Shift site<select required value={siteId} onChange={event=>setSiteId(event.target.value)}><option value="">Choose a site</option>{sites.map(site=><option key={site.id} value={site.id} disabled={site.enabled===false}>{site.name}</option>)}</select></label><label>Shift currency<select required value={currency} onChange={event=>setCurrency(event.target.value)}>{currencies.map(value=><option key={value}>{value}</option>)}</select></label></>}<label>Opening cash float<input required inputMode="decimal" value={opening} onChange={event=>setOpening(event.target.value)}/></label></>}</fieldset>}
    <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/>{draft?'I am retrying the saved request without changing the cash count.':'I have counted the cash and confirm this amount.'}</label>
    <button className="primary" disabled={busy||!confirmed||(!draft&&!closing&&!refund&&(!selling||!siteId||!currency))}>{draft?'Retry saved shift request':closing?'Confirm counted cash and close':refund?'Confirm refund-only shift':'Open shift'}</button>{refund&&!draft&&!closing&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setRefund(null);setConfirmed(false);}}>Cancel refund shift</button>}{closing&&!draft&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setClosing(null);setConfirmed(false);}}>Keep shift open</button>}
   </form>}

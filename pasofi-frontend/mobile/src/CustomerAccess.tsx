@@ -1,6 +1,6 @@
 import AllowanceUpgrade from './AllowanceUpgrade';
 import { allowanceDataLabel, isTimeOnly, validProduct, type AllowanceTerms, type CamelAllowanceTerms } from './business';
-import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, parseAgentCheckout, readAgentCheckout, rememberAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
+import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, readAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, usesNativeCustomerApi } from './api';
 import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, type CustomerSession } from './session';
@@ -9,15 +9,17 @@ import { RecoverySetup } from './Recovery';
 import NetworkAccess from './NetworkAccess';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
-import { type InvoiceDelivery, invoiceIdPattern, defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
+import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
 import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveUsage';
 import CustomerActivity from './CustomerActivity';
-import { PurchaseLocation, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
+import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import './customer-premium.css';
 
 type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; activated_at: string | null; revoked_at: string | null; start_by: string } & AllowanceTerms;
-type Pairing = { id: string; code: string; expiresAt: string; status?: string; quote?: AgentCheckoutQuote };
+type CashPairingDetails = { bundleId: string; siteId?: string }; // Site is present only on saved legacy requests.
+type CashPairingQuote = Pick<AgentCheckoutQuote, 'bundleId' | 'priceMinor' | 'currency' | 'validitySeconds'> & CamelAllowanceTerms & { siteId: string | null; siteName: string | null };
+type Pairing = { id: string; code: string; expiresAt: string; status?: string; quote?: CashPairingQuote | null };
 type Receipt = { sale: { id: string; siteName: string; bundleId: string; priceMinor: number; currency: string; validitySeconds: number; startBy: string; simulation: boolean; payment?: CashEvidence } & CamelAllowanceTerms; voucher: { id: string; code: string; state: string } };
 type Order = { id: string; bundle_id: string; price_minor: number; currency: string; status: string; quote_expires_at: string; agentCheckout?: AgentCheckoutSource | null };
 // payerMsisdn is the customer's own EcoCash number, kept only in this tab's
@@ -32,8 +34,8 @@ function paymentUnavailableMessage(value: PaymentMethods) {
   if (value.unavailableReason === 'amount_below_minimum' && validCurrency && Number.isSafeInteger(value.minimumMinor) && value.minimumMinor! > 0) return `Online payments start at ${money(value.minimumMinor!, value.currency)}.`;
   if (value.unavailableReason === 'amount_above_maximum' && validCurrency && Number.isSafeInteger(value.maximumMinor) && value.maximumMinor! > 0) return `This bundle exceeds the online payment limit of ${money(value.maximumMinor!, value.currency)}.`;
   if (value.unavailableReason === 'currency_not_supported') return 'No online payment method supports this bundle’s currency.';
-  if (value.unavailableReason === 'site_not_qualified') return 'Online payments are not available for this purchase location.';
-  return 'No online payment method is currently available for this bundle and location.';
+  if (value.unavailableReason === 'site_not_qualified') return 'Online payments are unavailable for this bundle right now.';
+  return 'No online payment method is currently available for this bundle.';
 }
 type PaymentStatus = { order: Order; attempts: { id: string; state: string; failureCode?: string | null }[]; entitlementId: string | null; simulation: boolean; fulfillmentState: 'unconfirmed' | 'fulfilled' | 'reversed' | 'pending_review'; entitlementRevokedAt: string | null; safeToRequote?: boolean };
 const belowCardMinimumMessage = 'This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.';
@@ -74,11 +76,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null);
-  const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [bundleId, setBundleId] = useState(selectedBundle?.id ?? requestedBundleId ?? ''), [siteId, setSiteId] = useState('');
+  const [products, setProducts] = useState<Product[]>([]), [bundleId, setBundleId] = useState(selectedBundle?.id ?? requestedBundleId ?? ''), [siteId, setSiteId] = useState('');
   const [publicPurchaseContext, setPublicPurchaseContext] = useState<PurchaseContext | null>(null);
   const [referencePending, setReferencePending] = useState(false);
   const agentPurchaseAvailable = capabilities.staffSales && capabilities.receiptPairing;
-  const showPurchaseOptions = !upgradeRequired && (tab === 'purchase' || (tab === 'receipt' && agentPurchaseAvailable));
+  const agentCashPairingAvailable = agentPurchaseAvailable && capabilities.agentCashPairing === true;
+  const onlineCheckout = tab === 'purchase';
+  const showPurchaseOptions = !upgradeRequired && (onlineCheckout || (tab === 'receipt' && (agentPurchaseAvailable || referencePending)));
   const [bundleListUnavailable, setBundleListUnavailable] = useState(false);
   const pairingRevision = useRef(0);
   const [methods, setMethods] = useState<PaymentMethod[]>([]), [methodCode, setMethodCode] = useState(''), [methodsLoading, setMethodsLoading] = useState(false);
@@ -86,7 +90,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [methodsUnavailable, setMethodsUnavailable] = useState('');
   const [order, setOrder] = useState<Order | null>(null), [payment, setPayment] = useState<PaymentStatus | null>(null), [redirectUrl, setRedirectUrl] = useState('');
   const [checkoutPending, setCheckoutPending] = useState(false);
-  const [agentEntry, setAgentEntry] = useState<AgentCheckoutEntry | null>(readAgentCheckout), [agentLink, setAgentLink] = useState('');
+  const [agentEntry, setAgentEntry] = useState<AgentCheckoutEntry | null>(readAgentCheckout);
   const [agentPreview, setAgentPreview] = useState<AgentCheckoutPreview | null>(null), [agentPreviewLoading, setAgentPreviewLoading] = useState(false), [agentPreviewError, setAgentPreviewError] = useState(''), [agentPreviewAttempt, setAgentPreviewAttempt] = useState(0);
   const [savedPurchase, setSavedPurchase] = useState<PurchaseDetails | null>(null);
   const purchaseDetails = useRef<PurchaseDetails | null>(null), orderRecord = useRef<Order | null>(null);
@@ -97,21 +101,19 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
   const [stripePayment,setStripePayment]=useState<StripePayment|null>(null);
   const [payerMsisdn, setPayerMsisdn] = useState(''), [ecocashPayment, setEcocashPayment] = useState<EcoCashPayment | null>(null);
-  const [invoiceDelivery, setInvoiceDelivery] = useState<InvoiceDelivery>(() => defaultInvoiceDelivery(capabilities));
+  const [invoiceDelivery, setInvoiceDelivery] = useState<InvoiceDelivery>({ channel: 'download' });
   const [catalogueLoaded, setCatalogueLoaded] = useState(false), [catalogueLoading, setCatalogueLoading] = useState(true), [catalogueError, setCatalogueError] = useState(false), [catalogueAttempt, setCatalogueAttempt] = useState(0), [recoveryReminder, setRecoveryReminder] = useState(false);
-  const restoredMethod = useRef(''), savedOrderLookup = useRef(0), invoiceChoiceExplicit = useRef(false);
+  const restoredMethod = useRef(''), savedOrderLookup = useRef(0);
   const [signout, setSignout] = useState(false), [agreed, setAgreed] = useState(false), [leaving, setLeaving] = useState(false);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null);
   const profileRevision = useRef(0);
   const previousInitialTab = useRef(initialTab), previousBundle = useRef(selectedBundle?.id ?? requestedBundleId ?? null);
-  const purchaseSiteLocked = agentMode || referencePending || !!order || checkoutPending || !!savedPurchase;
-  const purchaseContext = usePurchaseContext({ owner, sessionLoading: loading, active: !purchaseSiteLocked && (tab === 'receipt' || tab === 'purchase'), channel: tab === 'receipt' ? 'cash' : 'online', publicContext: publicPurchaseContext, attempt: catalogueAttempt, invalid: invalidateAccount });
-  const purchaseSiteId = purchaseSiteLocked ? savedPurchase?.siteId ?? agentQuote?.siteId ?? siteId : purchaseContext.selection?.status === 'ready' ? purchaseContext.selection.site.id : '';
-  const purchaseSiteName = agentQuote?.siteName ?? pairing?.quote?.siteName ?? sites.find(site => site.id === purchaseSiteId)?.name;
-  useEffect(() => {
-    if (!loading && !busy && !order && !checkoutPending && !invoiceChoiceExplicit.current) setInvoiceDelivery(defaultInvoiceDelivery(capabilities));
-  }, [loading, busy, order?.id, checkoutPending, capabilities.invoices, capabilities.invoiceEmail, capabilities.invoiceSms]);
+  const purchaseSiteLocked = agentMode || !!order || checkoutPending || !!savedPurchase;
+  const purchaseContext = usePurchaseContext({ owner, sessionLoading: loading, active: !purchaseSiteLocked && onlineCheckout, publicContext: publicPurchaseContext, attempt: catalogueAttempt, invalid: invalidateAccount });
+  const purchaseSiteId = purchaseSiteLocked
+    ? savedPurchase?.siteId ?? agentQuote?.siteId ?? (order || checkoutPending ? siteId : '')
+    : purchaseContext.selection?.status === 'ready' ? purchaseContext.selection.site.id : '';
   function selectTab(next: CustomerTab, selection = bundleId) { setTab(next); onNavigate?.(next, selection); }
   function buyData() { if (onBuyData) onBuyData(); else selectTab(capabilities.staffSales && capabilities.receiptPairing ? 'receipt' : 'purchase'); }
   useEffect(() => {
@@ -148,14 +150,6 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       .finally(() => { if (!controller.signal.aborted && isCurrent(revision)) setAgentPreviewLoading(false); });
     return () => controller.abort();
   }, [agentIntent?.id, agentIntent?.code, loading, checkoutPending, order?.id, referencePending, agentPreviewAttempt, owner]);
-  function openAgentLink(event: React.FormEvent) {
-    event.preventDefault();
-    if (busy || purchaseDetails.current || orderRecord.current || referencePending) { setMessage('Your earlier purchase is still saved. Check its verified status before opening another agent checkout.'); return; }
-    const intent = parseAgentCheckout(agentLink);
-    setAgentLink(''); setAgreed(false);
-    if (!intent) { setAgentEntry({ error: 'invalid_agent_checkout' }); return; }
-    setAgentEntry(rememberAgentCheckout(intent)); selectTab('purchase');
-  }
   function adoptPurchase(details: PurchaseDetails) {
     if (details.agentCheckout && (!validAgentCheckout(details.agentCheckout) || !validAgentQuote(details.agentQuote) || details.agentQuote.bundleId !== details.bundleId || details.agentQuote.siteId !== details.siteId || details.methodCode !== 'STRIPE_CARD')) throw new ApiError(409, 'agent_checkout_source_mismatch');
     purchaseDetails.current = details; setSavedPurchase(details);
@@ -167,7 +161,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       || (details.agentCheckout && (!details.agentQuote || value.bundle_id !== details.bundleId || value.price_minor !== details.agentQuote.priceMinor || value.currency !== details.agentQuote.currency))) throw new ApiError(409, 'agent_checkout_source_mismatch');
   }
   function clearAgentPurchase() {
-    purchaseDetails.current = null; setSavedPurchase(null); clearAgentCheckout(); setAgentEntry(null); setAgentPreview(null); setAgentLink('');
+    purchaseDetails.current = null; setSavedPurchase(null); clearAgentCheckout(); setAgentEntry(null); setAgentPreview(null);
   }
 
   useEffect(() => {
@@ -193,9 +187,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   function invalidateAccount(expectedOwner?: string) {
     if (expectedOwner && ownerRef.current !== expectedOwner) return;
     orderRecord.current = null; clearAgentPurchase();
-    ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; invoiceChoiceExplicit.current = false; clearSessionSecrets();
+    ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; clearSessionSecrets();
     if (live.current) setSessionProfile(null);
-    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery(defaultInvoiceDelivery(capabilities)); setRecoveryReminder(false); setAgreed(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
+    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setAgreed(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
   }
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
@@ -235,9 +229,19 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     (async () => {
       try {
         const id = await identity(false, true); if (!isCurrent(revision)) return;
-        try { const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`); if (saved) { setCheckoutPending(true); const draft = JSON.parse(JSON.parse(saved).payload) as PurchaseDetails; adoptPurchase(draft); invoiceChoiceExplicit.current = true; setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); restoredMethod.current = draft.methodCode; setBundleId(draft.bundleId); setSiteId(draft.siteId); setMethodCode(draft.methodCode); setCheckoutPending(true); selectTab('purchase', draft.bundleId); setMessage('Your unfinished checkout details were restored. Safely retry or check its verified status before starting another purchase.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
+        try { const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`); if (saved) { setCheckoutPending(true); const draft = JSON.parse(JSON.parse(saved).payload) as PurchaseDetails; adoptPurchase(draft); setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); restoredMethod.current = draft.methodCode; setBundleId(draft.bundleId); setSiteId(draft.siteId); setMethodCode(draft.methodCode); setCheckoutPending(true); selectTab('purchase', draft.bundleId); setMessage('Your unfinished checkout details were restored. Safely retry or check its verified status before starting another purchase.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
         const savedReference = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
-        if (savedReference && agentPurchaseAvailable) { const draft = JSON.parse(JSON.parse(savedReference).payload) as { bundleId: string; siteId: string }; if (draft.bundleId && draft.siteId) { setReferencePending(true); setBundleId(draft.bundleId); setSiteId(draft.siteId); await createReference(id, draft, revision); } else { finishMutation(`customer:${id}`, 'receipt-pairing'); } }
+        if (savedReference && agentPurchaseAvailable) {
+          const draft = JSON.parse(JSON.parse(savedReference).payload) as CashPairingDetails;
+          if (draft.bundleId && (draft.siteId === undefined || draft.siteId)) {
+            setReferencePending(true);
+            setBundleId(draft.bundleId);
+            if (draft.siteId || agentCashPairingAvailable) await createReference(id, draft, revision);
+            else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+          } else {
+            finishMutation(`customer:${id}`, 'receipt-pairing');
+          }
+        }
         let paidId: string | null = null;
         try { paidId = sessionStorage.getItem(`pamofi.operation:customer:${id}:paid-receipt`); } catch { /* History still has the paid invoice. */ }
         if ((!savedReference || !agentPurchaseAvailable) && paidId && invoiceIdPattern.test(paidId)) {
@@ -259,12 +263,21 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     const controller = new AbortController();
     const current = () => live.current && !controller.signal.aborted;
     setCatalogueLoading(true); setCatalogueError(false); setCatalogueLoaded(false); setPublicPurchaseContext(null);
-    Promise.all([api<{ sites: Site[]; purchaseContext?: unknown }>('/api/sites', { signal: controller.signal }), api<{ products: Product[] }>('/api/bundles', { signal: controller.signal })]).then(([locations, catalogue]) => {
-      if (!Array.isArray(locations.sites) || !locations.sites.every(site => site && typeof site.id === 'string' && typeof site.name === 'string') || !Array.isArray(catalogue.products) || !catalogue.products.every(validProduct)) throw Error('invalid_purchase_options');
-      if (current()) { setSites(locations.sites); setPublicPurchaseContext(validPurchaseContext(locations.purchaseContext) ? locations.purchaseContext : null); setProducts(catalogue.products); setCatalogueLoaded(true); setBundleId(value => value || catalogue.products[0]?.id || ''); }
+    const locations = onlineCheckout ? api<{ sites: Site[]; purchaseContext?: unknown }>('/api/sites', { signal: controller.signal }) : null;
+    const catalogue = api<{ products: Product[] }>('/api/bundles', { signal: controller.signal });
+    Promise.all([locations, catalogue]).then(([locationResult, catalogueResult]) => {
+      if (locationResult && (!Array.isArray(locationResult.sites) || !locationResult.sites.every(site => site && typeof site.id === 'string' && typeof site.name === 'string'))) throw Error('invalid_purchase_options');
+      if (!Array.isArray(catalogueResult.products) || !catalogueResult.products.every(validProduct)) throw Error('invalid_purchase_options');
+      if (current()) {
+        const context = locationResult?.purchaseContext;
+        setPublicPurchaseContext(validPurchaseContext(context) ? context : null);
+        setProducts(catalogueResult.products);
+        setCatalogueLoaded(true);
+        setBundleId(value => value || catalogueResult.products[0]?.id || '');
+      }
     }).catch(() => { if (current()) setCatalogueError(true); }).finally(() => { if (current()) setCatalogueLoading(false); });
     return () => controller.abort();
-  }, [catalogueAttempt, showPurchaseOptions]);
+  }, [catalogueAttempt, onlineCheckout, showPurchaseOptions]);
   const accessIds = access.map(item => item.id).join(',');
   useEffect(() => {
     if (!['access', 'history'].includes(tab) || !accessList.current || typeof IntersectionObserver === 'undefined') { setVisibleIds([]); return; }
@@ -355,11 +368,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) { if (isCurrent(revision)) setMessage(customerMessage(error, 'The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
-  async function createReference(id: string, payload: { bundleId: string; siteId: string }, revision: number) {
+  async function createReference(id: string, payload: CashPairingDetails, revision: number) {
     const key = mutationIntent(`customer:${id}`, 'receipt-pairing', payload);
     const result = await api<{ pairing: Pairing }>('/api/receipt-pairings', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload) }).catch(error => {
       if (error instanceof ApiError && ((error.status === 409 && error.code === 'site_or_bundle_unavailable') || (error.status === 400 && error.code === 'cash_selection_required'))) {
-        finishMutation(`customer:${id}`, 'receipt-pairing'); if (isCurrent(revision)) setReferencePending(false);
+        finishMutation(`customer:${id}`, 'receipt-pairing');
+        if (isCurrent(revision)) setReferencePending(false);
       }
       throw error;
     });
@@ -373,12 +387,22 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     if (terminal) finishMutation(`customer:${id}`, 'receipt-pairing');
   }
   async function pair() {
-    if (busy || (!referencePending && (catalogueLoading || catalogueError)) || !agentPurchaseAvailable || !bundleId || !purchaseSiteId) return; const revision = generation.current; setBusy(true); setMessage(''); setReceipt(null);
+    if (busy || (!referencePending && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !bundleId))) return;
+    const revision = generation.current; setBusy(true); setMessage(''); setReceipt(null);
     try {
-      const id = await identity(true);
+      const id = await identity(!referencePending);
       const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
-      const payload = saved ? JSON.parse(JSON.parse(saved).payload) as { bundleId: string; siteId: string } : { bundleId, siteId: purchaseSiteId };
-      setBundleId(payload.bundleId); setSiteId(payload.siteId); setReferencePending(true);
+      if (!saved && referencePending) {
+        setReferencePending(false);
+        setMessage('Your saved cash reference is unavailable.');
+        return;
+      }
+      const payload = saved ? JSON.parse(JSON.parse(saved).payload) as CashPairingDetails : { bundleId };
+      if (!agentCashPairingAvailable && !payload.siteId) {
+        setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+        return;
+      }
+      setBundleId(payload.bundleId); setReferencePending(true);
       await createReference(id, payload, revision);
     } catch (error) { if (isCurrent(revision)) setMessage(customerMessage(error, 'Your cash reference request is saved. Retry it to recover the same code before paying.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
@@ -388,7 +412,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     try {
       const id = await identity();
       await api(`/api/receipt-pairings/${pairing.id}/cancel`, { method: 'POST' });
-      if (isCurrent(revision)) { ++pairingRevision.current; finishMutation(`customer:${id}`, 'receipt-pairing'); setReferencePending(false); setPairingState('cancelled'); setMessage('Unpaid reference cancelled. You can choose another bundle. Its purchase location will be checked automatically.'); }
+      if (isCurrent(revision)) { ++pairingRevision.current; finishMutation(`customer:${id}`, 'receipt-pairing'); setReferencePending(false); setPairingState('cancelled'); setMessage('Unpaid reference cancelled. You can choose another bundle.'); }
     } catch (error) { if (isCurrent(revision)) { setMessage(customerMessage(error)); setNow(Date.now()); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
@@ -457,7 +481,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function checkout(event: React.FormEvent) {
-    event.preventDefault(); if (busy || loading || (!order && !checkoutPending && (catalogueLoading || catalogueError || !purchaseSiteId || (agentMode && !agentReady))) || !capabilities.paymentCheckout || !agreed || !bundleId || !methodCode) return;
+    event.preventDefault(); if (busy || loading || (!order && !checkoutPending && (catalogueLoading || catalogueError || !purchaseSiteId || (agentMode && !agentReady))) || !capabilities.paymentCheckout || !agreed || !bundleId || !(savedPurchase?.methodCode ?? methodCode) || (product && belowOnlineMinimum(product))) return;
     if (!order && !checkoutPending && capabilities.invoices) {
       const error = invoiceDeliveryError(invoiceDelivery);
       if (error) { setMessage(error); return; }
@@ -535,7 +559,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const paymentSettled = !!payment && (payment.safeToRequote === true || ['fulfilled', 'reversed'].includes(payment.fulfillmentState) || (payment.fulfillmentState === 'unconfirmed' && payment.attempts.length > 0 && payment.attempts.every(attempt => ['failed', 'reversed'].includes(attempt.state))));
   const product: Product | undefined = agentQuote ? { id: agentQuote.bundleId, price_minor: agentQuote.priceMinor, currency: agentQuote.currency, validity_seconds: agentQuote.validitySeconds, ...(agentQuote.allowanceType === 'time_only' ? { allowance_type: 'time_only', byte_limit: null } : { allowance_type: 'metered', byte_limit: agentQuote.byteLimit }) } : products.find(item => item.id === bundleId);
   const method = methods.find(item => item.code === methodCode);
-  const methodEligible = (!agentMode || methodCode === 'STRIPE_CARD') && !!product && !!method && product.currency === method.currency && product.price_minor >= method.minMinor && product.price_minor <= method.maxMinor;
+  const minimumApplies = capabilities.paymentMode === 'production' && !order && !checkoutPending;
+  const belowOnlineMinimum = (item: Product) => minimumApplies && item.currency === 'USD' && item.price_minor < 100;
+  // Saved checkout replay uses the original method. Its offer may have left the catalogue.
+  const methodEligible = !!savedPurchase || ((!agentMode || methodCode === 'STRIPE_CARD') && !!product && !belowOnlineMinimum(product) && !!method && product.currency === method.currency && product.price_minor >= method.minMinor && product.price_minor <= method.maxMinor);
   function accessState(item: Entitlement) { if (item.revoked_at) return 'Reversed · unavailable'; if (!isTimeOnly(item) && BigInt(item.consumed_bytes) >= BigInt(item.byte_limit)) return 'Data used up'; if (!item.activated_at) return Date.parse(item.start_by) <= now ? 'Start deadline passed' : 'Queued · not connected'; return Date.parse(item.activated_at) + item.validity_seconds * 1000 <= now ? 'Validity ended' : 'Activated · check hotspot connection below'; }
   const titles: Record<CustomerTab, string> = { access: 'Your internet', wifi: 'My WiFi', history: 'Your activity', voucher: capabilities.vouchers ? 'Redeem a voucher' : 'Vouchers paused', receipt: agentPurchaseAvailable ? 'Buy with an agent' : 'Private receipts', purchase: 'Checkout', recovery: 'Your account' };
   const subtitles: Record<CustomerTab, string> = { access: 'More from every connection.', wifi: 'Your hotspot, your devices, your connection.', history: 'Keep track of your bundles and recent receipts.', voucher: capabilities.vouchers ? 'A code away from your next connection.' : 'Keep your code to redeem when service resumes.', receipt: agentPurchaseAvailable ? 'Pay in cash. Get your data privately.' : 'Review receipts from earlier purchases.', purchase: 'Your bundle. Your preferred way to pay.', recovery: 'Keep your connection close, wherever you go.' };
@@ -575,9 +602,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {!loading && !owner && <div className="notice customer-session-notice"><p>No account is active in this {usesNativeCustomerApi ? 'app' : 'browser'}. Sign in to open your PasoFi account. <button className="text-button" onClick={recovered}>Recover an existing account</button></p>{authEntry}</div>}
     {recoveryReminder && owner && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep access to your bundle.</strong><p>Save your account reference and recovery key before changing devices or {usesNativeCustomerApi ? "clearing this app’s data" : 'clearing this browser'}.</p><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Review recovery details</button></aside>}
     {showPurchaseOptions && <>
-      {catalogueLoading && <p role="status">Loading available bundles and locations…</p>}
-      {catalogueError && <div className="notice"><p role="alert">Available bundles and locations could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
-      {catalogueLoaded && (!sites.length || !products.length) && <div className="notice"><p role="status">{!products.length ? 'No bundles are available to buy yet.' : 'No sales locations are available yet.'} Ask a PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setCatalogueAttempt(value => value + 1)}>Refresh purchase options</button></div>}
+      {catalogueLoading && <p role="status">Loading purchase options…</p>}
+      {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
+      {catalogueLoaded && !products.length && <div className="notice"><p role="status">No bundles are available to buy yet. Ask a PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setCatalogueAttempt(value => value + 1)}>Refresh purchase options</button></div>}
     </>}
     {catalogueLoaded && bundleId && !product && showPurchaseOptions && <p className="notice" role="status">{checkoutPending || order ? 'This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.' : 'The selected bundle is no longer published. Choose an available bundle before continuing.'}</p>}
     {checkoutPending && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>Your checkout is saved</strong><small>Check its status before starting another payment.</small></span><CustomerGlyph name="arrow" /></button>}
@@ -611,19 +638,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'receipt' && !upgradeRequired && <div className={agentPurchaseAvailable ? 'customer-checkout-layout' : undefined}><section className="workspace-card customer-agent-checkout">
       {agentPurchaseAvailable && <><div className="eyebrow">CASH, MADE SIMPLE</div><h3>Receive a private agent receipt</h3><p>Pay an authorized agent in cash. Your voucher arrives privately on this page.</p></>}
-      {!agentPurchaseAvailable ? <div className="notice"><p role="status">Cash purchases are currently paused.</p><button className="secondary" onClick={() => selectTab('history')}>View purchase history</button></div> : <><fieldset className="form-grid customer-cash-fields" disabled={busy || referencePending || catalogueLoading || catalogueError}><PurchaseLocation name={purchaseSiteName} locked={purchaseSiteLocked} selection={purchaseContext.selection} asOf={purchaseContext.asOf} loading={purchaseContext.loading} failed={purchaseContext.failed} retry={() => setCatalogueAttempt(value => value + 1)} disabled={busy || catalogueLoading} /><label>Cash bundle<select value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleOptionLabel(item)}</option>)}</select></label></fieldset><div className="customer-pairing-action"><button type="button" className="primary" disabled={busy || (!referencePending && (catalogueLoading || catalogueError || !product || !purchaseSiteId)) || (!!pairing && pairingState === 'pending' && Date.parse(pairing.expiresAt) > now)} onClick={pair}>Create private pairing code<CustomerGlyph name="arrow" /></button></div>{pairing && <div className="pairing-card"><span>SHOW THIS CODE TO YOUR AGENT</span><strong>{pairing.code}</strong><small>{pairingState === 'pending' && Date.parse(pairing.expiresAt) > now ? `Waiting for your receipt · expires ${localDate(pairing.expiresAt)}` : pairingState === 'ready' ? 'Receipt ready' : pairingState === 'cancelled' ? 'Reference cancelled' : 'Pairing expired · create a new code'}</small>{pairing.quote && <p>{pairing.quote.siteName} · {planName(pairing.quote.bundleId)} · {money(pairing.quote.priceMinor, pairing.quote.currency)}<br />{allowanceDataLabel(pairing.quote)} · {bundleDuration(pairing.quote.validitySeconds)} after connection</p>}{referencePending && <button className="secondary" disabled={busy} onClick={cancelReference}>Cancel unpaid reference</button>}</div>}</>}
+      {!agentCashPairingAvailable && !referencePending ? <div className="notice"><p role="status">{agentPurchaseAvailable ? 'Private cash pairing is temporarily unavailable. Ask a PasoFi agent for help.' : 'Cash purchases are currently paused.'}</p><button className="secondary" onClick={() => selectTab('history')}>View purchase history</button></div> : <><fieldset className="form-grid customer-cash-fields" disabled={busy || referencePending || catalogueLoading || catalogueError}><label>Cash bundle<select value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleOptionLabel(item)}</option>)}</select></label></fieldset><div className="customer-pairing-action"><button type="button" className="primary" disabled={busy || (!referencePending && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !product)) || (!!pairing && pairingState === 'pending' && Date.parse(pairing.expiresAt) > now)} onClick={pair}>{referencePending && !pairing ? 'Retry private pairing' : 'Create private pairing code'}<CustomerGlyph name="arrow" /></button></div>{pairing && <div className="pairing-card"><span>SHOW THIS CODE TO YOUR AGENT</span><strong>{pairing.code}</strong><small>{pairingState === 'pending' && Date.parse(pairing.expiresAt) > now ? `Waiting for your receipt · expires ${localDate(pairing.expiresAt)}` : pairingState === 'ready' ? 'Receipt ready' : pairingState === 'cancelled' ? 'Reference cancelled' : 'Pairing expired · create a new code'}</small>{pairing.quote && <p>{planName(pairing.quote.bundleId)} · {money(pairing.quote.priceMinor, pairing.quote.currency)}<br />{allowanceDataLabel(pairing.quote)} · {bundleDuration(pairing.quote.validitySeconds)} after connection</p>}{referencePending && <button className="secondary" disabled={busy} onClick={cancelReference}>Cancel unpaid reference</button>}</div>}</>}
       {agentPurchaseAvailable && <details className="customer-how"><summary>How paying with cash works</summary><p>For a private receipt in this app, create a pairing code on your own device and show it to the agent. Agree the bundle and pay its exact cash price. The agent confirms receipt of cash before issuing your voucher. Keep this page open; your private receipt appears automatically.</p><ol className="customer-steps"><li><span>1</span><div><strong>Choose your bundle</strong><small>Confirm the price with an authorized agent.</small></div></li><li><span>2</span><div><strong>Pair and pay</strong><small>Show your code, then pay the exact cash amount.</small></div></li><li><span>3</span><div><strong>Redeem and connect</strong><small>Use the voucher delivered privately to this page.</small></div></li></ol>{capabilities.paperCashReceipts === true && <p><strong>Buy without the app</strong> Ask the agent for a paper voucher. You do not need a pairing code or phone number to buy. Keep the code private, then enter it under Redeem a voucher on the PasoFi welcome page.</p>}</details>}{receipt && <div className="private-receipt"><div className="customer-receipt-heading"><CustomerGlyph name="receipt" /><h4>{receipt.sale.simulation ? 'Demo receipt' : 'Your receipt'}</h4></div><p>{receipt.sale.siteName} · {planName(receipt.sale.bundleId)} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</p><p>{allowanceDataLabel(receipt.sale)} · {bundleDuration(receipt.sale.validitySeconds)} · Start by {localDate(receipt.sale.startBy)}</p><p className="cash-evidence">{cashDescription(receipt.sale.payment, receipt.sale.simulation)}</p>{!receipt.voucher.code && <p className="notice">{receipt.voucher.state === 'refunded' ? 'The agent recorded a cash refund for this sale.' : 'This voucher has been withdrawn. A supervisor approved your refund; the agent still needs to return the cash.'}</p>}{receipt.voucher.state === 'redeemed' && <p className="notice">You have already redeemed this voucher. Your bundle is in your account.</p>}{receipt.voucher.code && receipt.voucher.state !== 'redeemed' && Date.parse(receipt.sale.startBy) < now && <p className="notice">The deadline for redeeming this voucher has passed.</p>}<label>Private voucher<input readOnly value={receipt.voucher.code} autoComplete="off" /></label><button className="primary" disabled={busy || !capabilities.vouchers || !receiptVoucherAvailable(receipt, now)} onClick={() => redeem(undefined, receipt.voucher.code)}>Redeem this receipt's voucher</button><small>Receipt reference: {receipt.sale.id}</small>{owner && capabilities.invoices && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} saleId={receipt.sale.id} disabled={busy} />}</div>}
     </section>{agentPurchaseAvailable && <aside className="workspace-card customer-order-summary"><span className="customer-record-icon"><CustomerGlyph name="wifi" /></span><div className="eyebrow">YOUR NEXT BUNDLE</div>{product ? <><h3>{planName(product.id)}</h3><strong className="customer-summary-data">{isTimeOnly(product) ? 'Unlimited data' : <>{allowanceDataLabel(product).slice(0, -3)}<small>GB</small></>}</strong><p>{bundleDuration(product.validity_seconds)} after {isTimeOnly(product) ? 'activation' : 'connection'}</p><div className="customer-summary-price"><span>Cash price</span><strong>{money(product.price_minor, product.currency)}</strong></div><small>Ask the agent for this published bundle. Check the issued receipt before redeeming.</small></> : <><h3>A little more online.</h3><p>Choose your bundle with the agent and check its price before you pay.</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Explore bundles</button>}</>}<div className="customer-private-note"><CustomerGlyph name="shield" /><span>{product && isTimeOnly(product) ? 'Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.' : 'Your bundle time starts when you first connect.'}</span></div></aside>}</div>}
 
     {tab === 'purchase' && !upgradeRequired && <section className="workspace-card customer-payment-card">
-      <details className="notice" open={!!agentEntry && 'error' in agentEntry} hidden={!!order || checkoutPending || (!!agentEntry && 'intent' in agentEntry)}>
-        <summary>Have an agent checkout link?</summary>
-        <form className="form-grid" onSubmit={openAgentLink}>
-          <label>Paste agent checkout link<input type="text" autoComplete="off" spellCheck={false} maxLength={256} value={agentLink} onChange={event => setAgentLink(event.target.value)} disabled={busy || !!order || checkoutPending || referencePending} /></label>
-          <button className="secondary" disabled={busy || !agentLink.trim() || !!order || checkoutPending || referencePending}>Review agent checkout</button>
-        </form>
-        <p>Your agent chooses the bundle and location. You pay privately using your own account.</p>
-      </details>
       {agentEntry && !order && !checkoutPending && <div className="notice customer-agent-offer" role="status">
         <h4>Agent checkout</h4>
         {'error' in agentEntry ? <p>{messageFor(new ApiError(400, agentEntry.error))}</p> : agentPreviewLoading ? <p>Checking your agent’s offer…</p> : agentPreviewError ? <p>{agentPreviewError}</p> : agentPreview ? <>
@@ -639,11 +658,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {!agentMode && capabilities.staffSales && !(agentPurchaseAvailable && capabilities.paymentCheckout) && <div className="cash-path"><span className="customer-record-icon"><CustomerGlyph name="receipt" /></span><h3>Buy from an authorized agent</h3><ol><li>Choose your bundle and confirm its cash price with the agent.</li><li>Show your private pairing code, then pay the agreed cash amount.</li><li>Redeem the voucher in your receipt to add the queued data.</li></ol>{capabilities.receiptPairing && <button className="primary" onClick={() => selectTab('receipt')}>Get a private agent receipt</button>}<p>Time starts after a successful hotspot connection. A cash receipt alone does not connect your device.</p></div>}
       <div className="eyebrow">MORE WAYS TO CONNECT</div><h3>{capabilities.paymentMode === 'mock' ? 'Optional online payment simulation' : 'Online payment options'}</h3>
       {!capabilities.paymentCheckout ? <><p className="notice">Online checkout is not enabled here. Use a voucher from an authorized agent when available.</p><div className="customer-provider-list" aria-label="Payment integrations awaiting activation"><span>EcoCash<small>{capabilities.ecocashCheckout ? 'Unavailable here' : 'Pending'}</small></span><span>InnBucks<small>Pending</small></span><span>Bank & card<small>Pending</small></span></div></> : <>
-        <form className="form-grid" onSubmit={checkout}><fieldset disabled={busy || !!order || checkoutPending || catalogueLoading || catalogueError}><PurchaseLocation name={purchaseSiteName} locked={purchaseSiteLocked} selection={purchaseContext.selection} asOf={purchaseContext.asOf} loading={purchaseContext.loading} failed={purchaseContext.failed} retry={() => setCatalogueAttempt(value => value + 1)} disabled={busy || catalogueLoading} /><label>Bundle<select required disabled={agentMode} value={bundleId} onChange={event => { setBundleId(event.target.value); onNavigate?.('purchase', event.target.value); }}><option value="">Choose a bundle</option>{agentQuote && !products.some(item => item.id === agentQuote.bundleId) && <option value={agentQuote.bundleId}>{planName(agentQuote.bundleId)}</option>}{products.map(item => <option key={item.id} value={item.id}>{bundleOptionLabel(item)}</option>)}</select></label>
-          {product && <div className="summary-tile"><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · One active connection</span>{isTimeOnly(product) && <p>Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.</p>}</div>}
-          <label>Payment method<select required disabled={methodsLoading || methodsFailed || !methods.length} aria-describedby={methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} value={methodCode} onChange={event => setMethodCode(event.target.value)}><option value="">{methodsLoading ? 'Checking payment methods…' : 'Choose method'}</option>{methods.map(item => <option key={item.code} value={item.code}>{item.name}</option>)}</select></label>{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle and location.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}{method && <small>Provider limits: {money(method.minMinor, method.currency)} to {money(method.maxMinor, method.currency)}.</small>}
+        <form className="form-grid" onSubmit={checkout}><fieldset disabled={busy || !!order || checkoutPending || catalogueLoading || catalogueError}><PurchaseContextNotice show={!purchaseSiteLocked && !purchaseSiteId} loading={purchaseContext.loading} retry={() => setCatalogueAttempt(value => value + 1)} /><label>Bundle<select required disabled={agentMode} value={product && belowOnlineMinimum(product) ? '' : bundleId} onChange={event => { setBundleId(event.target.value); onNavigate?.('purchase', event.target.value); }}><option value="">Choose a bundle</option>{agentQuote && !products.some(item => item.id === agentQuote.bundleId) && <option value={agentQuote.bundleId}>{planName(agentQuote.bundleId)}</option>}{products.map(item => <option key={item.id} value={item.id} disabled={belowOnlineMinimum(item)}>{bundleOptionLabel(item)}</option>)}</select></label>
+          {minimumApplies && !methodsUnavailable && <small>Online payments start at $1.00.</small>}{product && <div className="summary-tile"><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · One active connection</span>{isTimeOnly(product) && <p>Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.</p>}</div>}
+          <label>Payment method<select required disabled={methodsLoading || methodsFailed || !methods.length} aria-describedby={methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} value={methodCode} onChange={event => setMethodCode(event.target.value)}><option value="">{methodsLoading ? 'Checking payment methods…' : 'Choose method'}</option>{methods.map(item => <option key={item.code} value={item.code}>{item.code === 'STRIPE_CARD' ? 'Card' : item.name}</option>)}</select></label>{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}{method && <small>Provider limits: {money(method.minMinor, method.currency)} to {money(method.maxMinor, method.currency)}.</small>}
           {methodCode === 'ECOCASH' && <><label>EcoCash number<input type="tel" inputMode="tel" autoComplete="tel" required maxLength={16} value={payerMsisdn} onChange={event => setPayerMsisdn(event.target.value)} aria-describedby="ecocash-pin-note" placeholder="077 123 4567" /></label><small id="ecocash-pin-note">PasoFi never asks for your EcoCash PIN. You approve the charge on your own phone.</small></>}
-          {capabilities.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { invoiceChoiceExplicit.current = true; setInvoiceDelivery(value); setAgreed(false); }} disabled={busy || !!order || checkoutPending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}
+          {capabilities.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { setInvoiceDelivery(value); setAgreed(false); }} disabled={busy || !!order || checkoutPending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}
         </fieldset><label className="check-label"><input type="checkbox" required checked={agreed} onChange={event => setAgreed(event.target.checked)} disabled={busy} />I have reviewed the price, allowance, and validity. {capabilities.paymentMode === 'mock' ? 'This is a simulation.' : 'Payment confirmation does not mean I am connected.'}</label><button className="primary" disabled={busy || loading || (!order && !checkoutPending && (catalogueLoading || catalogueError || !purchaseSiteId || (agentMode && !agentReady))) || !methodEligible || !agreed || paymentBelowMinimum || (!!payment && (payment.fulfillmentState !== 'unconfirmed' || payment.safeToRequote === true))}>{order || checkoutPending ? 'Retry this checkout safely' : 'Prepare checkout'}</button></form>
         {redirectUrl && <a className="primary button-link" href={redirectUrl} target="_blank" rel="noopener noreferrer">Continue to payment provider ↗</a>}
         {ecocashPayment?.awaitingApproval === true && order && <div className="notice customer-ecocash-approval" role="status"><h4>Approve on your phone</h4><p>EcoCash sent a payment prompt to the number ending {ecocashPayment.payerHint}. Approve it there, then check the verified status. Do not pay a second time while this is pending.</p></div>}
@@ -655,7 +674,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           {payment && <p role="status">{payment.safeToRequote === true ? 'Expired unused quote closed. No provider payment was initiated for this order.' : paymentVerified ? `${payment.simulation ? 'Simulated payment' : 'Payment'} verified. Your bundle is queued; internet connection is not yet confirmed.` : payment.fulfillmentState === 'reversed' ? 'Payment reversed. This purchase no longer provides usable access.' : payment.fulfillmentState === 'pending_review' ? 'Payment needs review. Do not pay again while the previous charge and accounted usage are being reconciled.' : paymentBelowMinimum ? belowCardMinimumMessage : `Payment not confirmed. ${payment.attempts.map(attempt => attempt.state.replace(/_/g, ' ')).join(', ') || 'Waiting for a verified provider result.'}`}</p>}
           {owner && capabilities.invoices && paymentVerified && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} orderId={order.id} disabled={busy} />}
           {(!payment || payment.fulfillmentState === 'unconfirmed') && payment?.safeToRequote !== true && <div className="quote-expiry"><p>If this quote expired before a payment was attempted, the service can close it safely. This does not cancel, reverse or restart an existing provider payment.</p><button className="secondary" disabled={busy} onClick={expireUnusedQuote}>Close an expired unused quote</button></div>}
-          {paymentSettled && <button className="secondary" disabled={busy} onClick={() => { orderRecord.current = null; clearAgentPurchase(); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setAgreed(false); restoredMethod.current = ''; invoiceChoiceExplicit.current = false; setInvoiceDelivery(defaultInvoiceDelivery(capabilities)); setMessage('Choose the terms for a new purchase.'); }}>{payment.safeToRequote === true ? 'Review a fresh quote' : 'Review another bundle'}</button>}
+          {paymentSettled && <button className="secondary" disabled={busy} onClick={() => { orderRecord.current = null; clearAgentPurchase(); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setAgreed(false); restoredMethod.current = ''; setInvoiceDelivery({ channel: 'download' }); setMessage('Choose the terms for a new purchase.'); }}>{payment.safeToRequote === true ? 'Review a fresh quote' : 'Review another bundle'}</button>}
         </div>}
     </section>}
 

@@ -11,7 +11,7 @@ async function fixture(page: Page, handle?: (route: Route, path: string) => Prom
     const url = new URL(route.request().url()), path = url.pathname;
     requests.push({ path: path + url.search, method: route.request().method() });
     if (await handle?.(route, path)) return;
-    if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'production', paymentCheckout: true, vouchers: true, receiptPairing: true, staffSales: true, invoices: true, deliverySms: false, networkAccess: false, mobileCookies: false });
+    if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'production', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, invoices: true, deliverySms: false, networkAccess: false, mobileCookies: false });
     if (path === '/api/session') return json(route, { customerId, guest: false });
     if (path === '/api/bundles') return json(route, { products: [{ id: 'mini', price_minor: 50, currency: 'USD', byte_limit: '2000000000', validity_seconds: 259200 }, { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }], candidate: false });
     if (path === '/api/sites') return json(route, { sites: [site], purchaseContext: purchaseContext([site]) });
@@ -82,18 +82,20 @@ test('Activity never renders another customer response or falls back to the old 
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
 });
 
-test('web checkout uses the fresh owned connection instead of the public attribution or a manual site selector', async ({ page }) => {
+test('web checkout routes payments through the fresh owned connection without displaying a purchase location', async ({ page }) => {
   const requests = await fixture(page, async (route, path) => {
     if (path !== '/api/network/session') return false;
     const selection = { status: 'ready', site: secondSite, source: 'network_session' };
     await json(route, { customerId, session: null, purchaseContext: { asOf: new Date().toISOString(), cash: selection, online: selection } }); return true;
   });
   await page.goto('/#checkout');
-  await expect(page.locator('.purchase-location')).toContainText(secondSite.name);
-  await expect(page.locator('.purchase-location')).toContainText('Matched to your PasoFi connection at the last check.');
+  await expect(page.locator('.purchase-location')).toHaveCount(0);
+  await expect(page.getByText(secondSite.name, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
-  expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, 'https://fixture.invalid').searchParams.get('siteId') === secondSite.id)).toBe(true);
+  const methodRequests = requests.filter(request => request.path.startsWith('/api/payments/methods?'));
+  expect(methodRequests.length).toBeGreaterThan(0);
+  expect(methodRequests.every(request => new URL(request.path, 'https://fixture.invalid').searchParams.get('siteId') === secondSite.id)).toBe(true);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -111,4 +113,61 @@ test('web payment-method failure has a deliberate retry and the provider minimum
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('an older cash service preserves an existing reference and creates no default-site reference', async ({ page }) => {
+  const key = 'f7be30da-a66f-4fa9-9bcb-151bec00ff47';
+  const pairingId = 'c5774495-197f-4309-a0db-dcb15a538451';
+  const legacy = { bundleId: 'flex', siteId: site.id };
+  const requests = await fixture(page, async (route, path) => {
+    if (path === '/api/capabilities') {
+      await json(route, { demo: false, paymentMode: 'disabled', paymentCheckout: false,
+        vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: false, mobileCookies: false });
+      return true;
+    }
+    if (path === '/api/receipt-pairings' && route.request().method() === 'POST') {
+      expect(route.request().headers()['idempotency-key']).toBe(key);
+      expect(route.request().postDataJSON()).toEqual(legacy);
+      await json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 300_000).toISOString(), status: 'pending' } });
+      return true;
+    }
+    if (path === `/api/receipt-pairings/${pairingId}`) {
+      await json(route, { status: 'pending' });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/#receipt?bundle=flex');
+  await expect(page.getByText('Private cash pairing is temporarily unavailable.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create private pairing code' })).toHaveCount(0);
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+  const storage = `pamofi.operation:customer:${customerId}:receipt-pairing`;
+  await page.evaluate(({ storage, key, legacy }) => sessionStorage.setItem(storage, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { storage, key, legacy });
+  await page.reload();
+  await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
+  await expect(page.locator('.purchase-location')).toHaveCount(0);
+  expect(requests.filter(request => request.method === 'POST')).toEqual([{ method: 'POST', path: '/api/receipt-pairings' }]);
+});
+
+test('a pending cash code does not supply or block the route for direct checkout', async ({ page }) => {
+  const pairingId = 'c5774495-197f-4309-a0db-dcb15a538451';
+  const requests = await fixture(page, async (route, path) => {
+    if (path === '/api/receipt-pairings' && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ bundleId: 'flex' });
+      await json(route, { pairing: { id: pairingId, code: 'ABCD234567', expiresAt: new Date(Date.now() + 300_000).toISOString(), status: 'pending' } });
+      return true;
+    }
+    if (path === `/api/receipt-pairings/${pairingId}`) {
+      await json(route, { status: 'pending' });
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/#receipt?bundle=flex');
+  await page.getByRole('button', { name: 'Create private pairing code' }).click();
+  await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
+  expect(requests.some(request => request.path === '/api/sites')).toBe(false);
+  await page.evaluate(() => { location.hash = 'checkout?bundle=flex'; });
+  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
+  expect(requests.some(request => request.path === `/api/payments/methods?siteId=${site.id}&bundleId=flex`)).toBe(true);
 });

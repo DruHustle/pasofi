@@ -42,6 +42,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            pasofi-frontend/mobile/package-lock.json
+            pasofi-frontend/mobile/android/**/*.gradle
+            pasofi-frontend/mobile/android/gradle/wrapper/gradle-wrapper.properties
+            pasofi-frontend/mobile/scripts/maven-central-ci.init.gradle
       - name: Install mobile dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Android package tools
@@ -55,7 +61,7 @@ jobs:
       - name: Compile the unsigned Release APK and Android App Bundle
         run: |
           # CI-only headroom for D8 release merging; keep concurrent work bounded.
-          bash android/gradlew -p android --no-daemon --max-workers=2 --no-parallel \
+          bash scripts/gradle-ci.sh --no-daemon --max-workers=2 --no-parallel \
             -Dorg.gradle.jvmargs=-Xmx4g \
             :app:assembleRelease :app:bundleRelease
       - name: Install Google bundletool and validate the unsigned Play input

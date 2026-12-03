@@ -65,7 +65,7 @@ def offered_catalogue_retry(nodes):
 
 
 def card_eligibility_ready(nodes):
-    return (locate("Card or mobile wallet", exact=True, nodes=nodes) is not None
+    return (locate("Card", exact=True, nodes=nodes) is not None
             and locate("Provider limits:", nodes=nodes) is not None)
 
 
@@ -106,6 +106,26 @@ def content_viewport(nodes, navigation_labels=("Main navigation", "Account navig
 
 def review_viewport(nodes):
     return content_viewport(nodes, ("Account navigation",))
+
+
+def scan_catalogue(nodes, toward_start):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    if viewport is None:
+        time.sleep(1)
+        return toward_start
+    # Keep adjacent observations overlapping. Reverse the search at a visible
+    # end marker so an initial fast render or scroll cannot skip Flex forever.
+    if locate("Weekly", exact=True, nodes=nodes):
+        toward_start = False
+    elif locate("Service terms, refunds & privacy", exact=True, nodes=nodes):
+        toward_start = True
+    left, top, _, bottom = viewport
+    x, y = left + 4, (top + bottom) // 2
+    distance = (bottom - top) // 4
+    if distance:
+        end_y = y + distance if toward_start else y - distance
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(end_y), "600")
+    return toward_start
 
 
 def tap_content(label):
@@ -229,7 +249,7 @@ def inspect_payment_method(nodes):
         end = time.monotonic() + 8
         while time.monotonic() < end:
             options = native_payment_options(screen())
-            if locate("Card or mobile wallet", exact=True, nodes=options) is not None:
+            if locate("Card", exact=True, nodes=options) is not None:
                 offered = True
                 break
             time.sleep(0.5)
@@ -241,7 +261,7 @@ def inspect_payment_method(nodes):
         if native_payment_options(current):
             adb("shell", "input", "keyevent", "4")
     if not offered:
-        raise RuntimeError("The native payment options did not expose the offered Card or mobile wallet method")
+        raise RuntimeError("The native payment options did not expose the offered Card method")
     end = time.monotonic() + 8
     while time.monotonic() < end:
         current = screen()
@@ -301,11 +321,34 @@ def account_return_diagnostics():
         print("Could not inspect Android runtime errors: " + type(error).__name__, flush=True)
 
 
+def dismiss_emulator_launcher_anr(nodes):
+    # The disposable Android runner can surface a Pixel Launcher dialog over
+    # a resumed PasoFi activity. Never dismiss a PasoFi ANR or a real device's
+    # dialog, and never treat closing the overlay as app acceptance.
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    framework_nodes = [node for node in nodes if node.get("package") == "android"]
+    if not locate("Pixel Launcher isn't responding", exact=True, nodes=framework_nodes):
+        return False
+    buttons = [node for node in framework_nodes
+               if node.get("resource-id") == "android:id/aerr_close"
+               and node.get("clickable") == "true" and node.get("enabled") == "true"]
+    if len(buttons) != 1:
+        return False
+    point = locate("Close app", exact=True, nodes=buttons)
+    if point is None or re.fullmatch(r"emulator-\d+", adb("get-serialno").strip()) is None:
+        return False
+    print("Clearing the Android runner's Pixel Launcher ANR once; PasoFi handoff must still pass.", flush=True)
+    adb("shell", "input", "tap", str(point[0]), str(point[1]))
+    return True
+
+
 def account_return_state():
     # A cold-start custom-scheme intent can arrive before the WebView has an
     # accessibility root. Wait for the exact activity and its rendered UI,
     # rather than treating a transient null UIAutomator root as a product bug.
     end = time.monotonic() + 60
+    launcher_dismissed = False
     while time.monotonic() < end:
         try:
             activity = adb("shell", "dumpsys", "activity", "activities")
@@ -314,6 +357,9 @@ def account_return_state():
         except Exception:
             resumed = False
         nodes = screen() if resumed else []
+        if not launcher_dismissed and dismiss_emulator_launcher_anr(nodes):
+            launcher_dismissed = True
+            continue  # Inspect a fresh tree; do not extend the existing deadline.
         if any(locate(heading, exact=True, nodes=nodes) for heading in ("Enter a sign-in code", "Accept an account handoff")):
             print("Installed app opened the account handoff form from the OS return intent.", flush=True)
             return
@@ -381,6 +427,7 @@ if __name__ == "__main__":
         selected_online = False
         retried_catalogue = False
         inspected_method_options = False
+        toward_catalogue_start = False
         while time.monotonic() < end:
             nodes = screen()
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
@@ -398,6 +445,12 @@ if __name__ == "__main__":
                 opened_checkout = True
                 print("Installed app selected the published Flex bundle; no checkout was submitted", flush=True)
                 continue
+            if not opened_checkout:
+                if locate("Checking 5 GB for 7 days purchase availability", exact=True, nodes=nodes):
+                    time.sleep(1)
+                else:
+                    toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start)
+                continue
             # The live cash+card deployment opens the agent receipt screen first.
             # Switching the displayed method is read-only; never submit a quote
             # or create a pairing code from this anonymous qualification run.
@@ -410,7 +463,8 @@ if __name__ == "__main__":
             if locate("Online checkout is not enabled here", nodes=nodes):
                 print("Installed app displayed the live disabled-checkout state; no payment was attempted", flush=True)
                 break
-            if (locate("Loading available bundles and locations", nodes=nodes)
+            if (locate("Loading purchase options", nodes=nodes)
+                    or locate("Loading available bundles and locations", nodes=nodes)
                     or locate("Checking payment methods", nodes=nodes)):
                 time.sleep(1)
                 continue

@@ -8,6 +8,7 @@ import DeliveryStatus from './DeliveryStatus';
 import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
 import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
+import { sellingSiteId } from './selling-site';
 
 type Stock = { agentId: string; siteId: string; siteName: string; bundleId: string; quantity: number };
 export type Sale = { id: string; agentId: string; siteId: string; siteName: string; bundleId: string; priceMinor: number; commissionMinor: number; commissionBps: number; currency: string; validitySeconds: number; soldAt: string; startBy: string; delivery: string; simulation: boolean; payment?: CashEvidence } & CamelAllowanceTerms;
@@ -27,7 +28,7 @@ function invalidDelivery(payload: SalePayload): string | null {
 export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [sales, setSales] = useState<Sale[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [siteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
+  const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
   const [delivery, setDelivery] = useState<'receipt' | 'sms' | 'both' | 'paper'>('receipt'), [pairingCode, setPairingCode] = useState(''), [phone, setPhone] = useState('');
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [message, setMessage] = useState('');
   const [receipt, setReceipt] = useState<Receipt | null>(null), [pending, setPending] = useState(false);
@@ -40,6 +41,10 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     if (loaded && !busy && !pending && !invoiceChoiceExplicit.current) setInvoiceDelivery(freshInvoiceDelivery());
   }, [loaded, busy, pending, delivery, capabilities?.invoices, capabilities?.invoiceEmail, capabilities?.invoiceSms]);
   const live = useRef(false), savedPayload = useRef<SalePayload | null>(null), printCleanup = useRef<(() => void) | null>(null), owner = `staff:${staff.staffId}`;
+  const siteAllowsCash = (site: Site) => capabilities?.demo === true || site.cashSalesApproved === true;
+  const siteId = pending && savedPayload.current ? savedPayload.current.siteId
+    : sellingSiteId(sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined);
+  const siteCashApproved = sites.some(site => site.id === siteId && site.enabled !== false && siteAllowsCash(site));
   const digitalOwner = useRef('');
   digitalOwner.current = staff.staffId + ':' + staff.version;
   function refreshDigitalInventory() {
@@ -59,7 +64,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       ]);
       if (!live.current) return;
       setSites(locations.sites); setProducts(catalogue.products); setStock(inventory.inventory); setSales(history.sales); setNextOffset(history.hasMore ? history.nextOffset : null); setLoaded(true);
-      setSiteId(value => value || locations.sites[0]?.id || ''); setBundleId(value => value || catalogue.products[0]?.id || '');
+      setBundleId(value => value || catalogue.products[0]?.id || '');
       const saved = sessionStorage.getItem(`pamofi.operation:${owner}:sale`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as SalePayload;
@@ -73,21 +78,22 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   useEffect(() => { live.current = true; invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); void load(); return () => { live.current = false; printCleanup.current?.(); }; }, [staff.staffId, staff.version]);
   const product = products.find(item => item.id === bundleId), available = stock.find(item => item.siteId === siteId && item.bundleId === bundleId)?.quantity ?? 0;
   async function lookupReference() {
-    if (busy || pending) return;
+    if (busy || pending || !capabilities?.staffSales) return;
     const code = normalizedPairing(pairingCode);
     if (!/^[A-Z2-9]{10}$/.test(code) || !siteId) { setMessage('Choose the sale site and enter the complete customer reference.'); return; }
+    if (!siteCashApproved) return;
     setBusy(true); setConfirmed(false); setCashReference(null); setMessage('');
     try {
       await verify();
       const result = await api<Omit<CashReference, 'code'>>('/api/staff/cash-references/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, siteId }) });
       if (!live.current) return;
       if (result.status !== 'pending' || !result.quote || Date.parse(result.expiresAt) <= Date.now()) { setMessage('This reference is no longer awaiting payment. Ask the customer to check its receipt or create a new reference.'); return; }
+      if (result.quote.siteId !== siteId) { setMessage('The reference could not be verified for this selling location. Refresh and try again.'); return; }
       setCashReference({ ...result, code }); setBundleId(result.quote.bundleId);
-      setMessage('Reference verified. Confirm the displayed bundle and location with the customer before receiving cash.');
+      setMessage('Reference verified. Confirm the bundle and exact amount with the customer before receiving cash.');
     } catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
-  const siteCashApproved=!!capabilities?.demo || sites.find(site=>site.id===siteId)?.cashSalesApproved===true;
   const saleAvailable = (!!capabilities?.staffSales && siteCashApproved && (delivery !== 'paper' || capabilities.paperCashReceipts === true || pending)) || (pending && !!capabilities?.cashReceiptRecovery);
   async function sell(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed || !saleAvailable || (!pending && !product)) return;
@@ -168,10 +174,12 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading your assigned sites…</p>}
     {loaded && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
       {!capabilities?.staffSales && <p className="notice">Voucher sales are not enabled in this environment.</p>}
-      {!!capabilities?.staffSales && !siteCashApproved && !pending && <p className="notice">This site's physical HotSpot/cash launch is not approved. Do not receive money here; select an approved site.</p>}
+      {!!capabilities?.staffSales && !pending && !siteCashApproved && <p className="notice">
+        {siteId ? 'Cash sales are paused at this location. Choose an approved selling location.' : 'Choose the location where you’re selling.'}
+      </p>}
       <form className="form-grid" onSubmit={sell}>
         {/* The selected site's approval gates its sale, not choosing another assigned site. */}
-        <label>Sale site<select required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => { setSiteId(event.target.value); setConfirmed(false); setCashReference(null); }}><option value="">Choose a site</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}{!capabilities?.demo && site.cashSalesApproved!==true?' · Not cash-launch approved':''}</option>)}</select></label>
+        <label>Sale site<select required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => { setSiteId(event.target.value); setConfirmed(false); setCashReference(null); }}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
         <fieldset disabled={busy || !capabilities?.staffSales || (!siteCashApproved && !pending) || pending} onChange={() => { setConfirmed(false); setCashReference(null); }}>
         <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{item.id.toUpperCase()} · {money(item.price_minor, item.currency)} · {allowanceDataLabel(item)}</option>)}</select></label>
         {product && <div className="summary-tile"><small>{pending ? 'Selected bundle terms · original receipt decides the sale amount' : 'Exact cash amount to receive'}</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} in stock</span></div>}

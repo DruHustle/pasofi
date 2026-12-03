@@ -39,15 +39,11 @@ production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
    bundle. Refunds or disputes enter the existing reversal/review path: unused
    access can be withdrawn, while already consumed access requires review.
 
-Only card PaymentIntents are allowed; Apple Pay and Google Pay tokenize cards
-through Stripe's browser or native SDKs. The merchant/site eligibility defaults to USD 0.50 through
-USD 999,999.99. `STRIPE_MINIMUM_USD_MINOR` can raise the minimum for the actual
-merchant's settlement currency. Use `100` for the DE/EUR merchant assessed in QA:
-this excludes the USD 0.50 Mini bundle from digital checkout while retaining its
-published USD 0.50 cash price; USD 1.00 Flex and larger bundles remain eligible.
-This conservative floor is an eligibility guard, not an exchange-rate promise.
-Stripe's account-specific limits still apply. Adding currencies or
-other payment methods requires their own reviewed amount and settlement rules.
+Card PaymentIntents cover cards, Apple Pay and Google Pay. New production
+checkout starts at USD 1.00. The USD 0.50 Mini bundle remains available for
+cash. `STRIPE_MINIMUM_USD_MINOR` can raise the Stripe floor for the merchant's
+settlement currency. Stripe's account-specific limits still apply. The Stripe
+sandbox defaults to USD 0.50 for amount-boundary and recovery tests.
 
 An authenticated Stripe SDK `amount_too_small` validation response to the first
 creation is retained with its provider request ID. If no concurrent or previous
@@ -76,7 +72,7 @@ country, not a sample test fixture's country or the hotspot's location.
 | `STRIPE_PRODUCTION_QUALIFIED=true` | Operator attestation after recorded test/device acceptance; credentials alone do not enable live checkout |
 | `STRIPE_ACCOUNT_ID` | Exact `acct_…` merchant ID |
 | `STRIPE_MERCHANT_COUNTRY` | Actual two-letter uppercase merchant country |
-| `STRIPE_MINIMUM_USD_MINOR` | Integer USD cents, 50–99,999,999; default 50. Use 100 for the DE/EUR merchant assessed in QA. Filters customer and agent digital eligibility without changing cash prices. |
+| `STRIPE_MINIMUM_USD_MINOR` | Integer USD cents, 50–99,999,999. Production defaults to and enforces at least 100. The sandbox default is 50. |
 | `STRIPE_PUBLISHABLE_KEY` | Matching `pk_test_…` or `pk_live_…`; returned to the owning checkout |
 | `STRIPE_SECRET_KEY` | Matching server-only key. Demo accepts restricted and temporary claimable Stripe test keys. Production accepts `sk_live_` or a restricted `rk_live_` key (preferred; see below) and loads it through `STRIPE_SECRET_KEY_FILE`. |
 | `STRIPE_WEBHOOK_SECRET` | Endpoint-specific signing secret; production loads it through `STRIPE_WEBHOOK_SECRET_FILE` |

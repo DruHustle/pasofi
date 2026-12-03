@@ -95,7 +95,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  registerInvoices(app,pool,demo,customer,(request,reply)=>staff(request,reply,['admin','agent'],false),originAllowed);
  registerAgentCheckouts(app,pool,demo,(request,reply,roles)=>staff(request,reply,roles,false),originAllowed);
  const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof AllowanceError?error.status:error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof AllowanceError||error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
- app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
+ app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
  // This endpoint remains public and never consumes a private customer cookie.
  // The authenticated /network/session read can prefer an owned connection.
  app.get('/v1/sites',async(_request,reply)=>{if(!pool)return reply.code(503).send({error:'unavailable'});try{return await customerSites();}catch{return reply.code(503).send({error:'unavailable'});}});
@@ -200,16 +200,17 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   if(!newCashSalesEnabled)return reply.code(404).send({error:'cash_sales_not_ready'});
   const id=await account(request,reply);if(!id)return;const key=requestKey(request),b=record(request.body);
   if(!key)return reply.code(400).send({error:'invalid_idempotency_key'});
-  if(typeof b.bundleId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(b.bundleId)||typeof b.siteId!=='string'||!uuid.test(b.siteId)||Object.keys(b).some(k=>!['bundleId','siteId'].includes(k)))return reply.code(400).send({error:'cash_selection_required'});
-  if(!demo&&!acceptedCashSites.has(b.siteId.toLowerCase()))return reply.code(409).send({error:'cash_site_not_accepted'});
-  try{const result=await createCashReference(pool!,id,key,b.bundleId,b.siteId.toLowerCase(),keys!,version);return reply.code(result.replayed?200:201).send(result);}catch(error){return errors(reply,error);}
+  if(typeof b.bundleId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(b.bundleId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||Object.keys(b).some(k=>!['bundleId','siteId'].includes(k)))return reply.code(400).send({error:'cash_selection_required'});
+  const siteId=typeof b.siteId==='string'?b.siteId.toLowerCase():null;
+  if(siteId!==null&&!demo&&!acceptedCashSites.has(siteId))return reply.code(409).send({error:'cash_site_not_accepted'});
+  try{const result=await createCashReference(pool!,id,key,b.bundleId,siteId,keys!,siteQualification.cash,version);return reply.code(result.replayed?200:201).send(result);}catch(error){return errors(reply,error);}
  });
  for(const version of [1,2] as const)app.post(`/v${version}/staff/cash-references/lookup`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
   const s=await staff(request,reply,['admin','agent']);if(!s)return;const b=record(request.body),code=typeof b.code==='string'?b.code.toUpperCase().replace(/[-\s]/g,''):'';
   if(!/^[A-Z2-9]{10}$/.test(code)||typeof b.siteId!=='string'||!uuid.test(b.siteId))return reply.code(400).send({error:'invalid_reference'});
   if(!allowedSite(s,b.siteId))return reply.code(403).send({error:'site_forbidden'});
   try{
-   const reference=await lookupCashReference(pool!,code,b.siteId,s.role==='agent'?s.staffId:null,version);
+   const reference=await lookupCashReference(pool!,code,b.siteId,s.role==='agent'?s.staffId:null,siteQualification.cash,version);
    return reference??reply.code(404).send({error:'reference_not_found'});
   }catch(error){return errors(reply,error);}
  });
@@ -217,7 +218,19 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   const id=await account(request,reply);if(!id)return;if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
   try{const result=await cancelCashReference(pool!,id,request.params.id,version);return result??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.get<{Params:{id:string}}>(`/v${version}/receipt-pairings/:id`,async(request,reply)=>{if(!keys)return reply.code(404).send({error:'commerce_disabled'});const id=await account(request,reply,false);if(!id)return;if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});try{const row=(await pool!.query('SELECT * FROM receipt_pairings WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];if(!row)return reply.code(404).send({error:'not_found'});const reference={status:referenceStatus(row),quote:referenceQuote(row,version),expiresAt:row.expires_at};if(!row.sale_id)return reference;const sale=(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[row.sale_id])).rows[0];return {...reference,receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)}};}catch(error){return errors(reply,error);}});
+  for(const version of [1,2] as const)app.get<{Params:{id:string}}>(`/v${version}/receipt-pairings/:id`,async(request,reply)=>{
+   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
+   const id=await account(request,reply,false);if(!id)return;
+   if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
+   try{
+    const row=(await pool!.query('SELECT * FROM receipt_pairings WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
+    if(!row)return reply.code(404).send({error:'not_found'});
+    const sale=row.sale_id?(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[row.sale_id])).rows[0]:undefined;
+    const reference={status:referenceStatus(row),quote:referenceQuote(row,version,sale),expiresAt:row.expires_at};
+    if(!sale)return reference;
+    return {...reference,receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)}};
+   }catch(error){return errors(reply,error);}
+  });
  for(const version of [1,2] as const)app.post(`/v${version}/vouchers/redeem`,{config:{rateLimit:{max:240,timeWindow:'1 minute'}}},async(request,reply)=>{
   if(!redemptionEnabled)return reply.code(404).send({error:'voucher_redemption_disabled'});
   const id=await account(request,reply,false);if(!id)return;
