@@ -1,15 +1,16 @@
 .pf-timed-bundles{min-width:0;color:#0a1628}
-.pf-timed-currency{color:#55697a;font-size:12px;font-weight:600;line-height:1.4}
-.pf-timed-row .pf-timed-card > .pf-bundle-quantity{align-self:center;justify-self:center;text-align:center}
+.pf-timed-row .pf-timed-card > .pf-bundle-quantity{align-self:center;justify-self:start}
 .pf-timed-row{list-style:none;margin:0;padding:0}
 .pf-timed-row:focus-visible{outline:2px solid #0070f2;outline-offset:2px;border-radius:14px}
 /* The selected bundle type supplies the context; each offer shows its time once. */
 :is(.pf-app,.mobile-app) .pf-catalogue .pf-timed-row>li.pf-timed-card{grid-template-areas:"data price action";grid-template-rows:1fr}
-:is(.pf-app,.mobile-app) .pf-catalogue.pf-catalogue--preview .pf-bundle-panel .pf-timed-row>li.pf-timed-card{grid-template-areas:"data data" "price action";grid-template-rows:1fr auto}
+.pf-app .pf-catalogue--preview .pf-bundle-panel .pf-timed-row>li.pf-timed-card{grid-template-areas:"name name" "data data" "price action";grid-template-rows:auto}
+.pf-app .pf-catalogue--preview .pf-timed-card::before{content:"";grid-area:name;min-height:14.4px}
 .pf-timed-card>.pf-timed-coming-soon{grid-area:action;align-self:center;display:flex;align-items:center;justify-content:center;min-height:44px;width:76px;max-width:100%;padding:6px;border-radius:999px;background:#eaf2ff;color:#0057d9;font-size:12px;font-weight:700;line-height:1.25;text-align:center}
 .pf-catalogue--hotspot .pf-timed-card>.pf-timed-coming-soon{width:100%;min-height:0;border-radius:8px;padding:7px 4px;font-size:11px;line-height:1.3;white-space:nowrap}
 .pf-catalogue--preview .pf-timed-card>.pf-timed-coming-soon{align-self:end}
 @media(min-width:700px){
-  .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-panel .pf-timed-row>li.pf-timed-card{grid-template-areas:"data data" "price action";grid-template-rows:1fr auto}
+  .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-panel .pf-timed-row>li.pf-timed-card{grid-template-areas:"name name" "data data" "price action";grid-template-rows:auto}
+  .pf-app .pf-catalogue:not(.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-timed-card::before{content:"";grid-area:name;min-height:14.4px}
   .pf-app .pf-catalogue .pf-timed-card>.pf-timed-coming-soon{align-self:end;width:88px}
 }

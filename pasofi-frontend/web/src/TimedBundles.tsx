@@ -56,7 +56,7 @@ export default function TimedBundles({ entries, describedBy, checking = false, c
           : purchasable ? `Buy ${label} unlimited bundle` : `${label} unlimited bundle purchasing is not available`;
         return <li className="pf-bundle-card pf-timed-card" key={offer.id} data-bundle-id={offer.id} aria-label={label}>
           <BundleQuantity {...duration} headingLevel={headingLevel} />
-          <div className="pf-bundle-price"><BundlePrice minor={offer.price_minor} currency={offer.currency} /><span className="pf-timed-currency">{offer.currency}</span></div>
+          <div className="pf-bundle-price"><BundlePrice minor={offer.price_minor} currency={offer.currency} /></div>
           {entry.kind === 'published' ? <button type="button" className="pf-button pf-button-primary" disabled={!purchasable} aria-label={actionLabel}
             onClick={event => { if (purchasable) buy?.(entry.product, event.currentTarget); }}>
             {checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}
