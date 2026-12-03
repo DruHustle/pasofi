@@ -15,6 +15,7 @@ const site = { id: siteId, name: 'Example site' };
 const capabilities = { demo: true, paymentMode: 'mock', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: true, networkAccess: false, mobileCookies: false };
 const staff = (role = 'agent', status = 'approved', id = staffId) => ({ staffId: id, email: `${role}@staff.invalid`, displayName: `${role} member`, status, role: status === 'pending' ? null : role, siteIds: role === 'admin' ? [] : [siteId], version: 1, mfaVerified: true, mfaEnrolled: true });
 const sale = () => ({ id: saleId, agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', priceMinor: 100, commissionMinor: 10, commissionBps: 1000, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, soldAt: new Date().toISOString(), startBy: future(), delivery: 'receipt', simulation: true });
+const cashRecorded = () => ({ method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD', confirmedAt: new Date().toISOString(), confirmedBy: staffId });
 const order = (status = 'awaiting_payment') => ({ id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status, quote_expires_at: future() });
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body && typeof body === 'object' && ('entitlements' in body || 'orders' in body) ? { customerId, ...body } : body) });
 async function mock(page: Page, handle?: (route: Route, path: string, method: string) => Promise<boolean>) {
@@ -89,7 +90,7 @@ test('a lost agent sale response restores the exact intent and cannot debit stoc
       if (method === 'POST') { keys.push(route.request().headers()['idempotency-key']); expect(route.request().postDataJSON()).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } }); if (!sold) { sold = true; await route.abort('failed'); } else await json(route, { sale: sale(), replayed: true }); }
       else await json(route, { sales: sold ? [sale()] : [], hasMore: false, nextOffset: null }); return true;
     }
-    if (path === `/api/staff/sales/${saleId}/receipt`) { await json(route, { receipt: { sale: sale(), voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } }, simulation: true }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { await json(route, { receipt: { sale: { ...sale(), payment: cashRecorded() }, voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } }, simulation: true }); return true; }
     return false;
   });
   await openStaff(page); await page.getByLabel('Customer pairing code').fill('ABCD234567'); await page.getByRole('button', { name: 'Look up cash reference' }).click(); await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click();
@@ -122,7 +123,7 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
       } else await json(route, { sales: sold ? [{ ...sale(), delivery: 'paper' }] : [], hasMore: false, nextOffset: null });
       return true;
     }
-    if (path === `/api/staff/sales/${saleId}/receipt`) { receiptReads++; await json(route, { receipt: { sale: { ...sale(), delivery: 'paper' }, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'issued' } } }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { receiptReads++; await json(route, { receipt: { sale: { ...sale(), delivery: 'paper', payment: cashRecorded() }, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'issued' } } }); return true; }
     if (path === `/api/staff/sales/${saleId}/delivery`) { deliveryReads++; await json(route, { error: 'no_sms' }, 404); return true; }
     return false;
   });
@@ -144,13 +145,14 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('download');
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveCount(0);
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); expect(payloads[0]).toEqual(payloads[1]);
-  expect(receiptReads).toBe(0); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
+  await page.getByRole('button', { name: 'Hide receipt', exact: true }).click();
   await page.getByRole('button', { name: 'Delivery status', exact: true }).click();
   await expect(page.getByText('This sale uses a paper receipt.', { exact: false })).toBeVisible();
   expect(deliveryReads).toBe(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close delivery status', exact: true }).click();
   await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
-  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(2);
   await page.evaluate(() => { window.print = () => {}; });
   await page.getByRole('button', { name: 'Print receipt', exact: true }).click(); await page.emulateMedia({ media: 'print' });
   await expect(page.locator('.agent-print-receipt')).toContainText('PAPERONLYVOUCHER2345');

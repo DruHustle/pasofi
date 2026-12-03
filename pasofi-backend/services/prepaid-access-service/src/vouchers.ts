@@ -166,8 +166,9 @@ export async function replaceVoucher(pool:Pool, saleId:string, key:DeliveryKeys)
  });
 }
 
-export async function readVoucher(pool:Pool,saleId:string,keys:DeliveryKeys){
- const rows=await pool.query(`SELECT v.*,r.state AS refund_state FROM issued_vouchers v LEFT JOIN cash_refunds r ON r.sale_id=v.sale_id WHERE v.sale_id=$1 ORDER BY (v.state IN ('valid','redeemed')) DESC,v.created_at DESC,v.id DESC LIMIT 1`,[saleId]);
+export async function readVoucher(pool:Pool|PoolClient,saleId:string,keys:DeliveryKeys,voucherId?:string){
+ const rows=await pool.query(`SELECT v.*,r.state AS refund_state FROM issued_vouchers v LEFT JOIN cash_refunds r ON r.sale_id=v.sale_id
+  WHERE v.sale_id=$1 AND ($2::uuid IS NULL OR v.id=$2) ORDER BY (v.state IN ('valid','redeemed')) DESC,v.created_at DESC,v.id DESC LIMIT 1`,[saleId,voucherId??null]);
  if(!rows.rowCount)throw new VoucherError('delivery_unavailable');const row=rows.rows[0];
  if(['approved','paying','paid'].includes(row.refund_state))return {id:row.id,code:'',state:row.refund_state==='paid'?'refunded':'voided_refund_due'};
  if(row.state==='revoked')throw new VoucherError('delivery_unavailable');

@@ -92,6 +92,8 @@ jobs:
         run: node pasofi-backend/local-tools/verify.mjs --integration --browser
       - name: Verify the Vercel server proxy with real HTTP and TLS
         run: npm --prefix pasofi-frontend/web run test:proxy
+      - name: Verify the outlet receipt print worker
+        run: node --test pasofi-backend/local-tools/print-worker/worker.test.mjs
       - name: Verify protected infrastructure configuration and operations diagnostics
         run: |
           node --test pasofi-backend/infra/backup-production/config.test.mjs \

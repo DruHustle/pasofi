@@ -88,7 +88,7 @@ button:disabled { cursor: not-allowed; }
 .mobile-lifestyle .mobile-eyebrow { font-size: 7px; letter-spacing: 1px; }
 .mobile-lifestyle h2 { margin: 8px 0; font-size: 19px; line-height: 1.25; font-weight: 750; letter-spacing: -.55px; color: #173f35; }
 .mobile-lifestyle p { margin: 0; font-size: 11px; line-height: 1.65; color: #526a5d; }
-.mobile-help-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 78px; border: 0; background: none; padding: 10px 0; text-align: left; color: #254c3f; }
+.mobile-help-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 78px; border: 0; background: none; padding: 10px 0; text-align: left; text-decoration: none; color: #254c3f; }
 .mobile-help-icon { width: 40px; height: 40px; border-radius: 50%; background: #e1efe8; display: grid; place-items: center; }
 .mobile-help-link > span:nth-child(2) { flex: 1; }
 .mobile-help-link strong { display: block; font-size: 12px; line-height: 1.5; }

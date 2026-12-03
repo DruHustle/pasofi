@@ -1,5 +1,6 @@
 import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
+import { capturePrintedVoucher } from './printed-voucher';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { resumeRegistration, staffEntry } from './registration';
 import { createRoot } from 'react-dom/client';
@@ -57,7 +58,7 @@ function locationBundleId() {
   return id && /^[a-z][a-z0-9-]{0,39}$/.test(id) ? id : null;
 }
 
-function App() {
+function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<typeof capturePrintedVoucher> }) {
   const [view, setView] = useState<View>(locationView);
   const [bundles, setBundles] = useState<Product[] | null>(null), [articles, setArticles] = useState<Article[] | null>(null);
   const [catalogueError, setCatalogueError] = useState(false), [helpError, setHelpError] = useState(false);
@@ -69,6 +70,7 @@ function App() {
   const [customerTab, setCustomerTab] = useState<CustomerTab>(() => customerViews[locationView()] ?? 'access');
   const [checkoutBundle, setCheckoutBundle] = useState<Product | null>(null);
   const [requestedBundleId, setRequestedBundleId] = useState<string | null>(locationBundleId);
+  const [printedVoucher, setPrintedVoucher] = useState(initialPrintedVoucher);
   const [purchase, setPurchase] = useState<Product | 'access' | 'recovery' | null>(null);
   const [customerSession, setCustomerSession] = useState<CustomerSessionStatus | null>(null);
   const [notice, setNotice] = useState(''), [offline, setOffline] = useState(!navigator.onLine);
@@ -110,7 +112,7 @@ function App() {
   }, [capabilityAttempt]);
   useEffect(() => onSessionChange(change => {
     setCustomerSession(change === 'signed_out' ? 'signed-out' : null);
-    setPurchase(null); setWorkspace(null); setCheckoutBundle(null); setRequestedBundleId(null);
+    setPurchase(null); setWorkspace(null); setCheckoutBundle(null); setRequestedBundleId(null); setPrintedVoucher(null);
     history.replaceState(null, '', `${mainPath()}#home`); setView('home'); setCustomerTab('access');
     setNotice(change === 'signed_out' ? 'Signed out in another tab. Account details have been cleared from this view.' : 'Your account changed in another tab. Reopen your account tools to load the current account.');
   }), []);
@@ -120,15 +122,18 @@ function App() {
   }, []);
   useEffect(() => {
     const sync = () => {
+      const voucher = capturePrintedVoucher();
       captureAgentCheckoutLocation();
       const next = locationView(); setView(next); setPurchase(null); setCheckoutBundle(null);
       setWorkspace(workspaceFor(next)); setRequestedBundleId(locationBundleId());
       setCustomerTab(customerViews[next] ?? 'access');
+      if (voucher || next !== 'voucher') setPrintedVoucher(voucher);
     };
     addEventListener('popstate', sync); addEventListener('hashchange', sync);
     return () => { removeEventListener('popstate', sync); removeEventListener('hashchange', sync); };
   }, []);
   function setLocation(next: View, bundleId?: string | null, replace = false) {
+    if (next !== 'voucher') setPrintedVoucher(null);
     const selected = (next === 'checkout' || next === 'receipt') && bundleId && /^[a-z][a-z0-9-]{0,39}$/.test(bundleId) ? bundleId : null;
     const path = next === 'staff' && !hotspotPortal ? staffEntry
       : next === 'connect' ? '/connect' : hotspotPortal && next === 'voucher' ? '/connect#voucher'
@@ -227,7 +232,7 @@ function App() {
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} onSessionStatus={setCustomerSession} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
         : null;
 
   return <div className="pf-app">
@@ -271,6 +276,7 @@ function App() {
   </div>;
 }
 document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
+const initialPrintedVoucher = capturePrintedVoucher();
 captureAgentCheckoutLocation();
 resumeRegistration();
-createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App/></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App initialPrintedVoucher={initialPrintedVoucher}/></React.StrictMode>);

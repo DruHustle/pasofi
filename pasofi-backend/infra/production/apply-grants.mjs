@@ -3,9 +3,13 @@ import { readFile } from 'node:fs/promises';
 const policies = JSON.parse(await readFile(new URL('./role-policies.json', import.meta.url), 'utf8'));
 // Invoice numbers may advance and be read; runtime cannot rewind them with setval.
 const sequencePolicies = { 'prepaid-access': { paid_invoice_number_seq: ['USAGE', 'SELECT'] } };
-// Agent attribution freezes its quote/token; runtime only advances the bound
-// order, stock and settlement state. Keep this multi-column grant table-scoped.
-const agentCheckoutUpdate = 'UPDATE (order_id, claimed_at, stock_state, reserved_at, consumed_at, released_at, fulfilled_charge_id, commission_review, closed_at)';
+// Keep multi-column grants table-scoped. The printer endpoint and the job's
+// payment, voucher and actor references are immutable after insertion.
+const prepaidUpdates = {
+  agent_checkouts: 'UPDATE (order_id, claimed_at, stock_state, reserved_at, consumed_at, released_at, fulfilled_charge_id, commission_review, closed_at)',
+  receipt_printers: 'UPDATE (name, paper_width, copies, auto_print, is_default, enabled, removed_at, credential_hash, last_seen_at, device_status, device_status_at)',
+  receipt_print_jobs: 'UPDATE (status, started_at, lease_expires_at, claim_token_hash, completed_at, error_code)'
+};
 const identifier = value => { if (!/^[a-z][a-z0-9_]{0,62}$/.test(value)) throw Error('Invalid database identifier.'); return `"${value}"`; };
 
 export async function applyRuntimeGrants(client, { service, owner, runtime }) {
@@ -33,7 +37,7 @@ export async function applyRuntimeGrants(client, { service, owner, runtime }) {
     for (const [table, privileges] of Object.entries(policy)) {
       if (!privileges.length) continue;
       if (privileges.some(value => !/^(SELECT|INSERT|UPDATE|DELETE|UPDATE \((id|request_hash|token_hash|ecocash_reference)\))$/.test(value)
-        && !(service === 'prepaid-access' && table === 'agent_checkouts' && value === agentCheckoutUpdate))) throw Error('Invalid runtime grant policy.');
+        && !(service === 'prepaid-access' && value === prepaidUpdates[table]))) throw Error('Invalid runtime grant policy.');
       await client.query(`GRANT ${privileges.join(',')} ON TABLE public.${identifier(table)} TO ${identifier(runtime)}`);
     }
     for (const [sequence, privileges] of Object.entries(sequencePolicy)) {
