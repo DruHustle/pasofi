@@ -108,6 +108,26 @@ def review_viewport(nodes):
     return content_viewport(nodes, ("Account navigation",))
 
 
+def scan_catalogue(nodes, toward_start):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    if viewport is None:
+        time.sleep(1)
+        return toward_start
+    # Keep adjacent observations overlapping. Reverse the search at a visible
+    # end marker so an initial fast render or scroll cannot skip Flex forever.
+    if locate("Weekly", exact=True, nodes=nodes):
+        toward_start = False
+    elif locate("Service terms, refunds & privacy", exact=True, nodes=nodes):
+        toward_start = True
+    left, top, _, bottom = viewport
+    x, y = left + 4, (top + bottom) // 2
+    distance = (bottom - top) // 4
+    if distance:
+        end_y = y + distance if toward_start else y - distance
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(end_y), "600")
+    return toward_start
+
+
 def tap_content(label):
     # Android exposes WebView nodes underneath fixed chrome. Their raw midpoint
     # can hit Account instead of Buy even though the requested label is present.
@@ -407,6 +427,7 @@ if __name__ == "__main__":
         selected_online = False
         retried_catalogue = False
         inspected_method_options = False
+        toward_catalogue_start = False
         while time.monotonic() < end:
             nodes = screen()
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
@@ -424,6 +445,12 @@ if __name__ == "__main__":
                 opened_checkout = True
                 print("Installed app selected the published Flex bundle; no checkout was submitted", flush=True)
                 continue
+            if not opened_checkout:
+                if locate("Checking 5 GB for 7 days purchase availability", exact=True, nodes=nodes):
+                    time.sleep(1)
+                else:
+                    toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start)
+                continue
             # The live cash+card deployment opens the agent receipt screen first.
             # Switching the displayed method is read-only; never submit a quote
             # or create a pairing code from this anonymous qualification run.
@@ -436,7 +463,8 @@ if __name__ == "__main__":
             if locate("Online checkout is not enabled here", nodes=nodes):
                 print("Installed app displayed the live disabled-checkout state; no payment was attempted", flush=True)
                 break
-            if (locate("Loading available bundles and locations", nodes=nodes)
+            if (locate("Loading purchase options", nodes=nodes)
+                    or locate("Loading available bundles and locations", nodes=nodes)
                     or locate("Checking payment methods", nodes=nodes)):
                 time.sleep(1)
                 continue

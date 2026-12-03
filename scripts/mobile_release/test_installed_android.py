@@ -98,6 +98,34 @@ class InstalledAndroidGuestTests(unittest.TestCase):
     def chrome_nodes(self):
         return list(ET.parse(FIXTURE.with_name("installed-android-fixed-chrome.xml")).getroot().iter("node"))
 
+    def test_catalogue_search_reverses_at_terms_and_reaches_the_weekly_filter(self):
+        chrome = self.chrome_nodes()
+        next(node for node in chrome if node.get("text") == "Account navigation").set("text", "Main navigation")
+        # At the end of the installed catalogue WebView reported no Buy control
+        # descendants under the Fixed Bundles panel, but exposed the terms control.
+        end = chrome + [ET.Element("node", {"text": "Service terms, refunds & privacy", "bounds": "[17,448][303,494]"})]
+        start = chrome + [ET.Element("node", {"text": "Weekly", "bounds": "[158,272][216,317]"})]
+        scan = HELPER["scan_catalogue"]
+        adb = Mock()
+        with patch.dict(scan.__globals__, {"adb": adb}):
+            toward_start = scan(end, False)
+            self.assertTrue(toward_start)
+            self.assertTrue(scan(chrome, toward_start))
+            self.assertFalse(scan(start, toward_start))
+        self.assertEqual(adb.call_args_list, [
+            call("shell", "input", "swipe", "4", "316", "4", "425", "600"),
+            call("shell", "input", "swipe", "4", "316", "4", "425", "600"),
+            call("shell", "input", "swipe", "4", "316", "4", "207", "600"),
+        ])
+
+    def test_catalogue_search_waits_without_a_verified_viewport(self):
+        adb, sleep = Mock(), Mock()
+        scan = HELPER["scan_catalogue"]
+        with patch.dict(scan.__globals__, {"adb": adb, "time": Mock(sleep=sleep)}):
+            self.assertTrue(scan([], True))
+        adb.assert_not_called()
+        sleep.assert_called_once_with(1)
+
     def positioned_review(self, offset=40):
         # Positioning model combines the historical checkout controls with the
         # newly retained chrome. It is not a claimed pre-tap device snapshot.
