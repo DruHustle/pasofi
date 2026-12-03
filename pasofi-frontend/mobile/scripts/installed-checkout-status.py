@@ -301,11 +301,34 @@ def account_return_diagnostics():
         print("Could not inspect Android runtime errors: " + type(error).__name__, flush=True)
 
 
+def dismiss_emulator_launcher_anr(nodes):
+    # The disposable Android runner can surface a Pixel Launcher dialog over
+    # a resumed PasoFi activity. Never dismiss a PasoFi ANR or a real device's
+    # dialog, and never treat closing the overlay as app acceptance.
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return False
+    framework_nodes = [node for node in nodes if node.get("package") == "android"]
+    if not locate("Pixel Launcher isn't responding", exact=True, nodes=framework_nodes):
+        return False
+    buttons = [node for node in framework_nodes
+               if node.get("resource-id") == "android:id/aerr_close"
+               and node.get("clickable") == "true" and node.get("enabled") == "true"]
+    if len(buttons) != 1:
+        return False
+    point = locate("Close app", exact=True, nodes=buttons)
+    if point is None or re.fullmatch(r"emulator-\d+", adb("get-serialno").strip()) is None:
+        return False
+    print("Clearing the Android runner's Pixel Launcher ANR once; PasoFi handoff must still pass.", flush=True)
+    adb("shell", "input", "tap", str(point[0]), str(point[1]))
+    return True
+
+
 def account_return_state():
     # A cold-start custom-scheme intent can arrive before the WebView has an
     # accessibility root. Wait for the exact activity and its rendered UI,
     # rather than treating a transient null UIAutomator root as a product bug.
     end = time.monotonic() + 60
+    launcher_dismissed = False
     while time.monotonic() < end:
         try:
             activity = adb("shell", "dumpsys", "activity", "activities")
@@ -314,6 +337,9 @@ def account_return_state():
         except Exception:
             resumed = False
         nodes = screen() if resumed else []
+        if not launcher_dismissed and dismiss_emulator_launcher_anr(nodes):
+            launcher_dismissed = True
+            continue  # Inspect a fresh tree; do not extend the existing deadline.
         if any(locate(heading, exact=True, nodes=nodes) for heading in ("Enter a sign-in code", "Accept an account handoff")):
             print("Installed app opened the account handoff form from the OS return intent.", flush=True)
             return
