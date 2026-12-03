@@ -130,7 +130,9 @@ try{
       else assert.equal(port.HostPort,'',`${name} must not publish a host port`);
     }
   }
-  const auth='User-Name = "fixture_user_123456"\nUser-Password = "fixture_password_32_characters_safe"\nAcct-Session-Id = "TRANSPORT-LAB"\nMessage-Authenticator = 0x00000000000000000000000000000000\n';
+  const meteredSession = 'TRANSPORT-LAB';
+  const timedSession = 'TRANSPORT-LAB-TIMED';
+  const auth = `User-Name = "fixture_user_123456"\nUser-Password = "fixture_password_32_characters_safe"\nAcct-Session-Id = "${meteredSession}"\nMessage-Authenticator = 0x00000000000000000000000000000000\n`;
   const packet=(nasName,authPort,kind,secret,input)=>compose(['exec','-T',nasName==='nas-a'?'nas-a-packets':nasName,'/opt/bin/radclient','-x','-t','2','-r','1',`${serverIp}:${authPort+(kind==='auth'?0:1)}`,kind,secret],{input,timeout:10000,allowFailure:true});
   stage='published UDP authentication from off-bridge NAS';let accepted;
   for(let attempt=0;attempt<20;attempt++){
@@ -139,7 +141,20 @@ try{
     if(accepted.stdout.includes('Received Access-Accept'))break;
     await new Promise(done=>setTimeout(done,500));
   }
-  assert.match(accepted.stdout,/Received Access-Accept/);assert.match(accepted.stdout,/Mikrotik-Total-Limit = 1000000/);
+  assert.match(accepted.stdout, /Received Access-Accept/);
+  assert.match(accepted.stdout, /^\s*Session-Timeout = 60\s*$/m);
+  assert.match(accepted.stdout, /^\s*Mikrotik-Total-Limit = 1000000\s*$/m);
+  assert.match(accepted.stdout, /^\s*Mikrotik-Total-Limit-Gigawords = 1\s*$/m);
+  stage = 'published UDP time-only Access-Accept';
+  const timedAuth = auth.replace(`Acct-Session-Id = "${meteredSession}"`, `Acct-Session-Id = "${timedSession}"`);
+  const timed = await packet('nas-a', 1812, 'auth', secretA, timedAuth);
+  assert.match(timed.stdout, /Received Access-Accept/);
+  assert.match(timed.stdout, /^\s*Session-Timeout = 120\s*$/m);
+  assert.match(timed.stdout, /^\s*Acct-Interim-Interval = 60\s*$/m);
+  assert.doesNotMatch(timed.stdout, /^\s*Mikrotik-Total-Limit(?:-Gigawords)?\s*=/m);
+  const timedClass = timed.stdout.match(/^\s*Class = (0x[\da-f]+)\s*$/im)?.[1];
+  assert.ok(timedClass, 'Time-only Access-Accept must carry its accounting correlation');
+  assert.equal(Buffer.from(timedClass.slice(2), 'hex').toString('utf8'), 'pamofi-transport-lab:timed-allowance');
   stage='source identity, PAP and shared-secret denials';
   const chap='User-Name = "fixture_user_123456"\nCHAP-Password = 0x000000000000000000000000000000000000\nAcct-Session-Id = "TRANSPORT-LAB"\nMessage-Authenticator = 0x00000000000000000000000000000000\n';
   for(const [nasName,secret,input]of [['nas-b',secretB,auth+'NAS-Identifier = "nas_a"\n'],['nas-unknown',secretA,auth],['nas-a','c'.repeat(64),auth],['nas-a',secretA,chap]])assert.doesNotMatch((await packet(nasName,1812,'auth',secret,input)).stdout,/Received Access-Accept/);
@@ -151,8 +166,21 @@ try{
   const accounting='Acct-Status-Type = Start\nAcct-Session-Id = "TRANSPORT-LAB"\n';
   assert.match((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);
   assert.doesNotMatch((await packet('nas-b',1812,'acct',secretB,accounting)).stdout,/Received Accounting-Response/);
+  stage = 'published UDP time-only accounting';
+  const timedFrames = [
+    {status: 'Start', inputOctets: 0, outputOctets: 0},
+    {status: 'Interim-Update', inputOctets: 12345, outputOctets: 67890},
+    {status: 'Stop', inputOctets: 20000, outputOctets: 90000},
+  ];
+  for (const {status, inputOctets, outputOctets} of timedFrames) {
+    const input = `Acct-Status-Type = ${status}\nAcct-Session-Id = "${timedSession}"\nClass = ${timedClass}\nAcct-Input-Octets = ${inputOctets}\nAcct-Output-Octets = ${outputOctets}\n`;
+    const result = await packet('nas-a', 1812, 'acct', secretA, input);
+    assert.match(result.stdout, /Received Accounting-Response/, `${status} must be acknowledged for the time-only session`);
+  }
   const events=(await readFile(join(directory,'events/events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.ok(events.some(e=>e.result==='pin-rejected'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_b'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_a'&&e.path==='/radius/accounting'));
+  const timedEvents = events.filter(event => event.result === 'timed-accounting');
+  assert.deepEqual(timedEvents, timedFrames.map(frame => ({result: 'timed-accounting', ...frame})));
   stage='HTTPS control routing and observed source NAT';
   const controlProbe=`import https from 'node:https';import fs from 'node:fs';const r=https.get('https://${nasIp}/rest/system/resource',{ca:fs.readFileSync('/run/secrets/'+process.argv[1]),headers:{'x-pamofi-lab':'disposable-fixture'},timeout:3000},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>{console.log(body);process.exit(res.statusCode===200?0:1)});});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});`;
   const routed=await compose(['exec','-T','control','node','--input-type=module','-e',controlProbe,'radius_ca']);
@@ -164,6 +192,7 @@ try{
   await compose(['stop','radius-api']);
   assert.doesNotMatch((await packet('nas-a',1812,'auth',secretA,auth)).stdout,/Received Access-Accept/);
   assert.doesNotMatch((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);
+  console.log('Time-only transport fixture passed: finite Session-Timeout, no MikroTik byte-cap attributes, and correlated Start, Interim-Update and Stop. Metered Access-Accept retained both byte caps.');
   console.log('Production RADIUS transport lab passed: actual overlay, private published UDP across bridges with NAS source preserved, HTTPS egress and observed host-source NAT, closed gates, source/secret/PAP isolation, mTLS CA/client-pin/no-certificate rejection, accounting and authority outage. This is synthetic transport evidence; real ledger behavior is covered separately by pasofi-radius/lab.');
 }catch(error){
   let detail=error.message;for(const secret of redactions)detail=detail.replaceAll(secret,'[redacted]');console.error(`Production RADIUS transport lab failed during ${stage}: ${detail}`);
