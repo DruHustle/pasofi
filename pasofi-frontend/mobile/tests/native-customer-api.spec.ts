@@ -14,7 +14,7 @@ type NativeRequest = { requestId: string; path: string; method: string; data?: s
 type NativeReply = { requestId?: string; status: number; data: unknown; contentType: string; retryAfterMs?: number };
 type NativeFailure = { nativeFailure: { code: string; message?: string } };
 const reply = (data: unknown, status = 200): NativeReply => ({ status, data, contentType: 'application/json' });
-const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true,
+const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true,
   staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: true, nativeCustomerApiVersion: 1 };
 
 const test = base.extend<{}, { configuredBaseURL: string }>({
@@ -1142,7 +1142,7 @@ test('native payment-method read failure offers an explicit retry and distinguis
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
-  await expect(page.getByText('No online payment method is currently available for this bundle and location.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox')).not.toBeChecked();
@@ -1164,7 +1164,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
   const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
   await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
-  await expect(page.getByText('No online payment method is currently available for this bundle and location.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   oldMethods.resolve(reply({ enabled: true, methods: [offeredCard] }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
@@ -1197,7 +1197,7 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
   });
 }
 
-test('native private purchase-location failure cannot fall back to the public site and recovers only on explicit retry', async ({ page, configuredBaseURL }) => {
+test('native cash pairing ignores routing and digital checkout requires a verified route', async ({ page, configuredBaseURL }) => {
   const requests: NativeRequest[] = [], selected = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Verified connection site' };
   let ready = false;
   await nativeBridge(page, request => {
@@ -1207,21 +1207,21 @@ test('native private purchase-location failure cannot fall back to the public si
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
-  await expect(page.getByText('Checkout is unavailable here. Try again or ask an agent for help.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0);
+  expect(requests.some(request => request.path === '/api/network/session' || request.path === '/api/sites')).toBe(false);
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.getByText('Checkout is unavailable here. Try again or ask an agent for help.', { exact: true })).toBeVisible();
   expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
   ready = true; await page.getByRole('button', { name: 'Retry checkout', exact: true }).click();
   await expect(page.locator('.purchase-location')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
   expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, apiOrigin).searchParams.get('siteId') === selected.id)).toBe(true);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
 for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session'] as const) {
-  test(`native automatic purchase location stays closed for ${reason}`, async ({ page, configuredBaseURL }) => {
+  test(`native digital checkout remains unavailable for ${reason}`, async ({ page, configuredBaseURL }) => {
     const requests: NativeRequest[] = [];
     await nativeBridge(page, request => {
       requests.push(request);
@@ -1230,8 +1230,7 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
     });
     await page.goto(configuredBaseURL);
     await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
@@ -1241,21 +1240,25 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
   });
 }
 
-test('native late cash-location response cannot replace the fresh online attribution', async ({ page, configuredBaseURL }) => {
+test('native late online routing is discarded after switching through cash checkout', async ({ page, configuredBaseURL }) => {
   const held = delayedCatalogueReply(), requests: NativeRequest[] = [];
   const selected = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Fresh online attribution' };
-  let online = false;
+  let fresh = false;
   await nativeBridge(page, request => {
     requests.push(request);
-    if (request.path === '/api/network/session') return online ? reply({ customerId, session: null, purchaseContext: purchaseContext([selected]) }) : held.promise;
+    if (request.path === '/api/network/session') return fresh ? reply({ customerId, session: null, purchaseContext: purchaseContext([selected]) }) : held.promise;
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByText('Checking checkout availability…', { exact: true })).toBeVisible();
-  online = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect.poll(() => requests.filter(request => request.path === '/api/network/session').length).toBe(1);
+  await page.getByRole('button', { name: 'Cash with an agent', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
+  fresh = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
-  held.resolve(reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Old cash attribution' }]) }));
+  held.resolve(reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Old online route' }]) }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(page.locator('.purchase-location')).toHaveCount(0);
   expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, apiOrigin).searchParams.get('siteId') === selected.id)).toBe(true);

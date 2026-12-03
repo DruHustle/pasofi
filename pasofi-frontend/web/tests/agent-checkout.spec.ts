@@ -110,7 +110,7 @@ async function openOffer(page: Page, origin: string) {
   await page.goto(origin + '/' + link());
   await expect(page.getByRole('heading', { name: 'Agent checkout', exact: true })).toBeVisible();
   await expect(page.locator('.customer-agent-offer').getByText(source.siteName, { exact: true })).toBeVisible();
-  await expect(page.locator('.purchase-location')).toContainText(source.siteName);
+  await expect(page.locator('.purchase-location')).toHaveCount(0);
 }
 async function prepare(page: Page) {
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
@@ -122,7 +122,7 @@ test('agent offer is read-only on entry, private in the address, and fixes the S
   await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 });
   await openOffer(page, checkoutBaseURL);
   expect(page.url()).not.toContain(code); expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
-  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.'); await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0); await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
   await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
   await expect(page.getByLabel('Payment method').locator('option[value="ECOCASH"]')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(code);

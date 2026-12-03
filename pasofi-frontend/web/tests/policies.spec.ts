@@ -41,7 +41,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   const attempts: { key: string; payload: unknown }[] = [];
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: false, mobileCookies: false });
+    if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: false, networkAccess: false, mobileCookies: false });
     if (path === '/api/bundles') return json(route, { products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '10000000000', validity_seconds: 604800 }], candidate: false });
     if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Test location' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Test location' }]) });
     if (path === '/api/network/session') return json(route, { customerId: usageCustomerId, session: null, purchaseContext: purchaseContext([{ id: siteId, name: 'Test location' }]) });
@@ -71,7 +71,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toBe(saved);
   await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
   await notice.locator(':scope > summary').click();
-  await page.getByRole('button', { name: 'Create private pairing code', exact: false }).click();
+  await page.getByRole('button', { name: 'Retry private pairing', exact: false }).click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);

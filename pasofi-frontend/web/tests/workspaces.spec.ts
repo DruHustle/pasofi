@@ -12,7 +12,7 @@ const orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const future = () => new Date(Date.now() + 900_000).toISOString();
 const product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
 const site = { id: siteId, name: 'Example site' };
-const capabilities = { demo: true, paymentMode: 'mock', paymentCheckout: true, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: true, networkAccess: false, mobileCookies: false };
+const capabilities = { demo: true, paymentMode: 'mock', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: true, networkAccess: false, mobileCookies: false };
 const staff = (role = 'agent', status = 'approved', id = staffId) => ({ staffId: id, email: `${role}@staff.invalid`, displayName: `${role} member`, status, role: status === 'pending' ? null : role, siteIds: role === 'admin' ? [] : [siteId], version: 1, mfaVerified: true, mfaEnrolled: true });
 const sale = () => ({ id: saleId, agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', priceMinor: 100, commissionMinor: 10, commissionBps: 1000, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, soldAt: new Date().toISOString(), startBy: future(), delivery: 'receipt', simulation: true });
 const order = (status = 'awaiting_payment') => ({ id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status, quote_expires_at: future() });
@@ -254,15 +254,15 @@ test('administrator approval uses the reviewed version and allocation excludes u
 });
 
 test('private pairing delivers a receipt and voucher redemption queues access without claiming connectivity', async ({ page }) => {
-  let paired = false, redeemed = false; const receipt = { sale: sale(), voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } };
+  let paired = false, redeemed = false; const receipt = { sale: { ...sale(), siteName: 'Goromonzi agent' }, voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } };
   await mock(page, async (route, path, method) => {
-    if (path === '/api/receipt-pairings' && method === 'POST') { paired = true; await json(route, { pairing: { id: saleId, code: 'ABCD234567', expiresAt: future() } }, 201); return true; }
+    if (path === '/api/receipt-pairings' && method === 'POST') { expect(route.request().postDataJSON()).toEqual({ bundleId: 'flex' }); paired = true; await json(route, { pairing: { id: saleId, code: 'ABCD234567', expiresAt: future() } }, 201); return true; }
     if (path === `/api/receipt-pairings/${saleId}`) { await json(route, { status: 'ready', receipt }); return true; }
     if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: receipt.voucher.code }); redeemed = true; await json(route, { entitlementId: saleId, replayed: false }); return true; }
     if (path === '/api/access') { await json(route, { entitlements: redeemed ? [{ id: saleId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: future() }] : [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
-  await openCustomer(page); await page.goto('/#receipt'); await page.getByRole('button', { name: 'Create private pairing code' }).click(); await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code); expect(paired).toBe(true);
+  await openCustomer(page); await page.goto('/#receipt'); await page.getByRole('button', { name: 'Create private pairing code' }).click(); await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code); await expect(page.locator('.private-receipt')).toContainText('Goromonzi agent'); expect(paired).toBe(true);
   const saved = await page.evaluate(() => ({ ...sessionStorage }));
   expect(JSON.stringify(saved)).not.toContain(receipt.voucher.code);
   expect(saved[`pamofi.operation:customer:${customerId}:paid-receipt`]).toBe(saleId);
@@ -430,11 +430,9 @@ test('an expired unused quote clears retry state only after verified idempotent 
     return false;
   });
   await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('This order cannot begin payment.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText('Kept with this saved purchase or agent offer.');
+  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
   await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('verified that no payment attempt exists', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
-  const purchaseLocation = page.locator('.purchase-location');
-  await expect(purchaseLocation.getByText(site.name, { exact: true })).toBeVisible();
-  await expect(purchaseLocation).not.toContainText('Assigned for this purchase.');
+  await expect(page.locator('.purchase-location')).toHaveCount(0);
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(keys[0]);
 });
 
@@ -473,8 +471,9 @@ test('an agent can switch from a paused cash site to an approved site without en
   });
   await openStaff(page);
   const location = page.getByRole('combobox', { name: 'Sale site', exact: true });
-  await expect(location).toHaveValue(pausedSite.id);
+  await expect(location).toHaveValue(siteId);
   await expect(location).toBeEnabled();
+  await location.selectOption(pausedSite.id);
   await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
   await location.selectOption(siteId);

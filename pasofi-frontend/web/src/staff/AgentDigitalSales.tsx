@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleDuration, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
+import { sellingSiteId } from './selling-site';
 
 type Stock = { siteId: string; bundleId: string; quantity: number };
 type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
@@ -51,7 +52,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   const supported = capabilities?.agentCheckoutRecovery === true || capabilities?.agentDigitalSales === true;
   const selling = capabilities?.agentDigitalSales === true;
   const owner = 'staff:' + staff.staffId, boundary = owner + ':' + staff.version;
-  const [siteId, setSiteId] = useState(sites[0]?.id ?? ''), [bundleId, setBundleId] = useState(products[0]?.id ?? '');
+  const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState(products[0]?.id ?? '');
   const [rows, setRows] = useState<Checkout[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [current, setCurrent] = useState<Checkout | null>(null), [handoff, setHandoff] = useState<Handoff | null>(null);
   const [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [message, setMessage] = useState('');
@@ -59,6 +60,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   const historyRevision = useRef(0), requestActive = useRef(false), currentRef = useRef<Checkout | null>(null);
   ownerRef.current = boundary; currentRef.current = current;
   const active = (expected: string) => mounted.current && ownerRef.current === expected;
+  const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId);
   const product = products.find(item => item.id === bundleId);
   const available = stock.find(item => item.siteId === siteId && item.bundleId === bundleId)?.quantity ?? 0;
   function clearPrivateView(error: unknown, expected: string) {
@@ -167,7 +169,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     {message && <p className="feedback" role="status">{message}</p>}
     <div className="workspace-columns"><form className="form-grid" onSubmit={create} aria-label="Create customer payment link">
       <fieldset disabled={busy || pending || !selling}>
-        <label>Digital sale site<select required value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">Choose a site</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>
+        <label>Digital sale site<select required value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
         <label>Digital bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{item.id.toUpperCase()} · {money(item.price_minor, item.currency)}</option>)}</select></label>
         {product && <div className="summary-tile"><small>Customer’s bundle</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} available</span></div>}
       </fieldset>

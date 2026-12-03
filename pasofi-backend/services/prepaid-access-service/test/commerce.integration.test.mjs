@@ -714,6 +714,54 @@ test('cash references bind server-priced terms and location, enforce lookup scop
  }finally{await f.cleanup();}
 });
 
+test('a bundle-only cash reference records the authorizing agent and selling location exactly once',{skip:!url},async()=>{
+ const f=await setup({siteName:'Kuwadzana'}),requestKey=randomUUID(),saleKey=randomUUID();
+ try{
+  await f.pool.query('UPDATE sales_locations SET name=$2 WHERE id=$1',[f.otherSite,'Goromonzi']);
+  f.staff.other.siteIds=[f.otherSite];
+  assert.equal((await f.call('GET','/v1/capabilities')).json().agentCashPairing,true);
+  for(const [agentId,siteId] of [[f.agent,f.site],[f.otherAgent,f.otherSite]]){
+   const allocated=await f.call('POST','/v1/admin/inventory/allocations',{agentId,siteId,bundleId:'mini',quantity:2,reason:'Stock both authorized selling locations'});
+   assert.equal(allocated.statusCode,201,allocated.body);
+  }
+  const create=(who='customer',key=randomUUID())=>f.call('POST','/v1/receipt-pairings',{bundleId:'mini'},who,key);
+  const created=await create('customer',requestKey);assert.equal(created.statusCode,201,created.body);
+  const {pairing}=created.json();
+  assert.deepEqual(pairing.quote,{bundleId:'mini',siteId:null,siteName:null,priceMinor:50,currency:'USD',byteLimit:'2000000000',validitySeconds:259200});
+  await assert.rejects(f.pool.query('UPDATE receipt_pairings SET site_id=$1,site_name=$2 WHERE id=$3',[f.site,'Kuwadzana',pairing.id]),/immutable/);
+  const receiptPath=`/v1/receipt-pairings/${pairing.id}`;
+  assert.equal((await f.call('GET',receiptPath,undefined,'customer2')).statusCode,404);
+  const lookup=(siteId,who)=>f.call('POST','/v1/staff/cash-references/lookup',{siteId,code:pairing.code},who);
+  assert.equal((await lookup(f.otherSite,'agent')).statusCode,403);
+  assert.equal((await lookup(f.site,'agent')).json().quote.siteName,'Kuwadzana');
+  const verified=await lookup(f.otherSite,'other');
+  assert.equal(verified.statusCode,200,verified.body);
+  assert.deepEqual(verified.json().quote,{...pairing.quote,siteId:f.otherSite,siteName:'Goromonzi'});
+  const sell=(siteId,who,code=pairing.code,key=randomUUID())=>f.call('POST','/v1/staff/sales',{siteId,bundleId:'mini',delivery:'receipt',pairingCode:code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}},who,key);
+  assert.equal((await sell(f.otherSite,'agent')).statusCode,403);
+  const sold=await sell(f.otherSite,'other',pairing.code,saleKey);assert.equal(sold.statusCode,201,sold.body);
+  const sale=sold.json().sale;
+  assert.equal(sale.agentId,f.otherAgent);assert.equal(sale.siteId,f.otherSite);assert.equal(sale.siteName,'Goromonzi');
+  assert.equal(sale.payment.confirmedBy,f.otherAgent);
+  const paid=await f.call('GET',receiptPath,undefined,'customer');
+  assert.equal(paid.json().quote.siteId,f.otherSite);
+  assert.equal(paid.json().receipt.sale.siteName,'Goromonzi');
+  assert.equal((await lookup(f.site,'agent')).statusCode,404);
+  assert.equal((await lookup(f.otherSite,'other')).json().status,'ready');
+  const retried=await sell(f.otherSite,'other',pairing.code,saleKey);
+  assert.equal(retried.statusCode,200);assert.equal(retried.json().sale.id,sale.id);
+  assert.equal((await create('customer',requestKey)).json().pairing.quote.siteName,'Goromonzi');
+  assert.equal((await f.call('POST','/v1/receipt-pairings',{bundleId:'mini',siteId:f.site},'customer',requestKey)).json().error,'idempotency_conflict');
+  assert.equal((await sell(f.site,'agent')).json().error,'pairing_unavailable');
+  const raced=(await create('customer2')).json().pairing;
+  const results=await Promise.all([sell(f.site,'agent',raced.code),sell(f.otherSite,'other',raced.code)]);
+  assert.deepEqual(results.map(result=>result.statusCode).sort(),[201,409]);
+  assert.equal(results.find(result=>result.statusCode===409).json().error,'pairing_unavailable');
+  const stock=await f.pool.query('SELECT sum(quantity)::int AS quantity FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
+  assert.equal(stock.rows[0].quantity,2);
+ } finally {await f.cleanup();}
+});
+
 test('an agent can verify a pending cash reference only while able to sell it', {skip:!url}, async()=>{
  const f=await setup({shifts:false});
  try {
@@ -1092,6 +1140,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   assert.ok(!(await f.call('GET','/v2/bundles')).json().products.some(p=>p.id===bundleId));
   assert.equal((await f.call('POST','/v2/orders',{bundleId,mode:'checkout'},'customer')).json().error,'time_only_unavailable');
   assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer')).json().error,'time_only_unavailable');
+  assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId},'customer')).json().error,'time_only_unavailable');
   assert.equal((await f.call('POST','/v2/staff/sales',{siteId:f.site,bundleId,delivery:'paper',payment:{method:'cash',confirmed:true,amountMinor:75,currency:'USD'}},'agent')).json().error,'time_only_unavailable');
   assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,1);
   assert.equal((await f.pool.query('SELECT id FROM receipt_pairings WHERE customer_id=$1',[f.customer])).rowCount,0);
@@ -1103,8 +1152,11 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   assert.equal((await f.call('POST',`/v1/receipt-pairings/${cancellable.id}/cancel`,{},'customer')).statusCode,426);
   assert.equal((await f.pool.query('SELECT cancelled_at FROM receipt_pairings WHERE id=$1',[cancellable.id])).rows[0].cancelled_at,null);
   assert.equal((await f.call('POST',`/v2/receipt-pairings/${cancellable.id}/cancel`,{},'customer')).statusCode,200);
-  const paired=await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer');assert.equal(paired.statusCode,201,paired.body);
-  const pairing=paired.json().pairing;assert.equal(pairing.quote.allowanceType,'time_only');assert.equal(pairing.quote.byteLimit,null);
+   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.site]);
+   assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId},'customer')).json().error,'site_or_bundle_unavailable');
+   await f.pool.query('UPDATE sales_locations SET enabled=true WHERE id=$1',[f.site]);
+   const paired=await f.call('POST','/v2/receipt-pairings',{bundleId},'customer');assert.equal(paired.statusCode,201,paired.body);
+   const pairing=paired.json().pairing;assert.equal(pairing.quote.allowanceType,'time_only');assert.equal(pairing.quote.byteLimit,null);assert.equal(pairing.quote.siteId,null);
   const saleKey=randomUUID(),payload={siteId:f.site,bundleId,pairingCode:pairing.code,delivery:'receipt',payment:{method:'cash',confirmed:true,amountMinor:75,currency:'USD'}};
   assert.equal((await f.call('POST','/v1/staff/sales',payload,'agent',saleKey)).statusCode,426);
   assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);

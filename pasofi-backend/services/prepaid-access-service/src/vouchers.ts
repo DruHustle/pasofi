@@ -99,7 +99,7 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
    if(!pairing.rowCount)throw new VoucherError('pairing_unavailable');
    const reference=pairing.rows[0],terms=product.rows[0];
    if(reference.expires_at.getTime()<=Date.now())throw new VoucherError('pairing_unavailable');
-   if(reference.bundle_id!==bundleId||reference.site_id!==siteId||reference.price_minor!==terms.price_minor||reference.currency!==terms.currency||String(reference.byte_limit)!==String(terms.byte_limit)||reference.validity_seconds!==terms.validity_seconds||allowanceType(reference)!==allowanceType(terms))throw new VoucherError('pairing_terms_mismatch');
+   if(reference.bundle_id!==bundleId||(reference.site_id!==null&&reference.site_id!==siteId)||reference.price_minor!==terms.price_minor||reference.currency!==terms.currency||String(reference.byte_limit)!==String(terms.byte_limit)||reference.validity_seconds!==terms.validity_seconds||allowanceType(reference)!==allowanceType(terms))throw new VoucherError('pairing_terms_mismatch');
    pairedCustomer=reference.customer_id;pairingId=reference.id;
   }
   if(options.siteInventory&&['receipt','both'].includes(delivery)&&!pairingId)throw new VoucherError('pairing_required');

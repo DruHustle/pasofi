@@ -7,7 +7,7 @@ const grantId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '10000000000', validity_seconds: 604800 };
 const site = { id: siteId, name: 'Review hotspot', loginUrl: 'https://login.pasofi.mobile.onesa.eu/login' };
 const accessPoint = { siteId, nasId: '11111111-1111-4111-8111-111111111111', siteName: site.name, name: 'Review router', loginUrl: site.loginUrl };
-const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
+const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 async function fixture(page: Page, handle: (route: Route, path: string) => Promise<boolean>) {
   const mutations: string[] = [];
@@ -49,11 +49,11 @@ for (const failure of ['unavailable', 'empty'] as const) {
   });
 }
 
-for (const endpoint of ['/api/sites', '/api/bundles']) {
-  test(`cash workflow retries failed ${endpoint} reads and preserves the selected bundle`, async ({ page }) => {
+test('cash workflow retries the catalogue and never depends on location reads', async ({ page }) => {
     let recover = false;
     const mutations = await fixture(page, async (route, path) => {
-      if (path !== endpoint || recover) return false;
+      if (path === '/api/sites' || path === '/api/network/session') throw Error('A cash reference must not retrieve a purchase location');
+      if (path !== '/api/bundles' || recover) return false;
       await json(route, { error: 'unavailable' }, 503); return true;
     });
     await page.goto('/#receipt?bundle=flex');
@@ -61,12 +61,11 @@ for (const endpoint of ['/api/sites', '/api/bundles']) {
     await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeDisabled();
     recover = true; await page.getByRole('button', { name: 'Retry purchase options', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
-    await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toContainText(site.name);
+    await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeEnabled();
     await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
     expect(mutations).toEqual([]);
-  });
-}
+});
 
 test('paused issuance without a current session gives a clear status without failed location requests', async ({ page }) => {
   const mutations = await fixture(page, async (route, path) => {

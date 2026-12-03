@@ -5,10 +5,11 @@ usage history. A bundle is still selected for network access by its customer,
 validity and remaining allowance, without filtering by the site where it was
 sold. They do not qualify a physical hotspot, geolocation or payment provider.
 
-## Automatic purchase location
+## Site context and sale attribution
 
 `GET /v1/sites` remains a public, cookie-independent catalogue of enabled
-`{id,name}` sales locations. It also returns:
+`{id,name}` sales locations. It also returns the provider-routing context and
+the cash context used by earlier clients.
 
 ```json
 {
@@ -24,27 +25,33 @@ sold. They do not qualify a physical hotspot, geolocation or payment provider.
 }
 ```
 
-Each channel independently requires its existing sales/configuration gates and
-an enabled sales location. Cash requires the operator's cash-site acceptance;
-online requires the provider's qualified-site configuration. A public fallback
-is selected only when exactly one location qualifies for that channel. It is
-sale attribution and does not assert that the customer is physically there.
+Each channel requires its existing sales gates and an enabled sales location.
+Cash eligibility requires the operator's cash-site acceptance. Direct online
+checkout uses the provider's qualified sales locations for payment-method
+eligibility. A public fallback is available when exactly one location
+qualifies for that channel. The buyer checkout leaves this routing context
+out of the form. Direct online payments carry no selling-agent attribution.
 
 The existing private `GET /v1/network/session` adds `customerId` and the same
 `purchaseContext`. It first prefers a single owned active grant with a NAS,
 accounting received within 90 seconds, an unexpired deadline and entitlement,
 and no hold, anomaly or disconnect request. Its selection source is
 `network_session`. Pending, stale and unverified grants cannot prove a location.
-Multiple unresolved grants produce `ambiguous_session`; multiple qualifying
+Multiple unresolved grants produce `ambiguous_session`. Multiple qualifying
 locations without a healthy owned connection produce `ambiguous_sites`.
 
-Customers do not choose a site from list order. The client displays the selected
-purchase location and its source, using the private result when an account is
-established. Private errors or an unexpected `customerId` fail closed. The
-`asOf` timestamp bounds the observation; it is not perpetual online status.
-Saved orders, pending pairings and linked agent checkout terms keep their
-original site. Current site/stock/method qualification is still checked by the
-mutation boundary, including after concurrent pauses.
+The online client uses the private result when an account is established.
+Private errors or an unexpected `customerId` fail closed. The `asOf` timestamp
+bounds the observation. Saved online orders and approved agent checkout offers
+keep their original payment context and terms.
+
+When `agentCashPairing` is available, the customer creates a private cash
+reference by choosing a bundle. Sale location comes from the approved agent's
+selected selling location, with an open shift and stock at that location.
+A pending bundle-only reference has no sale location. The completed receipt
+records the seller and location from the committed sale. Older pending
+references that already carry a site can be recovered with their original
+terms. Site approval and eligibility are checked at confirmation.
 
 No SSID, BSSID, IP-to-location guess, client coordinate or native geolocation
 permission is introduced. Native `/sites` and `/payments/methods` remain public
@@ -131,11 +138,12 @@ adds the paper/unpaired invariant; it adds no columns, tables or runtime grants.
 The existing notification binary already handles the `channel:"none"`
 projection. No provider, router or email qualification is changed by this code.
 
-Deploy clients after both contracts are available. Older clients retain their
-existing allowance and paired-receipt contracts. Retain the new schema after
-paper records exist; do not restore an older check constraint or delete sales
-to make an old image fit. Pause new cash sales through the existing controls if
-needed, while preserving private recovery of already paid receipts.
+Apply the agent cash pairing migration before deploying the prepaid API that
+advertises `agentCashPairing`. Deploy the web and mobile clients after the new
+API is available. Older clients retain their existing allowance and
+paired-receipt contracts. Retain the expanded schema to preserve paper and
+bundle-only pairing records. The existing controls can pause new cash sales
+while preserving recovery of paid receipts.
 
 Integration fixtures use only owned disposable PostgreSQL databases and
 synthetic identities, accounting and provider responses. They establish the
