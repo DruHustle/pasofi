@@ -29,6 +29,21 @@ Run a health/queue check every minute and a backup check hourly using the organi
 
 The read-only backup check verifies completion age, not continuous WAL delivery. Separately schedule `backup.sh check`, inspect `pg_stat_archiver` failures and accumulated WAL/disk space, and periodically perform the isolated off-host restore. That command may force a WAL switch and is deliberately not hidden inside this read-only diagnostic. A reachable repository and a recent backup do not establish the recovery time or retained encryption-key custody.
 
+## Rename the incumbent health timer
+
+New installations use `pasofi-health.service` and `pasofi-health.timer`. The existing `pamofi-alert@.service` remains the alert destination for the health check and the independent backup, certificate, and RADIUS services. Alert titles and messages display `PasoFi`.
+
+An authorized Oracle operator can migrate an existing `pamofi-health.timer` from the exact reviewed checkout. Retain the incumbent service, timer and alert sender in protected recovery storage before applying the switch. Start with the preflight, then apply only after it accepts the installed fragments.
+
+```sh
+sudo -n python3 pasofi-backend/infra/operations/migrate-health-alert-name.py
+sudo -n python3 pasofi-backend/infra/operations/migrate-health-alert-name.py --apply
+sudo -n systemctl show -p ActiveState -p UnitFileState pamofi-health.timer pasofi-health.timer
+sudo -n systemctl show -p Result -p ExecMainStatus pasofi-health.service
+```
+
+The migration runs the existing checker before switching the schedule. It preserves cadence, the checker path, the alert destination, and the health alert's de-duplication entry. Verify the canonical timer is active and enabled, the incumbent timer is inactive and disabled, and the next canonical check succeeds. The existing backup, certificate and RADIUS units retain their schedules and alert bindings. If activation fails, the helper restores the incumbent timer. If it cannot verify that the new timer stopped, inspect the live timer states before restoring either schedule.
+
 ## Selected Vercel/Oracle and site deployment
 
 For the split-host deployment, keep `PAMOFI_MONITOR_ORIGIN` as the Oracle HTTPS gateway and set `PAMOFI_MONITOR_FRONTEND_ORIGIN` to the exact Vercel production origin. The checker then proves that Oracle denies unauthenticated direct API access while the frontend's anonymous `/api/session` read returns 401 without creating a cookie. Both sides must return the expected JSON boundary responses; a static HTML/SPA fallback is a failure. These read-only probes send no proxy credential and never create an account. The default single-host checks remain available when no separate frontend origin is configured.
