@@ -42,7 +42,7 @@ sudo -n systemctl show -p ActiveState -p UnitFileState pamofi-health.timer pasof
 sudo -n systemctl show -p Result -p ExecMainStatus pasofi-health.service
 ```
 
-The migration runs the existing checker before switching the schedule. It preserves cadence, the checker path, the alert destination, and the health alert's de-duplication entry. Verify the canonical timer is active and enabled, the incumbent timer is inactive and disabled, and the next canonical check succeeds. The existing backup, certificate and RADIUS units retain their schedules and alert bindings. If activation fails, the helper restores the incumbent timer. If it cannot verify that the new timer stopped, inspect the live timer states before restoring either schedule.
+The migration runs the existing checker before switching the schedule. It preserves cadence, the checker path, the alert destination, and the health alert's de-duplication entry. It carries the two reviewed description-only `80-onesa-product-label.conf` overrides into the canonical unit descriptions. Verify the canonical timer is active and enabled, the incumbent timer is inactive and disabled, and the next canonical check succeeds. The existing backup, certificate and RADIUS units retain their schedules and alert bindings. If activation fails, the helper restores the incumbent timer. If it cannot verify that the new timer stopped, inspect the live timer states before restoring either schedule.
 
 ## Selected Vercel/Oracle and site deployment
 

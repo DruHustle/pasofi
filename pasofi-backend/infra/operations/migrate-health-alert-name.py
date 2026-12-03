@@ -16,6 +16,8 @@ NEW_SERVICE = "pasofi-health.service"
 NEW_TIMER = "pasofi-health.timer"
 CHECKER = "/usr/local/sbin/pamofi-health-check"
 SENDER = "/usr/local/sbin/pamofi-send-alert"
+LABEL_DROP_IN = "80-onesa-product-label.conf"
+LEGACY_LABELS = {OLD_SERVICE: "pasofi health service", OLD_TIMER: "pasofi health timer"}
 
 OLD_STAMP = '''stamp="$state/$(printf '%s' "$unit" | sha256sum | cut -d' ' -f1)"'''
 HEALTH_STAMP = '''alert_key="$unit"
@@ -23,26 +25,45 @@ HEALTH_STAMP = '''alert_key="$unit"
 stamp="$state/$(printf '%s' "$alert_key" | sha256sum | cut -d' ' -f1)"'''
 
 
-def replaced_once(text, previous, current):
-    if text.count(previous) != 1:
+def canonicalize_once(text, previous, current):
+    previous_count = text.count(previous)
+    if previous_count + text.count(current) != 1:
         raise ValueError("An installed alert definition differs from the reviewed form")
-    return text.replace(previous, current, 1)
+    return text.replace(previous, current, 1) if previous_count else text
 
 
-def render(service, timer, sender):
+def with_unit_description(text, description):
+    if description is None:
+        return text.replace("Description=pasofi ", "Description=PasoFi ", 1)
+    section = ""
+    lines = text.splitlines(keepends=True)
+    descriptions = []
+    for index, line in enumerate(lines):
+        field = line.strip()
+        if field.startswith("[") and field.endswith("]"):
+            section = field
+        if section == "[Unit]" and field.startswith("Description="):
+            descriptions.append(index)
+    if len(descriptions) != 1:
+        raise ValueError("The installed unit description differs from the reviewed form")
+    lines[descriptions[0]] = f"Description={description}\n"
+    return "".join(lines)
+
+
+def render(service, timer, sender, service_description=None, timer_description=None):
     for line in (f"ExecStart={CHECKER}", "OnFailure=pamofi-alert@%n.service"):
         if service.splitlines().count(line) != 1:
             raise ValueError("The installed health service changed")
     if [line for line in timer.splitlines() if line.startswith("Unit=")] != [f"Unit={OLD_SERVICE}"]:
         raise ValueError("The installed timer does not name the reviewed health service")
     new_units = {
-        NEW_SERVICE: service.replace("Description=pasofi ", "Description=PasoFi ", 1),
-        NEW_TIMER: timer.replace(f"Unit={OLD_SERVICE}", f"Unit={NEW_SERVICE}", 1)
-        .replace("Description=pasofi ", "Description=PasoFi ", 1),
+        NEW_SERVICE: with_unit_description(service, service_description),
+        NEW_TIMER: with_unit_description(timer, timer_description)
+        .replace(f"Unit={OLD_SERVICE}", f"Unit={NEW_SERVICE}", 1),
     }
-    sender = replaced_once(sender, OLD_STAMP, HEALTH_STAMP)
-    sender = replaced_once(sender, "--title 'pasofi operational alert'", "--title 'PasoFi operational alert'")
-    sender = replaced_once(sender, '--body "pasofi service ', '--body "PasoFi service ')
+    sender = canonicalize_once(sender, OLD_STAMP, HEALTH_STAMP)
+    sender = canonicalize_once(sender, "--title 'pasofi operational alert'", "--title 'PasoFi operational alert'")
+    sender = canonicalize_once(sender, '--body "pasofi service ', '--body "PasoFi service ')
     return new_units, sender
 
 
@@ -55,6 +76,23 @@ def read_owned(path):
     if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
         raise ValueError("Untrusted installed alert file")
     return path.read_text(), stat.S_IMODE(meta.st_mode)
+
+
+def read_label_override(unit_dir, unit, drop_ins):
+    if drop_ins == "":
+        return None
+    path = unit_dir / f"{unit}.d" / LABEL_DROP_IN
+    if drop_ins != str(path):
+        raise ValueError("An incumbent unit has unreviewed drop-ins")
+    directory = path.parent.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+        raise ValueError("Untrusted installed alert drop-in directory")
+    text, _ = read_owned(path)
+    fields = [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith(("#", ";"))]
+    label = LEGACY_LABELS[unit]
+    if fields != ["[Unit]", f"Description={label}"]:
+        raise ValueError("The reviewed drop-in must contain only a PasoFi unit description")
+    return "PasoFi " + label.removeprefix("pasofi ")
 
 
 def write_atomic(path, text, mode):
@@ -81,18 +119,20 @@ def migrate(unit_dir, sender_path, apply=False, runner=run, checker_path=Path(CH
         candidate = unit_dir / unit
         if candidate.exists() or candidate.is_symlink():
             raise ValueError("Canonical health unit already exists")
-    for unit in (OLD_SERVICE, OLD_TIMER):
-        state = unit_state(runner, unit)
-        if state.get("FragmentPath") != str(unit_dir / unit) or state.get("DropInPaths") != "":
-            raise ValueError("An incumbent unit has a different fragment or active drop-ins")
+    old_service = unit_state(runner, OLD_SERVICE)
     old_timer = unit_state(runner, OLD_TIMER)
+    for unit, state in ((OLD_SERVICE, old_service), (OLD_TIMER, old_timer)):
+        if state.get("FragmentPath") != str(unit_dir / unit):
+            raise ValueError("An incumbent unit has a different fragment")
     if (old_timer.get("ActiveState"), old_timer.get("UnitFileState")) != ("active", "enabled"):
         raise ValueError("The incumbent health timer is not enabled and active")
     old_service_text, service_mode = read_owned(unit_dir / OLD_SERVICE)
     old_timer_text, timer_mode = read_owned(unit_dir / OLD_TIMER)
     old_sender, sender_mode = read_owned(sender_path)
     read_owned(checker_path)
-    units, sender = render(old_service_text, old_timer_text, old_sender)
+    service_description = read_label_override(unit_dir, OLD_SERVICE, old_service.get("DropInPaths"))
+    timer_description = read_label_override(unit_dir, OLD_TIMER, old_timer.get("DropInPaths"))
+    units, sender = render(old_service_text, old_timer_text, old_sender, service_description, timer_description)
 
     with tempfile.TemporaryDirectory(prefix="pasofi-health-unit-") as temp:
         scratch = Path(temp)
@@ -120,8 +160,9 @@ def migrate(unit_dir, sender_path, apply=False, runner=run, checker_path=Path(CH
             path = unit_dir / unit
             write_atomic(path, units[unit], mode)
             installed.append(path)
-        write_atomic(sender_path, sender, sender_mode)
-        sender_changed = True
+        if sender != old_sender:
+            write_atomic(sender_path, sender, sender_mode)
+            sender_changed = True
         runner("systemctl", "daemon-reload")
         activation_attempted = True
         runner("systemctl", "enable", "--now", NEW_TIMER)

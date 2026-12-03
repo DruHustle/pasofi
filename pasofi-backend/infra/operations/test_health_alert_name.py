@@ -47,7 +47,7 @@ class RootMigrationFixture(unittest.TestCase):
         self.calls = []
         self.fail_activation = False
         self.checker_fails = False
-        self.dropins = ""
+        self.dropins = {}
 
     def runner(self, *args):
         self.calls.append(args)
@@ -57,7 +57,7 @@ class RootMigrationFixture(unittest.TestCase):
             unit = args[-1]
             active = unit in self.active
             state = "active" if active else "failed" if unit in self.failed else "inactive"
-            return f"FragmentPath={self.root / unit}\nDropInPaths={self.dropins}\nActiveState={state}\nUnitFileState={'enabled' if active else 'disabled'}\n"
+            return f"FragmentPath={self.root / unit}\nDropInPaths={self.dropins.get(unit, '')}\nActiveState={state}\nUnitFileState={'enabled' if active else 'disabled'}\n"
         if args[:3] == ("systemctl", "disable", "--now"):
             self.active.discard(args[-1])
         if args[:3] == ("systemctl", "enable", "--now"):
@@ -79,15 +79,54 @@ class RootMigrationFixture(unittest.TestCase):
         self.assertIn("--topic-id fixture --auth instance_principal", sender)
         self.assertIn('[[ "$unit" != pasofi-health.service ]] || alert_key=pamofi-health.service', sender)
 
-    def test_root_preflight_is_read_only_and_refuses_drop_ins(self):
+    def test_root_preflight_is_read_only_and_refuses_unreviewed_drop_ins(self):
         self.assertIn("preflight passed", self.migrate())
         self.assertEqual(self.active, {MODULE.OLD_TIMER})
         self.assertEqual(self.sender.read_text(), SENDER)
         self.assertFalse((self.root / MODULE.NEW_TIMER).exists())
         self.assertTrue(any(args[0] == "systemd-analyze" for args in self.calls))
-        self.dropins = "/etc/systemd/system/override.conf"
+        self.dropins[MODULE.OLD_TIMER] = "/etc/systemd/system/override.conf"
         with self.assertRaisesRegex(ValueError, "drop-ins"):
             self.migrate(True)
+
+    def label_override(self, unit, text):
+        path = self.root / f"{unit}.d" / MODULE.LABEL_DROP_IN
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        self.dropins[unit] = str(path)
+        return path
+
+    def test_reviewed_live_label_overrides_become_canonical_descriptions(self):
+        overrides = {}
+        for unit, name in ((MODULE.OLD_SERVICE, "service"), (MODULE.OLD_TIMER, "timer")):
+            source = f"# Existing brand label\n\n[Unit]\nDescription=pasofi health {name}\n"
+            overrides[self.label_override(unit, source)] = source
+        already_branded = SENDER.replace("'pasofi operational alert'", "'PasoFi operational alert'").replace(
+            '"pasofi service ', '"PasoFi service ',
+        ) + "echo 'PasoFi operational alert accepted'\n"
+        self.sender.write_text(already_branded)
+        self.migrate(True)
+        for unit, name in ((MODULE.NEW_SERVICE, "service"), (MODULE.NEW_TIMER, "timer")):
+            self.assertIn(f"Description=PasoFi health {name}\n", (self.root / unit).read_text())
+        for path, source in overrides.items():
+            self.assertEqual(path.read_text(), source)
+        self.assertEqual(self.sender.read_text(), already_branded.replace(MODULE.OLD_STAMP, MODULE.HEALTH_STAMP))
+
+    def test_reviewed_filename_cannot_hide_a_different_description_or_directive(self):
+        prefix = "[Unit]\nDescription=pasofi health timer\n"
+        for text in (prefix + "OnFailure=custom-alert.service\n", prefix + "[Timer]\nUnit=other.service\n",
+                     prefix.replace("health timer", "health service"), prefix + "Description=another\n"):
+            self.label_override(MODULE.OLD_TIMER, text)
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "only a PasoFi unit description"):
+                self.migrate(True)
+
+    def test_an_already_canonical_sender_and_dedupe_mapping_stays_exact(self):
+        _, canonical = MODULE.render(SERVICE, TIMER, SENDER)
+        self.sender.write_text(canonical)
+        sender_inode = self.sender.stat().st_ino
+        self.migrate(True)
+        self.assertEqual(self.sender.read_text(), canonical)
+        self.assertEqual(self.sender.stat().st_ino, sender_inode)
 
     def test_root_apply_probes_then_switches_only_the_health_timer(self):
         self.assertIn("active", self.migrate(True))
