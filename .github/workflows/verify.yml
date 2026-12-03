@@ -161,7 +161,9 @@ jobs:
           bash pasofi-backend/pasofi-radius/lab/test-startup-readiness.sh
           bash pasofi-backend/pasofi-radius/lab/run-lab.sh
       - name: Verify the production RADIUS transport and mutual TLS boundaries
-        run: node pasofi-backend/infra/radius-production/run-lab.mjs
+        run: |
+          python3 pasofi-backend/infra/radius-production/onesa-radius-ensure.test.py
+          node pasofi-backend/infra/radius-production/run-lab.mjs
       - name: Verify private staging images and database isolation
         run: bash pasofi-backend/infra/oracle-staging/test-local.sh
       - name: Verify production TLS, file secrets, runtime workflows and volume protection

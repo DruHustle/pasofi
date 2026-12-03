@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check and, if necessary, start the two reviewed Onesa RADIUS containers."""
 import json
+from ipaddress import IPv4Address, IPv4Network
 import os
 import subprocess
 import sys
@@ -9,6 +10,8 @@ from pathlib import Path
 
 RADIUS='pamofi-production-radius-1'
 AUTHORITY='pamofi-production-radius-api-1'
+SITE01_BIND='10.77.254.1'
+PRIVATE_IPV4_NETWORKS=tuple(IPv4Network(value) for value in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
 EXPECTED={RADIUS:'sha256:9e860a6d14ecbccc97448da1d0c5dd15b5e7e6b64777cea21b57e832187a2057',AUTHORITY:'sha256:8be2b1e92da61d4dc1063f911d3c02b1c4db85f176d1047cdcbea282502981aa'}
 PORTS={'1812/udp':[{'HostIp':'10.77.254.1','HostPort':'1812'}],'1813/udp':[{'HostIp':'10.77.254.1','HostPort':'1813'}]}
 NETWORKS={RADIUS:{'pamofi-production_radius_ingress','pamofi-production_radius_transport'},AUTHORITY:{'pamofi-production_database','pamofi-production_radius_transport','pamofi-production_services'}}
@@ -45,6 +48,19 @@ def inspect(name):
     validate_definition(name,data[0])
     return data[0]
 
+def validate_listeners(output, site02_bind=''):
+    required={f'{SITE01_BIND}:{port}' for port in (1812,1813)}
+    optional=set()
+    if site02_bind:
+        address=IPv4Address(site02_bind)
+        if site02_bind==SITE01_BIND or not any(address in network for network in PRIVATE_IPV4_NETWORKS):
+            raise ValueError('Site-02 requires a distinct private RADIUS bind')
+        optional={f'{site02_bind}:{port}' for port in (1812,1813)}
+    addresses=[fields[3] for line in output.splitlines() if len(fields:=line.split())>=4]
+    observed=set(addresses)
+    if len(addresses)!=len(observed) or not required<=observed or not observed<=required|optional:
+        raise ValueError('Unexpected live RADIUS listeners')
+
 def main():
     if os.geteuid()!=0 or sys.argv[1:]!=['ensure']:raise ValueError('Run as root with the ensure argument')
     for unit in ('pamofi-site01-guard.service','wg-quick@pfi-site01.service'):
@@ -62,9 +78,8 @@ def main():
     if not radius['State']['Running']:run(['docker','start',RADIUS])
     radius=inspect(RADIUS)
     if not radius['State']['Running'] or radius['State'].get('Restarting'):raise ValueError('RADIUS is not running')
-    lines=run(['ss','-H','-lun','( sport = :1812 or sport = :1813 )']).splitlines()
-    addresses=[line.split()[3] for line in lines if len(line.split())>=4]
-    if sorted(addresses)!=['10.77.254.1:1812','10.77.254.1:1813']:raise ValueError('Unexpected live RADIUS listeners')
+    listeners=run(['ss','-H','-lun','( sport = :1812 or sport = :1813 )'])
+    validate_listeners(listeners,os.environ.get('PASOFI_RADIUS_SITE02_TUNNEL_IP',''))
     print('Private RADIUS containers and tunnel bindings are ready; NAS and customer eligibility are checked separately.')
 
 if __name__=='__main__':

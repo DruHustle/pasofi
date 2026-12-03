@@ -1,0 +1,123 @@
+# Standalone project for the second physical site. Do not merge this file into
+# the first site's Compose project. Both shared networks must already exist.
+name: pasofi-radius-site02
+
+services:
+  radius-api-site02:
+    labels:
+      eu.onesa.product: pasofi
+    image: ${PASOFI_RADIUS_SITE02_NETWORK_IMAGE:?Set the reviewed network image digest}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
+    pids_limit: 100
+    entrypoint: [node, /opt/pamofi-radius/start-authority.mjs]
+    volumes:
+      - ./start-authority.mjs:/opt/pamofi-radius/start-authority.mjs:ro
+    environment:
+      APP_ENV: production
+      NODE_ENV: production
+      PAMOFI_ROLE_PREFIX: ${PAMOFI_ROLE_PREFIX:-pamofi}
+      PAMOFI_RADIUS_QUALIFIED: ${PASOFI_RADIUS_SITE02_QUALIFIED:-false}
+      PAMOFI_CUSTOMER_NETWORK_ENABLED: ${PASOFI_RADIUS_SITE02_CUSTOMER_NETWORK_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_ENABLED: ${PASOFI_RADIUS_SITE02_TIME_ONLY_ENABLED:-false}
+      PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON: '${PASOFI_RADIUS_SITE02_TIME_ONLY_SITE_IDS_JSON:-[]}'
+      DATABASE_URL_FILE: /run/secrets/network_runtime_url
+      INTERNAL_NETWORK_SECRET_FILE: /run/secrets/internal_network_secret
+      PREPAID_URL: https://prepaid.internal
+      NODE_EXTRA_CA_CERTS: /run/secrets/internal_ca
+      RADIUS_CA_FILE: /run/secrets/radius_ca
+      RADIUS_SERVER_CERT_FILE: /run/secrets/radius_server_cert
+      RADIUS_SERVER_KEY_FILE: /run/secrets/radius_server_key
+      RADIUS_CLIENT_FINGERPRINT_FILE: /run/secrets/radius_client_fingerprint
+      PASOFI_PAID_RADIUS_RATE_LIMIT: ${PASOFI_PAID_RADIUS_RATE_LIMIT-5M/15M}
+      RADIUS_LISTEN_HOST: 0.0.0.0
+      RADIUS_LISTEN_PORT: '3443'
+    secrets: [network_runtime_url, internal_network_secret, internal_ca, radius_ca, radius_server_cert, radius_server_key, radius_client_fingerprint]
+    networks:
+      services: {}
+      database: {}
+      radius_transport:
+        # Existing REST and certificate contracts use this hostname. Scope
+        # the alias to this transport so the first site's DNS is unaffected.
+        aliases: [radius-api]
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:net').connect(3443,'127.0.0.1');s.setTimeout(2000);s.once('connect',()=>{s.destroy();process.exit(0)});s.once('error',()=>process.exit(1));s.once('timeout',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+  radius-site02:
+    labels:
+      eu.onesa.product: pasofi
+    image: freeradius/freeradius-server:3.2.9-alpine@sha256:9e860a6d14ecbccc97448da1d0c5dd15b5e7e6b64777cea21b57e832187a2057
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp, /opt/var/log/radius, /opt/var/run/radiusd, /var/run/radiusd]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+    entrypoint: [/bin/sh, /opt/pamofi-radius/entrypoint.sh]
+    environment:
+      PAMOFI_RADIUS_QUALIFIED: ${PASOFI_RADIUS_SITE02_QUALIFIED:-false}
+      PAMOFI_RADIUS_TUNNEL_IP: ${PASOFI_RADIUS_SITE02_TUNNEL_IP:?Set only the dedicated site-02 WireGuard IPv4 address}
+    volumes:
+      - ./entrypoint.sh:/opt/pamofi-radius/entrypoint.sh:ro
+      - ./default.conf:/opt/etc/raddb/sites-enabled/default:ro
+      - ./rest.conf:/opt/etc/raddb/mods-enabled/rest:ro
+      - ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/clients.conf:/opt/etc/raddb/clients.conf:ro
+    secrets: [radius_ca, radius_client_cert, radius_client_key, radius_bind_ip]
+    ports:
+      - target: 1812
+        published: '1812'
+        host_ip: ${PASOFI_RADIUS_SITE02_TUNNEL_IP:?Set only the dedicated site-02 WireGuard IPv4 address}
+        protocol: udp
+      - target: 1813
+        published: '1813'
+        host_ip: ${PASOFI_RADIUS_SITE02_TUNNEL_IP:?Set only the dedicated site-02 WireGuard IPv4 address}
+        protocol: udp
+    networks: [radius_transport, radius_ingress]
+    depends_on:
+      radius-api-site02: {condition: service_healthy}
+
+networks:
+  radius_transport:
+    internal: true
+  radius_ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: nat
+      com.docker.network.bridge.enable_ip_masquerade: 'true'
+  services:
+    external: true
+    name: ${PASOFI_RADIUS_SITE02_SERVICES_NETWORK:?Set the existing private service network name}
+  database:
+    external: true
+    name: ${PASOFI_RADIUS_SITE02_DATABASE_NETWORK:?Set the existing private database network name}
+
+secrets:
+  radius_ca:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_ca
+  radius_server_cert:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_server_cert
+  radius_server_key:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_server_key
+  radius_client_cert:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_client_cert
+  radius_client_key:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_client_key
+  radius_client_fingerprint:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_client_fingerprint
+  radius_bind_ip:
+    file: ${PASOFI_RADIUS_SITE02_MATERIAL_DIR:?Set the independent site-02 material directory}/radius_bind_ip
+  internal_ca:
+    file: ${PAMOFI_SECRETS_DIR:?Set the inspected production runtime secret directory}/internal_ca
+  internal_network_secret:
+    file: ${PAMOFI_SECRETS_DIR:?Set the inspected production runtime secret directory}/internal_network_secret
+  network_runtime_url:
+    file: ${PAMOFI_SECRETS_DIR:?Set the inspected production runtime secret directory}/network_runtime_url

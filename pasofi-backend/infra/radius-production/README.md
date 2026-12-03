@@ -159,6 +159,58 @@ healthy authority, the exact UDP1812/1813 host binding and no exposed authority
 port. A running TCP listener is only process readiness; accounting/credit
 correctness and physical enforcement require the acceptance tests below.
 
+## Goromonzi's separate RADIUS deployment
+
+Use the standalone [site-02 Compose project](site02.compose.yaml) for G0 on
+the shared Oracle host. It starts a separate FreeRADIUS process and authority,
+binds UDP 1812/1813 on the reviewed G0 WireGuard address, and leaves the
+Kuwadzana containers under their existing project. Its authority uses the
+existing private service and database networks. The `radius-api` hostname is
+an alias on G0's internal transport network, so each FreeRADIUS process
+continues to verify its own authority's certificate and client pin.
+
+1. Establish G0's separate guarded link first. Verify the distinct WireGuard
+   addresses, peer key, host and OCI transport rules, and the bidirectional
+   private handshake. Check the generated pre-DNAT and post-SNAT rules against
+   the active firewall. Confirm recovery access from outside the guest path.
+   [Site-link preparation](../site-link/README.md)
+2. Use `prepare.mjs` with G0's actual sales location, a new NAS UUID, a unique
+   client shortname, its router tunnel address, and its trusted HTTPS login
+   URL. Use the resulting site-02 material directory and disabled NAS
+   registration. Keep the existing production network-runtime database
+   credential, internal CA and scoped service secret in the protected
+   production secret directory. Verify the actual runtime image digest and
+   both existing private Docker network names on the host.
+3. Configure the standalone project with `PAMOFI_SECRETS_DIR` and the
+   `PASOFI_RADIUS_SITE02_` variables required by the Compose file. Keep the
+   protected environment file outside the source tree. Render with
+   `docker compose --env-file "$site02_env" -f site02.compose.yaml config` in
+   the radius-production directory. Verify that the two sites have different
+   listeners, certificate material, NAS IDs and tunnel routes. Check that the
+   existing service and database networks are internal and that the authority
+   publishes no host port.
+4. On the first site's existing ensure timer, install the reviewed
+   `onesa-radius-ensure.py` update and set
+   `PASOFI_RADIUS_SITE02_TUNNEL_IP` in the service's protected environment to
+   the exact reviewed second bind before starting the second project. The
+   timer still expects both Kuwadzana listeners and permits only that
+   additional address on the two RADIUS ports. Verify the timer script and
+   service after the update.
+5. When the guard, private address, disabled NAS and material are verified,
+   set `PASOFI_RADIUS_SITE02_QUALIFIED=true` to test transport with customer
+   network access and time-only issuance still disabled. Start only the
+   standalone project. Verify both private bindings, G0 source preservation,
+   the pinned mutual TLS connection, and continued Kuwadzana service. Confirm
+   that a WAN or unrelated host interface cannot reach the G0 RADIUS ports.
+   Verify recovery and guarded startup after a reboot before site acceptance.
+6. During controlled bench acceptance, enable only the reviewed G0 NAS and
+   the required site-specific gates. Run the G3/CPE DHCP and captive tests,
+   voucher redemption, quota/accounting and cutoff before enabling public
+   sales. To roll back, first pause G0 issuance and settle its accounting,
+   then stop only the second Compose project. Retain the protected records
+   and confirm the first site still responds.
+   [Physical acceptance checklist](../../docs/TWO_SITE_HOTSPOT_ACCEPTANCE.md)
+
 ## HotSpot authentication contract
 
 The implemented authority expects PAP's RADIUS `User-Password` attribute and a

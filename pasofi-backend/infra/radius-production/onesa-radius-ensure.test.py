@@ -26,4 +26,25 @@ class TestEnsure(unittest.TestCase):
     def test_authority_must_not_publish_ports(self):
         x=fixture(m.AUTHORITY);x['HostConfig']['PortBindings']={'3443/tcp':[{'HostIp':'0.0.0.0','HostPort':'3443'}]}
         with self.assertRaises(ValueError):m.validate_definition(m.AUTHORITY,x)
+    def test_explicit_second_site_does_not_change_first_site_readiness(self):
+        primary=['10.77.254.1:1812','10.77.254.1:1813']
+        secondary=['10.245.16.10:1812','10.245.16.10:1813']
+        def ss(*endpoints):
+            return '\n'.join(f'UNCONN 0 0 {endpoint} 0.0.0.0:*' for endpoint in endpoints)
+        m.validate_listeners(ss(*primary))
+        m.validate_listeners(ss(*primary),'10.245.16.10')
+        m.validate_listeners(ss(*secondary,*primary),'10.245.16.10')
+        for endpoints,bind in [
+            (primary+secondary,''),
+            (primary+secondary,'10.245.16.11'),
+            (primary+secondary+['0.0.0.0:1812'],'10.245.16.10'),
+            (primary+['[::]:1813'],'10.245.16.10'),
+            (primary+primary,'10.245.16.10'),
+            (secondary,'10.245.16.10'),
+            (primary,'10.77.254.1'),
+            (primary,'8.8.8.8'),
+            (primary,'172.32.0.1'),
+        ]:
+            with self.subTest(endpoints=endpoints,bind=bind),self.assertRaises(ValueError):
+                m.validate_listeners(ss(*endpoints),bind)
 if __name__=='__main__':unittest.main()
