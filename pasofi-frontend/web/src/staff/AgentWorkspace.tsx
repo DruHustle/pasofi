@@ -147,6 +147,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       finishMutation(owner, 'sale');
       if (!live.current) return;
       savedPayload.current = null; setPending(false); setConfirmed(false); setPairingCode(''); setCashReference(null); setPhone(''); invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); setSales(previous => [result.sale, ...previous.filter(item => item.id !== result.sale.id)]);
+      if (smsDelivery(payload.delivery)) setDelivery('receipt');
       setMessage(`${result.sale.simulation ? 'Demo sale' : 'Sale'} confirmed: ${money(result.sale.priceMinor, result.sale.currency)}. ${result.replayed ? 'The original receipt was recovered; stock was not debited twice.' : result.sale.delivery === 'paper' ? 'Use the private receipt to show, copy, share or print the voucher.' : 'The voucher is issued.'}`);
       if (result.sale.delivery === 'paper') {
         const request = ++receiptRequest.current;
@@ -162,7 +163,15 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       const invalidSavedRequest = error instanceof ApiError && error.status === 400 && error.code === 'invalid_sale' && !!invalid;
       const rolledBack = invalidSavedRequest || (error instanceof ApiError && error.status === 409 && ['cash_sale_site_unavailable', 'out_of_stock', 'bundle_unavailable', 'pairing_unavailable', 'pairing_terms_mismatch', 'shift_required', 'pairing_required', 'invalid_phone', 'cash_confirmation_required', 'cash_amount_mismatch'].includes(error.code));
       if (rolledBack) { finishMutation(owner, 'sale'); savedPayload.current = null; }
-      if (live.current) { if (rolledBack) { setPending(false); setConfirmed(false); setCashReference(null); setMessage(`${invalidSavedRequest ? invalid : messageFor(error)} This request did not record a sale or debit inventory. Review the details before trying again.`); } else setMessage(messageFor(error, 'The sale response could not be verified. Retry the saved request to check the same sale; do not collect payment again.')); }
+      if (live.current) {
+        if (rolledBack) {
+          setPending(false); setConfirmed(false); setCashReference(null);
+          if (smsDelivery(payload.delivery)) {
+            setDelivery('receipt'); setPairingCode(''); setPhone('');
+          }
+          setMessage(`${invalidSavedRequest ? invalid : messageFor(error)} This request did not record a sale or debit inventory. Review the details before trying again.`);
+        } else setMessage(messageFor(error, 'The sale response could not be verified. Retry the saved request to check the same sale; do not collect payment again.'));
+      }
     }
     finally { if (live.current) setBusy(false); }
   }

@@ -559,33 +559,87 @@ test('paused commerce allows administrator onboarding and stock preparation with
   expect(allocated).toEqual({ agentId, siteId, bundleId: 'flex', quantity: 5, reason: 'Prepare chosen agent before launch' });
 });
 
-for (const delivery of ['receipt', 'sms'] as const) {
-  test(`invalid ${delivery} delivery input stays editable and does not create a pending sale`, async ({ page }) => {
-    const requests: unknown[] = [];
+test('new sales omit SMS and an invalid paired reference stays editable before sale', async ({ page }) => {
+  const requests: unknown[] = [];
+  await mock(page, async (route, path, method) => {
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/sales') {
+      if (method === 'POST') { requests.push(route.request().postDataJSON()); await json(route, { sale: sale(), replayed: false }, 201); }
+      else await json(route, { sales: [], hasMore: false, nextOffset: null });
+      return true;
+    }
+    return false;
+  });
+  await openStaff(page);
+  const delivery = page.getByLabel('Customer delivery');
+  await expect(delivery).toHaveValue('receipt');
+  await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+  await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
+  const pairingCode = page.getByLabel('Customer pairing code');
+  await pairingCode.fill('ABC');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await expect(page.getByRole('button', { name: 'Confirm demo sale' })).toBeDisabled();
+  await expect(page.getByText(/complete customer reference/)).toBeVisible();
+  await expect(pairingCode).toBeEnabled();
+  expect(requests).toHaveLength(0);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':sale')))).toEqual([]);
+  await pairingCode.fill('ABCD-234 567');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await page.getByRole('checkbox', { name: /simulated sale/ }).check();
+  await page.getByRole('button', { name: 'Confirm demo sale' }).click();
+  await expect(page.getByText('Demo sale confirmed:', { exact: false })).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ delivery: 'receipt', pairingCode: 'ABCD234567' });
+});
+
+for (const confirmed of [false, true]) {
+  test(`a saved SMS sale replays unchanged and clears legacy delivery after ${confirmed ? 'confirmation' : 'rejection'}`, async ({ page }) => {
+    const key = '12345678-1234-4123-8123-123456789abc';
+    const draft = confirmed
+      ? { siteId, bundleId: 'flex', delivery: 'both', pairingCode: 'ABCD234567', phone: '263771234567' }
+      : { siteId, bundleId: 'flex', delivery: 'sms', phone: '+263 12' };
+    const storageKey = `pamofi.operation:staff:${staffId}:sale`;
+    const saved = JSON.stringify({ key, payload: JSON.stringify(draft) });
+    const requests: { key: string; body: unknown }[] = [];
+    await page.addInitScript(({ storageKey, saved }) => sessionStorage.setItem(storageKey, saved), { storageKey, saved });
     await mock(page, async (route, path, method) => {
       if (path === '/api/staff/session') { await json(route, staff()); return true; }
       if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
-      if (path === '/api/staff/sales') {
-        if (method === 'POST') { requests.push(route.request().postDataJSON()); await json(route, { sale: { ...sale(), delivery }, replayed: false }, 201); }
-        else await json(route, { sales: [], hasMore: false, nextOffset: null });
-        return true;
-      }
-      return false;
+      if (path !== '/api/staff/sales') return false;
+      if (method === 'POST') {
+        requests.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() });
+        if (requests.length === 1) await json(route, { error: 'unavailable' }, 503);
+        else if (confirmed) await json(route, { sale: { ...sale(), delivery: draft.delivery }, replayed: true });
+        else await json(route, { error: 'invalid_sale' }, 400);
+      } else await json(route, { sales: [], hasMore: false, nextOffset: null });
+      return true;
     });
-    await openStaff(page); await page.getByLabel('Customer delivery').selectOption(delivery);
-    const input = page.getByLabel(delivery === 'receipt' ? 'Customer pairing code' : 'Customer mobile number');
-    await input.fill(delivery === 'receipt' ? 'ABC' : '+263 12');
-    if (delivery === 'receipt') { await page.getByRole('button', { name: 'Look up cash reference' }).click(); await expect(page.getByRole('button', { name: 'Confirm demo sale' })).toBeDisabled(); }
-    else { await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click(); }
-    await expect(page.getByText(delivery === 'receipt' ? /complete customer reference/ : /valid Zimbabwe number/)).toBeVisible();
-    await expect(input).toBeEnabled(); expect(requests).toHaveLength(0);
-    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':sale')))).toEqual([]);
-    await input.fill(delivery === 'receipt' ? 'ABCD-234 567' : '077 123 4567');
-    if (delivery === 'receipt') await page.getByRole('button', { name: 'Look up cash reference' }).click();
-    await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click();
-    await expect(page.getByText('Demo sale confirmed:', { exact: false })).toBeVisible();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject(delivery === 'receipt' ? { pairingCode: 'ABCD234567' } : { phone: '263771234567' });
+
+    await openStaff(page);
+    const delivery = page.getByLabel('Customer delivery');
+    const phone = page.getByLabel('Customer mobile number');
+    const retry = page.getByRole('button', { name: 'Retry saved sale safely' });
+    await expect(delivery).toHaveValue(draft.delivery);
+    await expect(delivery).toBeDisabled();
+    await expect(phone).toHaveValue(draft.phone);
+    await expect(phone).toBeDisabled();
+    await page.getByRole('checkbox', { name: /without collecting payment again/ }).check();
+    await retry.click();
+    await expect(page.getByText(/The service is temporarily unavailable/)).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await expect(phone).toBeDisabled();
+    expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBe(saved);
+
+    await retry.click();
+    await expect(page.getByText(confirmed ? /stock was not debited twice/ : /This request did not record a sale or debit inventory/)).toBeVisible();
+    expect(requests).toEqual([{ key, body: draft }, { key, body: draft }]);
+    expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBeNull();
+    await expect(delivery).toHaveValue('receipt');
+    await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+    await expect(phone).toHaveCount(0);
+    await expect(page.getByLabel('Customer pairing code')).toBeEnabled();
+    await expect(page.getByLabel('Customer pairing code')).toHaveValue('');
   });
 }
 
