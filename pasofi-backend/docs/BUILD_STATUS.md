@@ -1,6 +1,8 @@
 # Build status — 2 November 2026
 
-**Current deployment:** The web frontend is live at https://pamofi.onesa.eu and the authenticated API gateway is at https://api.pamofi.onesa.eu on the owner-selected shared Onesa UG Backend. Cash commerce, providers, SMS and customer-network access remain disabled; first-admin MFA is deferred. Independent encrypted backups, restore evidence, alerts and API certificate renewal are configured. See the [verified Onesa deployment record](../local-tools/release-evidence/2026-11-02-onesa-production/README.md). Native device/cookie qualification and real sales and hotspot acceptance remain outstanding.
+**Current deployment.** The PasoFi website is at [pasofi.mobile.onesa.eu](https://pasofi.mobile.onesa.eu). The Oracle API gateway is at [api.pasofi.mobile.onesa.eu](https://api.pasofi.mobile.onesa.eu). See the [canonical hostname configuration](../../docs/CANONICAL_HOSTNAME.md) for the current serving origins.
+
+**2 November deployment checkpoint.** Independent encrypted backups, restore evidence, alerts and API certificate renewal were configured. Cash commerce, providers, SMS and customer-network access were disabled, and first-admin MFA was deferred. Native device and cookie qualification, sales acceptance and hotspot acceptance were pending at that checkpoint. See the [verified Onesa deployment record](../local-tools/release-evidence/2026-11-02-onesa-production/README.md).
 
 The sections below preserve the earlier source review and discovery snapshot. References to deployment or backup resources as missing describe that historical checkpoint, not the later verified deployment.
 

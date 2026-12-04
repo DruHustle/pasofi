@@ -5,6 +5,7 @@ import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
+import { stopStorefrontReplay } from './storefront-replay';
 
 type Props = {
   session: CustomerSessionStatus | null;
@@ -33,6 +34,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   }
   function toggle() {
     if (expanded) { close(); return; }
+    stopStorefrontReplay();
     setExpanded(true); setEmail(null); setError('');
     // Check only when asked: the public Home never looks up a session on load.
     const attempt = ++check.current, profile = ++profileRevision.current;
@@ -124,7 +126,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Guest session' : 'Not signed in';
   const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
 
-  return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined}>
+  return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>
       <Icon name="user"/>{session === 'member' && <span className="pf-avatar-status" aria-hidden="true"/>}
     </button>

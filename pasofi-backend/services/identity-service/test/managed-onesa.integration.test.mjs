@@ -18,7 +18,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const jwks = { keys: [{ ...await exportJWK(publicKey), alg: 'RS256', use: 'sig', kid: 'one' }] };
   Object.assign(process.env, {
     APP_ENV:'demo',NODE_ENV:'development',PUBLIC_ORIGIN:origin,DATABASE_URL:process.env.PAMOFI_TEST_DATABASE_URL,
-    STAFF_MFA_ENCRYPTION_KEY:'ab'.repeat(32),PASOFI_ONESA_MODE:'managed',PASOFI_ONESA_ISSUER:issuer,
+    STAFF_MFA_ENCRYPTION_KEY:randomBytes(32).toString('hex'),PASOFI_ONESA_MODE:'managed',PASOFI_ONESA_ISSUER:issuer,
     PASOFI_ONESA_RECORD_ISSUER:legacy,PASOFI_ONESA_CLIENT_ID:clientId,PASOFI_ONESA_CLIENT_SECRET:randomBytes(48).toString('hex'),
     PASOFI_ONESA_IOS_CLIENT_ID:'pasofi_synthetic_ios',PASOFI_ONESA_ANDROID_CLIENT_ID:'pasofi_synthetic_android',
     PASOFI_ONESA_REDIRECT_URI:origin+'/onesa-callback.html',PASOFI_ONESA_AUDIENCE:audience,PASOFI_ONESA_PUBLIC_JWKS:JSON.stringify(jwks),
@@ -393,17 +393,65 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     assert.deepEqual((await db.query(`SELECT u.email,u.status,u.role,u.site_ids
       FROM staff_users u JOIN staff_onesa_bindings b ON b.staff_id=u.id WHERE b.subject=$1`, [applicantId])).rows,
     [{ email: personEmail, status: 'pending', role: null, site_ids: [] }]);
-    // An Onesa administrator signing in for the first time is not filed as a seller application.
+    // Managed administrator onboarding uses production's separate local approval.
     const administratorId = randomUUID();
-    accountId = administratorId; role = 'admin'; factor = now();
-    personEmail = 'new-admin-' + administratorId + '@example.invalid';
-    await app.close(); app = buildApp(); // A fresh instance keeps this case clear of the per-minute staff sign-in limit.
+    const administratorEmail = 'new-admin-' + administratorId + '@example.invalid';
+    accountId = administratorId;
+    role = 'administrator';
+    factor = now();
+    personEmail = administratorEmail;
+    await app.close();
+    Object.assign(process.env, { APP_ENV: 'production', NODE_ENV: 'production' });
+    app = buildApp();
+
     const administrator = await login(true);
-    assert.equal(administrator.statusCode, 200, administrator.body);
-    assert.equal((await db.query('SELECT 1 FROM staff_onesa_bindings WHERE subject=$1', [administratorId])).rowCount, 0);
-    const administratorSession = await request('GET', 'staff/session', undefined, cookie(administrator, 'staff_session'));
+    assert.equal(administrator.statusCode, 403, administrator.body);
+    assert.equal(administrator.json().error, 'staff_assignment_pending');
+    assert.equal(administrator.cookies.some(value => value.name.endsWith('staff_session')), false);
+    assert.equal((await login(true)).json().error, 'staff_assignment_pending');
+
+    const reviewerSubject = randomUUID();
+    await db.query(`INSERT INTO staff_users(id,email,display_name,password_hash,status,role)
+      VALUES($1,$2,'Isolated reviewer','disabled','approved','admin')`, [reviewerSubject, reviewerSubject + '@example.invalid']);
+    await db.query('INSERT INTO staff_onesa_bindings(issuer,subject,staff_id) VALUES($1,$2,$2)', [legacy, reviewerSubject]);
+    accountId = reviewerSubject;
+    const reviewer = await login(true);
+    assert.equal(reviewer.statusCode, 200, reviewer.body);
+    const reviewerCookie = cookie(reviewer, 'staff_session');
+    const reviewList = await request('GET', 'staff/users', undefined, reviewerCookie);
+    assert.equal(reviewList.statusCode, 200, reviewList.body);
+    const applications = reviewList.json().users.filter(user => user.email === administratorEmail);
+    assert.equal(applications.length, 1);
+    const [pending] = applications;
+    assert.equal(pending.status, 'pending');
+    assert.equal(pending.role, null);
+    assert.deepEqual(pending.siteIds, []);
+    assert.equal(pending.managedSignIn, true);
+
+    const decisionPath = `staff/users/${pending.staffId}/decision`;
+    const decision = { expectedVersion: pending.version, status: 'approved', role: 'admin', siteIds: [], reason: 'Reviewed isolated administrator applicant' };
+    assert.equal((await request('POST', decisionPath, decision)).statusCode, 401);
+    const approval = await request('POST', decisionPath, decision, reviewerCookie);
+    assert.equal(approval.statusCode, 200, approval.body);
+    assert.equal(approval.json().status, 'approved');
+    assert.equal(approval.json().role, 'admin');
+
+    accountId = administratorId;
+    const approved = await login(true);
+    assert.equal(approved.statusCode, 200, approved.body);
+    const approvedCookie = cookie(approved, 'staff_session');
+    const administratorSession = await request('GET', 'staff/session', undefined, approvedCookie);
+    assert.equal(administratorSession.json().staffId, pending.staffId);
     assert.equal(administratorSession.json().role, 'admin');
-  } finally { delete process.env.PASOFI_ONESA_STAFF_ONBOARDING; role = 'customer'; personEmail = undefined; }
+    assert.equal((await request('GET', 'staff/users', undefined, approvedCookie)).statusCode, 200);
+    const selfReview = await request('POST', decisionPath, { ...decision, expectedVersion: approval.json().version }, approvedCookie);
+    assert.equal(selfReview.json().error, 'self_decision_rejected');
+  } finally {
+    delete process.env.PASOFI_ONESA_STAFF_ONBOARDING;
+    Object.assign(process.env, { APP_ENV: 'demo', NODE_ENV: 'development' });
+    role = 'customer';
+    personEmail = undefined;
+  }
   accountId=stable;
   await app.close();app=buildApp();outage=true;
   assert.deepEqual((await request('GET','session',undefined,browser)).json(),{customerId:customer,guest:false});

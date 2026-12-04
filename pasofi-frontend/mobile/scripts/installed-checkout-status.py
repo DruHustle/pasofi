@@ -4,9 +4,12 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.onesa.pasofi"
+CHROME = "com.android.chrome"
+ONESA_HOST = "auth.onesa.eu"
 REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"
 
 
@@ -89,6 +92,77 @@ def labelled_node(label, nodes, exact=True):
         for key in ("text", "content-desc"))), None)
 
 
+def chrome_issuer_address(node):
+    # Chrome's Custom Tab toolbar can omit the HTTPS prefix. Never log the
+    # toolbar value, which can include OAuth transaction parameters.
+    if node.get("resource-id") != CHROME + ":id/url_bar" or not node_bounds(node):
+        return False
+    for key in ("text", "content-desc"):
+        address = (node.get(key) or "").strip()
+        try:
+            parsed = urlsplit(address if "://" in address else "https://" + address)
+        except ValueError:
+            continue
+        if parsed.scheme == "https" and parsed.netloc == ONESA_HOST:
+            return True
+    return False
+
+
+def visible_password_field(node):
+    return node.get("password") == "true" and node.get("enabled") == "true" and node_bounds(node) is not None
+
+
+def hosted_onesa_form_ready(nodes):
+    chrome_nodes = [node for node in nodes if node.get("package") == CHROME]
+    # The installed Chrome exposed the provider's password field without a
+    # separate email label. Require the exact issuer and a usable password
+    # control to distinguish the hosted form from browser setup and errors.
+    return any(chrome_issuer_address(node) for node in chrome_nodes) and any(
+        visible_password_field(node) for node in chrome_nodes)
+
+
+def chrome_guest_setup(nodes):
+    # A clean emulator can stop in Chrome setup before displaying the Custom
+    # Tab. Use only its native, explicit guest control. A hosted page cannot
+    # supply a Chrome resource id to the Android view hierarchy.
+    guest_actions = [node for node in nodes if node.get("package") == CHROME
+                     and (node.get("resource-id") or "").startswith(CHROME + ":id/")
+                     and node.get("enabled") == "true" and node.get("clickable") == "true"
+                     and (node.get("text") or node.get("content-desc")) in
+                     ("Use without an account", "Stay signed out")]
+    if len(guest_actions) != 1:
+        return None
+    frame = node_bounds(guest_actions[0])
+    if frame is None:
+        return None
+    left, top, right, bottom = frame
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def report_browser_observation(nodes):
+    # Keep only package/component names and fixed booleans. Browser text and
+    # activity intents may contain the authorization URL or transaction data.
+    packages = sorted({node.get("package") for node in nodes
+                       if re.fullmatch(r"[a-zA-Z0-9._]+", node.get("package") or "")})
+    chrome_nodes = [node for node in nodes if node.get("package") == CHROME]
+    print("Onesa browser observations:", {
+        "packages": packages,
+        "chrome_toolbar": any(node.get("resource-id") == CHROME + ":id/url_bar" for node in chrome_nodes),
+        "onesa_address": any(chrome_issuer_address(node) for node in chrome_nodes),
+        "visible_password_control": any(visible_password_field(node) for node in chrome_nodes),
+        "welcome_to_chrome": bool(locate("Welcome to Chrome", exact=True, nodes=chrome_nodes)),
+        "chrome_privacy_screen": bool(locate("Enhanced ad privacy in Chrome", exact=True, nodes=chrome_nodes)),
+    }, flush=True)
+    try:
+        windows = adb("shell", "dumpsys", "window", "windows")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return
+    focused = next((line for line in windows.splitlines() if "mCurrentFocus" in line), "")
+    component = re.search(r"\bu\d+\s+([a-zA-Z0-9._]+/[a-zA-Z0-9._$]+)", focused)
+    if component:
+        print("Android focused component:", component[1], flush=True)
+
+
 def content_viewport(nodes, navigation_labels=("Main navigation", "Account navigation")):
     web = next((node_bounds(node) for node in nodes if node.get("class") == "android.webkit.WebView" and node_bounds(node)), None)
     header = [labelled_node(label, nodes) for label in ("PasoFi home", "Help", "My PasoFi")]
@@ -108,19 +182,70 @@ def review_viewport(nodes):
     return content_viewport(nodes, ("Account navigation",))
 
 
-def scan_catalogue(nodes, toward_start):
+def advance_collapsed_catalogue_focus(nodes):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    panel = labelled_node("Fixed Bundles", [node for node in nodes
+                          if node.get("package") == PACKAGE and node.get("clickable") == "false"])
+    if viewport is None or panel is None or len(panel) != 0:
+        return False
+    _, top, _, bottom = node_bounds(panel)
+    if top >= viewport[3] or bottom <= viewport[1]:
+        return False
+    web = next((node for node in nodes if node.get("package") == PACKAGE
+                and node.get("class") == "android.webkit.WebView" and node.get("scrollable") == "true"
+                and panel in node.iter("node")), None)
+    if web is None or not any(re.fullmatch(r"Showing [1-9]\d* of [1-9]\d* bundles",
+                                          node.get("text") or node.get("content-desc") or "")
+                              for node in web.iter("node")):
+        return False
+    # WebView can retain the panel and catalogue count while omitting its
+    # card descendants. Move keyboard focus without activating a control,
+    # then take a fresh tree before attempting to select any bundle.
+    adb("shell", "input", "keyevent", "KEYCODE_TAB")
+    return True
+
+
+def visible_weekly_filter(nodes):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    weekly = labelled_node("Weekly", nodes)
+    if viewport is None or weekly is None or weekly.get("class") != "android.widget.ToggleButton":
+        return None
+    if weekly.get("enabled") != "true" or weekly.get("clickable") != "true":
+        return None
+    left, top, right, bottom = node_bounds(weekly)
+    if left < viewport[0] or top < viewport[1] or right > viewport[2] or bottom > viewport[3]:
+        return None
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def collapsed_fixed_panel(nodes):
+    return next((node for node in nodes if node.get("clickable") == "false"
+                 and labelled_node("Fixed Bundles", [node]) is not None and len(node) == 0), None)
+
+
+def scan_catalogue(nodes, toward_start, seek_weekly=False):
     viewport = content_viewport(nodes, ("Main navigation",))
     if viewport is None:
         time.sleep(1)
         return toward_start
     # Keep adjacent observations overlapping. Reverse the search at a visible
     # end marker so an initial fast render or scroll cannot skip Flex forever.
-    if locate("Weekly", exact=True, nodes=nodes):
+    weekly = labelled_node("Weekly", nodes)
+    collapsed = collapsed_fixed_panel(nodes)
+    if seek_weekly and weekly is not None:
+        toward_start = node_bounds(weekly)[1] < viewport[1]
+    elif seek_weekly and collapsed is not None and node_bounds(collapsed)[1] <= viewport[1]:
+        # An installed WebView can omit all card children and give both the
+        # filter and footer empty bounds. Return to the known read-only filter
+        # instead of scrolling repeatedly through an invisible subtree.
+        toward_start = True
+    elif weekly is not None:
         toward_start = False
     elif locate("Service terms, refunds & privacy", exact=True, nodes=nodes):
         toward_start = True
     left, top, _, bottom = viewport
-    x, y = left + 4, (top + bottom) // 2
+    x = max(left, node_bounds(collapsed)[0]) + 4 if collapsed is not None else left + 4
+    y = (top + bottom) // 2
     distance = (bottom - top) // 4
     if distance:
         end_y = y + distance if toward_start else y - distance
@@ -289,15 +414,58 @@ def tap(label, allow_scroll=False, exact=False):
     adb("shell", "input", "tap", str(x), str(y))
 
 
-def account_return_diagnostics():
+def verify_onesa_sign_in_launch():
+    tap_content("Sign in")
+    end = time.monotonic() + 40
+    while time.monotonic() < end:
+        nodes = [node for node in screen() if node.get("package") == PACKAGE]
+        if locate("Open PasoFi on the web", exact=True, nodes=nodes):
+            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
+        if locate("PasoFi will reopen this screen when you sign in.", exact=True, nodes=nodes):
+            tap_content("Sign in")
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("The installed native Onesa sign-in control did not become ready")
+
+    end = time.monotonic() + 60
+    guest_setup_steps = 0
+    nodes = []
+    while time.monotonic() < end:
+        nodes = screen()
+        if hosted_onesa_form_ready(nodes):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            visible("Close sign-in", exact=True)
+            tap_content("Close sign-in")
+            visible("No account is active in this")
+            print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
+            return
+        guest_setup = chrome_guest_setup(nodes)
+        if guest_setup is not None and guest_setup_steps < 2:
+            guest_setup_steps += 1
+            print("Continuing Chrome setup on the emulator without a Google account.", flush=True)
+            adb("shell", "input", "tap", str(guest_setup[0]), str(guest_setup[1]))
+            time.sleep(2)
+            continue
+        app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
+        if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
+            raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
+        time.sleep(1)
+    report_browser_observation(nodes)
+    raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")
+
+
+def account_return_diagnostics(retain_public_ui=True):
     # This qualification run is a fresh install with no account, credentials,
-    # or payment input. Retain its public first-run UI when acceptance fails.
+    # or payment input. Retain only public PasoFi UI, never an external sign-in
+    # screen or address that could contain OAuth transaction parameters.
     nodes = screen()
-    labels = list(dict.fromkeys(node.get(key) for node in nodes
+    app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
+    labels = list(dict.fromkeys(node.get(key) for node in app_nodes
                                for key in ("text", "content-desc") if node.get(key)))
     print("Observed public first-run accessibility labels:", labels[:40], flush=True)
     evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
-    if evidence:
+    if retain_public_ui and evidence and app_nodes and not any(node.get("package") == CHROME for node in nodes):
         try:
             directory = Path(evidence)
             directory.mkdir(parents=True, exist_ok=True)
@@ -377,6 +545,7 @@ def account_return_state():
 
 
 if __name__ == "__main__":
+    checking_sign_in = False
     try:
         # A fresh process launched from the fixed browser return must enter the
         # account surface. Production can still withhold private account access.
@@ -418,7 +587,10 @@ if __name__ == "__main__":
         print("Installed app reached the configured customer service as a guest", flush=True)
         if REQUIRE_CONNECTION:
             visible("Sign in", exact=True)
-            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.", flush=True)
+            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED", flush=True)
+            checking_sign_in = True
+            verify_onesa_sign_in_launch()
+            checking_sign_in = False
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
         tap("Bundles")
@@ -426,8 +598,10 @@ if __name__ == "__main__":
         opened_checkout = False
         selected_online = False
         retried_catalogue = False
+        selected_weekly = False
         inspected_method_options = False
         toward_catalogue_start = False
+        catalogue_focus_steps = 0
         while time.monotonic() < end:
             nodes = screen()
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
@@ -449,7 +623,19 @@ if __name__ == "__main__":
                 if locate("Checking 5 GB for 7 days purchase availability", exact=True, nodes=nodes):
                     time.sleep(1)
                 else:
-                    toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start)
+                    weekly = visible_weekly_filter(nodes) if not selected_weekly else None
+                    if weekly is not None:
+                        print("Filtering the installed catalogue to weekly bundles before looking for Flex.", flush=True)
+                        adb("shell", "input", "tap", str(weekly[0]), str(weekly[1]))
+                        selected_weekly = True
+                        toward_catalogue_start = False
+                    elif catalogue_focus_steps < 16 and advance_collapsed_catalogue_focus(nodes):
+                        catalogue_focus_steps += 1
+                        if catalogue_focus_steps == 1:
+                            print("The installed catalogue panel omitted its cards from accessibility. Checking its keyboard focus.", flush=True)
+                    else:
+                        toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start,
+                                                                seek_weekly=not selected_weekly)
                 continue
             # The live cash+card deployment opens the agent receipt screen first.
             # Switching the displayed method is read-only; never submit a quote
@@ -483,7 +669,7 @@ if __name__ == "__main__":
         else:
             raise RuntimeError("Configured checkout state did not appear")
     except Exception:
-        account_return_diagnostics()
+        account_return_diagnostics(retain_public_ui=not checking_sign_in)
         raise
     finally:
         adb("shell", "rm", "-f", "/sdcard/onesa-qualification.xml")
