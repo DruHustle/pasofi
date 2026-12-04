@@ -365,11 +365,17 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testConfiguredAccountEntry() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        // Start from a known navigation state, as the independent installed
+        // navigation and sign-in tests do. A foreground WebView may still be
+        // on a previous route even when the shared header is visible.
+        app.launch()
+        guard returnHome(app) else { return }
         print("PASOFI_RELEASE_FOREGROUND")
-        let openAccount = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "My PasoFi")).firstMatch
-        guard openAccount.waitForExistence(timeout: 40) else {
-            XCTFail("The configured home did not offer My PasoFi")
+        let openAccount = button(app, "My PasoFi")
+        guard openAccount.waitForExistence(timeout: 40),
+              show(openAccount, in: app, towardTop: true), openAccount.isEnabled else {
+            capture(app, "Configured Home account entry unavailable")
+            XCTFail("The configured home did not offer an enabled, visible My PasoFi")
             return
         }
         guard let baseline = header(app, screen: "home") else { return }
