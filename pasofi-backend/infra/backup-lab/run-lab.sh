@@ -3,6 +3,11 @@
 set -euo pipefail
 lab_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 backend_dir=$(cd -- "$lab_dir/../.." && pwd)
+# The volume handover targets the Linux Docker host. Exercise its interrupted-copy
+# fixtures separately from the cross-platform Mac launcher package.
+if [[ $(uname -s) == Linux ]]; then
+ python3 "$lab_dir/test-offline-volume-copy.py" OfflineCopy
+fi
 lab_id=$(openssl rand -hex 8)
 prefix="pamofi-backup-lab-$lab_id"
 image='pamofi-backup-lab:2.57.0'
