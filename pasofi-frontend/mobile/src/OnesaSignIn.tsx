@@ -41,7 +41,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       if (transaction && sessionStorage.getItem(flowKey) === transaction) sessionStorage.removeItem(flowKey);
     };
     try {
-      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate});
+      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, appSession: platform === 'ios' && browserMode !== 'system'});
       transaction = sessionStorage.getItem(flowKey);
       if (platform === 'ios') {
         const result = await authenticateWithAppleBrowser(mobileApiOrigin, url, browserMode);

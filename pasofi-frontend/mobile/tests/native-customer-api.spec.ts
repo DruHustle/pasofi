@@ -263,9 +263,12 @@ test('iOS offers an explicit verified system-browser retry after cancellation wi
   expect(starts[1].mode).toBe('system');
   for (const { url } of starts) {
     expect(url.origin).toBe('https://id.pasofi.test');
-    expect(url.searchParams.get('redirect_uri')).toBe(verifiedCallback);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
   }
+  // The in-app sheet captures its own private-scheme return, which needs no
+  // associated-domain verification; only the system browser uses the verified HTTPS return.
+  expect(starts[0].url.searchParams.get('redirect_uri')).toBe('com.onesa.pasofi.identity://login/callback');
+  expect(starts[1].url.searchParams.get('redirect_uri')).toBe(verifiedCallback);
   expect(starts[0].url.searchParams.get('state')).not.toBe(starts[1].url.searchParams.get('state'));
   expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).not.toBeNull();
   expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
