@@ -157,12 +157,12 @@ class ReleaseSafetyTests(unittest.TestCase):
             return ""
         self.fail("Unexpected command in fixture: " + repr(argv))
 
-    def run_plan(self, apply=False, backup_effect=None):
+    def run_plan(self, apply=False, backup_effect=None, project_name="existing"):
         self.args.apply = apply
         self.commands = []
         self.plan_output = io.StringIO()
         with patch.object(DEPLOY, "run", side_effect=self.fake_run), \
-                patch.object(DEPLOY, "inspect_project", side_effect=lambda project=None: ("existing", copy.deepcopy(self.containers))), \
+                patch.object(DEPLOY, "inspect_project", side_effect=lambda project=None: (project_name, copy.deepcopy(self.containers))), \
                 patch.object(DEPLOY, "RETAINED_ID", self.retained_id), \
                 patch.object(DEPLOY, "build_release", return_value={name: NEW_IMAGE for name in self.manifest["services"]}) as build_mock, \
                 patch.object(DEPLOY, "prepare_automatic_backup", return_value={"schema": 1, "status": "passed"},
@@ -213,6 +213,77 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertTrue(self.commands)
         self.assertFalse(any("run" in cmd or "up" in cmd or "build" in cmd or "down" in cmd for cmd in self.commands))
         self.assertFalse(any(path.name.endswith(".lock") for path in self.root.iterdir()))
+
+    def isolate_notification_guard(self):
+        origin = self.root / "notification-origin"
+        manager = self.root / "systemd-manager"
+        units = self.root / "systemd-units"
+        for directory in (origin, manager, units):
+            directory.mkdir()
+        patches = patch.multiple(DEPLOY, NOTIFICATION_ORIGIN=origin, SYSTEMD_MANAGER=manager, SYSTEMD_UNIT_DIRS=[units])
+        patches.start()
+        self.addCleanup(patches.stop)
+        return origin, manager, units
+
+    def test_startup_enrollment_or_mask_stops_preflight_and_apply_before_side_effects(self):
+        origin, _, units = self.isolate_notification_guard()
+        for project, marker in (("pasofi-production", origin / "manifest.json"),
+                                (DEPLOY.PREVIOUS_NAMESPACE + "-production", units / DEPLOY.NOTIFICATION_UNIT)):
+            # An unreadable/retired record or a broken unit symlink still signals ownership.
+            marker.symlink_to(self.root / "missing")
+            with self.subTest(project=project):
+                for apply in (False, True):
+                    with self.assertRaisesRegex(DEPLOY.Refusal, "protected startup workflow"):
+                        self.run_plan(apply=apply, project_name=project)
+                    self.backup_mock.assert_not_called()
+                    self.build_mock.assert_not_called()
+                    self.assertFalse(self.commands)
+                    self.assertFalse(Path(self.args.release_root).exists())
+            marker.unlink()
+
+    def test_loaded_transient_and_unverifiable_units_stop_notification(self):
+        self.isolate_notification_guard()
+        unit = DEPLOY.NOTIFICATION_UNIT
+        for load, active, status in (("loaded", "active", 0), ("loaded", "inactive", 0),
+                                     ("masked", "inactive", 0), ("not-found", "failed", 0),
+                                     ("", "", 1), ("not-found", "inactive", 1)):
+            output = f"Id={unit}\nLoadState={load}\nActiveState={active}\n"
+            with self.subTest(load=load, active=active, status=status), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status, output)) as query, \
+                    self.assertRaises(DEPLOY.Refusal):
+                DEPLOY.require_unmanaged_notification("pasofi-production", ["notification"], self.containers)
+            self.assertIn("show", query.call_args.args[0])
+            self.assertEqual(query.call_args.args[0][-1], unit)
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("systemctl", 8)), \
+                self.assertRaisesRegex(DEPLOY.Refusal, "Could not verify"):
+            DEPLOY.require_unmanaged_notification("pasofi-production", ["notification"], self.containers)
+
+    def test_existing_unmanaged_installs_and_partial_releases_keep_working(self):
+        origin, manager, _ = self.isolate_notification_guard()
+        missing = f"Id={DEPLOY.NOTIFICATION_UNIT}\nLoadState=not-found\nActiveState=inactive\n"
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 4, missing)) as query:
+            DEPLOY.require_unmanaged_notification("pasofi-production", ["notification"], self.containers)
+            query.assert_called_once()
+            manager.rmdir()
+            DEPLOY.require_unmanaged_notification("pasofi-production", ["notification"], self.containers)
+            (origin / "manifest.json").touch()
+            DEPLOY.require_unmanaged_notification("unrelated", ["notification"], self.containers)
+            self.containers["notification"]["Config"]["Labels"][DEPLOY.LABEL + "project.working_dir"] = str(origin)
+            with self.assertRaisesRegex(DEPLOY.Refusal, "protected startup workflow"):
+                DEPLOY.require_unmanaged_notification("unrelated", ["notification"], self.containers)
+            DEPLOY.require_unmanaged_notification("pasofi-production", ["network"], self.containers)
+            query.assert_called_once()
+
+    def test_enrollment_during_build_stops_all_migrations_and_container_replacements(self):
+        self.isolate_notification_guard()
+        def query(*args, **kwargs):
+            load, active = ("loaded", "active") if self.build_mock.called else ("not-found", "inactive")
+            return subprocess.CompletedProcess([], 0, f"Id={DEPLOY.NOTIFICATION_UNIT}\nLoadState={load}\nActiveState={active}\n")
+        with patch.object(subprocess, "run", side_effect=query), \
+                self.assertRaisesRegex(DEPLOY.Refusal, "protected startup workflow"):
+            self.run_plan(apply=True, project_name="pasofi-production")
+        self.build_mock.assert_called_once()
+        self.assertFalse(any("up" in cmd or "run" in cmd for cmd in self.commands))
 
     def test_unknown_existing_gate_cannot_disappear(self):
         self.containers["notification"]["Config"]["Env"].append("EXISTING_DELIVERY_QUALIFIED=true")
