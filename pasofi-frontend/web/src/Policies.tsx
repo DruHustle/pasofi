@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+import { allowsStorefrontReplay, chooseStorefrontReplay, offersStorefrontReplay, replayPreferenceKey } from './storefront-replay';
 import './policies.css';
 
 export const policyVersion = '1.0';
@@ -34,6 +36,7 @@ const privacy: PolicySection[] = [
   { title: 'Information and purpose', paragraphs: [
     'Onesa operates PasoFi and is responsible for the personal information used by this service. We use account and session identifiers, recovery and device records, purchases, vouchers, hotspot identifiers, connection times and data counters to provide access, calculate balances, protect accounts and resolve queries. IP addresses are handled for connection security and request controls. Network and hosting providers can also hold operational security records.',
     'We receive information you choose to send support. An enabled phone-delivery option uses the destination number for that delivery. Staff and agent accounts additionally use contact, authentication and authorized-action records. An ordinary customer account does not require a name or email address. Necessary account and connection processing is required to provide the service; optional uses will be explained separately. Joining the hotspot is not permission for unrelated marketing.',
+    'If you allow diagnostic replays, Sentry processes a sample of eligible public browsing sessions in the EU to help us diagnose layout and navigation problems. Replays obscure text and inputs, block media, and end before account, voucher, checkout or staff tools. You can turn recording off from this Privacy page.',
   ] },
   { title: 'Cookies, browser storage and account security', paragraphs: [
     'Essential cookies keep you signed in and protect sessions. Browser session storage preserves pending purchase requests so you can check an interrupted operation safely. Blocking or clearing these can interrupt account access. Save your recovery details first. Signing out revokes the current session; it does not erase your account, purchases or usage history.',
@@ -67,6 +70,22 @@ export function PolicyNotice() {
   return <details className="pasofi-policy pasofi-policy-notice"><summary>Service terms, refunds & privacy</summary><div><p>Review the terms before paying, redeeming or connecting. Reading them keeps your current purchase open.</p><Operator/><details className="pasofi-policy-document"><summary>Read service terms and refunds</summary><PolicyBody kind="terms"/></details><details className="pasofi-policy-document"><summary>Read privacy information</summary><PolicyBody kind="privacy"/></details></div></details>;
 }
 
+function ReplayPreference() {
+  const [allowed, setAllowed] = useState(allowsStorefrontReplay);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === null || event.key === replayPreferenceKey) setAllowed(allowsStorefrontReplay());
+    };
+    addEventListener('storage', sync);
+    return () => removeEventListener('storage', sync);
+  }, []);
+  return <section className="pasofi-policy-preference" aria-labelledby="replay-preference" data-sentry-block="">
+    <h2 id="replay-preference">Diagnostic replays</h2>
+    <p id="replay-description">Help us fix layout and navigation issues. PasoFi can record a sample of your visits to public pages, with text and inputs masked.</p>
+    <label><input type="checkbox" aria-describedby="replay-description" checked={allowed} onChange={event => setAllowed(chooseStorefrontReplay(event.target.checked))}/> Allow diagnostic replays</label>
+  </section>;
+}
+
 export default function Policies({ kind }: { kind: PolicyKind }) {
-  return <section className="pasofi-policy pasofi-policy-page" aria-labelledby="policy-heading"><header><span className="pasofi-policy-eyebrow">PASOFI INFORMATION</span><h1 id="policy-heading" tabIndex={-1}>{kind === 'terms' ? 'Service terms' : 'Privacy information'}</h1><p>{kind === 'terms' ? 'Clear terms for your purchase and connection.' : 'How your information supports your service.'}</p></header><Operator/><PolicyBody kind={kind}/></section>;
+  return <section className="pasofi-policy pasofi-policy-page" aria-labelledby="policy-heading"><header><span className="pasofi-policy-eyebrow">PASOFI INFORMATION</span><h1 id="policy-heading" tabIndex={-1}>{kind === 'terms' ? 'Service terms' : 'Privacy information'}</h1><p>{kind === 'terms' ? 'Clear terms for your purchase and connection.' : 'How your information supports your service.'}</p></header><Operator/>{kind === 'privacy' && offersStorefrontReplay() && <ReplayPreference/>}<PolicyBody kind={kind}/></section>;
 }

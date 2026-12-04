@@ -59,6 +59,52 @@ test('a selected agent bundle survives reload and uses the published price', asy
   expect(mutations).toEqual([]);
 });
 
+for (const failure of ['transient', 'persistent', 'storage unavailable'] as const) {
+  test(`checkout preserves the selected bundle after an asset failure (${failure})`, async ({ page }) => {
+    const mutations = await guest(page, { staffSales: true, receiptPairing: true });
+    const asset = '/assets/CustomerAccess-retired.js';
+    let documents = 0, assetRequests = 0;
+    page.on('request', request => {
+      if (request.isNavigationRequest() && new URL(request.url()).pathname === '/') documents++;
+    });
+    if (failure === 'storage unavailable') {
+      await page.addInitScript(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(this: Storage, key, value) {
+          if (key === 'pasofi.checkoutChunkReloaded') throw new DOMException('Storage unavailable', 'QuotaExceededError');
+          setItem.call(this, key, value);
+        };
+      });
+    }
+    await page.route(url => url.pathname === asset, route => {
+      assetRequests++;
+      return route.fulfill({ status: 404, body: 'Missing test asset' });
+    });
+    await page.route(url => url.pathname === '/src/main.tsx', async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const stale = source.replace(/import\((['"])\/src\/CustomerAccess\.tsx\1\)/, `import(${JSON.stringify(asset)})`);
+      expect(stale).not.toBe(source);
+      await route.fulfill({ response, body: stale });
+    }, failure === 'transient' ? { times: 1 } : undefined);
+
+    await page.goto('/#bundles');
+    await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
+    await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
+    if (failure === 'transient') {
+      await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
+      await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
+      await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
+      expect(await page.evaluate(() => sessionStorage.getItem('pasofi.checkoutChunkReloaded'))).toBeNull();
+    } else {
+      await expect.poll(() => assetRequests).toBe(failure === 'persistent' ? 2 : 1);
+      await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
+    }
+    expect(documents).toBe(failure === 'storage unavailable' ? 1 : 2);
+    expect(mutations).toEqual([]);
+  });
+}
+
 test('an unpublished checkout link never silently selects another bundle', async ({ page }) => {
   const mutations = await guest(page, { paymentCheckout: true });
   await page.goto('/#checkout?bundle=retired');
