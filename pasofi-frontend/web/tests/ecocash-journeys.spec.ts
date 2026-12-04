@@ -13,7 +13,7 @@ function json(route: Route, body: unknown, status = 200) {
 }
 
 for (const mode of ['paused', 'card_available'] as const) {
-  test(`EcoCash Pay Merchant and checkout remain independent and pending when ${mode}`, async ({ page }) => {
+  test(`EcoCash Pay Merchant and checkout stay pending, shown only without a working card checkout (${mode})`, async ({ page }) => {
     const mutations: string[] = [];
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -32,6 +32,14 @@ for (const mode of ['paused', 'card_available'] as const) {
       return json(route, { error: 'unavailable' }, 404);
     });
     await page.goto('/#checkout');
+    if (mode === 'card_available') {
+      // A working card checkout is not crowded by a payment option customers cannot use yet.
+      await expect(page.getByLabel('Payment method')).toBeVisible();
+      await expect(page.getByLabel('Payment method')).not.toContainText('EcoCash');
+      await expect(page.getByRole('heading', { name: 'Two ways to pay with EcoCash' })).toHaveCount(0);
+      expect(mutations).toEqual([]);
+      return;
+    }
     await expect(page.getByRole('heading', { name: 'Two ways to pay with EcoCash' })).toBeVisible();
     const journeys = page.getByRole('region', { name: 'Two ways to pay with EcoCash' });
     await expect(journeys.getByText('Pay in PasoFi')).toBeVisible();
@@ -41,9 +49,5 @@ for (const mode of ['paused', 'card_available'] as const) {
     await expect(journeys.getByText('Do not send money until', { exact: false })).toBeVisible();
     await expect(journeys.getByRole('button')).toHaveCount(0);
     expect(mutations).toEqual([]);
-    if (mode === 'card_available') {
-      await expect(page.getByLabel('Payment method')).toBeVisible();
-      await expect(page.getByLabel('Payment method')).not.toContainText('EcoCash');
-    }
   });
 }

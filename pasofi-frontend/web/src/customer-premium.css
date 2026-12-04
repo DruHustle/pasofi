@@ -454,3 +454,5 @@
    Reserve a full screen so the footer stays below the fold instead of jumping
    up and back down while each stage arrives. */
 .customer-workspace,.pf-workspace-loading{min-height:calc(100dvh - var(--pf-header-height,72px))}
+/* History keeps its cards in the workspace flow; the wrapper only hides them while the account check runs. */
+.customer-history-body{display:contents}.customer-history-body[hidden]{display:none}
