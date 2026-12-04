@@ -48,12 +48,26 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
     } });
     window.print = () => {
       if (printFails) throw new Error('test print failure');
-      const slips = [...document.querySelectorAll('.agent-print-receipt article')].map(slip => ({
-        text: slip.textContent,
-        width: slip.classList.contains('thermal-receipt-58') ? 58 : 80,
-        codeText: slip.querySelector('.thermal-voucher-code')?.getAttribute('aria-label'),
-        qrLabel: slip.querySelector('.thermal-voucher svg title')?.textContent,
-      }));
+      const slips = [...document.querySelectorAll('.agent-print-receipt article')].map(slip => {
+        const bounds = slip.getBoundingClientRect();
+        const code = slip.querySelector('.thermal-voucher-code');
+        const groups = [...(code?.querySelectorAll('span') ?? [])];
+        const qr = slip.querySelector('.thermal-voucher svg');
+        const fits = (element: Element) => {
+          const box = element.getBoundingClientRect();
+          return box.width > 0 && box.height > 0 && box.left >= bounds.left && box.right <= bounds.right
+            && box.top >= bounds.top && box.bottom <= bounds.bottom;
+        };
+        return {
+          text: slip.textContent,
+          width: slip.classList.contains('thermal-receipt-58') ? 58 : 80,
+          codeText: code?.getAttribute('aria-label'),
+          qrLabel: qr?.querySelector('title')?.textContent,
+          receiptWidthMm: bounds.width * 25.4 / 96,
+          groupsFit: groups.length > 0 && groups.every(fits),
+          qrFits: qr !== null && fits(qr),
+        };
+      });
       document.body.dataset.printed = JSON.stringify(slips);
       window.dispatchEvent(new Event('afterprint'));
     };
@@ -170,13 +184,18 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
 test('58 mm system print and reprint reuse the same receipt and report unconfirmed output', async ({ page }) => {
   const state = await setup(page);
   await confirmPaperSale(page);
+  await page.emulateMedia({ media: 'print' });
   await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeEnabled();
   expect(state.actions).toEqual(['sale']);
   await page.getByRole('button', { name: 'Print receipt', exact: true }).click();
   await expect(page.getByText('Printing is unconfirmed.', { exact: false })).toBeVisible();
   await expect(page.locator('.agent-print-receipt')).toHaveCount(0);
   const first = await page.locator('body').getAttribute('data-printed');
-  expect(JSON.parse(first!)).toEqual([expect.objectContaining({ width: 58, codeText: voucherCode, qrLabel: expect.stringContaining('Scan') })]);
+  const firstSlips = JSON.parse(first!);
+  expect(firstSlips).toEqual([expect.objectContaining({
+    width: 58, codeText: voucherCode, qrLabel: expect.stringContaining('Scan'), groupsFit: true, qrFits: true,
+  })]);
+  expect(firstSlips[0].receiptWidthMm).toBeCloseTo(48, 1);
   expect(first).not.toContain('Duplicate copy');
   expect(state.outcomes).toEqual([{ status: 'unknown', code: 'submission_unverified' }]);
   await page.getByRole('button', { name: 'Reprint receipt', exact: true }).click();
@@ -220,6 +239,7 @@ test('printer setup defaults off and a test receipt contains no voucher', async 
   await page.getByText('Printer settings', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Use this printer at this outlet' })).not.toBeChecked();
+  await expect(page.getByLabel('Paper width')).toHaveValue('58');
   await page.getByLabel('Printer name').fill('New desktop printer');
   await page.getByLabel('Paper width').selectOption('80');
   await page.getByLabel('Copies', { exact: true }).fill('2');
@@ -231,7 +251,7 @@ test('printer setup defaults off and a test receipt contains no voucher', async 
   expect(slips).toHaveLength(2);
   expect(slips.every((slip: { width: number; codeText?: string }) => slip.width === 80 && !slip.codeText)).toBe(true);
   expect(state.actions).not.toContain('sale');
-  expect(state.printers[0]).toMatchObject({ autoPrint: false, enabled: true });
+  expect(state.printers[0]).toMatchObject({ transport: 'system', paperWidth: 80, autoPrint: false, enabled: true });
 });
 
 test('QR opens a private voucher form and waits for consent before guest redemption', async ({ page }) => {

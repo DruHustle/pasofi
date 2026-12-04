@@ -8,7 +8,7 @@ import {
 
 type SettingsDraft = PrinterPreferences & { transport: PrinterTransport; address: string };
 const initialSettings: SettingsDraft = {
-  name: '', transport: 'system', address: '', paperWidth: 80, copies: 1, autoPrint: false, isDefault: false, enabled: false,
+  name: '', transport: 'system', address: '', paperWidth: 58, copies: 1, autoPrint: false, isDefault: false, enabled: false,
 };
 const deviceLabels: Record<string, string> = {
   ready: 'Ready', paper_out: 'Out of paper', cover_open: 'Cover open', offline: 'Unavailable',
