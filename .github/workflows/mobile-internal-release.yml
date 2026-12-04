@@ -39,6 +39,11 @@ on:
         type: boolean
         default: false
         required: false
+      apply_approved_play_listing:
+        description: Include the reviewed PasoFi English listing and assets in this Android Internal testing release
+        type: boolean
+        default: false
+        required: false
 permissions:
   contents: read
   checks: read
@@ -60,6 +65,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Reject a Play listing change without Android upload
+        if: github.event_name == 'workflow_dispatch' && inputs.apply_approved_play_listing && (inputs.android_artifact_only || inputs.platform == 'ios')
+        run: |
+          echo 'The approved Play listing requires an Android Internal testing upload.' >&2
+          exit 1
       - name: Require a fresh Google Play Console observation
         if: github.event_name == 'workflow_dispatch' && !inputs.android_artifact_only && (inputs.platform == 'both' || inputs.platform == 'android')
         env:
@@ -171,6 +181,7 @@ jobs:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ vars.GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
           GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.google_play_auth.outputs.access_token }}
           PLAY_CONSOLE_REVIEWED: ${{ inputs.play_console_reviewed }}
+          APPLY_APPROVED_PLAY_LISTING: ${{ inputs.apply_approved_play_listing }}
         run: python3 scripts/mobile_release/release.py upload --platform android --work "$RUNNER_TEMP/onesa-mobile-release"
       - name: Retain the signed AAB as a directly downloadable file
         if: inputs.android_artifact_only

@@ -1,0 +1,13 @@
+{
+  "locale": "en-US",
+  "appId": "com.onesa.pasofi",
+  "appName": "PasoFi",
+  "shortDescription": "Browse prepaid Wi-Fi bundles and manage your PasoFi access",
+  "fullDescription": "PasoFi helps you use prepaid Wi-Fi at participating hotspots. Browse published bundles to see the price, data allowance and validity. Check the available ways to pay, or use a voucher to add access.\n\nUse My PasoFi to check your remaining data and view account activity when available. Find published hotspot locations and get help in the app. Available bundles and payment options vary by location.",
+  "assetAltText": {
+    "01-PasoFi-app-icon.png": "White Wi-Fi symbol with a green dot on a blue square.",
+    "02-PasoFi-feature-graphic-draft.png": "PasoFi and Prepaid Wi-Fi in white and green on a blue background.",
+    "03-PasoFi-phone-bundles.png": "PasoFi bundle list with data amounts, durations and buy buttons.",
+    "04-PasoFi-phone-payment-options.png": "PasoFi purchase options with Cash with an agent and Online payment tabs."
+  }
+}

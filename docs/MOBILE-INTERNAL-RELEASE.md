@@ -17,6 +17,16 @@ authorized operator or assistant can perform, not a request for new permission.
 If the Console state cannot be checked, leave the input false and do not dispatch
 Android. An iOS-only release does not require this Google Play observation.
 
+For the owner-approved PasoFi English default listing, choose
+`apply_approved_play_listing=true` on an Android publishing dispatch. Confirm
+that the approved English listing is the only agreed metadata change pending,
+in addition to this Internal testing release. This option updates the app-wide
+listing using the pinned copy and four image files in
+`scripts/mobile_release/play-listing/en-US`. It uses the same Google publisher
+identity and edit as the Android bundle. The uploader checks the listing copy
+and image hashes in Play before committing. It stops on unrecognized existing
+English copy or images. Leave this option off for ordinary Internal releases.
+
 Automated Play uploads also require `GITHUB_RUN_ATTEMPT=1`. GitHub's **Re-run jobs**
 reuses old inputs, so it cannot supply a fresh Console observation. The early
 workflow gate and uploader both reject missing, malformed or later attempts.

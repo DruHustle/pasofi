@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 from release import build_number, command, google_play_auth_mode, public_environment, require, sha256
+import play_listing
 
 APPLE = "https://api.appstoreconnect.apple.com"
 GOOGLE = "https://androidpublisher.googleapis.com"
@@ -122,8 +123,10 @@ def require_play_console_reviewed():
             "and make a new dispatch after a fresh Play Console check instead of re-running jobs")
 
 
-def upload_google(record, artifact, token, *, call=request):
+def upload_google(record, artifact, token, *, call=request, approved_listing=None):
     require_play_console_reviewed()
+    require(approved_listing is None or record["appId"] == play_listing.PACKAGE,
+            "Approved Play listing applies only to the existing PasoFi app")
     base = GOOGLE + "/androidpublisher/v3/applications/" + urllib.parse.quote(record["appId"], safe=".") + "/edits"
     edit = call("POST", base, token, {})
     edit_id = edit.get("id", "")
@@ -142,6 +145,7 @@ def upload_google(record, artifact, token, *, call=request):
         require(int(build_number(record["buildNumber"])) > max(versions, default=0),
                 "Choose a build number greater than every version code currently on a Google Play track")
         require(0 < artifact.stat().st_size <= 512 * 1024 * 1024, "Bundle size is outside upload bounds")
+        listing_receipt = play_listing.apply_listing(url, token, approved_listing, call) if approved_listing else None
         uploaded = call("POST", GOOGLE + "/upload" + urllib.parse.urlsplit(url).path + "/bundles?uploadType=media",
                         token, artifact.read_bytes(), "application/octet-stream")
         require(str(uploaded.get("versionCode")) == record["buildNumber"]
@@ -156,7 +160,10 @@ def upload_google(record, artifact, token, *, call=request):
         # review-bypass fallback or automatic retry is permitted.
         committed = call("POST", url + ":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW", token)
         require(committed.get("id") == edit_id, "Google commit receipt missing; inspect Play Console")
-        return {"distribution": "internal-track-committed", "editId": edit_id, "track": "internal"}
+        receipt = {"distribution": "internal-track-committed", "editId": edit_id, "track": "internal"}
+        if listing_receipt is not None:
+            receipt["approvedListing"] = listing_receipt
+        return receipt
     finally:
         if not committing:
             try:
@@ -277,9 +284,14 @@ def confirm_internal_testing(build_id, token):
 
 
 def upload(config, record, platform, work, *, source_digest):
+    approved_listing = None
     if platform == "android":
         # Refuse before OAuth, provider requests, or marking an upload as started.
         require_play_console_reviewed()
+        apply_listing = os.environ.get("APPLY_APPROVED_PLAY_LISTING", "false")
+        require(apply_listing in {"true", "false"}, "Invalid approved Play listing selection")
+        if apply_listing == "true":
+            approved_listing = play_listing.approved_listing(config)
     artifacts = work / "artifacts"
     receipt_file = artifacts / "receipt.json"
     receipt = json.loads(receipt_file.read_text())
@@ -293,7 +305,11 @@ def upload(config, record, platform, work, *, source_digest):
         private = Path(directory)
         receipt["distribution"] = "upload-started-outcome-unknown"
         receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
-        result = upload_google(record, artifact, google_token(private)) if platform == "android" else upload_apple(record, artifact, private)
+        if platform == "android":
+            listing_options = {"approved_listing": approved_listing} if approved_listing is not None else {}
+            result = upload_google(record, artifact, google_token(private), **listing_options)
+        else:
+            result = upload_apple(record, artifact, private)
         receipt.update(result)
         receipt_file.write_text(json.dumps(receipt, indent=2) + "\n")
         if platform == "ios":
