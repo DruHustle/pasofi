@@ -124,9 +124,13 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
     outputs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
-    # Preserve the current Intel qualification environment by default. The
-    # standard xcode-27 runner is an explicit, separate manual qualification.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}
+    # The isolated ARM QA branch can qualify the current simulator using
+    # an explicit strict dispatch. Other runs retain their runner selection.
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27'
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/pasofi-ios-arm-qa'
+      && inputs.ios_toolchain == 'current' && inputs.require_native_connection) && 'macos-26'
+      || 'macos-26-intel' }}
     # A cold Intel run spent the old 55-minute job budget in the first
     # Release build. Leave headroom for archive and configured simulator checks.
     timeout-minutes: 120
