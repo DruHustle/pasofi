@@ -78,6 +78,45 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes = [node for node in self.nodes if not node.get("text", "").startswith("No account is active")]
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
+    def native_sign_in_nodes(self):
+        chrome = "com.android.chrome"
+        return [ET.Element("node", {"package": chrome, "resource-id": chrome + ":id/url_bar",
+                                    "text": "auth.onesa.eu/u/login?state=synthetic", "bounds": "[1,1][100,20]"}),
+                ET.Element("node", {"package": chrome, "text": "Email address", "bounds": "[5,40][65,50]"}),
+                ET.Element("node", {"package": chrome, "password": "true", "bounds": "[5,60][80,85]"})]
+
+    def test_native_issuer_requires_a_chrome_host_and_visible_login_form(self):
+        ready = HELPER["hosted_onesa_form_ready"]
+        nodes = self.native_sign_in_nodes()
+        self.assertTrue(ready(nodes))
+        self.assertFalse(ready(nodes[:1]))
+        self.assertFalse(ready(nodes[1:]))
+        nodes[2].set("bounds", "[0,0][0,0]")
+        self.assertFalse(ready(nodes))
+        nodes[2].set("bounds", "[5,60][80,85]")
+        nodes[0].set("package", "com.onesa.pasofi")
+        self.assertFalse(ready(nodes))
+
+    def test_native_issuer_rejects_an_address_with_a_different_origin(self):
+        ready = HELPER["hosted_onesa_form_ready"]
+        for address in ("http://auth.onesa.eu", "auth.onesa.eu.example.invalid",
+                        "auth.onesa.eu@example.invalid", "https://example.invalid/auth.onesa.eu",
+                        "auth.onesa.eu:1234", "[malformed"):
+            with self.subTest(address=address):
+                nodes = self.native_sign_in_nodes()
+                nodes[0].set("text", address)
+                self.assertFalse(ready(nodes))
+
+    def test_installed_sign_in_web_fallback_fails_without_following_it(self):
+        verify = HELPER["verify_onesa_sign_in_launch"]
+        tap_content = Mock()
+        fallback = ET.Element("node", {"package": "com.onesa.pasofi", "text": "Open PasoFi on the web",
+                                       "bounds": "[1,1][130,30]"})
+        with patch.dict(verify.__globals__, {"screen": Mock(return_value=[fallback]), "tap_content": tap_content}):
+            with self.assertRaisesRegex(RuntimeError, "web sign-in fallback"):
+                verify()
+        tap_content.assert_called_once_with("Sign in")
+
     def test_retained_catalogue_error_offers_a_read_only_retry(self):
         nodes = list(ET.parse(FIXTURE.with_name("installed-android-catalogue-retry.xml")).getroot().iter("node"))
         self.assertEqual(HELPER["offered_catalogue_retry"](nodes), "Retry bundles")

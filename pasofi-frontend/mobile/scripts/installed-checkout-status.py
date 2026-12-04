@@ -4,9 +4,12 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.onesa.pasofi"
+CHROME = "com.android.chrome"
+ONESA_HOST = "auth.onesa.eu"
 REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"
 
 
@@ -87,6 +90,32 @@ def labelled_node(label, nodes, exact=True):
     return next((node for node in nodes if node_bounds(node) and any(
         label == (node.get(key) or "") if exact else label in (node.get(key) or "")
         for key in ("text", "content-desc"))), None)
+
+
+def chrome_issuer_address(node):
+    # Chrome's Custom Tab toolbar can omit the HTTPS prefix. Never log the
+    # toolbar value, which can include OAuth transaction parameters.
+    if node.get("resource-id") != CHROME + ":id/url_bar" or not node_bounds(node):
+        return False
+    for key in ("text", "content-desc"):
+        address = (node.get(key) or "").strip()
+        try:
+            parsed = urlsplit(address if "://" in address else "https://" + address)
+        except ValueError:
+            continue
+        if parsed.scheme == "https" and parsed.netloc == ONESA_HOST:
+            return True
+    return False
+
+
+def hosted_onesa_form_ready(nodes):
+    chrome_nodes = [node for node in nodes if node.get("package") == CHROME]
+    if not any(chrome_issuer_address(node) for node in chrome_nodes):
+        return False
+    # Chrome must show a hosted sign-in form, not just an issuer URL on an
+    # error page. The emulator has no saved accounts or entered credentials.
+    return any(labelled_node(label, chrome_nodes) is not None for label in ("Email address", "Email")) and any(
+        node.get("password") == "true" and node_bounds(node) for node in chrome_nodes)
 
 
 def content_viewport(nodes, navigation_labels=("Main navigation", "Account navigation")):
@@ -312,15 +341,48 @@ def tap(label, allow_scroll=False, exact=False):
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def verify_onesa_sign_in_launch():
+    tap_content("Sign in")
+    end = time.monotonic() + 40
+    while time.monotonic() < end:
+        nodes = [node for node in screen() if node.get("package") == PACKAGE]
+        if locate("Open PasoFi on the web", exact=True, nodes=nodes):
+            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
+        if locate("PasoFi will reopen this screen when you sign in.", exact=True, nodes=nodes):
+            tap_content("Sign in")
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("The installed native Onesa sign-in control did not become ready")
+
+    end = time.monotonic() + 45
+    while time.monotonic() < end:
+        nodes = screen()
+        if hosted_onesa_form_ready(nodes):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            visible("Close sign-in", exact=True)
+            tap_content("Close sign-in")
+            visible("No account is active in this")
+            print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
+            return
+        app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
+        if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
+            raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
+        time.sleep(1)
+    raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")
+
+
 def account_return_diagnostics():
     # This qualification run is a fresh install with no account, credentials,
-    # or payment input. Retain its public first-run UI when acceptance fails.
+    # or payment input. Retain only public PasoFi UI, never an external sign-in
+    # screen or address that could contain OAuth transaction parameters.
     nodes = screen()
-    labels = list(dict.fromkeys(node.get(key) for node in nodes
+    app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
+    labels = list(dict.fromkeys(node.get(key) for node in app_nodes
                                for key in ("text", "content-desc") if node.get(key)))
     print("Observed public first-run accessibility labels:", labels[:40], flush=True)
     evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
-    if evidence:
+    if evidence and app_nodes and not any(node.get("package") == CHROME for node in nodes):
         try:
             directory = Path(evidence)
             directory.mkdir(parents=True, exist_ok=True)
@@ -441,7 +503,8 @@ if __name__ == "__main__":
         print("Installed app reached the configured customer service as a guest", flush=True)
         if REQUIRE_CONNECTION:
             visible("Sign in", exact=True)
-            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.", flush=True)
+            print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED", flush=True)
+            verify_onesa_sign_in_launch()
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
         tap("Bundles")
