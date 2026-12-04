@@ -282,12 +282,14 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       {receipt.voucher.code && receipt.voucher.state === 'valid' && printEligible(receipt.sale)
         && <VoucherShare key={`${receipt.sale.id}:${receipt.voucher.id}`} receipt={receipt} />}
       {capabilities?.receiptPrinting && printEligible(receipt.sale) && <ReceiptPrintControls key={receipt.sale.id}
-        receipt={receipt} staff={staff} verify={verify} refreshVersion={printVersion} onChanged={printChanged} />}
+        receipt={receipt} staff={staff} verify={verify} refreshVersion={printVersion} onChanged={printChanged}
+        nativeEnabled={capabilities.nativeReceiptPrinting === true} />}
     </section>}
     {loaded && capabilities?.receiptPrinting && <details className="workspace-card printer-settings" onToggle={event => setPrinterSettingsOpen(event.currentTarget.open)}>
       <summary>Printer settings</summary>
       {printerSettingsOpen && <PrinterCenter staff={staff} sites={sites} preferredSiteId={receipt?.sale.siteId ?? siteId}
-        verify={verify} refreshVersion={printVersion} onChanged={printChanged} />}
+        verify={verify} refreshVersion={printVersion} onChanged={printChanged}
+        nativeEnabled={capabilities.nativeReceiptPrinting === true} />}
     </details>}
     <section className="workspace-card"><h3>Recent sales</h3>{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{sale.bundleId.toUpperCase()}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>
     {deliverySale && <DeliveryStatus key={deliverySale.id} staff={staff} sale={deliverySale} enabled={!!capabilities?.deliverySms} close={() => setDeliverySale(null)} />}

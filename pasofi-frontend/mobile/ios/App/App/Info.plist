@@ -42,6 +42,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>PasoFi uses the camera to fill in your payment card details when you choose Scan Card at checkout.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>PasoFi uses Bluetooth when you choose a NETUM printer to print a receipt.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

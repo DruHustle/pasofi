@@ -54,6 +54,98 @@ async function cleanPrinting(f) {
  await f.pool.query('DELETE FROM receipt_print_jobs WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
  await f.pool.query('DELETE FROM receipt_printers WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
 }
+test('native 58 mm printing authorizes a paid receipt once through a private handoff while sales are paused',{skip:!url},async()=>{
+ const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'false'}});
+ let nativeApp;
+ try {
+  const sell=await paperFixtures(f),sale=await sell();
+  const receiptPath=`/v1/staff/sales/${sale.id}/receipt`;
+  const original=(await f.call('GET',receiptPath,undefined,'agent')).json().receipt;
+  const printer=(await f.call('POST','/v1/staff/printers',{siteId:f.site,name:'Outlet 58',transport:'system',paperWidth:58,copies:1,enabled:true},'agent')).json().printer;
+  const request={kind:'receipt',printerId:printer.id,saleId:sale.id};
+  const job=(await f.call('POST','/v1/staff/print-jobs',request,'agent')).json().job;
+  const handoff=`/v1/staff/print-jobs/${job.id}/native-handoff`;
+  const claimPath='/v1/native/receipt-print/claim';
+  const resultPath='/v1/native/receipt-print/result';
+  assert.equal((await f.call('GET','/v1/capabilities')).json().nativeReceiptPrinting,false);
+  assert.equal((await f.call('POST',handoff,{},'agent')).statusCode,404);
+  assert.equal((await f.app.inject({method:'POST',url:claimPath,payload:{ticket:randomBytes(32).toString('base64url')}})).statusCode,404);
+  assert.equal((await f.app.inject({method:'POST',url:resultPath,payload:{}})).statusCode,404);
+
+  process.env.PASOFI_NETUM_PRINT_ENABLED='true';
+  process.env.PAMOFI_COMMERCE_ENABLED='false';
+  nativeApp=buildApp();
+  const staffCall=(url,payload,who='agent')=>nativeApp.inject({method:'POST',url,payload,
+   headers:{origin,cookie:`staff=${who}`,'idempotency-key':randomUUID()}});
+  const nativeCall=(url,payload,headers={})=>nativeApp.inject({method:'POST',url,payload,headers});
+  const capabilities=(await nativeApp.inject({url:'/v1/capabilities'})).json();
+  assert.equal(capabilities.staffSales,false);
+  assert.equal(capabilities.nativeReceiptPrinting,true);
+  assert.equal((await staffCall(handoff,{},'other')).statusCode,404);
+  assert.equal((await nativeCall(handoff,{}, {cookie:'staff=agent'})).statusCode,403);
+  const replaced=(await staffCall(handoff,{})).json().ticket;
+  const minted=await staffCall(handoff,{});
+  assert.equal(minted.statusCode,201,minted.body);
+  assert.equal(minted.headers['cache-control'],'no-store');
+  const {ticket}=minted.json();
+  assert.match(ticket,/^[A-Za-z0-9_-]{43}$/);
+  assert.equal(minted.body.includes(original.voucher.code),false);
+  assert.equal((await nativeCall(claimPath,{ticket:replaced})).statusCode,404);
+  const unconfirmed={ticket,status:'unknown',errorCode:'submission_unverified'};
+  assert.equal((await nativeCall(resultPath,unconfirmed)).statusCode,404);
+  assert.equal((await nativeCall(claimPath,{ticket},{origin})).statusCode,403);
+  assert.equal((await nativeCall(claimPath,{ticket},{'x-pasofi-native-customer':'1'})).statusCode,403);
+  const results=await Promise.all([nativeCall(claimPath,{ticket}),nativeCall(claimPath,{ticket})]);
+  const alwaysPrivate=results.find(result=>result.statusCode===200);
+  assert.equal(results.filter(result=>result.statusCode===200).length,1,results.map(result=>result.statusCode).join(','));
+  assert.equal(alwaysPrivate.headers['cache-control'],'no-store');
+  assert.deepEqual(alwaysPrivate.json().receipt.voucher,original.voucher);
+  assert.equal(alwaysPrivate.json().job.status,'printing');
+  assert.equal(results.find(result=>result!==alwaysPrivate).json().receipt,undefined);
+  assert.equal((await staffCall(`/v1/staff/print-jobs/${job.id}/begin`,{})).statusCode,409);
+  assert.equal((await staffCall(`/v1/staff/print-jobs/${job.id}/result`,{status:'failed'})).statusCode,409);
+  assert.equal((await nativeCall(resultPath,{...unconfirmed,status:'confirmed'})).statusCode,400);
+  const finished=await nativeCall(resultPath,unconfirmed);
+  assert.equal(finished.json().job.status,'unknown',finished.body);
+  assert.equal(finished.json().job.errorCode,'submission_unverified');
+  assert.deepEqual((await nativeCall(resultPath,unconfirmed)).json(),finished.json());
+  assert.equal((await nativeCall(resultPath,{ticket,status:'failed',errorCode:'platform_unavailable'})).statusCode,409);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM issued_vouchers WHERE sale_id=$1',[sale.id])).rows[0].count,1);
+  assert.deepEqual((await f.call('GET',receiptPath,undefined,'agent')).json().receipt,original);
+ } finally {if(nativeApp)await nativeApp.close();await cleanPrinting(f);await f.cleanup();}
+});
+
+test('native handoff expires without releasing the queue and supports 58 mm voucher-free test jobs',{skip:!url},async()=>{
+ const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'true'}});
+ try {
+  const claimPath='/v1/native/receipt-print/claim';
+  const resultPath='/v1/native/receipt-print/result';
+  const jobFor=async paperWidth=>{
+   const printer=(await f.call('POST','/v1/staff/printers',{siteId:f.site,name:`Outlet ${paperWidth}`,transport:'system',paperWidth,copies:1,enabled:true},'agent')).json().printer;
+   return (await f.call('POST','/v1/staff/print-jobs',{kind:'test',printerId:printer.id},'agent')).json().job;
+  };
+  const mint=job=>f.call('POST',`/v1/staff/print-jobs/${job.id}/native-handoff`,{},'agent');
+  const nativeCall=(url,payload)=>f.app.inject({method:'POST',url,payload});
+  const wide=await jobFor(80);
+  assert.equal((await mint(wide)).statusCode,409);
+  const job=await jobFor(58);
+  const first=(await mint(job)).json().ticket;
+  await f.pool.query(`UPDATE receipt_native_print_handoffs SET issued_at=clock_timestamp()-interval '2 minutes',
+   expires_at=clock_timestamp()-interval '1 minute' WHERE job_id=$1`,[job.id]);
+  assert.equal((await nativeCall(claimPath,{ticket:first})).statusCode,404);
+  assert.equal((await f.pool.query('SELECT status FROM receipt_print_jobs WHERE id=$1',[job.id])).rows[0].status,'queued');
+  const ticket=(await mint(job)).json().ticket;
+  const started=await nativeCall(claimPath,{ticket});
+  assert.equal(started.statusCode,200,started.body);
+  assert.equal(started.json().receipt,null);
+  assert.equal(started.json().job.paperWidth,58);
+  const finished=await nativeCall(resultPath,{ticket,status:'failed',errorCode:'platform_unavailable'});
+  assert.equal(finished.statusCode,200,finished.body);
+  assert.equal(finished.json().job.status,'failed');
+  assert.equal((await mint(job)).statusCode,409);
+ } finally {await cleanPrinting(f);await f.cleanup();}
+});
+
 test('optional system printing survives a sales pause and authorizes one dispatch of the same paid voucher per explicit request',{skip:!url},async()=>{
  const f=await setup();
  let paused;
