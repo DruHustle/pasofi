@@ -1,4 +1,5 @@
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
+import { readFile } from 'node:fs/promises';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
 
@@ -163,10 +164,79 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveValue('paper.customer@example.invalid');
 });
 
-test('unqualified paper delivery stays unavailable and never replaces the paired default', async ({ page }) => {
+test('a confirmed walk-in receipt offers optional voucher delivery and downloads the voucher', async ({ page }) => {
+  const confirmedSale = { ...sale(), delivery: 'paper', simulation: false, payment: {
+    method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD',
+    confirmedAt: new Date().toISOString(), confirmedBy: staffId,
+  } };
+  const voucherCode = 'WALK-IN-TEST-VOUCHER';
+  let refunded = false;
+  await mock(page, async (route, path) => {
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+    if (path === '/api/staff/sales') { await json(route, { sales: [confirmedSale], hasMore: false, nextOffset: null }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) {
+      await json(route, { receipt: { sale: confirmedSale, voucher: {
+        id: saleId, code: refunded ? '' : voucherCode, state: refunded ? 'refunded' : 'valid',
+      } } });
+      return true;
+    }
+    return false;
+  });
+  await page.addInitScript(() => {
+    window.print = () => { document.body.dataset.printed = 'yes'; };
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { document.body.dataset.copiedVoucher = value; },
+    } });
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openStaff(page);
+  await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
+
+  const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
+  const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
+  const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
+  const whatsapp = delivery.getByRole('checkbox', { name: 'Send voucher to WhatsApp', exact: true });
+  await expect(email).not.toBeChecked();
+  await expect(download).not.toBeChecked();
+  await expect(whatsapp).not.toBeChecked();
+  await expect(delivery.getByRole('button')).toHaveCount(0);
+  await email.check();
+  await whatsapp.check();
+  await download.check();
+  await delivery.getByLabel('Customer email', { exact: true }).fill('buyer@example.invalid');
+  await delivery.getByLabel('Customer WhatsApp number', { exact: true }).fill('077 123 4567');
+  await expect(delivery.getByRole('link', { name: 'Open email draft' })).toHaveAttribute('href',
+    'mailto:buyer@example.invalid?subject=PasoFi%20voucher');
+  await expect(delivery.getByRole('link', { name: 'Open WhatsApp chat' })).toHaveAttribute('href', 'https://wa.me/263771234567');
+  await delivery.getByRole('button', { name: 'Copy voucher message' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-voucher', new RegExp(voucherCode));
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    delivery.getByRole('button', { name: 'Save voucher file' }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe('pasofi-voucher.txt');
+  expect(await readFile(await file.path(), 'utf8')).toContain(`\n${voucherCode}\n`);
+  expect(await page.locator('body').getAttribute('data-printed')).toBeNull();
+  await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await email.uncheck();
+  await expect(delivery.getByLabel('Customer email', { exact: true })).toHaveCount(0);
+  await expect(whatsapp).toBeChecked();
+  await expect(download).toBeChecked();
+  await page.getByRole('button', { name: 'Hide receipt' }).click();
+  refunded = true;
+  await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
+  await expect(page.getByText('State: refunded.', { exact: false })).toBeVisible();
+  await expect(delivery).toHaveCount(0);
+});
+
+test('unavailable walk-in and SMS delivery keep the paired default', async ({ page }) => {
   const mutations: string[] = [];
   await mock(page, async (route, path, method) => {
     if (method === 'POST') mutations.push(path);
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, paperCashReceipts: false, deliverySms: false }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
     if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
     if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
@@ -174,10 +244,46 @@ test('unqualified paper delivery stays unavailable and never replaces the paired
   });
   await openStaff(page);
   await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
-  await expect(page.getByRole('option', { name: 'Paper receipt · no customer app needed · not enabled', exact: true })).toHaveJSProperty('disabled', true);
+  await expect(page.getByRole('option', { name: 'Walk-in voucher · no customer app needed · not enabled', exact: true })).toHaveJSProperty('disabled', true);
+  await expect(page.getByLabel('Customer delivery').locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
   await expect(page.getByLabel('Customer pairing code')).toBeVisible();
   expect(mutations).toEqual([]);
 });
+
+for (const savedDelivery of ['sms', 'both'] as const) {
+  test(`saved ${savedDelivery} sale still retries unchanged when SMS becomes unavailable`, async ({ page }) => {
+    const key = '12345678-1234-4123-8123-123456789abc';
+    const legacy = { siteId, bundleId: 'flex', delivery: savedDelivery, phone: '263771234567',
+      ...(savedDelivery === 'both' ? { pairingCode: 'ABCD234567' } : {}) };
+    await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(
+      `pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) }),
+    ), { staffId, key, legacy });
+    await mock(page, async (route, path, method) => {
+      if (path === '/api/capabilities') { await json(route, { ...capabilities, deliverySms: false }); return true; }
+      if (path === '/api/staff/session') { await json(route, staff()); return true; }
+      if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+      if (path === '/api/staff/sales' && method === 'POST') {
+        expect(route.request().headers()['idempotency-key']).toBe(key);
+        expect(route.request().postDataJSON()).toEqual(legacy);
+        await json(route, { sale: { ...sale(), delivery: savedDelivery }, replayed: true });
+        return true;
+      }
+      if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
+      return false;
+    });
+    await openStaff(page);
+    const delivery = page.getByLabel('Customer delivery');
+    await expect(delivery).toHaveValue(savedDelivery);
+    await expect(delivery).toBeDisabled();
+    await expect(page.getByLabel('Customer mobile number')).toHaveValue(legacy.phone);
+    await page.getByRole('checkbox', { name: /without collecting payment again/ }).check();
+    await page.getByRole('button', { name: 'Retry saved sale safely' }).click();
+    await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible();
+    await expect(delivery).toHaveValue('receipt');
+    await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+    await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
+  });
+}
 
 test('support sees scoped delivery evidence but cannot expose vouchers or resend SMS', async ({ page }) => {
   await mock(page, async (route, path) => {
