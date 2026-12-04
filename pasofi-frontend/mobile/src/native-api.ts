@@ -9,7 +9,7 @@ interface CustomerApiPlugin {
   availability(options: { requestId: string }): Promise<{ requestId: string; configured: boolean; origin?: string; protocol: number }>;
   request(options: NativeRequest): Promise<NativeResponse>;
   cancel(options: { requestId: string }): Promise<{ requestId: string }>;
-  authenticate(options: { authorizationUrl: string }): Promise<{ callback?: string; opened?: boolean; cancelled?: boolean }>;
+  authenticate(options: { authorizationUrl: string; browserMode?: 'system' }): Promise<{ callback?: string; opened?: boolean; cancelled?: boolean }>;
   openSignIn(options: { requestId: string }): Promise<{ requestId: string; opened: boolean }>;
 }
 const bridge = registerPlugin<CustomerApiPlugin>('PasoFiCustomerApi');
@@ -71,9 +71,9 @@ export async function openNativeOnesaSignIn(origin: string): Promise<void> {
 
 type AppleBrowserResult = { status: 'returned'; callback: string } | { status: 'opened' } | { status: 'cancelled' };
 
-export async function authenticateWithAppleBrowser(origin: string, authorizationUrl: string): Promise<AppleBrowserResult> {
+export async function authenticateWithAppleBrowser(origin: string, authorizationUrl: string, browserMode?: 'system'): Promise<AppleBrowserResult> {
   await configured(origin);
-  const result = await bridge.authenticate({ authorizationUrl });
+  const result = await bridge.authenticate(browserMode ? { authorizationUrl, browserMode } : { authorizationUrl });
   if (result.cancelled === true) return { status: 'cancelled' };
   if (result.opened === true) return { status: 'opened' };
   if (typeof result.callback !== 'string') throw new NativeApiError('request_failed');
