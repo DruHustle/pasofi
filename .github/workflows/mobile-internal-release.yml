@@ -39,6 +39,11 @@ on:
         type: boolean
         default: false
         required: false
+      netum_receipt_printers:
+        description: Include the verified NETUM NT-1809 and NT-1809DD driver in the internal iOS build
+        type: boolean
+        default: false
+        required: false
 permissions:
   contents: read
   checks: read
@@ -261,6 +266,15 @@ jobs:
           node-version: '24.22.1'
       - name: Prepare native source and CocoaPods without signing credentials
         run: bash scripts/mobile_release/build.sh prepare ios "$RUNNER_TEMP/onesa-mobile-release"
+      - name: Prepare the official NETUM iOS receipt SDK
+        if: inputs.netum_receipt_printers
+        run: |
+          sdk_dir=$(mktemp -d "$RUNNER_TEMP/pasofi-netum.XXXXXX")
+          curl --fail --silent --show-error --proto '=https' --max-filesize 13786013 --max-time 60 \
+            https://cdn.scandocs.net/sdk/printer/201-receipt-printer-sdk-ios.zip -o "$sdk_dir/sdk.zip"
+          python3 pasofi-frontend/mobile/ios/netum/prepare-sdk.py --archive "$sdk_dir/sdk.zip" --output "$sdk_dir/prepared"
+          rm "$sdk_dir/sdk.zip"
+          printf 'PASOFI_NETUM_SDK_BUILD_DIR=%s\n' "$sdk_dir/prepared" >> "$GITHUB_ENV"
       - name: Archive, export and verify the existing distribution identity
         env:
           APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
@@ -282,4 +296,10 @@ jobs:
           retention-days: 7
       - name: Remove temporary release material
         if: always()
-        run: rm -rf -- "$RUNNER_TEMP/onesa-mobile-release"
+        run: |
+          rm -rf -- "$RUNNER_TEMP/onesa-mobile-release"
+          if [[ -n "${PASOFI_NETUM_SDK_BUILD_DIR:-}" ]]; then
+            case "$PASOFI_NETUM_SDK_BUILD_DIR" in
+              "$RUNNER_TEMP"/pasofi-netum.*/prepared) rm -rf -- "${PASOFI_NETUM_SDK_BUILD_DIR%/prepared}" ;;
+            esac
+          fi

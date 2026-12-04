@@ -5,6 +5,7 @@
     <key>com.apple.developer.associated-domains</key>
     <array>
         <string>applinks:pasofi.mobile.onesa.eu</string>
+        <string>applinks:hotspot.pasofi.mobile.onesa.eu</string>
         <string>webcredentials:pasofi.mobile.onesa.eu</string>
     </array>
 </dict>

@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F30000000000000000000001 /* PasoFiNativeReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000004 /* PasoFiNativeReceipt.swift */; };
+		F30000000000000000000002 /* PasoFiReceiptPrintSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000005 /* PasoFiReceiptPrintSheet.swift */; };
+		F30000000000000000000003 /* PasoFiNetumPrinterTransport.m in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000006 /* PasoFiNetumPrinterTransport.m */; };
         A20000000000000000000001 /* CustomerApiPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* CustomerApiPolicy.swift */; };
         A20000000000000000000003 /* PasoFiCustomerApiPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* PasoFiCustomerApiPlugin.swift */; };
 		A10000000000000000000001 /* PasoFiStripePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* PasoFiStripePlugin.swift */; };
@@ -25,6 +28,10 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		F30000000000000000000004 /* PasoFiNativeReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PasoFiNativeReceipt.swift; path = Netum/PasoFiNativeReceipt.swift; sourceTree = "<group>"; };
+		F30000000000000000000005 /* PasoFiReceiptPrintSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PasoFiReceiptPrintSheet.swift; path = Netum/PasoFiReceiptPrintSheet.swift; sourceTree = "<group>"; };
+		F30000000000000000000006 /* PasoFiNetumPrinterTransport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PasoFiNetumPrinterTransport.m; path = Netum/PasoFiNetumPrinterTransport.m; sourceTree = "<group>"; };
+		F30000000000000000000007 /* PasoFiNetumPrinterTransport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = PasoFiNetumPrinterTransport.h; path = Netum/PasoFiNetumPrinterTransport.h; sourceTree = "<group>"; };
         A20000000000000000000002 /* CustomerApiPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomerApiPolicy.swift; sourceTree = "<group>"; };
         A20000000000000000000004 /* PasoFiCustomerApiPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasoFiCustomerApiPlugin.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* PasoFiStripePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasoFiStripePlugin.swift; sourceTree = "<group>"; };
@@ -77,6 +84,10 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				F30000000000000000000004 /* PasoFiNativeReceipt.swift */,
+				F30000000000000000000005 /* PasoFiReceiptPrintSheet.swift */,
+				F30000000000000000000006 /* PasoFiNetumPrinterTransport.m */,
+				F30000000000000000000007 /* PasoFiNetumPrinterTransport.h */,
 				A10000000000000000000002 /* PasoFiStripePlugin.swift */,
                 A20000000000000000000002 /* CustomerApiPolicy.swift */,
                 A20000000000000000000004 /* PasoFiCustomerApiPlugin.swift */,
@@ -180,6 +191,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F30000000000000000000001 /* PasoFiNativeReceipt.swift in Sources */,
+				F30000000000000000000002 /* PasoFiReceiptPrintSheet.swift in Sources */,
+				F30000000000000000000003 /* PasoFiNetumPrinterTransport.m in Sources */,
 				A10000000000000000000001 /* PasoFiStripePlugin.swift in Sources */,
                 A20000000000000000000001 /* CustomerApiPolicy.swift in Sources */,
                 A20000000000000000000003 /* PasoFiCustomerApiPlugin.swift in Sources */,
@@ -329,6 +343,11 @@
 				PASOFI_APPLE_PAY_MERCHANT_ID = "";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(PASOFI_NETUM_SDK_BUILD_DIR)");
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(PASOFI_NETUM_SDK_BUILD_DIR)");
+				"OTHER_CFLAGS[sdk=iphoneos*]" = "$(inherited) $(PASOFI_NETUM_SDK_CFLAGS)";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(inherited) $(PASOFI_NETUM_SDK_LDFLAGS)";
+				SWIFT_OBJC_BRIDGING_HEADER = App/Netum/PasoFiNetumPrinterTransport.h;
 				CURRENT_PROJECT_VERSION = 5;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -356,6 +375,11 @@
 				PASOFI_APPLE_PAY_MERCHANT_ID = "";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
+				"HEADER_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(PASOFI_NETUM_SDK_BUILD_DIR)");
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(inherited)", "$(PASOFI_NETUM_SDK_BUILD_DIR)");
+				"OTHER_CFLAGS[sdk=iphoneos*]" = "$(inherited) $(PASOFI_NETUM_SDK_CFLAGS)";
+				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(inherited) $(PASOFI_NETUM_SDK_LDFLAGS)";
+				SWIFT_OBJC_BRIDGING_HEADER = App/Netum/PasoFiNetumPrinterTransport.h;
 				CURRENT_PROJECT_VERSION = 5;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;

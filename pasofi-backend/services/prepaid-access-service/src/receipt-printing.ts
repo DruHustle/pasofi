@@ -28,6 +28,7 @@ type Settings = ReturnType<typeof settings>;
 const roles:Staff['role'][]=['admin','agent'];
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const tokenFormat=/^[0-9a-f]{64}$/;
+const nativeTicketFormat=/^[A-Za-z0-9_-]{43}$/;
 const settingNames=['name','transport','address','paperWidth','copies','autoPrint','isDefault','enabled'];
 const workerCodes=['paper_out','cover_open','offline','timeout','device_error','submission_unverified','configuration_mismatch'];
 const verifiedDeviceCodes=['paper_out','cover_open','offline','device_error'];
@@ -56,6 +57,16 @@ function canAccess(staff:Staff,siteId:string) {
 }
 function scope(actor:Staff) {return [actor.role==='admin',actor.siteIds,actor.staffId];}
 function hash(value:string) {return createHash('sha256').update(value).digest();}
+function nativeRequest(request:FastifyRequest,extraKeys:string[]=[]) {
+ if(request.headers.origin!==undefined||request.headers.cookie!==undefined||request.headers.authorization!==undefined||
+    request.headers['x-pasofi-native-customer']!==undefined)throw new PrintError(403,'native_print_request_rejected');
+ object(request.query,[]);
+ const {ticket,...fields}=object(request.body,['ticket',...extraKeys]);
+ if(typeof ticket!=='string'||!nativeTicketFormat.test(ticket)||Buffer.from(ticket,'base64url').toString('base64url')!==ticket){
+  throw new PrintError(400,'invalid_print_request');
+ }
+ return {ticketHash:hash(ticket),fields};
+}
 function receiptPrinterAddress(address:unknown):address is string {
  if(typeof address!=='string'||!isIPv4(address))return false;
  const [first,second]=address.split('.').map(Number);
@@ -95,9 +106,9 @@ async function lockSite(client:PoolClient,siteId:string) {
   throw new PrintError(404,'site_not_found');
  }
 }
-async function lockPrinter(client:PoolClient,printerId:string,staff:Staff) {
+async function lockPrinter(client:PoolClient,printerId:string,staff?:Staff) {
  const printer=(await client.query<Printer>('SELECT * FROM receipt_printers WHERE id=$1 AND removed_at IS NULL FOR UPDATE',[printerId])).rows[0];
- if(!printer||!canAccess(staff,printer.site_id))throw new PrintError(404,'printer_not_found');
+ if(!printer||(staff&&!canAccess(staff,printer.site_id)))throw new PrintError(404,'printer_not_found');
  return printer;
 }
 async function configPrinter(client:PoolClient,printerId:string,staff:Staff) {
@@ -174,11 +185,21 @@ async function reportOutcome(client:PoolClient,job:Job,status:Outcome,code:strin
 }
 
 export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:DeliveryKeys,demo:boolean,staff:CashStaffResolver,
- recentAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<Staff|null>,saleDto:(row:Record<string,any>)=>unknown) {
+ recentAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<Staff|null>,saleDto:(row:Record<string,any>)=>unknown,
+ nativePrinting:boolean) {
  async function receipt(client:PoolClient,job:Job,actor?:Staff) {
   if(job.kind==='test')return null;
   const sale=await lockPaidPaperSale(client,job.sale_id!,demo,actor);
   return {sale:saleDto(sale),voucher:await printableVoucher(client,sale.id,keys,sale.print_usable,job.voucher_id!)};
+ }
+ async function startSystemJob(client:PoolClient,job:Job,actor?:Staff) {
+  try {
+   const payload=await receipt(client,job,actor);
+   return {job:await claimJob(client,job.id),receipt:payload};
+  }catch(error){
+   if(!(error instanceof PrintError))throw error;
+   return {job:await finishJob(client,job.id,'failed','voucher_unavailable'),reason:error.code};
+  }
  }
 
  app.get('/v1/staff/printers',async(request,reply)=>{
@@ -348,13 +369,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
     if(job.status!=='queued')return {job,reason:'print_job_already_started'} as const;
     if(!printer.enabled)throw new PrintError(409,'printer_not_available');
     if(await activeJob(client,printer.id))throw new PrintError(409,'print_printer_busy');
-    try {
-     const payload=await receipt(client,job,actor);
-     return {job:await claimJob(client,jobId),receipt:payload};
-    }catch(error){
-     if(!(error instanceof PrintError))throw error;
-     return {job:await finishJob(client,jobId,'failed','voucher_unavailable'),reason:error.code};
-    }
+    return startSystemJob(client,job,actor);
    });
    if('reason' in result)return reply.code(409).send({error:result.reason,job:jobDto(result.job)});
    return {job:jobDto(result.job),receipt:result.receipt};
@@ -370,14 +385,86 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    }
    const result=await cashTransaction(pool,async client=>{
     await browserJob(client,jobId,actor);
-    await expireClaims(client,'j.id=$1',[jobId]);
     const job=(await client.query<Job>('SELECT * FROM receipt_print_jobs WHERE id=$1 FOR UPDATE',[jobId])).rows[0];
-    if(job.status==='unknown'&&job.error_code==='claim_expired'&&status==='unknown')return {job,replayed:true};
-    return reportOutcome(client,job,status,code);
+    if((await client.query('SELECT 1 FROM receipt_native_print_handoffs WHERE job_id=$1 AND claimed_at IS NOT NULL',[jobId])).rowCount){
+     throw new PrintError(409,'print_job_not_active',job);
+    }
+    await expireClaims(client,'j.id=$1',[jobId]);
+    const current=(await client.query<Job>('SELECT * FROM receipt_print_jobs WHERE id=$1',[jobId])).rows[0];
+    if(current.status==='unknown'&&current.error_code==='claim_expired'&&status==='unknown')return {job:current,replayed:true};
+    return reportOutcome(client,current,status,code);
    });
    return {job:jobDto(result.job)};
   });
  });
+ if(nativePrinting){
+  app.post<Params>('/v1/staff/print-jobs/:id/native-handoff',mutate,async(request,reply)=>{
+   const actor=await staff(request,reply,roles);if(!actor)return;
+   return handle(reply,async()=>{
+    const jobId=id(request.params.id);
+    object(request.query,[]);object(request.body,[]);
+    const ticket=randomBytes(32).toString('base64url');
+    await cashTransaction(pool,async client=>{
+     const previous=await browserJob(client,jobId,actor);
+     const printer=await lockPrinter(client,previous.printer_id,actor);
+     const job=(await client.query<Job>('SELECT * FROM receipt_print_jobs WHERE id=$1 FOR UPDATE',[jobId])).rows[0];
+     if(job.status!=='queued')throw new PrintError(409,'print_job_already_started',job);
+     if(!printer.enabled||job.paper_width!==58)throw new PrintError(409,'printer_not_available');
+     await client.query(`WITH issue AS (SELECT clock_timestamp() AS at)
+      INSERT INTO receipt_native_print_handoffs (job_id,ticket_hash,issued_at,expires_at)
+      SELECT $1,$2,at,at+interval '90 seconds' FROM issue
+      ON CONFLICT (job_id) DO UPDATE SET ticket_hash=EXCLUDED.ticket_hash,issued_at=EXCLUDED.issued_at,expires_at=EXCLUDED.expires_at`,
+     [jobId,hash(ticket)]);
+    });
+    return reply.code(201).send({ticket});
+   });
+  });
+  app.post('/v1/native/receipt-print/claim',mutate,async(request,reply)=>handle(reply,async()=>{
+   const {ticketHash}=nativeRequest(request);
+   const result=await cashTransaction(pool,async client=>{
+    const link=(await client.query<{job_id:string;printer_id:string}>(`SELECT h.job_id,j.printer_id
+     FROM receipt_native_print_handoffs h JOIN receipt_print_jobs j ON j.id=h.job_id
+     WHERE h.ticket_hash=$1 AND h.claimed_at IS NULL AND h.expires_at>clock_timestamp()`,[ticketHash])).rows[0];
+    if(!link)throw new PrintError(404,'native_print_ticket_unavailable');
+    const printer=await lockPrinter(client,link.printer_id);
+    await expireClaims(client,'j.printer_id=$1',[printer.id]);
+    const job=(await client.query<Job>('SELECT * FROM receipt_print_jobs WHERE id=$1 FOR UPDATE',[link.job_id])).rows[0];
+    if(job.status!=='queued')throw new PrintError(409,'print_job_already_started',job);
+    if(!printer.enabled||job.transport!=='system'||job.paper_width!==58)throw new PrintError(409,'printer_not_available');
+    if(await activeJob(client,printer.id))throw new PrintError(409,'print_printer_busy');
+    // The profile lock also serializes browser starts and replacement tickets.
+    // Recheck the ticket after waiting for those locks.
+    const consumed=await client.query(`WITH claim AS (SELECT clock_timestamp() AS at)
+     UPDATE receipt_native_print_handoffs h SET claimed_at=claim.at FROM claim
+     WHERE h.job_id=$1 AND h.ticket_hash=$2 AND h.claimed_at IS NULL AND h.expires_at>claim.at`,
+    [job.id,ticketHash]);
+    if(!consumed.rowCount)throw new PrintError(404,'native_print_ticket_unavailable');
+    return startSystemJob(client,job);
+   });
+   if('reason' in result)return reply.code(409).send({error:result.reason,job:jobDto(result.job)});
+   return {job:jobDto(result.job),receipt:result.receipt};
+  }));
+  app.post('/v1/native/receipt-print/result',mutate,async(request,reply)=>handle(reply,async()=>{
+   const {ticketHash,fields}=nativeRequest(request,['status','errorCode']),{status}=fields;
+   const code=status==='failed'?'platform_unavailable':'submission_unverified';
+   if((status!=='failed'&&status!=='unknown')||fields.errorCode!==code){
+    throw new PrintError(400,'invalid_print_result');
+   }
+   const result=await cashTransaction(pool,async client=>{
+    const job=(await client.query<Job & {native_lease_active:boolean}>(`SELECT j.*,j.lease_expires_at>clock_timestamp() AS native_lease_active
+     FROM receipt_native_print_handoffs h JOIN receipt_print_jobs j ON j.id=h.job_id
+     WHERE h.ticket_hash=$1 AND h.claimed_at IS NOT NULL FOR UPDATE OF j`,[ticketHash])).rows[0];
+    if(!job)throw new PrintError(404,'native_print_ticket_unavailable');
+    if(!job.native_lease_active){
+     await expireClaims(client,'j.id=$1',[job.id]);
+     return null;
+    }
+    return reportOutcome(client,job,status,code);
+   });
+   if(!result)return reply.code(409).send({error:'print_job_not_active'});
+   return {job:jobDto(result.job)};
+  }));
+ }
  app.post('/v1/print-worker/claim',poll,async(request,reply)=>handle(reply,async()=>{
   object(request.query,[]);object(request.body,[]);
   return cashTransaction(pool,async client=>{

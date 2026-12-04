@@ -29,7 +29,8 @@ export default defineConfig(({ mode }) => {
     '^/api/handoff(?:/redeem)?(?:\\?|$)': { target: identity, rewrite },
     '^/api/staff/(?:register|login|session|administration|onesa/(?:availability|start|complete)|mfa/(?:setup|confirm|verify)|password-reset/(?:availability|request|confirm)|users(?:/[0-9a-fA-F-]+/(?:decision|revoke-sessions|recover-mfa))?|audit)(?:\\?|$)': { target: identity, rewrite },
     '^/api/staff/(?:sites|inventory|agent-checkouts(?:/[0-9a-fA-F-]+)?|cash-refunds(?:/[0-9a-fA-F-]+/(?:prepare-payout|payout))?|cash-shifts(?:/[0-9a-fA-F-]+/close)?|cash-references/lookup|sales(?:/[0-9a-fA-F-]+/(?:receipt|delivery|resend))?)(?:\\?|$)': { target: prepaid, rewrite },
-    '^/api/staff/(?:printers(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/credentials)?)?|print-jobs(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(?:begin|result))?)(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/staff/(?:printers(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/credentials)?)?|print-jobs(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(?:begin|result|native-handoff))?)(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/native/receipt-print/(?:claim|result)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/print-worker/(?:claim|jobs/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/result)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/admin/(?:sites(?:/[0-9a-fA-F-]+)?|cash-refunds/[0-9a-fA-F-]+/decision|inventory/allocations|network/(?:connections|reviews(?:/[0-9a-fA-F-]+/resolve)?)|bundles(?:/[a-z][a-z0-9-]{0,39})?)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/admin/routers(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/changes(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/(?:apply|reconcile|rollback))?)?)?)?(?:\\?|$)': { target: prepaid, rewrite },
@@ -44,8 +45,16 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), {
       name: 'pasofi-native-link-associations',
       generateBundle() {
-        if (portal === '1') return;
         const ios = process.env.PASOFI_ASSOCIATED_IOS_APP_ID;
+        if (portal === '1') {
+          if (ios) {
+            if (!/^[A-Z0-9]{10}\.com\.onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
+            this.emitFile({ type: 'asset', fileName: '.well-known/apple-app-site-association', source: JSON.stringify({
+              applinks: { details: [{ appIDs: [ios], components: [{ '/': '/native/receipt-print.html' }] }] },
+            }) });
+          }
+          return;
+        }
         const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
         const nativeEnabled = env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true';
         if (process.env.VERCEL_ENV === 'production' && nativeEnabled && (!ios || !android)) {

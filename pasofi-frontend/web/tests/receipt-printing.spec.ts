@@ -30,7 +30,9 @@ const receipt: Receipt = {
   voucher: { id: voucherId, code: voucherCode, state: 'valid' },
 };
 
-async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean } = {}) {
+const nativeTicket = 't'.repeat(43);
+
+async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean; native?: boolean } = {}) {
   const printer: Printer = {
     id: printerId, siteId: site.id, name: 'Test printer', transport: 'system', address: null,
     paperWidth: 58, copies: 1, autoPrint: false, isDefault: true, enabled: true,
@@ -76,7 +78,7 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
   await page.route('**/api/**', route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
     const send = (json: unknown, status = 200) => route.fulfill({ json, status });
-    if (path === '/api/capabilities') return send(capabilities);
+    if (path === '/api/capabilities') return send({ ...capabilities, nativeReceiptPrinting: options.native === true });
     if (path === '/api/staff/session') return send(staff);
     if (path === '/api/staff/sites' || path === '/api/sites') return send({ sites: [site] });
     if (path === '/api/bundles') return send({ products: [{ id: 'flex', byte_limit: '5000000000', price_minor: 100, currency: 'USD', validity_seconds: 604800 }] });
@@ -103,6 +105,12 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
       return send({ printer: printers[0] }, 201);
     }
     if (path === '/api/staff/printers') return send({ printers });
+    if (/^\/api\/staff\/print-jobs\/[^/]+\/native-handoff$/.test(path) && method === 'POST' && options.native) {
+      expect(jobs[0]).toMatchObject({ status: 'queued', paperWidth: 58, transport: 'system' });
+      expect(request.postDataJSON()).toEqual({});
+      actions.push('native-handoff');
+      return send({ ticket: nativeTicket }, 201);
+    }
     if (path === '/api/staff/print-jobs' && method === 'POST') {
       const body = request.postDataJSON();
       expect(request.headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/);
@@ -206,6 +214,23 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   await expect(page.locator('body')).toHaveAttribute('data-printed', /Duplicate copy/);
   expect(state.queueRequests.map(job => [job.saleId, job.reprint])).toEqual([[saleId, false], [saleId, true]]);
   expect(state.actions.filter(action => action === 'sale')).toHaveLength(1);
+});
+
+test.describe('iOS receipt handoff', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' });
+
+  test('a paid 58 mm receipt opens the verified PasoFi link only after the agent chooses printing', async ({ page }) => {
+    const state = await setup(page, {}, { native: true });
+    await confirmPaperSale(page);
+    expect(state.actions).toEqual(['sale']);
+    await page.getByRole('button', { name: 'Print with PasoFi', exact: true }).click();
+    const link = page.getByRole('link', { name: 'Open PasoFi to print', exact: true });
+    await expect(link).toHaveAttribute('href', `https://hotspot.pasofi.mobile.onesa.eu/native/receipt-print.html#ticket=${nativeTicket}`);
+    await expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(state.actions).toEqual(['sale', 'queue', 'native-handoff']);
+    expect(state.outcomes).toEqual([]);
+    await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue(voucherCode);
+  });
 });
 
 test('printer failure leaves a paid voucher available', async ({ page }) => {

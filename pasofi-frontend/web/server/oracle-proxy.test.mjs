@@ -142,6 +142,47 @@ test('only exact machine printing routes relay a printer credential without brow
   });
 });
 
+test('native receipt claims and results use only their exact cookie-free routes', async () => {
+  const ticket = randomBytes(32).toString('base64url');
+  const claimPath = '/api/native/receipt-print/claim';
+  const resultPath = '/api/native/receipt-print/result';
+  const headers = { 'content-type': 'application/json' };
+  await withProxy({}, async call => {
+    for (const [path, overrides, status] of [
+      [claimPath, { origin: env.PAMOFI_PUBLIC_ORIGIN }, 400],
+      [claimPath, { cookie: '__Host-pamofi_staff_session=staff' }, 400],
+      [claimPath, { authorization: `Bearer ${ticket}` }, 400],
+      [claimPath, { 'x-pasofi-native-customer': '1' }, 404],
+      [`${claimPath}?ticket=${ticket}`, {}, 400],
+      ['/api/native/receipt-print/unknown', {}, 404],
+      [`/api/staff/print-jobs/${id}/native-handoff`, {}, 403],
+    ]) {
+      const rejected = await call(path, { method: 'POST', headers: { ...headers, ...overrides }, body: JSON.stringify({ ticket }) });
+      assert.equal(rejected.status, status);
+      privateResponse(rejected);
+    }
+    assert.equal((await call(claimPath, { headers })).status, 405);
+    assert.equal(events.length, 0);
+    for (const path of [claimPath, '/api/gateway?__pamofi_path=native/receipt-print/result']) {
+      const response = await call(path, { method: 'POST', headers, body: JSON.stringify({ ticket }) });
+      assert.equal(response.status, 200);
+      privateResponse(response);
+      assert.equal(events.at(-1).headers.authorization, undefined);
+      assert.equal(events.at(-1).headers.origin, undefined);
+      assert.equal(events.at(-1).headers.cookie, undefined);
+    }
+    assert.deepEqual(events.map(event => event.url), [claimPath, resultPath]);
+    behavior = (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.setHeader('set-cookie', '__Host-pamofi_staff_session=unexpected; Path=/; Secure; HttpOnly; SameSite=Lax');
+      res.end('{}');
+    };
+    const unexpectedCookie = await call(claimPath, { method: 'POST', headers, body: JSON.stringify({ ticket }) });
+    assert.equal(unexpectedCookie.status, 502);
+    assert.equal(unexpectedCookie.headers['set-cookie'], undefined);
+  });
+});
+
 test('customer/staff cookies, comma-containing expiry and clearing survive separately; API responses never become cacheable', async () => {
   await withProxy({}, async call => {
     const cookies = ['__Host-pamofi_session=customer; Path=/; HttpOnly; Secure; SameSite=Lax',
