@@ -71,7 +71,7 @@ export async function assertCurrentCheckoutAgent(request:Pick<FastifyRequest,'he
   ||typeof agent.status!=='string'||!['pending','approved','rejected','disabled'].includes(agent.status)
   ||!Array.isArray(agent.siteIds)||agent.siteIds.some(id=>typeof id!=='string'||!uuid.test(id))
   ||!Number.isSafeInteger(agent.version)||Number(agent.version)<1)throw Error('identity_unavailable');
- if(agent.status!=='approved'||agent.role!=='agent'||Number(agent.version)!==Number(row.agent_version)||!agent.siteIds.includes(row.site_id))throw new AgentCheckoutError('agent_checkout_unavailable');
+ if(agent.status!=='approved'||agent.role!=='agent'||Number(agent.version)!==Number(row.agent_version))throw new AgentCheckoutError('agent_checkout_unavailable');
 }
 
 function methodQualified(config:AgentCheckoutConfiguration,row:AgentCheckoutRow){
@@ -103,7 +103,7 @@ export async function createAgentCheckout(pool:Pool,agent:{staffId:string;versio
   if(!site?.enabled||!product?.published)throw new AgentCheckoutError('site_or_bundle_unavailable');
   assertAllowanceSale(product,version,input.siteId);
   if(!methodQualified(config,{...product,site_id:input.siteId,simulation:config.simulation}))throw new AgentCheckoutError('method_not_qualified');
-  const stock=(await client.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[agent.staffId,input.siteId,input.bundleId])).rows[0];
+  const stock=(await client.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[agent.staffId,input.bundleId])).rows[0];
   if(!stock?.quantity)throw new AgentCheckoutError('out_of_stock');
   const id=randomUUID(),code=randomBytes(32).toString('base64url'),encrypted=seal(code,config.keys,'agent-checkout:'+id);
   const row=(await client.query(
@@ -174,9 +174,9 @@ export async function reserveAgentCheckout(client:PoolClient,row:AgentCheckoutRo
  if(row.stock_state==='reserved')return;
  if(row.stock_state!=='none')throw new AgentCheckoutError('order_not_payable');
  if(!await currentTerms(client,row,true))throw new AgentCheckoutError('site_or_bundle_unavailable');
- const stock=(await client.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3 FOR UPDATE',[row.agent_id,row.site_id,row.bundle_id])).rows[0];
+ const stock=(await client.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2 FOR UPDATE',[row.agent_id,row.bundle_id])).rows[0];
  if(!stock?.quantity)throw new AgentCheckoutError('out_of_stock');
- await client.query('UPDATE agent_site_inventory SET quantity=quantity-1 WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[row.agent_id,row.site_id,row.bundle_id]);
+ await client.query('UPDATE agent_stock SET quantity=quantity-1 WHERE agent_id=$1 AND bundle_id=$2',[row.agent_id,row.bundle_id]);
  await client.query("UPDATE agent_checkouts SET stock_state='reserved',reserved_at=clock_timestamp() WHERE id=$1",[row.id]);
 }
 
@@ -210,7 +210,7 @@ async function releaseAgentCheckout(client:PoolClient,orderId:string,rejectedAtt
  )).rows[0].unsafe;
  if(unsafe)return;
  await client.query("UPDATE agent_checkouts SET stock_state='released',released_at=clock_timestamp(),closed_at=clock_timestamp() WHERE id=$1",[row.id]);
- const restored=await client.query('UPDATE agent_site_inventory SET quantity=quantity+1 WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[row.agent_id,row.site_id,row.bundle_id]);
+ const restored=await client.query('INSERT INTO agent_stock(agent_id,bundle_id,quantity) VALUES($1,$2,1) ON CONFLICT(agent_id,bundle_id) DO UPDATE SET quantity=agent_stock.quantity+1',[row.agent_id,row.bundle_id]);
  if(restored.rowCount!==1)throw new AgentCheckoutError('agent_checkout_stock_unavailable');
 }
 export async function releaseCanceledAgentCheckout(client:PoolClient,orderId:string){

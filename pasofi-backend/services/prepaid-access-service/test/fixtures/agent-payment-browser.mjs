@@ -44,15 +44,17 @@ const control=createServer(async(request,response)=>{
     await client.query('BEGIN');
     const location=await client.query('SELECT name FROM sales_locations WHERE id=$1 FOR UPDATE',[site]);
     if(location.rows[0]?.name!=='Browser payment fixture '+site)throw Error('owned_site_required');
-    const agents=(await client.query('SELECT DISTINCT agent_id FROM agent_site_inventory WHERE site_id=$1',[site])).rows.map(row=>row.agent_id);
+    // Stock and allocations belong to the agent, not the site (migration 046); the
+    // fixture's agent is the one who opened checkouts at this owned site.
+    const agents=(await client.query('SELECT DISTINCT agent_id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.agent_id);
     const orders=(await client.query('SELECT DISTINCT o.id,o.customer_id FROM purchase_orders o WHERE EXISTS(SELECT 1 FROM provider_payment_attempts a WHERE a.order_id=o.id AND a.site_id=$1) OR EXISTS(SELECT 1 FROM agent_checkouts c WHERE c.order_id=o.id AND c.site_id=$1)',[site])).rows;
-    const allocations=(await client.query('SELECT id FROM inventory_allocations WHERE site_id=$1',[site])).rows.map(row=>row.id);
+    const allocations=(await client.query('SELECT id FROM inventory_allocations WHERE site_id=$1 OR agent_id=ANY($2::uuid[])',[site,agents])).rows.map(row=>row.id);
     const checkouts=(await client.query('SELECT id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.id);
     await cleanupAgentPaymentEvidence(client,{agentIds:agents,customerIds:orders.map(row=>row.customer_id),orderIds:orders.map(row=>row.id)});
     await client.query('DELETE FROM event_outbox WHERE aggregate_id=ANY($1::uuid[])',[orders.map(row=>row.id)]);
     await client.query('DELETE FROM commerce_audit WHERE target_id=ANY($1::uuid[])',[[...allocations,...checkouts]]);
-    await client.query('DELETE FROM inventory_allocations WHERE site_id=$1',[site]);
-    await client.query('DELETE FROM agent_site_inventory WHERE site_id=$1',[site]);
+    await client.query('DELETE FROM inventory_allocations WHERE id=ANY($1::uuid[])',[allocations]);
+    await client.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[agents]);
     await client.query('DELETE FROM sales_locations WHERE id=$1',[site]);
     await client.query('COMMIT');
     return reply(200,{removed:true});
