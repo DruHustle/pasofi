@@ -20,7 +20,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
       <option value="download">Download PDF</option>
       <option value="email" disabled={!emailEnabled}>Email PDF{!emailEnabled ? ' · unavailable' : ''}</option>
-      <option value="sms" disabled={!smsEnabled}>SMS link{!smsEnabled ? ' · unavailable' : ''}</option>
+      {(smsEnabled || value.channel === 'sms') && <option value="sms" disabled={!smsEnabled}>SMS link{!smsEnabled ? ' · unavailable' : ''}</option>}
     </select></label>
     {value.channel !== 'download' && <label>{value.channel === 'email' ? 'Invoice email' : 'Invoice mobile number'}<input
       type={value.channel === 'email' ? 'email' : 'tel'} required maxLength={value.channel === 'email' ? 254 : 24}
