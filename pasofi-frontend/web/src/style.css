@@ -19,7 +19,18 @@
 .receipt-print-controls .purchase-actions { align-items: end; }
 .receipt-print-controls label { display: grid; gap: 4px; min-width: 0; }
 .receipt-print-controls select { max-width: 100%; }
-.voucher-share-controls { margin-top: 16px; }
-.voucher-share-channels { display: flex; flex-wrap: wrap; gap: 12px; margin-block: 8px; padding: 8px; border: 1px solid #d8e6dd; }
-.voucher-share-channels label { display: inline-flex; gap: 6px; align-items: center; }
-.voucher-share-channels input { width: auto; }
+.voucher-share-controls {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 18px 0 0;
+  padding: 0;
+  border: 0;
+}
+.voucher-share-controls legend { font-weight: 700; padding: 0; margin-bottom: 8px; }
+.voucher-share-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.private-receipt .voucher-share-options .check-label { display: flex; align-items: center; }
+.private-receipt .voucher-share-options input { padding: 0; }
+.voucher-share-channel { display: grid; gap: 8px; justify-items: start; }
+.voucher-share-channel label { width: min(100%, 360px); }
+.private-receipt .voucher-share-controls button { margin: 0; }

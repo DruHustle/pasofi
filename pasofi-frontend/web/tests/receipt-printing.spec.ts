@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import type { Capabilities, Staff } from '../src/business';
 import type { Receipt } from '../src/staff/AgentWorkspace';
 import type { Printer, PrintJob } from '../src/staff/receipt-printing';
@@ -163,20 +164,32 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
   await page.setViewportSize({ width: 320, height: 800 });
   await confirmPaperSale(page);
   await expect(page.getByText('Add a printer for this outlet', { exact: false })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: 'Send voucher' })).not.toBeChecked();
-  await expect(page.getByRole('radio', { name: 'WhatsApp' })).toHaveCount(0);
-  await page.getByRole('checkbox', { name: 'Send voucher' }).check();
-  await expect(page.getByRole('radio', { name: 'Email' })).not.toBeChecked();
-  await page.getByRole('radio', { name: 'WhatsApp' }).check();
+  const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
+  const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
+  const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
+  const whatsapp = delivery.getByRole('checkbox', { name: 'Send voucher to WhatsApp', exact: true });
+  await expect(email).not.toBeChecked();
+  await expect(download).not.toBeChecked();
+  await expect(whatsapp).not.toBeChecked();
+  await expect(delivery.getByRole('button')).toHaveCount(0);
+  await whatsapp.check();
   await page.getByLabel('Customer WhatsApp number').fill('077 123 4567');
-  await expect(page.getByRole('link', { name: 'Open WhatsApp' })).toHaveAttribute('href', 'https://wa.me/263771234567');
+  await expect(page.getByRole('link', { name: 'Open WhatsApp chat' })).toHaveAttribute('href', 'https://wa.me/263771234567');
   await page.getByRole('button', { name: 'Copy voucher message' }).click();
   await expect(page.locator('body')).toHaveAttribute('data-clipboard', new RegExp(voucherCode));
-  await page.getByRole('radio', { name: 'Email' }).check();
+  await email.check();
   await page.getByLabel('Customer email', { exact: true }).fill('buyer@example.invalid');
   await expect(page.getByRole('link', { name: 'Open email draft' })).toHaveAttribute('href', 'mailto:buyer@example.invalid?subject=PasoFi%20voucher');
-  await page.getByRole('checkbox', { name: 'Send voucher' }).uncheck();
+  await download.check();
+  const [file] = await Promise.all([
+    page.waitForEvent('download'), delivery.getByRole('button', { name: 'Save voucher file' }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe('pasofi-voucher.txt');
+  expect(await readFile(await file.path(), 'utf8')).toContain(`\n${voucherCode}\n`);
+  await email.uncheck();
   await expect(page.getByLabel('Customer email', { exact: true })).toHaveCount(0);
+  await expect(whatsapp).toBeChecked();
+  await expect(download).toBeChecked();
   expect(state.actions).toEqual(['sale']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

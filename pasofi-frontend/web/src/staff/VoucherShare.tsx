@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Receipt } from './AgentWorkspace';
 
-type Channel = 'email' | 'whatsapp';
+type Channel = 'email' | 'download' | 'whatsapp';
 
 function internationalNumber(value: string) {
   const number = value.replace(/[\s()-]/g, '').replace(/^\+/, '').replace(/^0(?=7[0-9]{8}$)/, '263');
@@ -14,60 +14,75 @@ function emailAddress(value: string) {
     ? address : '';
 }
 
+const options: { channel: Channel; label: string }[] = [
+  { channel: 'email', label: 'Email voucher' },
+  { channel: 'download', label: 'Download voucher' },
+  { channel: 'whatsapp', label: 'Send voucher to WhatsApp' },
+];
+
 export default function VoucherShare({ receipt }: { receipt: Receipt }) {
-  const [send, setSend] = useState(false);
-  const [channel, setChannel] = useState<Channel | null>(null);
-  const [contact, setContact] = useState('');
+  const [selected, setSelected] = useState({ email: false, download: false, whatsapp: false });
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
-  const recipient = channel === 'email' ? emailAddress(contact) : internationalNumber(contact);
-  const draft = channel === 'email'
-    ? `mailto:${encodeURIComponent(recipient).replace('%40', '@')}?subject=PasoFi%20voucher`
-    : `https://wa.me/${recipient}`;
+  const address = emailAddress(email);
+  const number = internationalNumber(phone);
+  const message = `PasoFi ${receipt.sale.simulation ? 'demo ' : ''}voucher\n${receipt.voucher.code}\n\nJoin PasoFi Wi-Fi, choose Redeem voucher, then enter the code. Keep it private.\n`;
 
-  async function copyMessage() {
-    const text = `PasoFi ${receipt.sale.simulation ? 'demo ' : ''}voucher: ${receipt.voucher.code}\nJoin PasoFi Wi-Fi, choose Redeem voucher, then enter the code. Keep it private.`;
-    try {
-      await navigator.clipboard.writeText(text);
-      setNote('Voucher message copied. Paste it into the customer’s draft and review the recipient before sending.');
-    } catch {
-      setNote('Copy is unavailable. Select the voucher code above and copy it manually.');
-    }
-  }
-
-  function choose(next: Channel) {
-    setChannel(next);
-    setContact('');
+  function select(channel: Channel, checked: boolean) {
+    setSelected(current => ({ ...current, [channel]: checked }));
+    if (!checked && channel === 'email') setEmail('');
+    if (!checked && channel === 'whatsapp') setPhone('');
     setNote('');
   }
 
-  return <section className="voucher-share-controls" aria-label="Send voucher">
-    <label className="check-label"><input type="checkbox" checked={send} onChange={event => {
-      setSend(event.target.checked);
-      setChannel(null);
-      setContact('');
-      setNote('');
-    }} />Send voucher</label>
-    {send && <>
-      <fieldset className="voucher-share-channels">
-        <legend>Send by</legend>
-        <label><input type="radio" name="voucher-share" checked={channel === 'email'} onChange={() => choose('email')} />Email</label>
-        <label><input type="radio" name="voucher-share" checked={channel === 'whatsapp'} onChange={() => choose('whatsapp')} />WhatsApp</label>
-      </fieldset>
-      {channel && <>
-        <label>{channel === 'email' ? 'Customer email' : 'Customer WhatsApp number'}
-          <input type={channel === 'email' ? 'email' : 'tel'} value={contact} autoComplete="off" spellCheck={false}
-            autoCapitalize="none" maxLength={channel === 'email' ? 254 : 24}
-            onChange={event => { setContact(event.target.value); setNote(''); }} />
-        </label>
-        <div className="purchase-actions">
-          <button type="button" className="secondary" onClick={copyMessage}>Copy voucher message</button>
-          {recipient && (channel === 'email'
-            ? <a href={draft}>Open email draft</a>
-            : <a href={draft} target="_blank" rel="noopener noreferrer">Open WhatsApp</a>)}
-        </div>
-        <p>Verify the contact with the customer and send the copied message from your {channel === 'email' ? 'email app' : 'WhatsApp chat'}.</p>
-        {note && <p className="feedback" role="status">{note}</p>}
-      </>}
-    </>}
-  </section>;
+  async function copyMessage() {
+    try {
+      await navigator.clipboard.writeText(message);
+      setNote('Voucher message copied.');
+    } catch {
+      setNote('Select the voucher code above to copy it manually.');
+    }
+  }
+
+  function downloadVoucher() {
+    const url = URL.createObjectURL(new Blob([message], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'pasofi-voucher.txt';
+    link.rel = 'noopener';
+    document.body.append(link);
+    try { link.click(); } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    }
+  }
+
+  return <fieldset className="voucher-share-controls">
+    <legend>Voucher delivery</legend>
+    <div className="voucher-share-options">
+      {options.map(({ channel, label }) => <label className="check-label" key={channel}>
+        <input type="checkbox" checked={selected[channel]} onChange={event => select(channel, event.target.checked)} />
+        {label}
+      </label>)}
+    </div>
+    {(selected.email || selected.whatsapp) && <div>
+      <p>Copy the voucher message, then paste it into the draft and verify the recipient before sending.</p>
+      <button type="button" className="secondary" onClick={() => void copyMessage()}>Copy voucher message</button>
+    </div>}
+    {selected.email && <div className="voucher-share-channel">
+      <label>Customer email<input type="email" value={email} autoComplete="off" spellCheck={false}
+        maxLength={254} onChange={event => setEmail(event.target.value)} /></label>
+      {address && <a href={`mailto:${encodeURIComponent(address).replace('%40', '@')}?subject=PasoFi%20voucher`}>Open email draft</a>}
+    </div>}
+    {selected.download && <div>
+      <button type="button" className="secondary" onClick={downloadVoucher}>Save voucher file</button>
+    </div>}
+    {selected.whatsapp && <div className="voucher-share-channel">
+      <label>Customer WhatsApp number<input type="tel" value={phone} autoComplete="off"
+        maxLength={24} onChange={event => setPhone(event.target.value)} /></label>
+      {number && <a href={`https://wa.me/${number}`} target="_blank" rel="noopener noreferrer">Open WhatsApp chat</a>}
+    </div>}
+    {note && <p className="feedback" role="status">{note}</p>}
+  </fieldset>;
 }
