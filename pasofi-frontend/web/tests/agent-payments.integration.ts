@@ -96,6 +96,10 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   expect(allocation.status()).toBe(201);
   await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Your sites and sales'})).toBeVisible();
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
+  // A syntactically valid but unowned reference must still be refused.
+  const refused=await fetch(new URL('/event',control),{method:'POST',headers:{authorization:'Bearer '+controlSecret,'content-type':'application/json'},body:JSON.stringify({reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'}),signal:AbortSignal.timeout(15000)});
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual({error:'fixture_event_refused'});
   let remaining=3;
   for(const seller of ['customer','agent'])for(const choice of ['card','apple_pay','google_pay']){
    const context=await browser.newContext(),page=await context.newPage();
