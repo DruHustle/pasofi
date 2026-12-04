@@ -107,6 +107,22 @@ class InstalledAndroidGuestTests(unittest.TestCase):
                 nodes[0].set("text", address)
                 self.assertFalse(ready(nodes))
 
+    def test_chrome_setup_requires_an_enabled_native_guest_control(self):
+        choice = HELPER["chrome_guest_setup"]
+        node = ET.Element("node", {"package": "com.android.chrome", "text": "Use without an account",
+                                   "resource-id": "com.android.chrome:id/signin_fre_dismiss_button",
+                                   "enabled": "true", "clickable": "true", "bounds": "[20,10][80,30]"})
+        self.assertEqual(choice([node]), (50, 20))
+        self.assertIsNone(choice([node, node]))
+        node.set("enabled", "false")
+        self.assertIsNone(choice([node]))
+        node.set("enabled", "true")
+        node.set("resource-id", "guest-action-in-example-page")
+        self.assertIsNone(choice([node]))
+        node.set("resource-id", "com.android.chrome:id/signin_fre_dismiss_button")
+        node.set("text", "Continue as another user")
+        self.assertIsNone(choice([node]))
+
     def test_installed_sign_in_web_fallback_fails_without_following_it(self):
         verify = HELPER["verify_onesa_sign_in_launch"]
         tap_content = Mock()

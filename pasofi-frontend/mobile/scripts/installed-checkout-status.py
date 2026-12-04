@@ -118,6 +118,49 @@ def hosted_onesa_form_ready(nodes):
         node.get("password") == "true" and node_bounds(node) for node in chrome_nodes)
 
 
+def chrome_guest_setup(nodes):
+    # A clean emulator can stop in Chrome setup before displaying the Custom
+    # Tab. Use only its native, explicit guest control. A hosted page cannot
+    # supply a Chrome resource id to the Android view hierarchy.
+    guest_actions = [node for node in nodes if node.get("package") == CHROME
+                     and (node.get("resource-id") or "").startswith(CHROME + ":id/")
+                     and node.get("enabled") == "true" and node.get("clickable") == "true"
+                     and (node.get("text") or node.get("content-desc")) in
+                     ("Use without an account", "Stay signed out")]
+    if len(guest_actions) != 1:
+        return None
+    frame = node_bounds(guest_actions[0])
+    if frame is None:
+        return None
+    left, top, right, bottom = frame
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def report_browser_observation(nodes):
+    # Keep only package/component names and fixed booleans. Browser text and
+    # activity intents may contain the authorization URL or transaction data.
+    packages = sorted({node.get("package") for node in nodes
+                       if re.fullmatch(r"[a-zA-Z0-9._]+", node.get("package") or "")})
+    chrome_nodes = [node for node in nodes if node.get("package") == CHROME]
+    print("Onesa browser observations:", {
+        "packages": packages,
+        "chrome_toolbar": any(node.get("resource-id") == CHROME + ":id/url_bar" for node in chrome_nodes),
+        "onesa_address": any(chrome_issuer_address(node) for node in chrome_nodes),
+        "email_label": any(labelled_node(label, chrome_nodes) is not None for label in ("Email address", "Email")),
+        "password_control": any(node.get("password") == "true" for node in chrome_nodes),
+        "welcome_to_chrome": bool(locate("Welcome to Chrome", exact=True, nodes=chrome_nodes)),
+        "chrome_privacy_screen": bool(locate("Enhanced ad privacy in Chrome", exact=True, nodes=chrome_nodes)),
+    }, flush=True)
+    try:
+        windows = adb("shell", "dumpsys", "window", "windows")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return
+    focused = next((line for line in windows.splitlines() if "mCurrentFocus" in line), "")
+    component = re.search(r"\bu\d+\s+([a-zA-Z0-9._]+/[a-zA-Z0-9._$]+)", focused)
+    if component:
+        print("Android focused component:", component[1], flush=True)
+
+
 def content_viewport(nodes, navigation_labels=("Main navigation", "Account navigation")):
     web = next((node_bounds(node) for node in nodes if node.get("class") == "android.webkit.WebView" and node_bounds(node)), None)
     header = [labelled_node(label, nodes) for label in ("PasoFi home", "Help", "My PasoFi")]
@@ -355,7 +398,9 @@ def verify_onesa_sign_in_launch():
     else:
         raise RuntimeError("The installed native Onesa sign-in control did not become ready")
 
-    end = time.monotonic() + 45
+    end = time.monotonic() + 60
+    guest_setup_steps = 0
+    nodes = []
     while time.monotonic() < end:
         nodes = screen()
         if hosted_onesa_form_ready(nodes):
@@ -365,10 +410,18 @@ def verify_onesa_sign_in_launch():
             visible("No account is active in this")
             print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
             return
+        guest_setup = chrome_guest_setup(nodes)
+        if guest_setup is not None and guest_setup_steps < 2:
+            guest_setup_steps += 1
+            print("Continuing Chrome setup on the emulator without a Google account.", flush=True)
+            adb("shell", "input", "tap", str(guest_setup[0]), str(guest_setup[1]))
+            time.sleep(2)
+            continue
         app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
         if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
             raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
         time.sleep(1)
+    report_browser_observation(nodes)
     raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")
 
 
