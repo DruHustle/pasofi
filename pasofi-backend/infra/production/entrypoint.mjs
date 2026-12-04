@@ -6,6 +6,35 @@ import { pathToFileURL } from 'node:url';
 const suffixes = { identity: 'identity', 'prepaid-access': 'prepaid_access', network: 'network', notification: 'notification', assistant: 'assistant' };
 const ecoCashSecrets = ['ECOCASH_API_PASSWORD', 'ECOCASH_MERCHANT_PIN'];
 const secrets = ['INTERNAL_IDENTITY_SECRET', 'SESSION_CREATION_SECRET', 'STAFF_MFA_ENCRYPTION_KEY', 'STAFF_RESET_SMTP_PASSWORD', 'PASOFI_ONESA_CLIENT_SECRET', 'INTERNAL_EVENTS_SECRET', 'INTERNAL_NETWORK_SECRET', 'INTERNAL_DELIVERY_SECRET', 'VOUCHER_DELIVERY_KEYS_JSON', 'RADIUS_CREDENTIAL_KEYS', 'SENDAI_API_KEY', 'RESEND_API_KEY', 'INVOICE_EMAIL_RELAY_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', ...ecoCashSecrets];
+
+const startupSettings = [
+  'AGENT_COMMISSION_BPS', 'ALLOWANCE_CONTRACT_V2_ENABLED', 'CASH_APPROVED_SITE_IDS_JSON', 'CASH_CURRENCIES',
+  'CASH_CUSTOMER_GO', 'COMMERCE_ENABLED', 'CUSTOMER_NETWORK_ENABLED', 'ECOCASH_CHECKOUT_ENABLED',
+  'ECOCASH_MERCHANT_CREDITS_ENABLED', 'PAYMENTS_ENABLED', 'PAYMENT_MODE', 'PAYMENT_PROVIDER', 'RADIUS_QUALIFIED',
+  'ROLE_PREFIX', 'ROUTER_CONTROL_QUALIFIED', 'ROUTER_FLEET_ENABLED', 'ROUTER_FLEET_WRITE_ENABLED', 'SERVICE',
+  'SMS_DELIVERY_ENABLED', 'TIME_ONLY_NETWORK_ENABLED', 'TIME_ONLY_NETWORK_SITE_IDS_JSON', 'TIME_ONLY_SALES_ENABLED',
+  'TRUST_PROXY_CIDRS', 'VOUCHER_REDEMPTION_WHILE_SALES_PAUSED',
+];
+
+class ConfigurationConflict extends Error {}
+
+// Compose mounts this entrypoint on its own. Normalize only the reviewed
+// settings before producing the environment expected by the deployed services.
+function resolveStartupSettings(env) {
+  const resolved = {};
+  for (const setting of startupSettings) {
+    const canonical = `PASOFI_${setting}`;
+    const value = env[canonical];
+    if (value === undefined) continue;
+    const legacy = `PAMOFI_${setting}`;
+    if (env[legacy] !== undefined && env[legacy] !== value) {
+      throw new ConfigurationConflict(`Conflicting configuration for ${canonical} and ${legacy}.`);
+    }
+    resolved[legacy] = value;
+  }
+  return resolved;
+}
+
 async function secretFile(name) {
   const path = process.env[`${name}_FILE`];
   if (!path || process.env[name]) throw Error('Each credential requires only its explicit secret file.');
@@ -16,6 +45,7 @@ async function secretFile(name) {
 
 async function main() {
   if (process.env.APP_ENV !== 'production' || process.env.NODE_ENV !== 'production') throw Error('Production entrypoint requires explicit production environment.');
+  Object.assign(process.env, resolveStartupSettings(process.env));
   const service = process.env.PAMOFI_SERVICE, suffix = suffixes[service], prefix = process.env.PAMOFI_ROLE_PREFIX || 'pamofi';
   if (!suffix || !/^[a-z][a-z0-9_]{0,24}$/.test(prefix)) throw Error('Explicit valid service and database role prefix required.');
   const action = process.argv[2] || 'serve';
@@ -56,4 +86,8 @@ async function main() {
   } finally { await pool.end(); }
   console.log(`Migrations and reviewed runtime grants current for ${service}.`);
 }
-main().catch(() => { console.error('Production service startup failed; check explicit configuration, secret file access, migrations and runtime grants.'); process.exitCode = 1; });
+main().catch(error => {
+  console.error(error instanceof ConfigurationConflict ? error.message
+    : 'Production service startup failed; check explicit configuration, secret file access, migrations and runtime grants.');
+  process.exitCode = 1;
+});

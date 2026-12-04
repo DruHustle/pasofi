@@ -26,7 +26,19 @@ Deploy network first, then prepaid, then web/mobile. New clients require `access
 
 The separate `dist/radius-server.js` process terminates mutual TLS for FreeRADIUS. Configure `RADIUS_CA_FILE`, `RADIUS_SERVER_CERT_FILE`, `RADIUS_SERVER_KEY_FILE`, the exact SHA-256 `RADIUS_CLIENT_FINGERPRINT`, its own network `DATABASE_URL`, `PREPAID_URL` and the scoped service secret. It is not automatically started by the ordinary HTTP process. Its bind address defaults to loopback. A production listener requires the explicit qualification gate and an HTTPS prepaid endpoint with certificate verification; demo HTTP is allowed only behind the demo gates.
 
-FreeRADIUS's authenticated client mapping supplies `X-PamoFi-NAS`; arbitrary NAS identifiers in incoming accounting attributes are not trusted. Authorization binds the credential, registered NAS/site, ledger grant, generation and session. Responses carry the ledger correlation in `Class`, a conservative session deadline and RouterOS byte limits. Accounting combines octets and gigawords, and acknowledges only after a durable ledger write. Start, Interim-Update, Stop and NAS Accounting-On/Off are supported. NAS restart fences live grants and revokes that NAS's credentials. See [the packet lab](../../pasofi-radius/README.md) for real FreeRADIUS coverage.
+FreeRADIUS supplies the NAS name through its authenticated client mapping. The
+authority accepts `X-PasoFi-NAS` and the existing `X-PamoFi-NAS` spelling, one
+header per request, after verifying the configured client certificate. Authorization
+binds the credential, registered NAS/site, ledger grant, generation and session.
+V2 replies use a `pasofi:` prefix in the opaque `Class` attribute. The authority
+accepts both prefixes for accounting and v1 replies retain the existing prefix.
+Keep an authority that supports both prefixes available for rollback once v2
+sessions are issued. Replies include a conservative session deadline and
+metered grants include RouterOS byte limits. Accounting combines octets and
+gigawords and acknowledges only after a durable ledger write. Start,
+Interim-Update, Stop and NAS Accounting-On/Off are supported. NAS restart fences
+live grants and revokes that NAS's credentials. See [the packet lab](../../pasofi-radius/README.md)
+for real FreeRADIUS coverage.
 
 ## Disconnect and reconciliation
 
