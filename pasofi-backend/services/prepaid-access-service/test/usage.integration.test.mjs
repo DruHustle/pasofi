@@ -6,7 +6,7 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {readUsageSnapshot} from '../dist/usage.js';
 import {readUsageActivity} from '../dist/usage-activity.js';
-import {readCustomerSites} from '../dist/customer-sites.js';
+import {onlineLocationId,readCustomerSites} from '../dist/customer-sites.js';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
 
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
@@ -298,25 +298,31 @@ test('automatic sales attribution prefers a healthy owned session and never gues
  const f=await fixture(t),sites=[randomUUID(),randomUUID(),randomUUID()],nas=randomUUID();
  try{
   for(const [index,id] of sites.entries())await f.pool.query('INSERT INTO sales_locations(id,name) VALUES($1,$2)',[id,'Context fixture '+index]);
-  const qualification={cash:id=>id===sites[0]||id===sites[1],online:id=>id===sites[1]};
+  const qualification={cash:id=>id===sites[0]||id===sites[1],online:id=>id===sites[1]||id===onlineLocationId};
+  const online={status:'ready',site:{id:onlineLocationId,name:'Online'},source:'sole_qualified_site'};
   const read=(owner=null)=>readCustomerSites(f.pool,qualification,owner);
   const publicContext=(await read()).purchaseContext;
-  assert.deepEqual(publicContext.cash,{status:'unavailable',reason:'ambiguous_sites'});
-  assert.deepEqual(publicContext.online,{status:'ready',site:{id:sites[1],name:'Context fixture 1'},source:'sole_qualified_site'});
+  // Away from PasoFi Wi-Fi nothing is credited to a physical site: online
+  // purchases are recorded online and cash waits for the agent's chosen site.
+  assert.deepEqual(publicContext.cash,{status:'unavailable',reason:'no_qualified_site'});
+  assert.deepEqual(publicContext.online,online);
   const [entitlement]=await f.bundles(1,10000n),grant=await issueGrant(f.pool,f.customer,sites[0],nas,randomUUID(),'context-current');
-  const pending=(await read(f.customer)).purchaseContext;assert.equal(pending.cash.status,'unavailable');assert.equal(pending.online.source,'sole_qualified_site');
+  const pending=(await read(f.customer)).purchaseContext;assert.equal(pending.cash.status,'unavailable');assert.deepEqual(pending.online,online);
   await recordAccounting(f.pool,{grantId:grant.id,siteId:sites[0],nasId:nas,generation:grant.generation,sessionId:'context-current',kind:'start',upload:1n,download:2n});
   assert.deepEqual((await read(f.customer)).purchaseContext.cash,{status:'ready',site:{id:sites[0],name:'Context fixture 0'},source:'network_session'});
   assert.equal((await read(f.other)).purchaseContext.cash.status,'unavailable','another customer cannot choose this session');
   assert.equal((await read()).purchaseContext.cash.status,'unavailable','the public read never consumes a private connection');
   await f.pool.query("UPDATE access_grants SET last_accounting_at=now()-interval '2 minutes' WHERE id=$1",[grant.id]);
-  assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_sites');
+  assert.equal((await read(f.customer)).purchaseContext.cash.reason,'no_qualified_site');
   await f.pool.query('UPDATE access_grants SET last_accounting_at=now() WHERE id=$1',[grant.id]);
   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[sites[0]]);
-  assert.equal((await read(f.customer)).purchaseContext.cash.source,'sole_qualified_site');
-  assert.equal((await read(f.customer)).purchaseContext.cash.site.id,sites[1]);
+  // A paused connected site is never swapped for another qualified site.
+  assert.deepEqual((await read(f.customer)).purchaseContext.cash,{status:'unavailable',reason:'no_qualified_site'});
   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[sites[1]]);
-  assert.deepEqual((await read(f.customer)).purchaseContext.online,{status:'unavailable',reason:'no_qualified_site'});
+  assert.deepEqual((await read(f.customer)).purchaseContext.online,online);
+  await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[onlineLocationId]);
+  try{assert.deepEqual((await read(f.customer)).purchaseContext.online,{status:'unavailable',reason:'no_qualified_site'});}
+  finally{await f.pool.query('UPDATE sales_locations SET enabled=true WHERE id=$1',[onlineLocationId]);}
   await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline)
    VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,sites[0],nas,randomUUID()]);
   assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_session');

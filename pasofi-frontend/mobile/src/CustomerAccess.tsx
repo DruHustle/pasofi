@@ -1,7 +1,7 @@
 import AllowanceUpgrade from './AllowanceUpgrade';
 import { allowanceDataLabel, isTimeOnly, validProduct, type AllowanceTerms, type CamelAllowanceTerms } from './business';
 import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, readAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, usesNativeCustomerApi } from './api';
 import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
@@ -167,11 +167,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   useEffect(() => {
     if (previousInitialTab.current !== initialTab) { previousInitialTab.current = initialTab; setTab(initialTab); }
   }, [initialTab]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Reset both axes before the new destination paints. A passive effect can
+    // briefly expose the old scrolled cash viewport over the new checkout.
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     heading.current?.focus({ preventScroll: true });
-    // A focused destination must remain below the shared sticky bar, including
-    // short landscape viewports and transitions from a scrolled cash form.
-    window.scrollTo({ top: 0, behavior: 'instant' });
   }, [tab]);
   useEffect(() => {
     const nextBundleId = selectedBundle?.id ?? requestedBundleId;

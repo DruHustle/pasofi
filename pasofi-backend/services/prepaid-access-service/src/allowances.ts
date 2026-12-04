@@ -1,6 +1,6 @@
 import type {FastifyReply} from 'fastify';
 import type {Pool,PoolClient} from 'pg';
-import {timeOnlyNetworkReady,timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
+import {timeOnlyNetworkReady,timeOnlySaleSiteEnabled} from './time-only-policy.js';
 
 export type AllowanceType='metered'|'time_only';
 export type AllowanceContractVersion=1|2;
@@ -33,12 +33,12 @@ export function advertisedAllowanceContractVersion(env:NodeJS.ProcessEnv=process
 }
 // New sales can be paused independently of owned purchases and settlement.
 export function timeOnlySalesEnabled(env:NodeJS.ProcessEnv=process.env){return advertisedAllowanceContractVersion(env)===2&&env.PAMOFI_TIME_ONLY_SALES_ENABLED==='true'&&timeOnlyNetworkReady(env);}
-export function allowanceSaleAvailable(row:{allowance_type?:unknown;allowanceType?:unknown},siteId?:string){return allowanceType(row)==='metered'||(timeOnlySalesEnabled()&&(siteId===undefined||timeOnlyNetworkSiteEnabled(siteId)));}
+export function allowanceSaleAvailable(row:{allowance_type?:unknown;allowanceType?:unknown},siteId?:string){return allowanceType(row)==='metered'||(timeOnlySalesEnabled()&&(siteId===undefined||timeOnlySaleSiteEnabled(siteId)));}
 export function assertAllowanceSale(row:{allowance_type?:unknown;allowanceType?:unknown},version:AllowanceContractVersion,siteId?:string){
  assertAllowanceContract(row,version);
  if(allowanceType(row)!=='time_only')return;
  if(!timeOnlySalesEnabled())throw new AllowanceError('time_only_unavailable');
- if(siteId!==undefined&&!timeOnlyNetworkSiteEnabled(siteId))throw new AllowanceError('time_only_site_unavailable');
+ if(siteId!==undefined&&!timeOnlySaleSiteEnabled(siteId))throw new AllowanceError('time_only_site_unavailable');
 }
 export async function assertOwnedAllowanceContract(db:Pool|PoolClient,customerId:string,version:AllowanceContractVersion){
  if(version===2)return;

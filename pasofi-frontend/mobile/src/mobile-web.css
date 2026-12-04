@@ -172,8 +172,8 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-location-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
 /* Keep links and buttons identical even when Leaflet's link styles load later. */
 .mobile-location-details .mobile-location-actions > :is(a,button){display:flex;align-items:center;gap:6px;width:100%;min-height:36px;padding:0;border:0;background:transparent;color:#084ac0;font:600 12px/1.4 var(--pf-font);text-align:left;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-/* Bound the Copy button's focus and accessibility geometry inside transformed map popups. */
-.mobile-location-details .mobile-location-actions > button{overflow:hidden}
+/* Bound every action's focus and accessibility geometry inside transformed map popups. */
+.mobile-location-details .mobile-location-actions > :is(a,button){min-width:0;overflow:hidden}
 .mobile-location-details .mobile-location-actions > :is(a,button) > :is(svg,img){display:block;width:16px;height:16px;flex:0 0 16px;object-fit:contain}
 .mobile-whatsapp-link .mobile-icon{width:20px;height:20px;flex-shrink:0;color:#128c7e}
 .mobile-whatsapp-help{margin:16px 0}

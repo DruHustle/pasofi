@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import pg from 'pg';
 import {buildApp} from '../../dist/app.js';
+import {onlineLocationId} from '../../dist/customer-sites.js';
 import {createAgentStripeFixture} from './agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './agent-checkouts.mjs';
 
@@ -23,7 +24,8 @@ if(process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development'||process.e
  ||!/^[a-f0-9]{64}$/.test(token||'')||!Number.isInteger(port)||port<1024||port>65535
  ||Object.keys(process.env).some(key=>key.startsWith('STRIPE_')))throw Error('Owned isolated synthetic provider environment required');
 const fixture=createAgentStripeFixture();
-Object.assign(process.env,fixture.environment([site]));
+// Purchases away from PasoFi Wi-Fi are recorded against the reserved Online location.
+Object.assign(process.env,fixture.environment([site,onlineLocationId]));
 const pool=new pg.Pool({connectionString:database.href,max:1,connectionTimeoutMillis:3000});
 await pool.query('INSERT INTO sales_locations(id,name,enabled) VALUES($1,$2,true)',[site,'Browser payment fixture '+site]);
 const app=buildApp(fixture.client);
@@ -44,15 +46,20 @@ const control=createServer(async(request,response)=>{
     await client.query('BEGIN');
     const location=await client.query('SELECT name FROM sales_locations WHERE id=$1 FOR UPDATE',[site]);
     if(location.rows[0]?.name!=='Browser payment fixture '+site)throw Error('owned_site_required');
-    const agents=(await client.query('SELECT DISTINCT agent_id FROM agent_site_inventory WHERE site_id=$1',[site])).rows.map(row=>row.agent_id);
-    const orders=(await client.query('SELECT DISTINCT o.id,o.customer_id FROM purchase_orders o WHERE EXISTS(SELECT 1 FROM provider_payment_attempts a WHERE a.order_id=o.id AND a.site_id=$1) OR EXISTS(SELECT 1 FROM agent_checkouts c WHERE c.order_id=o.id AND c.site_id=$1)',[site])).rows;
-    const allocations=(await client.query('SELECT id FROM inventory_allocations WHERE site_id=$1',[site])).rows.map(row=>row.id);
+    // Stock and allocations belong to the agent, not the site (migration 046); the
+    // fixture's agent is the one who opened checkouts at this owned site.
+    const agents=(await client.query('SELECT DISTINCT agent_id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.agent_id);
+    // The reserved Online location is shared. Only references created by this
+    // isolated provider instance are owned there, including unfinished attempts.
+    const onlineReferences=[...fixture.intents.values()].filter(intent=>intent.livemode===false&&intent.metadata.pasofi_site_id===onlineLocationId).map(intent=>intent.id);
+    const orders=(await client.query('SELECT DISTINCT o.id,o.customer_id FROM purchase_orders o WHERE EXISTS(SELECT 1 FROM provider_payment_attempts a WHERE a.order_id=o.id AND (a.site_id=$1 OR (a.site_id=$2 AND a.provider_reference=ANY($3::text[])))) OR EXISTS(SELECT 1 FROM agent_checkouts c WHERE c.order_id=o.id AND c.site_id=$1)',[site,onlineLocationId,onlineReferences])).rows;
+    const allocations=(await client.query('SELECT id FROM inventory_allocations WHERE site_id=$1 OR agent_id=ANY($2::uuid[])',[site,agents])).rows.map(row=>row.id);
     const checkouts=(await client.query('SELECT id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.id);
     await cleanupAgentPaymentEvidence(client,{agentIds:agents,customerIds:orders.map(row=>row.customer_id),orderIds:orders.map(row=>row.id)});
     await client.query('DELETE FROM event_outbox WHERE aggregate_id=ANY($1::uuid[])',[orders.map(row=>row.id)]);
     await client.query('DELETE FROM commerce_audit WHERE target_id=ANY($1::uuid[])',[[...allocations,...checkouts]]);
-    await client.query('DELETE FROM inventory_allocations WHERE site_id=$1',[site]);
-    await client.query('DELETE FROM agent_site_inventory WHERE site_id=$1',[site]);
+    await client.query('DELETE FROM inventory_allocations WHERE id=ANY($1::uuid[])',[allocations]);
+    await client.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[agents]);
     await client.query('DELETE FROM sales_locations WHERE id=$1',[site]);
     await client.query('COMMIT');
     return reply(200,{removed:true});
@@ -60,7 +67,8 @@ const control=createServer(async(request,response)=>{
   }
   if(!input||typeof input.reference!=='string'||!/^pi_[A-Za-z0-9]+$/.test(input.reference)||!['succeed','cancel','refund','replay'].includes(input.outcome))throw Error('invalid_event');
   const intent=fixture.get(input.reference);
-  if(intent.metadata.pasofi_site_id!==site||intent.livemode!==false)throw Error('owned_intent_required');
+  // get() has already required a reference created by this exact synthetic provider.
+  if(![site,onlineLocationId].includes(intent.metadata.pasofi_site_id)||intent.livemode!==false)throw Error('owned_intent_required');
   if(input.wallet!==undefined&&!['apple_pay','google_pay'].includes(input.wallet))throw Error('invalid_wallet');
   if(input.outcome==='succeed')fixture.succeed(input.reference,{wallet:input.wallet});
   else if(input.outcome==='cancel')fixture.cancel(input.reference);
