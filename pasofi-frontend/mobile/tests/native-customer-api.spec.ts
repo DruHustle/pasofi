@@ -1031,6 +1031,28 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
+test('a stalled native clipboard offers manual copying on the selected pin', async ({ page, configuredBaseURL }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
+  const calls = await nativeBridge(page, availableCatalogueReply, {
+    writeClipboard: () => new Promise<void>(() => {}),
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+
+  const copy = map.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true });
+  await copy.click();
+  await expect(map.getByText('Copying…', { exact: true })).toBeVisible();
+  await expect(copy).toBeDisabled();
+  const fallback = map.getByRole('textbox', { name: 'Address for Kuwadzana', exact: true });
+  await expect(fallback).toHaveValue('3964, Kuwadzana 5', { timeout: 6_000 });
+  await expect(fallback).toBeFocused();
+  await expect(copy).toBeEnabled();
+  await expect(map.getByText('Address copied.', { exact: true })).toHaveCount(0);
+  expect(calls.filter(call => call.method === 'writeClipboard')).toHaveLength(1);
+});
+
 test('a failed native map module preserves directions and copying for one selected location', async ({ page, configuredBaseURL }) => {
   await page.route(/\/src\/MobileHotspotMap\.tsx(?:\?.*)?$/, route => route.abort());
   const opened: string[] = [], copied: string[] = [];

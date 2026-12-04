@@ -429,7 +429,7 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testInstalledOnesaSignInLaunch() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        app.launch()
         guard returnHome(app) else { return }
         let account = button(app, "My PasoFi")
         guard show(account, in: app, towardTop: true) else {
@@ -467,11 +467,11 @@ final class ConfiguredAccessTests: XCTestCase {
         let issuerAddress = NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", issuer, issuer)
         let fallback = app.links.matching(NSPredicate(format: "label ==[c] %@", "Open PasoFi on the web")).firstMatch
         let failure = text(app, "The sign-in page could not be opened.", exact: true)
+        let cancelled = text(app, "Sign-in cancelled.", exact: true)
 
         func observeCancellation() {
-            let status = text(app, "Sign-in cancelled.", exact: true)
-            guard status.waitForExistence(timeout: 12), modalReady.exists, signIn.isEnabled,
-                  visible(signIn, in: app), !fallback.exists, !failure.exists else {
+            guard cancelled.waitForExistence(timeout: 12), modalReady.exists, visible(signIn, in: app),
+                  signIn.isEnabled, !fallback.exists, !failure.exists else {
                 capture(app, "PasoFi sign-in cancellation did not return to a retryable screen")
                 XCTFail("Cancelling the iOS auth sheet did not restore the enabled PasoFi sign-in control")
                 return
@@ -484,7 +484,7 @@ final class ConfiguredAccessTests: XCTestCase {
         repeat {
             // The system consent prompt can belong to SpringBoard or the app.
             // Its exact issuer and two actions distinguish it from a web fallback.
-            for owner in [springboard, app] {
+            for owner in [app, springboard] {
                 let prompt = owner.staticTexts.matching(consent).firstMatch
                 guard prompt.exists else { continue }
                 let cancel = button(owner, "Cancel")
@@ -526,6 +526,11 @@ final class ConfiguredAccessTests: XCTestCase {
                 throw XCTSkip("The expected web fallback is visible. This simulator has not qualified native issuer launch.")
                 #endif
             }
+            if app.state == .runningForeground && cancelled.exists {
+                capture(app, "iOS cancelled authentication before the Onesa issuer was observed")
+                XCTFail("The iOS authentication session cancelled before the test could observe auth.onesa.eu")
+                return
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         } while Date() < deadline
 
@@ -535,7 +540,7 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testHomeAndAccountNavigationLayout() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        app.launch()
         guard returnHome(app), let baseline = header(app, screen: "navigation-home") else { return }
         let destinations = [
             ("History", "Your activity", "history"),
@@ -598,7 +603,16 @@ final class ConfiguredAccessTests: XCTestCase {
                 XCTFail("The selected pin must show Contact Agent, Copy Address and Get Directions in three ordered rows: " + name); return
             }
             copy.tap()
-            guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
+            guard text(app, confirmation, exact: true).waitForExistence(timeout: 8) else {
+                let manualCopy = text(app, "Copy could not complete. Select the text above and copy it.", exact: true)
+                capture(app, "PasoFi location copy after one tap - " + name)
+                if manualCopy.exists {
+                    XCTFail("The native clipboard did not confirm the copy. The manual fallback appeared for " + name)
+                } else {
+                    XCTFail("The location copy action did not show success or a manual fallback for " + name)
+                }
+                return
+            }
             capture(app, "PasoFi selected map pin - " + name)
             let close = button(app, "Close popup")
             guard close.waitForExistence(timeout: 5), show(close, in: app) else { XCTFail("The selected location popup lacks its close control: " + name); return }
