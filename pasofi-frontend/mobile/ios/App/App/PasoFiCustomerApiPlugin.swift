@@ -141,10 +141,14 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
             guard self.authenticationSession == nil, let window = self.bridge?.viewController?.view.window
             else { self.reject(call, .unavailable); return }
             let anchor = AuthenticationPresentation(window)
-            let finish: ASWebAuthenticationSession.CompletionHandler = { result, _ in
+            let finish: ASWebAuthenticationSession.CompletionHandler = { result, error in
                 DispatchQueue.main.async {
                     self.authenticationSession = nil
                     self.authenticationPresentation = nil
+                    if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+                        call.resolve(["cancelled": true])
+                        return
+                    }
                     guard let result, let prefix = result.absoluteString.components(separatedBy: "?").first,
                           prefix == callback, result.fragment == nil
                     else { self.reject(call, .network); return }

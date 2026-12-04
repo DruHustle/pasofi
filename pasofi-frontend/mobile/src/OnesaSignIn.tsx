@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Browser } from '@capacitor/browser';
-import { startNativeSignIn, type NativeRegistration } from './native-oidc';
+import { flowKey, startNativeSignIn, type NativeRegistration } from './native-oidc';
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
@@ -37,9 +37,16 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     try {
       const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate});
       if (platform === 'ios') {
+        const transaction = sessionStorage.getItem(flowKey);
         const result = await authenticateWithAppleBrowser(mobileApiOrigin, url);
-        if (result) deliverAppleCallback(result);
-        else setMessage('Complete sign-in in your browser to return to this screen.');
+        if (result.status === 'cancelled') {
+          if (sessionStorage.getItem(flowKey) === transaction) sessionStorage.removeItem(flowKey);
+          setMessage('Sign-in cancelled.');
+        } else if (result.status === 'returned') {
+          deliverAppleCallback(result.callback);
+        } else {
+          setMessage('Complete sign-in in your browser to return to this screen.');
+        }
       } else {
         await Browser.open({url});
         setMessage('Complete sign-in in your browser to return to this screen.');
