@@ -1179,6 +1179,19 @@ test('native payment-method read failure offers an explicit retry and distinguis
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
+test('Android checkout offers PDF download and email when SMS delivery is unavailable', async ({ page, configuredBaseURL }) => {
+  await nativeBridge(page, request => request.path === '/api/capabilities'
+    ? reply({ ...openCatalogueCapabilities, staffSales: true, invoices: true, invoiceEmail: true, invoiceSms: false })
+    : headerJourneyReply(request), { platform: 'android' });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+  await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+  const copy = page.getByRole('combobox', { name: 'Invoice copy', exact: true });
+  await expect(copy.locator('option')).toHaveText(['Download PDF', 'Email PDF']);
+  await copy.selectOption('email');
+  await expect(page.getByLabel('Invoice email', { exact: true })).toBeEditable();
+});
+
 test('late payment methods from a previous bundle cannot enable the current empty offer', async ({ page, configuredBaseURL }) => {
   const oldMethods = delayedCatalogueReply(), requests: NativeRequest[] = [];
   await nativeBridge(page, request => {

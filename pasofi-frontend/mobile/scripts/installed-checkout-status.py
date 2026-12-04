@@ -108,19 +108,47 @@ def review_viewport(nodes):
     return content_viewport(nodes, ("Account navigation",))
 
 
-def scan_catalogue(nodes, toward_start):
+def visible_weekly_filter(nodes):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    weekly = labelled_node("Weekly", nodes)
+    if viewport is None or weekly is None or weekly.get("class") != "android.widget.ToggleButton":
+        return None
+    if weekly.get("enabled") != "true" or weekly.get("clickable") != "true":
+        return None
+    left, top, right, bottom = node_bounds(weekly)
+    if left < viewport[0] or top < viewport[1] or right > viewport[2] or bottom > viewport[3]:
+        return None
+    return (left + right) // 2, (top + bottom) // 2
+
+
+def collapsed_fixed_panel(nodes):
+    return next((node for node in nodes if node.get("clickable") == "false"
+                 and labelled_node("Fixed Bundles", [node]) is not None and len(node) == 0), None)
+
+
+def scan_catalogue(nodes, toward_start, seek_weekly=False):
     viewport = content_viewport(nodes, ("Main navigation",))
     if viewport is None:
         time.sleep(1)
         return toward_start
     # Keep adjacent observations overlapping. Reverse the search at a visible
     # end marker so an initial fast render or scroll cannot skip Flex forever.
-    if locate("Weekly", exact=True, nodes=nodes):
+    weekly = labelled_node("Weekly", nodes)
+    collapsed = collapsed_fixed_panel(nodes)
+    if seek_weekly and weekly is not None:
+        toward_start = node_bounds(weekly)[1] < viewport[1]
+    elif seek_weekly and collapsed is not None and node_bounds(collapsed)[1] <= viewport[1]:
+        # An installed WebView can omit all card children and give both the
+        # filter and footer empty bounds. Return to the known read-only filter
+        # instead of scrolling repeatedly through an invisible subtree.
+        toward_start = True
+    elif weekly is not None:
         toward_start = False
     elif locate("Service terms, refunds & privacy", exact=True, nodes=nodes):
         toward_start = True
     left, top, _, bottom = viewport
-    x, y = left + 4, (top + bottom) // 2
+    x = max(left, node_bounds(collapsed)[0]) + 4 if collapsed is not None else left + 4
+    y = (top + bottom) // 2
     distance = (bottom - top) // 4
     if distance:
         end_y = y + distance if toward_start else y - distance
@@ -426,6 +454,7 @@ if __name__ == "__main__":
         opened_checkout = False
         selected_online = False
         retried_catalogue = False
+        selected_weekly = False
         inspected_method_options = False
         toward_catalogue_start = False
         while time.monotonic() < end:
@@ -449,7 +478,15 @@ if __name__ == "__main__":
                 if locate("Checking 5 GB for 7 days purchase availability", exact=True, nodes=nodes):
                     time.sleep(1)
                 else:
-                    toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start)
+                    weekly = visible_weekly_filter(nodes) if not selected_weekly else None
+                    if weekly is not None:
+                        print("Filtering the installed catalogue to weekly bundles before looking for Flex.", flush=True)
+                        adb("shell", "input", "tap", str(weekly[0]), str(weekly[1]))
+                        selected_weekly = True
+                        toward_catalogue_start = False
+                    else:
+                        toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start,
+                                                                seek_weekly=not selected_weekly)
                 continue
             # The live cash+card deployment opens the agent receipt screen first.
             # Switching the displayed method is read-only; never submit a quote

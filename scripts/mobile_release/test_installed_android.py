@@ -126,6 +126,34 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         adb.assert_not_called()
         sleep.assert_called_once_with(1)
 
+    def test_catalogue_search_recovers_when_webview_exposes_no_panel_children_or_end_markers(self):
+        nodes = self.chrome_nodes()
+        next(node for node in nodes if node.get("text") == "Account navigation").set("text", "Main navigation")
+        nodes.extend([
+            ET.Element("node", {"text": "Weekly", "bounds": "[0,0][0,0]"}),
+            ET.Element("node", {"text": "Service terms, refunds & privacy", "bounds": "[0,0][0,0]"}),
+            ET.Element("node", {"text": "Fixed Bundles", "clickable": "false", "bounds": "[16,24][304,616]"}),
+        ])
+        adb = Mock()
+        scan = HELPER["scan_catalogue"]
+        with patch.dict(scan.__globals__, {"adb": adb}):
+            self.assertTrue(scan(nodes, False, seek_weekly=True))
+        adb.assert_called_once_with("shell", "input", "swipe", "20", "316", "20", "425", "600")
+
+    def test_weekly_filter_requires_an_enabled_action_within_catalogue_chrome(self):
+        nodes = self.chrome_nodes()
+        next(node for node in nodes if node.get("text") == "Account navigation").set("text", "Main navigation")
+        action = ET.Element("node", {"text": "Weekly", "class": "android.widget.ToggleButton",
+                                    "enabled": "true", "clickable": "true", "bounds": "[158,272][216,317]"})
+        nodes.append(action)
+        weekly_filter = HELPER["visible_weekly_filter"]
+        self.assertEqual(weekly_filter(nodes), (187, 294))
+        action.set("enabled", "false")
+        self.assertIsNone(weekly_filter(nodes))
+        action.set("enabled", "true")
+        action.set("bounds", "[158,506][216,557]")
+        self.assertIsNone(weekly_filter(nodes))
+
     def positioned_review(self, offset=40):
         # Positioning model combines the historical checkout controls with the
         # newly retained chrome. It is not a claimed pre-tap device snapshot.
