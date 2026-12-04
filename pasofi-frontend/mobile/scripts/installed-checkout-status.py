@@ -108,14 +108,17 @@ def chrome_issuer_address(node):
     return False
 
 
+def visible_password_field(node):
+    return node.get("password") == "true" and node.get("enabled") == "true" and node_bounds(node) is not None
+
+
 def hosted_onesa_form_ready(nodes):
     chrome_nodes = [node for node in nodes if node.get("package") == CHROME]
-    if not any(chrome_issuer_address(node) for node in chrome_nodes):
-        return False
-    # Chrome must show a hosted sign-in form, not just an issuer URL on an
-    # error page. The emulator has no saved accounts or entered credentials.
-    return any(labelled_node(label, chrome_nodes) is not None for label in ("Email address", "Email")) and any(
-        node.get("password") == "true" and node_bounds(node) for node in chrome_nodes)
+    # The installed Chrome exposed the provider's password field without a
+    # separate email label. Require the exact issuer and a usable password
+    # control to distinguish the hosted form from browser setup and errors.
+    return any(chrome_issuer_address(node) for node in chrome_nodes) and any(
+        visible_password_field(node) for node in chrome_nodes)
 
 
 def chrome_guest_setup(nodes):
@@ -146,8 +149,7 @@ def report_browser_observation(nodes):
         "packages": packages,
         "chrome_toolbar": any(node.get("resource-id") == CHROME + ":id/url_bar" for node in chrome_nodes),
         "onesa_address": any(chrome_issuer_address(node) for node in chrome_nodes),
-        "email_label": any(labelled_node(label, chrome_nodes) is not None for label in ("Email address", "Email")),
-        "password_control": any(node.get("password") == "true" for node in chrome_nodes),
+        "visible_password_control": any(visible_password_field(node) for node in chrome_nodes),
         "welcome_to_chrome": bool(locate("Welcome to Chrome", exact=True, nodes=chrome_nodes)),
         "chrome_privacy_screen": bool(locate("Enhanced ad privacy in Chrome", exact=True, nodes=chrome_nodes)),
     }, flush=True)
@@ -425,7 +427,7 @@ def verify_onesa_sign_in_launch():
     raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")
 
 
-def account_return_diagnostics():
+def account_return_diagnostics(retain_public_ui=True):
     # This qualification run is a fresh install with no account, credentials,
     # or payment input. Retain only public PasoFi UI, never an external sign-in
     # screen or address that could contain OAuth transaction parameters.
@@ -435,7 +437,7 @@ def account_return_diagnostics():
                                for key in ("text", "content-desc") if node.get(key)))
     print("Observed public first-run accessibility labels:", labels[:40], flush=True)
     evidence = os.environ.get("PASOFI_ANDROID_EVIDENCE_DIR")
-    if evidence and app_nodes and not any(node.get("package") == CHROME for node in nodes):
+    if retain_public_ui and evidence and app_nodes and not any(node.get("package") == CHROME for node in nodes):
         try:
             directory = Path(evidence)
             directory.mkdir(parents=True, exist_ok=True)
@@ -515,6 +517,7 @@ def account_return_state():
 
 
 if __name__ == "__main__":
+    checking_sign_in = False
     try:
         # A fresh process launched from the fixed browser return must enter the
         # account surface. Production can still withhold private account access.
@@ -557,7 +560,9 @@ if __name__ == "__main__":
         if REQUIRE_CONNECTION:
             visible("Sign in", exact=True)
             print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED", flush=True)
+            checking_sign_in = True
             verify_onesa_sign_in_launch()
+            checking_sign_in = False
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
         tap("Bundles")
@@ -627,7 +632,7 @@ if __name__ == "__main__":
         else:
             raise RuntimeError("Configured checkout state did not appear")
     except Exception:
-        account_return_diagnostics()
+        account_return_diagnostics(retain_public_ui=not checking_sign_in)
         raise
     finally:
         adb("shell", "rm", "-f", "/sdcard/onesa-qualification.xml")

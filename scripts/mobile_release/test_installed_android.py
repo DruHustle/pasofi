@@ -82,8 +82,8 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         chrome = "com.android.chrome"
         return [ET.Element("node", {"package": chrome, "resource-id": chrome + ":id/url_bar",
                                     "text": "auth.onesa.eu/u/login?state=synthetic", "bounds": "[1,1][100,20]"}),
-                ET.Element("node", {"package": chrome, "text": "Email address", "bounds": "[5,40][65,50]"}),
-                ET.Element("node", {"package": chrome, "password": "true", "bounds": "[5,60][80,85]"})]
+                ET.Element("node", {"package": chrome, "password": "true", "enabled": "true",
+                                    "bounds": "[5,60][80,85]"})]
 
     def test_native_issuer_requires_a_chrome_host_and_visible_login_form(self):
         ready = HELPER["hosted_onesa_form_ready"]
@@ -91,9 +91,12 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertTrue(ready(nodes))
         self.assertFalse(ready(nodes[:1]))
         self.assertFalse(ready(nodes[1:]))
-        nodes[2].set("bounds", "[0,0][0,0]")
+        nodes[1].set("bounds", "[0,0][0,0]")
         self.assertFalse(ready(nodes))
-        nodes[2].set("bounds", "[5,60][80,85]")
+        nodes[1].set("bounds", "[5,60][80,85]")
+        nodes[1].set("enabled", "false")
+        self.assertFalse(ready(nodes))
+        nodes[1].set("enabled", "true")
         nodes[0].set("package", "com.onesa.pasofi")
         self.assertFalse(ready(nodes))
 
