@@ -126,6 +126,41 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         adb.assert_not_called()
         sleep.assert_called_once_with(1)
 
+    def collapsed_catalogue_nodes(self):
+        chrome = self.chrome_nodes()
+        next(node for node in chrome if node.get("text") == "Account navigation").set("text", "Main navigation")
+        web = ET.Element("node", {"class": "android.webkit.WebView", "package": "com.onesa.pasofi",
+                                  "bounds": "[0,25][320,616]", "scrollable": "true"})
+        # The failed emulator rendered Flex visually but the positively bounded
+        # Fixed Bundles panel had no accessibility children. Its off-screen
+        # summary and footer were retained with zero bounds.
+        ET.SubElement(web, "node", {"text": "Showing 6 of 6 bundles", "bounds": "[0,0][0,0]"})
+        ET.SubElement(web, "node", {"text": "Service terms, refunds & privacy", "bounds": "[0,0][0,0]"})
+        panel = ET.SubElement(web, "node", {"text": "Fixed Bundles", "class": "android.view.View",
+                                            "package": "com.onesa.pasofi", "clickable": "false",
+                                            "bounds": "[16,24][304,616]"})
+        return chrome + list(web.iter("node")), panel
+
+    def test_collapsed_catalogue_advances_focus_without_a_buy_tap(self):
+        nodes, _ = self.collapsed_catalogue_nodes()
+        advance, adb = HELPER["advance_collapsed_catalogue_focus"], Mock()
+        self.assertIsNone(HELPER["locate"]("Buy 5 GB for 7 days", exact=True, nodes=nodes))
+        with patch.dict(advance.__globals__, {"adb": adb}):
+            self.assertTrue(advance(nodes))
+        adb.assert_called_once_with("shell", "input", "keyevent", "KEYCODE_TAB")
+
+    def test_focus_recovery_requires_the_verified_empty_catalogue_panel(self):
+        advance, adb = HELPER["advance_collapsed_catalogue_focus"], Mock()
+        nodes, panel = self.collapsed_catalogue_nodes()
+        with patch.dict(advance.__globals__, {"adb": adb}):
+            self.assertFalse(advance([node for node in nodes if node.get("text") != "Main navigation"]))
+            panel.set("bounds", "[0,0][0,0]")
+            self.assertFalse(advance(nodes))
+            panel.set("bounds", "[16,24][304,616]")
+            ET.SubElement(panel, "node", {"text": "Buy 5 GB for 7 days"})
+            self.assertFalse(advance(nodes))
+        adb.assert_not_called()
+
     def positioned_review(self, offset=40):
         # Positioning model combines the historical checkout controls with the
         # newly retained chrome. It is not a claimed pre-tap device snapshot.

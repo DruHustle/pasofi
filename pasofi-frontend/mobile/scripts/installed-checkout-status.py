@@ -108,6 +108,29 @@ def review_viewport(nodes):
     return content_viewport(nodes, ("Account navigation",))
 
 
+def advance_collapsed_catalogue_focus(nodes):
+    viewport = content_viewport(nodes, ("Main navigation",))
+    panel = labelled_node("Fixed Bundles", [node for node in nodes
+                          if node.get("package") == PACKAGE and node.get("clickable") == "false"])
+    if viewport is None or panel is None or len(panel) != 0:
+        return False
+    _, top, _, bottom = node_bounds(panel)
+    if top >= viewport[3] or bottom <= viewport[1]:
+        return False
+    web = next((node for node in nodes if node.get("package") == PACKAGE
+                and node.get("class") == "android.webkit.WebView" and node.get("scrollable") == "true"
+                and panel in node.iter("node")), None)
+    if web is None or not any(re.fullmatch(r"Showing [1-9]\d* of [1-9]\d* bundles",
+                                          node.get("text") or node.get("content-desc") or "")
+                              for node in web.iter("node")):
+        return False
+    # WebView can retain the panel and catalogue count while omitting its
+    # card descendants. Move keyboard focus without activating a control,
+    # then take a fresh tree before attempting to select any bundle.
+    adb("shell", "input", "keyevent", "KEYCODE_TAB")
+    return True
+
+
 def scan_catalogue(nodes, toward_start):
     viewport = content_viewport(nodes, ("Main navigation",))
     if viewport is None:
@@ -428,6 +451,7 @@ if __name__ == "__main__":
         retried_catalogue = False
         inspected_method_options = False
         toward_catalogue_start = False
+        catalogue_focus_steps = 0
         while time.monotonic() < end:
             nodes = screen()
             retry = offered_catalogue_retry(nodes) if not opened_checkout else None
@@ -448,6 +472,10 @@ if __name__ == "__main__":
             if not opened_checkout:
                 if locate("Checking 5 GB for 7 days purchase availability", exact=True, nodes=nodes):
                     time.sleep(1)
+                elif catalogue_focus_steps < 16 and advance_collapsed_catalogue_focus(nodes):
+                    catalogue_focus_steps += 1
+                    if catalogue_focus_steps == 1:
+                        print("The installed catalogue panel omitted its cards from accessibility. Checking its keyboard focus.", flush=True)
                 else:
                     toward_catalogue_start = scan_catalogue(nodes, toward_catalogue_start)
                 continue
