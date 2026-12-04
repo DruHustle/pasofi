@@ -32,13 +32,22 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
                                     allowNavigation: Bool = false, minimumY: CGFloat? = nil) -> Bool {
-        guard target.exists && target.isHittable else { return false }
-        let frame = target.frame
+        guard target.exists else { return false }
+        // WebKit can expose a clipped popup link with an invalid activation
+        // point. Validate geometry before asking XCTest to resolve hittability.
+        let frame = target.frame, viewport = app.frame
+        guard !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
+              frame.minX >= viewport.minX - 1, frame.maxX <= viewport.maxX + 1,
+              frame.minY >= (minimumY ?? viewport.minY), frame.maxY <= viewport.maxY else { return false }
         let home = button(app, "Home")
-        let bottom = !allowNavigation && home.exists && home.isHittable ? home.frame.minY - 8 : app.frame.maxY
-        return frame.width > 0 && frame.height > 0 && frame.minX >= app.frame.minX - 1
-            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= (minimumY ?? app.frame.minY)
-            && frame.maxY <= bottom
+        var bottom = viewport.maxY
+        if !allowNavigation && home.exists {
+            let homeFrame = home.frame
+            if !homeFrame.isEmpty && !homeFrame.isInfinite && viewport.contains(homeFrame) && home.isHittable {
+                bottom = homeFrame.minY - 8
+            }
+        }
+        return frame.maxY <= bottom && target.isHittable
     }
 
     @MainActor private func show(_ target: XCUIElement, in app: XCUIApplication,
@@ -75,7 +84,7 @@ final class ConfiguredAccessTests: XCTestCase {
                       abs(actual.width - expected.width) <= 3,
                       abs(actual.height - expected.height) <= 3 else {
                     capture(app, "Changed header geometry - " + screen)
-                    XCTFail("The installed " + screen + " header differs from the same device's Home geometry")
+                    XCTFail("The installed \(screen) header differs from Home for \(label): expected \(expected), observed \(actual)")
                     return nil
                 }
             }
@@ -365,11 +374,17 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testConfiguredAccountEntry() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        // Start from a known navigation state, as the independent installed
+        // navigation and sign-in tests do. A foreground WebView may still be
+        // on a previous route even when the shared header is visible.
+        app.launch()
+        guard returnHome(app) else { return }
         print("PASOFI_RELEASE_FOREGROUND")
-        let openAccount = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "My PasoFi")).firstMatch
-        guard openAccount.waitForExistence(timeout: 40) else {
-            XCTFail("The configured home did not offer My PasoFi")
+        let openAccount = button(app, "My PasoFi")
+        guard openAccount.waitForExistence(timeout: 40),
+              show(openAccount, in: app, towardTop: true), openAccount.isEnabled else {
+            capture(app, "Configured Home account entry unavailable")
+            XCTFail("The configured home did not offer an enabled, visible My PasoFi")
             return
         }
         guard let baseline = header(app, screen: "home") else { return }

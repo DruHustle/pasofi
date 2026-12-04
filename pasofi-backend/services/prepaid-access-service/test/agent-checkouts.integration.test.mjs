@@ -80,7 +80,7 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
  async function claim(offer,who='customer',key=randomUUID()){return expectCode(await call('POST','/v1/orders',orderBody(offer),who,key),201).order;}
  const start=(order,who='customer',key=randomUUID(),target=app)=>call('POST','/v1/orders/'+order.id+'/checkout',{siteId:site,methodCode:'STRIPE_CARD'},who,key,target);
  const status=async offer=>expectCode(await call('GET','/v1/staff/agent-checkouts/'+offer.checkout.id),200).checkout;
- const quantity=async()=>Number((await pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[agent,site,bundle])).rows[0]?.quantity??0);
+ const quantity=async()=>Number((await pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[agent,bundle])).rows[0]?.quantity??0);
  const reference=async attempt=>(await pool.query('SELECT provider_reference FROM provider_payment_attempts WHERE id=$1',[attempt])).rows[0].provider_reference;
  const reconcile=async ref=>{const attempt=(await pool.query('SELECT id FROM provider_payment_attempts WHERE provider_reference=$1',[ref])).rows[0];return reconcileProviderPayment(paymentPool,attempt.id,adapter);};
  async function deliver(ref,type){
@@ -101,7 +101,7 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
   await pool.query('DELETE FROM agent_sales WHERE id=ANY($1::uuid[])',[sales]);
   await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);
   await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);
-  await pool.query('DELETE FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[site,otherSite]]);
+  await pool.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);
   await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[Object.values(staff).map(value=>value.staffId)]);
   await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);
   await pool.query('DELETE FROM bundle_versions WHERE id=$1',[bundle]);
@@ -248,7 +248,8 @@ test('agent handoff is scoped, idempotent and claims one customer-owned source w
   assert.match(offer.handoff.code,/^[A-Za-z0-9_-]{43}$/);assert.equal(new URL(offer.handoff.url).hash,'#checkout?agentCheckout='+id+'.'+offer.handoff.code);
   const replay=f.expectCode(await f.call('POST','/v1/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle},'agent',key),200);
   assert.equal(replay.replayed,true);assert.equal(replay.handoff.url,offer.handoff.url);assert.equal(await f.quantity(),2);
-  for(const [who,code]of [['other',403],['support',403],['customer',401]])assert.equal((await f.call('POST','/v1/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle},who)).statusCode,code);
+  // Another agent may sell here too; with no stock of their own it is refused.
+  for(const [who,code]of [['other',409],['support',403],['customer',401]])assert.equal((await f.call('POST','/v1/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle},who)).statusCode,code);
   assert.equal((await f.call('POST','/v1/staff/agent-checkouts',{siteId:f.site,bundleId:f.bundle,priceMinor:1})).statusCode,400);
   assert.equal((await f.app.inject({method:'POST',url:'/v1/staff/agent-checkouts',headers:{...f.headers('agent',randomUUID()),origin:'https://foreign.example'},payload:{siteId:f.site,bundleId:f.bundle}})).statusCode,403);
   const listed=f.expectCode(await f.call('GET','/v1/staff/agent-checkouts'),200);assert.equal(JSON.stringify(listed).includes(offer.handoff.code),false);
@@ -281,9 +282,9 @@ test('signed Stripe settlement consumes one reservation and one commission witho
  const restricted=process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1';
  const f=await fixture({runtimeGrants:restricted});try{
   const publicSites=f.expectCode(await f.call('GET','/v1/sites',undefined,'anonymous'),200);
-  assert.equal(publicSites.purchaseContext.online.reason,'ambiguous_sites');
+  assert.equal(publicSites.purchaseContext.online.reason,'no_qualified_site');
   const privateSites=f.expectCode(await f.call('GET','/v1/network/session',undefined,'customer'),200);
-  assert.equal(privateSites.customerId,f.customer);assert.equal(privateSites.purchaseContext.online.reason,'ambiguous_sites');
+  assert.equal(privateSites.customerId,f.customer);assert.equal(privateSites.purchaseContext.online.reason,'no_qualified_site');
   assert.equal((await f.call('GET','/v1/network/session',undefined,'anonymous')).statusCode,401);
   const activity=f.expectCode(await f.call('GET','/v1/usage?view=activity',undefined,'customer'),200);
   assert.equal(activity.scope,'account');assert.deepEqual(activity.sessions,[]);assert.equal(activity.lifetimeAccountedBytes,'0');
@@ -320,7 +321,7 @@ test('two customer checkouts race for the last shared agent stock unit before ei
  const f=await fixture({stock:1}),blocker=await f.pool.connect();let pending=[];
  try{
   const one=await f.offer(),two=await f.offer(),first=await f.claim(one),second=await f.claim(two,'customer2');
-  await blocker.query('BEGIN');await blocker.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3 FOR UPDATE',[f.agent,f.site,f.bundle]);
+  await blocker.query('BEGIN');await blocker.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2 FOR UPDATE',[f.agent,f.bundle]);
   pending=[f.start(first),f.start(second,'customer2')];await waitForLock(f.pool);assert.equal(f.stripe.intents.size,0);
   await blocker.query('COMMIT');const results=await Promise.all(pending);
   assert.deepEqual(results.map(result=>result.statusCode).sort(),[200,409]);assert.equal(results.find(result=>result.statusCode===409).json().error,'out_of_stock');
@@ -337,7 +338,7 @@ test('cash and customer digital checkout cannot both sell the last allocated age
   f.expectCode(await f.call('POST','/v1/staff/cash-shifts',{siteId:f.site,currency:'USD',openingMinor:0}),201);
   const pairing=f.expectCode(await f.call('POST','/v1/receipt-pairings',{siteId:f.site,bundleId:f.bundle},'customer2'),201).pairing;
   const cash={siteId:f.site,bundleId:f.bundle,pairingCode:pairing.code,delivery:'receipt',payment:{method:'cash',confirmed:true,amountMinor:100,currency:'USD'}};
-  await blocker.query('BEGIN');await blocker.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3 FOR UPDATE',[f.agent,f.site,f.bundle]);
+  await blocker.query('BEGIN');await blocker.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2 FOR UPDATE',[f.agent,f.bundle]);
   pending=[f.start(order),f.call('POST','/v1/staff/sales',cash)];await waitForLock(f.pool);await blocker.query('COMMIT');
   const results=await Promise.all(pending);assert.equal(results.filter(result=>result.statusCode<300).length,1);assert.equal(results.filter(result=>result.statusCode===409).length,1);
   assert.equal(await f.quantity(),0);

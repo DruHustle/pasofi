@@ -33,7 +33,8 @@ export async function applyRuntimeGrants(client, { service, owner, runtime }) {
     for (const [table, privileges] of Object.entries(policy)) {
       if (!privileges.length) continue;
       if (privileges.some(value => !/^(SELECT|INSERT|UPDATE|DELETE|UPDATE \((id|request_hash|token_hash|ecocash_reference)\))$/.test(value)
-        && !(service === 'prepaid-access' && table === 'agent_checkouts' && value === agentCheckoutUpdate))) throw Error('Invalid runtime grant policy.');
+        && !(service === 'prepaid-access' && table === 'agent_checkouts' && value === agentCheckoutUpdate)
+        && !(service === 'prepaid-access' && table === 'agent_stock' && value === 'UPDATE (quantity)'))) throw Error('Invalid runtime grant policy.');
       await client.query(`GRANT ${privileges.join(',')} ON TABLE public.${identifier(table)} TO ${identifier(runtime)}`);
     }
     for (const [sequence, privileges] of Object.entries(sequencePolicy)) {
