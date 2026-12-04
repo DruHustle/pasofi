@@ -638,7 +638,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {flow && <button className="pf-back" onClick={back} aria-label={hotspotPortal ? 'Back' : 'Back to bundles'}><CustomerGlyph name="back" /><span>{hotspotPortal ? 'Back' : 'Bundles'}</span></button>}
     <div className="purchase-head customer-page-heading"><div><h2 id="customer-heading" tabIndex={-1} ref={heading}>{titles[tab]}</h2>{subtitles[tab] && <p>{subtitles[tab]}</p>}</div></div>
     {sectionNavigation}
-    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent />}
+    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve guest={guestSession} />}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {message && <p className="feedback" role="status">{message}</p>}
@@ -688,7 +688,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           </div>
           <p id="customer-voucher-help" className="customer-voucher-help">Use the code on your agent receipt or SMS. {owner && !guestSession ? 'The bundle is added to your account.' : 'The bundle is saved in this browser.'} Its time starts when you first connect.</p>
         </form>}
-      {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact /></div>}
+      {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
     </section>}
 
