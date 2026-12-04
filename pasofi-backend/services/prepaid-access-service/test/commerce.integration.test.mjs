@@ -619,8 +619,7 @@ test('customer quote recovery requires owned, origin-checked closure before adve
  const f=await setup();try{
   const order=(await f.call('POST','/v1/orders',{bundleId:'flex',mode:'checkout'},'customer')).json().order;
   const path=`/v1/orders/${order.id}/expire-unused`;
-  assert.equal((await f.call('POST',path,{},'customer')).json().error,'quote_still_valid');
-  await f.pool.query("UPDATE purchase_orders SET quote_expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[order.id]);
+  // A customer may close an unpaid quote at once, without waiting for expiry.
   assert.equal((await f.call('GET',`/v1/orders/${order.id}/status`,undefined,'customer')).json().safeToRequote,false);
   assert.equal((await f.call('POST',path,{},'customer2')).statusCode,404);
   assert.equal((await f.app.inject({method:'POST',url:path,headers:{origin},payload:{}})).statusCode,401);
