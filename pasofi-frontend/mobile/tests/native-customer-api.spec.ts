@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { flowKey } from '../src/native-oidc';
+import { flowKey, verifiedCallback } from '../src/native-oidc';
 import { usageSnapshot } from './usage-fixture';
 
 const apiOrigin = 'https://api.pamofi.test';
@@ -14,7 +14,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type NativeRequest = { requestId: string; path: string; method: string; data?: string; idempotencyKey?: string; responseType: 'json' | 'pdf' };
 type NativeReply = { requestId?: string; status: number; data: unknown; contentType: string; retryAfterMs?: number };
 type NativeFailure = { nativeFailure: { code: string; message?: string } };
-type NativeAuthentication = (url: string) => Promise<string | { cancelled: true }>;
+type NativeAuthentication = (url: string, browserMode?: unknown) => Promise<string | { cancelled: true } | { opened: true }>;
 const reply = (data: unknown, status = 200): NativeReply => ({ status, data, contentType: 'application/json' });
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true,
   staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: true, nativeCustomerApiVersion: 1 };
@@ -67,7 +67,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1, ...options.availability };
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
     if (method === 'authenticate' && options.authenticate) {
-      const result = await options.authenticate(String(input.authorizationUrl));
+      const result = await options.authenticate(String(input.authorizationUrl), input.browserMode);
       return typeof result === 'string' ? { callback: result } : result;
     }
     if (method === 'openDirections' && options.openDirections) return options.openDirections(String(input.url));
@@ -180,7 +180,7 @@ test('failed Android return setup offers web sign-in without a code transfer', a
   await expect(page.getByText('Preparing the secure sign-in return…')).toHaveCount(0);
 });
 
-async function mockAppleSignIn(page: Page, authenticate: NativeAuthentication) {
+async function mockAppleSignIn(page: Page, authenticate: NativeAuthentication, useVerifiedCallback = false) {
   const issuer = 'https://id.pasofi.test/';
   await page.route(issuer + '.well-known/openid-configuration', route => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': '*' },
@@ -188,7 +188,7 @@ async function mockAppleSignIn(page: Page, authenticate: NativeAuthentication) {
       response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] },
   }));
   return nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
-    : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: 'pasofi_apple_test_client' } })
+    : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: 'pasofi_apple_test_client', ...(useVerifiedCallback ? { verifiedCallback } : {}) } })
     : reply({ error: 'not_authenticated' }, 401), { authenticate });
 }
 
@@ -234,6 +234,40 @@ test('iOS sign-in cancellation returns to a retryable sign-in screen', async ({ 
   }
   expect(new Set(states).size).toBe(2);
   for (const state of states) expect(state).toMatch(/^[A-Za-z0-9_-]+$/);
+  expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
+});
+
+test('iOS offers an explicit verified system-browser retry after cancellation without establishing a session', async ({ page, configuredBaseURL }) => {
+  const starts: { url: URL; mode: unknown }[] = [];
+  const calls = await mockAppleSignIn(page, async (url, mode) => {
+    starts.push({ url: new URL(url), mode });
+    return mode === 'system' ? { opened: true } : { cancelled: true };
+  }, true);
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  const button = signIn.getByRole('button', { name: 'Sign in', exact: true });
+  const alternate = signIn.getByRole('button', { name: 'Open secure sign-in in browser', exact: true });
+  await expect(button).toBeEnabled();
+  await expect(alternate).toHaveCount(0);
+  await button.click();
+  await expect(signIn.getByRole('status')).toHaveText('Sign-in cancelled.');
+  await expect(alternate).toBeVisible();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).toBeNull();
+  expect(starts).toHaveLength(1);
+  await alternate.click();
+  await expect(signIn.getByRole('status')).toHaveText('Complete sign-in in your browser to return to this screen.');
+  expect(starts).toHaveLength(2);
+  expect(starts[0].mode).toBeUndefined();
+  expect(starts[1].mode).toBe('system');
+  for (const { url } of starts) {
+    expect(url.origin).toBe('https://id.pasofi.test');
+    expect(url.searchParams.get('redirect_uri')).toBe(verifiedCallback);
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  }
+  expect(starts[0].url.searchParams.get('state')).not.toBe(starts[1].url.searchParams.get('state'));
+  expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).not.toBeNull();
   expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
 });
 
