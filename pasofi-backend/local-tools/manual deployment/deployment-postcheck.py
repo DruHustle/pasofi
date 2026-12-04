@@ -29,12 +29,17 @@ FLAGS = {
                      "INVOICE_DELIVERY_WORKER_ENABLED", "INVOICE_EMAIL_QUALIFIED", "INVOICE_SMS_QUALIFIED"),
 }
 TIMER_SERVICES = {
-    "pamofi-backup-full.timer": "pamofi-backup@full.service",
-    "pamofi-backup-diff.timer": "pamofi-backup@diff.service",
-    "pamofi-backup-check.timer": "pamofi-backup@check.service",
-    "pamofi-restore-drill.timer": "pamofi-restore-drill.service",
+    "pasofi-backup-full.timer": "pasofi-backup@full.service",
+    "pasofi-backup-diff.timer": "pasofi-backup@diff.service",
+    "pasofi-backup-check.timer": "pasofi-backup@check.service",
+    "pasofi-restore-drill.timer": "pasofi-restore-drill.service",
     "pamofi-radius-ensure.timer": "pamofi-radius-ensure.service",
 }
+LEGACY_TIMERS = {
+    timer: (timer.replace("pasofi-", "pamofi-", 1), service.replace("pasofi-", "pamofi-", 1))
+    for timer, service in TIMER_SERVICES.items() if timer.startswith("pasofi-")
+}
+TIMER_ALIASES = {old_timer: timer for timer, (old_timer, _) in LEGACY_TIMERS.items()}
 QUEUE_QUERIES = {
     "prepaid-access": """SELECT
       (SELECT count(*)::int FROM event_outbox WHERE status='dead') AS outbox_dead,
@@ -345,6 +350,12 @@ def timer_check(timer):
             require(set(values) <= set(props.split(",")))
             return values
         status = read(timer)
+        service = TIMER_SERVICES[timer]
+        if status.get("LoadState") == "not-found" and timer in LEGACY_TIMERS:
+            old_timer, old_service = LEGACY_TIMERS[timer]
+            old_status = read(old_timer)
+            if old_status.get("LoadState") == "loaded":
+                result["timer"], status, service = old_timer, old_status, old_service
         for field, prop, allowed in (
             ("load", "LoadState", {"loaded", "not-found", "masked", "error"}),
             ("active", "ActiveState", {"active", "inactive", "failed", "activating", "deactivating"}),
@@ -354,7 +365,7 @@ def timer_check(timer):
                 result[field] = status[prop]
         if result["load"] != "loaded":
             return result
-        previous = read(TIMER_SERVICES[timer])
+        previous = read(service)
         if previous.get("ActiveState") == "activating":
             result["last_run"] = "running"
         elif re.fullmatch(r"[0-9]{1,20}", previous.get("ExecMainExitTimestampMonotonic", "")):
@@ -604,9 +615,10 @@ def validate_report(value, project=None, expected_commit=None):
         seen = set()
         for item in timers:
             keys(item, ("timer", "load", "active", "enabled", "last_run", "qualification"))
-            timer = enum(item["timer"], TIMER_SERVICES)
-            require(timer not in seen and item["qualification"] == "status_only")
-            seen.add(timer)
+            timer = enum(item["timer"], set(TIMER_SERVICES) | set(TIMER_ALIASES))
+            canonical = TIMER_ALIASES.get(timer, timer)
+            require(canonical not in seen and item["qualification"] == "status_only")
+            seen.add(canonical)
             result["timers"].append({"timer": timer,
                 "load": enum(item["load"], {"loaded", "not-found", "masked", "error", "unknown"}),
                 "active": enum(item["active"], {"active", "inactive", "failed", "activating", "deactivating", "unknown"}),

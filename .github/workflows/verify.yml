@@ -92,12 +92,16 @@ jobs:
         run: node pasofi-backend/local-tools/verify.mjs --integration --browser
       - name: Verify the Vercel server proxy with real HTTP and TLS
         run: npm --prefix pasofi-frontend/web run test:proxy
+      - name: Verify the outlet receipt print worker
+        run: node --test pasofi-backend/local-tools/print-worker/worker.test.mjs
       - name: Verify protected infrastructure configuration and operations diagnostics
         run: |
           node --test pasofi-backend/infra/backup-production/config.test.mjs \
             pasofi-backend/infra/remote-access/*.test.mjs \
             pasofi-backend/infra/remote-access/network/*.test.mjs \
             pasofi-backend/infra/operations/check.test.mjs \
+            pasofi-backend/infra/production/startup-config.test.mjs \
+            pasofi-backend/infra/production/role-prefix-config.test.mjs \
             pasofi-backend/infra/production/vercel-config.test.mjs \
             pasofi-backend/infra/production/router-control-config.test.mjs \
             pasofi-backend/infra/production/router-fleet-config.test.mjs \
@@ -154,6 +158,9 @@ jobs:
             sudo apt-get install --no-install-recommends -y postgresql-client
           fi
           node pasofi-backend/infra/production/test-roles.mjs
+          PASOFI_TEST_CONFIRM_ISOLATED="$PAMOFI_TEST_CONFIRM_ISOLATED" \
+            PASOFI_TEST_BOOTSTRAP_DATABASE_URL="$PAMOFI_TEST_BOOTSTRAP_DATABASE_URL" \
+            node pasofi-backend/infra/production/test-db-namespace.mjs
       - name: Verify production PostgreSQL initialization readiness
         run: bash pasofi-backend/infra/production/test-postgres-readiness.sh
       - name: Verify PostgreSQL startup preserves backup initialization

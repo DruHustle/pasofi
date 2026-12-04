@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';
+const printWorkerRoute = new RegExp(`^/api/print-worker/(claim|jobs/${UUID}/result)$`);
 const v2CustomerRules = [
   [/^\/api\/v2\/(bundles|access|usage|payments\/methods)$/, ['GET']],
   [/^\/api\/v2\/orders$/, ['GET', 'POST']],
@@ -54,6 +55,11 @@ const rules = [
   [/^\/api\/staff\/cash-shifts$/, ['GET', 'POST']],
   [new RegExp(`^/api/staff/cash-shifts/${UUID}/close$`), ['POST']],
   [/^\/api\/staff\/sales$/, ['GET', 'POST']],
+  [/^\/api\/staff\/(printers|print-jobs)$/, ['GET', 'POST']],
+  [new RegExp(`^/api/staff/printers/${UUID}$`), ['PATCH', 'DELETE']],
+  [new RegExp(`^/api/staff/printers/${UUID}/credentials$`), ['POST']],
+  [new RegExp(`^/api/staff/print-jobs/${UUID}/(begin|result)$`), ['POST']],
+  [printWorkerRoute, ['POST']],
   [/^\/api\/staff\/agent-checkouts$/, ['GET', 'POST']],
   [new RegExp(`^/api/staff/agent-checkouts/${UUID}$`), ['GET']],
   [new RegExp(`^/api/staff/sales/${UUID}/(receipt|delivery)$`), ['GET']],
@@ -382,7 +388,16 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const host = header(req, 'host', 253), sourceOrigin = header(req, 'origin', 253);
       const frontend = host && config.frontends.find(value => value.host === host.toLowerCase());
       if (!frontend) throw new ProxyError(403, 'origin_not_allowed');
-      if ((sourceOrigin !== undefined && sourceOrigin !== frontend.origin) ||
+      const printWorker = printWorkerRoute.test(route.path);
+      let printAuthorization;
+      if (printWorker) {
+        if (nativeCustomer || frontend !== config.frontends[0]) throw new ProxyError(404, 'not_found');
+        if (sourceOrigin !== undefined || header(req, 'cookie') !== undefined || route.target !== route.path) {
+          throw new ProxyError(400, 'invalid_request');
+        }
+        printAuthorization = header(req, 'authorization', 71);
+        if (!/^Bearer [0-9a-f]{64}$/.test(printAuthorization ?? '')) throw new ProxyError(401, 'printer_not_authenticated');
+      } else if ((sourceOrigin !== undefined && sourceOrigin !== frontend.origin) ||
           ((nativeCustomer || !['GET', 'HEAD'].includes(method)) && sourceOrigin !== frontend.origin)) throw new ProxyError(403, 'origin_not_allowed');
       if (nativeCustomer && !nativeCustomerRoute(route.path, method)) throw new ProxyError(404, 'not_found');
       // Older Oracle revisions can still issue product-local staff sessions.
@@ -400,6 +415,7 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const body = await readBody(req, controller.signal, method);
       const allowPdf = route.path === '/api/invoice-downloads' || new RegExp(`^/api/(customer|staff)/invoices/${UUID}/pdf$`).test(route.path);
       const headers = { accept: allowPdf ? 'application/pdf, application/json' : 'application/json', 'accept-encoding': 'identity', 'x-pamofi-proxy-token': config.token, 'x-pamofi-client-ip': clientIp };
+      if (printWorker) headers.authorization = printAuthorization;
       for (const name of ['content-type', 'idempotency-key']) {
         const value = header(req, name);
         if (nativeCustomer && name === 'idempotency-key' && value !== undefined && !/^[A-Za-z0-9_-]{16,128}$/.test(value)) throw new ProxyError(400, 'invalid_request');
@@ -415,6 +431,8 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const response = await oracleRequest(request, new URL(route.target, config.upstream), { method, headers }, body, controller.signal, allowPdf, nativeCustomer);
       if (response.body.includes(Buffer.from(config.token)) || response.cookies.some(cookie => cookie.includes(config.token)) ||
           (typeof response.retryAfter === 'string' && response.retryAfter.includes(config.token))) throw new ProxyError(502, 'upstream_unavailable');
+      if (printWorker && (response.cookies.length || response.body.includes(Buffer.from(printAuthorization.slice(7))) ||
+          response.retryAfter?.includes(printAuthorization.slice(7)))) throw new ProxyError(502, 'upstream_unavailable');
       if (nativeCustomer) validateNativeCookieTransition(route.path, method, response);
       if (nativeCustomer && route.path === '/api/capabilities' && response.status === 200) {
         let capabilities;

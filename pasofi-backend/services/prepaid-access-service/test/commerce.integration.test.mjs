@@ -38,6 +38,176 @@ async function setup(options={}){
  async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[site,otherSite]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  await call('POST','/v1/admin/sites',{id:site,name:options.siteName??'Test site one'});await call('POST','/v1/admin/sites',{id:otherSite,name:'Test site two'});if(options.shifts!==false&&env.PAMOFI_COMMERCE_ENABLED==='true'){for(const who of ['agent','other'])for(const siteId of staff[who].siteIds){const opened=await call('POST','/v1/staff/cash-shifts',{siteId,currency:'USD',openingMinor:0},who);assert.equal(opened.statusCode,201);}}return {pool,app,call,cleanup,site,otherSite,customer,otherCustomer,admin,agent,otherAgent,support,staff,targetIdentity};
 }
+async function paperFixtures(f,quantity=1) {
+ const allocated=await f.call('POST','/v1/admin/inventory/allocations',{
+  agentId:f.agent,siteId:f.site,bundleId:'mini',quantity,reason:'Exercise the paid paper receipt and print queue boundary'
+ });
+ assert.equal(allocated.statusCode,201,allocated.body);
+ return async ()=>{
+  const sold=await f.call('POST','/v1/staff/sales',{siteId:f.site,bundleId:'mini',delivery:'paper',
+   payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}},'agent');
+  assert.equal(sold.statusCode,201,sold.body);
+  return sold.json().sale;
+ };
+}
+async function cleanPrinting(f) {
+ await f.pool.query('DELETE FROM receipt_print_jobs WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
+ await f.pool.query('DELETE FROM receipt_printers WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
+}
+test('optional system printing survives a sales pause and authorizes one dispatch of the same paid voucher per explicit request',{skip:!url},async()=>{
+ const f=await setup();
+ let paused;
+ try {
+  const sell=await paperFixtures(f);
+  const sale=await sell();
+  const receiptPath=`/v1/staff/sales/${sale.id}/receipt`;
+  const receipt=(await f.call('GET',receiptPath,undefined,'agent')).json().receipt;
+  assert.ok(receipt.voucher.code);
+  assert.deepEqual((await f.call('GET','/v1/staff/print-jobs',undefined,'agent')).json().jobs,[]);
+  assert.equal((await f.call('GET','/v1/staff/printers',undefined,'customer')).statusCode,401);
+  const configured={siteId:f.site,name:'Outlet system printer',transport:'system',paperWidth:58,copies:2};
+  const made=await f.call('POST','/v1/staff/printers',configured,'agent');
+  assert.equal(made.statusCode,201,made.body);
+  const printer=made.json().printer;
+  assert.equal(printer.enabled,false);
+  assert.equal(printer.autoPrint,false);
+  assert.equal(printer.isDefault,false);
+  const request={kind:'receipt',printerId:printer.id,saleId:sale.id};
+  assert.equal((await f.call('POST','/v1/staff/print-jobs',request,'agent')).statusCode,409);
+  assert.equal((await f.call('PATCH',`/v1/staff/printers/${printer.id}`,{enabled:true},'agent')).statusCode,200);
+  assert.equal((await f.call('POST','/v1/staff/print-jobs',request,'other')).statusCode,404);
+  assert.equal((await f.call('POST','/v1/staff/printers',{...configured,siteId:f.otherSite},'agent')).statusCode,404);
+
+  process.env.PAMOFI_COMMERCE_ENABLED='false';
+  paused=buildApp();
+  const call=(method,url,payload,key=randomUUID(),cookie='staff=agent')=>paused.inject({
+   method,url,headers:{origin,cookie,'idempotency-key':key},...(payload===undefined?{}:{payload})
+  });
+  const caps=(await paused.inject({url:'/v1/capabilities'})).json();
+  assert.equal(caps.staffSales,false);
+  assert.equal(caps.receiptPrinting,true);
+  assert.equal((await paused.inject({method:'POST',url:'/v1/staff/print-jobs',
+   headers:{cookie:'staff=agent','idempotency-key':randomUUID()},payload:request})).statusCode,403);
+  const key=randomUUID();
+  const queued=await call('POST','/v1/staff/print-jobs',request,key);
+  assert.equal(queued.statusCode,201,queued.body);
+  const job=queued.json().job;
+  assert.equal(job.status,'queued');
+  assert.equal(job.copies,2);
+  assert.equal(job.voucherId,receipt.voucher.id);
+  assert.equal(queued.json().receipt,undefined);
+  assert.deepEqual((await call('POST','/v1/staff/print-jobs',request,key)).json().job,job);
+  assert.equal((await call('POST','/v1/staff/print-jobs',request)).json().error,'print_job_exists');
+  assert.equal((await call('POST','/v1/staff/print-jobs',{...request,reprint:true})).json().error,'print_job_pending');
+  assert.deepEqual((await call('GET',`/v1/staff/print-jobs?saleId=${sale.id}`,undefined,undefined,'staff=other')).json().jobs,[]);
+  assert.equal((await call('GET',`/v1/staff/print-jobs?saleId=${sale.id}`,undefined,undefined,'staff=admin')).json().jobs.length,1);
+
+  const begin=`/v1/staff/print-jobs/${job.id}/begin`;
+  const starts=await Promise.all([call('POST',begin,{}),call('POST',begin,{})]);
+  assert.deepEqual(starts.map(response=>response.statusCode).sort(),[200,409]);
+  const started=starts.find(response=>response.statusCode===200).json();
+  assert.equal(started.job.status,'printing');
+  assert.deepEqual(started.receipt.voucher,receipt.voucher);
+  assert.equal(starts.find(response=>response.statusCode===409).json().receipt,undefined);
+  const result=`/v1/staff/print-jobs/${job.id}/result`;
+  assert.equal((await call('POST',result,{status:'confirmed'})).statusCode,400);
+  assert.equal((await call('POST',result,{status:'unknown'},undefined,'staff=other')).statusCode,404);
+  const unknown=await call('POST',result,{status:'unknown'});
+  assert.equal(unknown.json().job.status,'unknown',unknown.body);
+  assert.deepEqual((await call('POST',result,{status:'unknown'})).json(),unknown.json());
+  const retried=await call('POST','/v1/staff/print-jobs',{...request,reprint:true});
+  assert.equal(retried.statusCode,201,retried.body);
+  assert.equal(retried.json().job.reprint,true);
+  const duplicate=(await call('POST',`/v1/staff/print-jobs/${retried.json().job.id}/begin`,{})).json().receipt;
+  assert.deepEqual(duplicate.voucher,receipt.voucher);
+  assert.deepEqual((await call('GET',receiptPath)).json().receipt,receipt);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM issued_vouchers WHERE sale_id=$1',[sale.id])).rows[0].count,1);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM agent_sales WHERE agent_id=$1',[f.agent])).rows[0].count,1);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2',[f.agent,f.site])).rows[0].quantity,0);
+ } finally {if(paused)await paused.close();await cleanPrinting(f);await f.cleanup();}
+});
+
+test('an enrolled Epson worker claims only its durable queue and never receives a revoked voucher',{skip:!url},async()=>{
+ const f=await setup();
+ let restarted;
+ try {
+  const sell=await paperFixtures(f,2),sale=await sell();
+  const settings={siteId:f.site,name:'First printer',transport:'epson_epos',paperWidth:80,copies:1,enabled:true};
+  assert.equal((await f.call('POST','/v1/staff/printers',{...settings,address:'127.0.0.1'},'agent')).statusCode,400);
+  const provision=async config=>{
+   const made=await f.call('POST','/v1/staff/printers',config,'agent');
+   return made.json().printer;
+  };
+  const printer=await provision({...settings,address:'192.168.10.8'}),other=await provision({...settings,name:'Second printer',address:'192.168.10.9'});
+  const credentials=`/v1/staff/printers/${printer.id}/credentials`;
+  assert.equal((await f.call('POST',credentials,{},'agent')).statusCode,403);
+  f.staff.admin.mfaVerifiedAt='1970-01-01T00:00:00.000Z';
+  assert.equal((await f.call('POST',credentials,{},'admin')).statusCode,428);
+  f.staff.admin.mfaVerifiedAt=new Date().toISOString();
+  const token=(await f.call('POST',credentials,{},'admin')).json().token;
+  const otherToken=(await f.call('POST',`/v1/staff/printers/${other.id}/credentials`,{},'admin')).json().token;
+  assert.match(token,/^[0-9a-f]{64}$/);
+  assert.equal((await f.call('GET','/v1/staff/printers',undefined,'agent')).body.includes(token),false);
+  const queued=await f.call('POST','/v1/staff/print-jobs',{kind:'receipt',printerId:printer.id,saleId:sale.id},'agent');
+  assert.equal(queued.statusCode,201,queued.body);
+  const job=queued.json().job;
+
+  restarted=buildApp();
+  const claimPath='/v1/print-worker/claim';
+  const worker=(route,authorization,payload={},more={})=>restarted.inject({method:'POST',url:route,
+   headers:{authorization:`Bearer ${authorization}`,...more},payload});
+  assert.equal((await worker(claimPath,'0'.repeat(64))).statusCode,401);
+  assert.equal((await worker(claimPath,token,{}, {origin})).statusCode,401);
+  assert.deepEqual((await worker(claimPath,otherToken)).json(),{job:null});
+  const printerPath=`/v1/staff/printers/${printer.id}`;
+  assert.equal((await f.call('PATCH',printerPath,{enabled:false},'agent')).statusCode,200);
+  assert.deepEqual((await worker(claimPath,token)).json(),{job:null});
+  assert.equal((await f.call('PATCH',printerPath,{enabled:true},'agent')).statusCode,200);
+  const claims=await Promise.all([worker(claimPath,token),worker(claimPath,token)]);
+  const claimed=claims.map(response=>response.json()).find(response=>response.job?.id===job.id);
+  assert.equal(claims.filter(response=>response.json().job===null).length,1);
+  assert.equal(claimed.job.status,'printing');
+  assert.equal(claimed.receipt.sale.id,sale.id);
+  assert.equal(claimed.receipt.voucher.id,job.voucherId);
+  assert.equal(claimed.printer.address,'192.168.10.8');
+  assert.deepEqual((await worker(claimPath,token)).json(),{job:null});
+  const resultPath=`/v1/print-worker/jobs/${job.id}/result`;
+  const result={claimToken:claimed.claimToken,status:'confirmed'};
+  assert.equal((await worker(resultPath,otherToken,result)).statusCode,404);
+  assert.equal((await worker(resultPath,token,{...result,claimToken:'f'.repeat(64)})).statusCode,404);
+  const reported=await worker(resultPath,token,result);
+  assert.equal(reported.json().job.status,'confirmed',reported.body);
+  assert.deepEqual((await worker(resultPath,token,result)).json(),reported.json());
+  assert.equal((await worker(resultPath,token,{...result,status:'unknown'})).statusCode,409);
+  const observed=(await f.call('GET','/v1/staff/printers',undefined,'agent')).json().printers.find(p=>p.id===printer.id);
+  assert.equal(observed.deviceStatus,'ready');
+  assert.ok(observed.lastSeenAt);
+
+  const interrupted=(await f.call('POST','/v1/staff/print-jobs',{kind:'test',printerId:printer.id},'agent')).json().job;
+  const staleToken=randomBytes(32).toString('hex');
+  // Model a claim that was interrupted before the worker returned its result.
+  await f.pool.query(`UPDATE receipt_print_jobs SET status='printing',started_at=clock_timestamp()-interval '3 minutes',
+   lease_expires_at=clock_timestamp()-interval '1 minute',claim_token_hash=sha256($2::bytea) WHERE id=$1`,[interrupted.id,Buffer.from(staleToken)]);
+  assert.deepEqual((await worker(claimPath,token)).json(),{job:null});
+  const stale=(await f.call('GET','/v1/staff/print-jobs',undefined,'agent')).json().jobs.find(j=>j.id===interrupted.id);
+  assert.equal(stale.status,'unknown');
+  assert.equal(stale.errorCode,'claim_expired');
+  assert.equal((await worker(`/v1/print-worker/jobs/${interrupted.id}/result`,token,{claimToken:staleToken,status:'confirmed'})).statusCode,409);
+
+  const second=await sell();
+  const secondJob=(await f.call('POST','/v1/staff/print-jobs',{kind:'receipt',printerId:printer.id,saleId:second.id},'agent')).json().job;
+  await f.pool.query("UPDATE issued_vouchers SET state='revoked' WHERE id=$1",[secondJob.voucherId]);
+  assert.deepEqual((await worker(claimPath,token)).json(),{job:null});
+  const history=(await f.call('GET',`/v1/staff/print-jobs?saleId=${second.id}`,undefined,'agent')).json().jobs;
+  assert.equal(history[0].status,'failed');
+  assert.equal(history[0].errorCode,'voucher_unavailable');
+  assert.equal((await f.call('POST','/v1/staff/print-jobs',{kind:'receipt',printerId:printer.id,saleId:second.id,reprint:true},'agent')).json().error,'print_voucher_unavailable');
+  const rotated=(await f.call('POST',credentials,{},'admin')).json().token;
+  assert.equal((await worker(claimPath,token)).statusCode,401);
+  assert.deepEqual((await worker(claimPath,rotated)).json(),{job:null});
+ } finally {if(restarted)await restarted.close();await cleanPrinting(f);await f.cleanup();}
+});
+
 test('a global sales pause preserves exact retries and private paid receipts without issuing new vouchers',{skip:!url},async()=>{
  const f=await setup(),key=randomUUID();
  let paused;

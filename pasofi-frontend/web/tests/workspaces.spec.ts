@@ -15,6 +15,7 @@ const site = { id: siteId, name: 'Example site' };
 const capabilities = { demo: true, paymentMode: 'mock', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: true, networkAccess: false, mobileCookies: false };
 const staff = (role = 'agent', status = 'approved', id = staffId) => ({ staffId: id, email: `${role}@staff.invalid`, displayName: `${role} member`, status, role: status === 'pending' ? null : role, siteIds: role === 'admin' ? [] : [siteId], version: 1, mfaVerified: true, mfaEnrolled: true });
 const sale = () => ({ id: saleId, agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', priceMinor: 100, commissionMinor: 10, commissionBps: 1000, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, soldAt: new Date().toISOString(), startBy: future(), delivery: 'receipt', simulation: true });
+const cashRecorded = () => ({ method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD', confirmedAt: new Date().toISOString(), confirmedBy: staffId });
 const order = (status = 'awaiting_payment') => ({ id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status, quote_expires_at: future() });
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body && typeof body === 'object' && ('entitlements' in body || 'orders' in body) ? { customerId, ...body } : body) });
 async function mock(page: Page, handle?: (route: Route, path: string, method: string) => Promise<boolean>) {
@@ -89,7 +90,7 @@ test('a lost agent sale response restores the exact intent and cannot debit stoc
       if (method === 'POST') { keys.push(route.request().headers()['idempotency-key']); expect(route.request().postDataJSON()).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } }); if (!sold) { sold = true; await route.abort('failed'); } else await json(route, { sale: sale(), replayed: true }); }
       else await json(route, { sales: sold ? [sale()] : [], hasMore: false, nextOffset: null }); return true;
     }
-    if (path === `/api/staff/sales/${saleId}/receipt`) { await json(route, { receipt: { sale: sale(), voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } }, simulation: true }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { await json(route, { receipt: { sale: { ...sale(), payment: cashRecorded() }, voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } }, simulation: true }); return true; }
     return false;
   });
   await openStaff(page); await page.getByLabel('Customer pairing code').fill('ABCD234567'); await page.getByRole('button', { name: 'Look up cash reference' }).click(); await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click();
@@ -122,7 +123,7 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
       } else await json(route, { sales: sold ? [{ ...sale(), delivery: 'paper' }] : [], hasMore: false, nextOffset: null });
       return true;
     }
-    if (path === `/api/staff/sales/${saleId}/receipt`) { receiptReads++; await json(route, { receipt: { sale: { ...sale(), delivery: 'paper' }, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'issued' } } }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { receiptReads++; await json(route, { receipt: { sale: { ...sale(), delivery: 'paper', payment: cashRecorded() }, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'issued' } } }); return true; }
     if (path === `/api/staff/sales/${saleId}/delivery`) { deliveryReads++; await json(route, { error: 'no_sms' }, 404); return true; }
     return false;
   });
@@ -144,13 +145,14 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('download');
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveCount(0);
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); expect(payloads[0]).toEqual(payloads[1]);
-  expect(receiptReads).toBe(0); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
+  await page.getByRole('button', { name: 'Hide receipt', exact: true }).click();
   await page.getByRole('button', { name: 'Delivery status', exact: true }).click();
   await expect(page.getByText('This sale uses a paper receipt.', { exact: false })).toBeVisible();
   expect(deliveryReads).toBe(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close delivery status', exact: true }).click();
   await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
-  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(2);
   await page.evaluate(() => { window.print = () => {}; });
   await page.getByRole('button', { name: 'Print receipt', exact: true }).click(); await page.emulateMedia({ media: 'print' });
   await expect(page.locator('.agent-print-receipt')).toContainText('PAPERONLYVOUCHER2345');
@@ -557,33 +559,87 @@ test('paused commerce allows administrator onboarding and stock preparation with
   expect(allocated).toEqual({ agentId, siteId, bundleId: 'flex', quantity: 5, reason: 'Prepare chosen agent before launch' });
 });
 
-for (const delivery of ['receipt', 'sms'] as const) {
-  test(`invalid ${delivery} delivery input stays editable and does not create a pending sale`, async ({ page }) => {
-    const requests: unknown[] = [];
+test('new sales omit SMS and an invalid paired reference stays editable before sale', async ({ page }) => {
+  const requests: unknown[] = [];
+  await mock(page, async (route, path, method) => {
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/sales') {
+      if (method === 'POST') { requests.push(route.request().postDataJSON()); await json(route, { sale: sale(), replayed: false }, 201); }
+      else await json(route, { sales: [], hasMore: false, nextOffset: null });
+      return true;
+    }
+    return false;
+  });
+  await openStaff(page);
+  const delivery = page.getByLabel('Customer delivery');
+  await expect(delivery).toHaveValue('receipt');
+  await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+  await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
+  const pairingCode = page.getByLabel('Customer pairing code');
+  await pairingCode.fill('ABC');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await expect(page.getByRole('button', { name: 'Confirm demo sale' })).toBeDisabled();
+  await expect(page.getByText(/complete customer reference/)).toBeVisible();
+  await expect(pairingCode).toBeEnabled();
+  expect(requests).toHaveLength(0);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':sale')))).toEqual([]);
+  await pairingCode.fill('ABCD-234 567');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await page.getByRole('checkbox', { name: /simulated sale/ }).check();
+  await page.getByRole('button', { name: 'Confirm demo sale' }).click();
+  await expect(page.getByText('Demo sale confirmed:', { exact: false })).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ delivery: 'receipt', pairingCode: 'ABCD234567' });
+});
+
+for (const confirmed of [false, true]) {
+  test(`a saved SMS sale replays unchanged and clears legacy delivery after ${confirmed ? 'confirmation' : 'rejection'}`, async ({ page }) => {
+    const key = '12345678-1234-4123-8123-123456789abc';
+    const draft = confirmed
+      ? { siteId, bundleId: 'flex', delivery: 'both', pairingCode: 'ABCD234567', phone: '263771234567' }
+      : { siteId, bundleId: 'flex', delivery: 'sms', phone: '+263 12' };
+    const storageKey = `pamofi.operation:staff:${staffId}:sale`;
+    const saved = JSON.stringify({ key, payload: JSON.stringify(draft) });
+    const requests: { key: string; body: unknown }[] = [];
+    await page.addInitScript(({ storageKey, saved }) => sessionStorage.setItem(storageKey, saved), { storageKey, saved });
     await mock(page, async (route, path, method) => {
       if (path === '/api/staff/session') { await json(route, staff()); return true; }
       if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
-      if (path === '/api/staff/sales') {
-        if (method === 'POST') { requests.push(route.request().postDataJSON()); await json(route, { sale: { ...sale(), delivery }, replayed: false }, 201); }
-        else await json(route, { sales: [], hasMore: false, nextOffset: null });
-        return true;
-      }
-      return false;
+      if (path !== '/api/staff/sales') return false;
+      if (method === 'POST') {
+        requests.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() });
+        if (requests.length === 1) await json(route, { error: 'unavailable' }, 503);
+        else if (confirmed) await json(route, { sale: { ...sale(), delivery: draft.delivery }, replayed: true });
+        else await json(route, { error: 'invalid_sale' }, 400);
+      } else await json(route, { sales: [], hasMore: false, nextOffset: null });
+      return true;
     });
-    await openStaff(page); await page.getByLabel('Customer delivery').selectOption(delivery);
-    const input = page.getByLabel(delivery === 'receipt' ? 'Customer pairing code' : 'Customer mobile number');
-    await input.fill(delivery === 'receipt' ? 'ABC' : '+263 12');
-    if (delivery === 'receipt') { await page.getByRole('button', { name: 'Look up cash reference' }).click(); await expect(page.getByRole('button', { name: 'Confirm demo sale' })).toBeDisabled(); }
-    else { await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click(); }
-    await expect(page.getByText(delivery === 'receipt' ? /complete customer reference/ : /valid Zimbabwe number/)).toBeVisible();
-    await expect(input).toBeEnabled(); expect(requests).toHaveLength(0);
-    expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':sale')))).toEqual([]);
-    await input.fill(delivery === 'receipt' ? 'ABCD-234 567' : '077 123 4567');
-    if (delivery === 'receipt') await page.getByRole('button', { name: 'Look up cash reference' }).click();
-    await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Confirm demo sale' }).click();
-    await expect(page.getByText('Demo sale confirmed:', { exact: false })).toBeVisible();
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject(delivery === 'receipt' ? { pairingCode: 'ABCD234567' } : { phone: '263771234567' });
+
+    await openStaff(page);
+    const delivery = page.getByLabel('Customer delivery');
+    const phone = page.getByLabel('Customer mobile number');
+    const retry = page.getByRole('button', { name: 'Retry saved sale safely' });
+    await expect(delivery).toHaveValue(draft.delivery);
+    await expect(delivery).toBeDisabled();
+    await expect(phone).toHaveValue(draft.phone);
+    await expect(phone).toBeDisabled();
+    await page.getByRole('checkbox', { name: /without collecting payment again/ }).check();
+    await retry.click();
+    await expect(page.getByText(/The service is temporarily unavailable/)).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await expect(phone).toBeDisabled();
+    expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBe(saved);
+
+    await retry.click();
+    await expect(page.getByText(confirmed ? /stock was not debited twice/ : /This request did not record a sale or debit inventory/)).toBeVisible();
+    expect(requests).toEqual([{ key, body: draft }, { key, body: draft }]);
+    expect(await page.evaluate(storageKey => sessionStorage.getItem(storageKey), storageKey)).toBeNull();
+    await expect(delivery).toHaveValue('receipt');
+    await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+    await expect(phone).toHaveCount(0);
+    await expect(page.getByLabel('Customer pairing code')).toBeEnabled();
+    await expect(page.getByLabel('Customer pairing code')).toHaveValue('');
   });
 }
 

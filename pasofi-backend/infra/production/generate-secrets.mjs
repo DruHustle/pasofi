@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 async function main() {
   const [flag, target, confirmation] = process.argv.slice(2);
   if (flag !== '--directory' || !target || !isAbsolute(target) || confirmation !== '--new-install-only') throw Error('Use --directory /absolute/protected/path --new-install-only.');
+  const { PASOFI_ROLE_PREFIX: canonicalPrefix, PAMOFI_ROLE_PREFIX: legacyPrefix } = process.env;
+  if (canonicalPrefix !== undefined && legacyPrefix !== undefined && canonicalPrefix !== legacyPrefix) throw Error('Conflicting database role prefixes.');
+  const prefix = (canonicalPrefix ?? legacyPrefix) || 'pamofi';
+  if (!/^[a-z][a-z0-9_]{0,24}$/.test(prefix)) throw Error('Invalid database role prefix.');
   const root = await realpath(fileURLToPath(new URL('../../../', import.meta.url)));
   // Compare the real parent path, so an outside symlink into a checkout cannot
   // accidentally turn a deployment secret directory into repository contents.
@@ -22,8 +26,8 @@ async function main() {
     for (const role of ['migrate', 'runtime']) {
       const password = randomBytes(32).toString('hex');
       await write(`${name}_${role}_password`, password);
-      const url = new URL(`postgresql://postgres:5432/pamofi_${suffix}`);
-      url.username = `pamofi_${suffix}_${role}`; url.password = password;
+      const url = new URL(`postgresql://postgres:5432/${prefix}_${suffix}`);
+      url.username = `${prefix}_${suffix}_${role}`; url.password = password;
       await write(`${name}_${role}_url`, url.toString());
     }
   }

@@ -1,6 +1,10 @@
 # Source template: initialize an empty dedicated cluster, run the migration profile,
 # then start runtime services. No production credential has a fallback value.
 name: pamofi-production
+# Keep both explicit values so startup can detect a conflict.
+x-role-environment: &role-environment
+  PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX-${PAMOFI_ROLE_PREFIX-pamofi}}
+  PAMOFI_ROLE_PREFIX: ${PAMOFI_ROLE_PREFIX-${PASOFI_ROLE_PREFIX-pamofi}}
 x-runtime: &runtime
   restart: unless-stopped
   init: true
@@ -25,6 +29,7 @@ x-runtime: &runtime
   depends_on:
     postgres: {condition: service_healthy}
 x-env: &environment
+  <<: *role-environment
   APP_ENV: production
   NODE_ENV: production
   HOST: 0.0.0.0
@@ -32,6 +37,10 @@ x-env: &environment
   PUBLIC_ORIGIN: https://${PAMOFI_PUBLIC_HOST:?Set the qualified public hostname}
   PAMOFI_TRUST_PROXY_CIDRS: ${PAMOFI_SERVICES_SUBNET:?Set the private service-network CIDR}
   NODE_EXTRA_CA_CERTS: /run/secrets/internal_ca
+x-migration-environment: &migration-environment
+  <<: *role-environment
+  APP_ENV: production
+  NODE_ENV: production
 x-migration: &migration
   profiles: [migrate]
   restart: 'no'
@@ -64,6 +73,7 @@ services:
     entrypoint: [/bin/sh, /opt/pamofi/postgres-entrypoint.sh]
     command: [postgres, -c, shared_buffers=64MB, -c, max_connections=80, -c, password_encryption=scram-sha-256]
     environment:
+      <<: *role-environment
       POSTGRES_USER: pamofi_bootstrap
       POSTGRES_DB: postgres
       PGDATA: /var/lib/postgresql/data/pgdata
@@ -93,6 +103,7 @@ services:
     volumes:
       - database:/var/lib/postgresql/data
       - ./postgres-entrypoint.sh:/opt/pamofi/postgres-entrypoint.sh:ro
+      - ./postgres-role-prefix.sh:/opt/pamofi/postgres-role-prefix.sh:ro
       - ./init.sh:/opt/pamofi/init.sh:ro
       - ./roles.sql:/opt/pamofi/roles.sql:ro
       - ./postgres-ready.sh:/opt/pamofi/postgres-ready.sh:ro
@@ -127,8 +138,7 @@ services:
     <<: *migration
     image: ${PAMOFI_IDENTITY_IMAGE:?Set the immutable identity image}
     environment:
-      APP_ENV: production
-      NODE_ENV: production
+      <<: *migration-environment
       PAMOFI_SERVICE: identity
       MIGRATION_DATABASE_URL_FILE: /run/secrets/identity_migrate_url
     secrets: [identity_migrate_url]
@@ -181,8 +191,7 @@ services:
     <<: *migration
     image: ${PAMOFI_PREPAID_IMAGE:?Set the immutable prepaid-access image}
     environment:
-      APP_ENV: production
-      NODE_ENV: production
+      <<: *migration-environment
       PAMOFI_SERVICE: prepaid-access
       MIGRATION_DATABASE_URL_FILE: /run/secrets/prepaid_migrate_url
     secrets: [prepaid_migrate_url]
@@ -215,8 +224,7 @@ services:
     <<: *migration
     image: ${PAMOFI_NETWORK_IMAGE:?Set the immutable network image}
     environment:
-      APP_ENV: production
-      NODE_ENV: production
+      <<: *migration-environment
       PAMOFI_SERVICE: network
       MIGRATION_DATABASE_URL_FILE: /run/secrets/network_migrate_url
     secrets: [network_migrate_url]
@@ -252,8 +260,7 @@ services:
     <<: *migration
     image: ${PAMOFI_NOTIFICATION_IMAGE:?Set the immutable notification image}
     environment:
-      APP_ENV: production
-      NODE_ENV: production
+      <<: *migration-environment
       PAMOFI_SERVICE: notification
       MIGRATION_DATABASE_URL_FILE: /run/secrets/notification_migrate_url
     secrets: [notification_migrate_url]
@@ -275,8 +282,7 @@ services:
     <<: *migration
     image: ${PAMOFI_ASSISTANT_IMAGE:?Set the immutable assistant image}
     environment:
-      APP_ENV: production
-      NODE_ENV: production
+      <<: *migration-environment
       PAMOFI_SERVICE: assistant
       MIGRATION_DATABASE_URL_FILE: /run/secrets/assistant_migrate_url
     secrets: [assistant_migrate_url]
