@@ -209,6 +209,11 @@ new certificate issuance or signing-key export occurs. An ephemeral keychain and
 profile are removed in `finally`, including handled interruption, and the hosted
 runner's temporary release material is removed after artifact retention.
 
+The TestFlight signing and upload job holds its own store lock. The Google Play
+job has a separate lock, so it can proceed while an iOS toolchain job waits for a
+runner. Before switching to these locks, confirm that no older dispatch can still
+write to the corresponding store.
+
 The macOS release runner pins Xcode 27.2 (27B52) and the iOS 27.2 SDK, CocoaPods and its `xcodeproj` Ruby dependency,
 and an altool version supporting `--p8-file-path`; missing tooling fails closed.
 Only the IPA/AAB and a sanitized source/version/hash receipt are retained for seven
