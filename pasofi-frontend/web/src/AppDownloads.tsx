@@ -7,7 +7,7 @@ const platforms = [
 ] as const;
 
 const statusLabels = {
-  unavailable: 'Not yet available',
+  unavailable: 'Available soon',
   apk: 'Download signed APK',
   play: 'Get it on Google Play',
   available: 'Open download page',
