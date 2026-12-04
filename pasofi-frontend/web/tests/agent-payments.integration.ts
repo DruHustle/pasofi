@@ -27,10 +27,10 @@ async function login(page:Page,user:{staffId:string;email:string;password:string
  const {code}=await identityFixture<{code:string}>(['code',user.staffId]);
  await page.getByLabel('Authenticator code').fill(code);await page.getByRole('button',{name:'Verify authenticator'}).click();
 }
-async function provider(path:string,body:unknown){
+async function provider(path:string,body:unknown,expectedStatuses=[200,202,204]){
  const target=new URL(path,control);if(target.hostname!=='127.0.0.1')throw Error('Loopback provider fixture required');
  const result=await fetch(target,{method:'POST',headers:{authorization:'Bearer '+controlSecret,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
- expect([200,202,204]).toContain(result.status);return result;
+ expect(expectedStatuses).toContain(result.status);return result;
 }
 async function syntheticStripe(page:Page){
  await page.addInitScript(()=>{
@@ -97,7 +97,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Your sites and sales'})).toBeVisible();
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
   // A syntactically valid but unowned reference must still be refused.
-  const refused=await fetch(new URL('/event',control),{method:'POST',headers:{authorization:'Bearer '+controlSecret,'content-type':'application/json'},body:JSON.stringify({reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'}),signal:AbortSignal.timeout(15000)});
+  const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
   expect(refused.status).toBe(400);
   expect(await refused.json()).toEqual({error:'fixture_event_refused'});
   let remaining=3;
