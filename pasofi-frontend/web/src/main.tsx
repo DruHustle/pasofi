@@ -21,6 +21,7 @@ import AppDownloads from './AppDownloads';
 import AccountMenu from './AccountMenu';
 import WhatsAppLink from './WhatsAppLink';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
+import { protectStorefrontReplayNavigation, startStorefrontReplay, stopStorefrontReplay } from './storefront-replay';
 import './home.css';
 import './customer-journey.css';
 import './refinements.css';
@@ -77,6 +78,9 @@ function App() {
   const catalogueGeneration = useRef(0), capabilityGeneration = useRef(0);
 
   useEffect(() => {
+    if (!workspace && !purchase) startStorefrontReplay();
+  }, [view, workspace, purchase]);
+  useEffect(() => {
     if (capabilitiesChecking) return;
     setCatalogueChecking(true);
     const revision = ++catalogueGeneration.current, controller = new AbortController();
@@ -109,6 +113,7 @@ function App() {
     return () => controller.abort();
   }, [capabilityAttempt]);
   useEffect(() => onSessionChange(change => {
+    stopStorefrontReplay();
     setCustomerSession(change === 'signed_out' ? 'signed-out' : null);
     setPurchase(null); setWorkspace(null); setCheckoutBundle(null); setRequestedBundleId(null);
     history.replaceState(null, '', `${mainPath()}#home`); setView('home'); setCustomerTab('access');
@@ -133,6 +138,7 @@ function App() {
     const path = next === 'staff' && !hotspotPortal ? staffEntry
       : next === 'connect' ? '/connect' : hotspotPortal && next === 'voucher' ? '/connect#voucher'
       : `${mainPath()}#${next}${selected ? `?bundle=${encodeURIComponent(selected)}` : ''}`;
+    protectStorefrontReplayNavigation(path);
     setRequestedBundleId(selected);
     if (`${location.pathname}${location.hash}` !== path) history[replace ? 'replaceState' : 'pushState'](null, '', path);
     setView(next);
@@ -181,9 +187,11 @@ function App() {
     setNotice('You have signed out of PasoFi on this device.'); focusScreen();
   }
   function openDemo(next: Product | 'access', button: HTMLButtonElement) {
+    stopStorefrontReplay();
     opener.current = button; setNotice(''); setWorkspace(null); recoveryTarget.current = 'demo'; setPurchase(next); focusScreen();
   }
   function openRecovery(button?: HTMLButtonElement, target: 'demo' | 'customer' = demoEnabled ? 'demo' : 'customer') {
+    stopStorefrontReplay();
     if (button) opener.current = button; recoveryTarget.current = target; setWorkspace(null); setPurchase('recovery'); focusScreen();
   }
   const checkingAvailability = catalogueChecking || capabilitiesChecking;
@@ -230,7 +238,7 @@ function App() {
         ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} onSessionStatus={setCustomerSession} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
         : null;
 
-  return <div className="pf-app">
+  return <div className="pf-app" data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); content.current?.focus(); content.current?.scrollIntoView({ block: 'start', behavior: 'auto' }); }}>Skip to main content</a>
     <header className="pf-header"><a className="pf-brand" href="#home" onClick={event => { event.preventDefault(); navigate('home'); }} aria-label="PasoFi home" aria-describedby="pasofi-product-family"><span className="pf-brand-mark"><Icon name="wifi"/></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></a><span className="pf-header-tagline">More from every connection.</span><div className="pf-header-actions"><button className="pf-icon-button" onClick={() => navigate('help')} aria-label="Help" aria-current={view === 'help' ? 'page' : undefined}><Icon name="help"/><span>Help</span></button><AccountMenu session={customerSession} onSession={setCustomerSession} current={view === 'account'} vouchers={capabilities?.vouchers === true} open={(tab, button) => openCustomer(tab, button)} recover={button => openRecovery(button, 'customer')} help={button => navigate('help', button)} signedOut={signedOut}/></div>
     <nav className="pf-navigation" aria-label="Main navigation"><span className="pf-nav-title">YOUR PASOFI</span>{navItems.map(item => <button key={item.view} aria-current={activeNav === item.view ? 'page' : undefined} onClick={event => navigate(item.view, event.currentTarget)}><span className="pf-nav-icon"><Icon name={item.icon}/></span><span>{item.label}</span>{activeNav === item.view && <span className="pf-nav-dot"/>}</button>)}<div className="pf-nav-note"><Icon name="shield"/><strong>Connection on your terms.</strong><span>No subscriptions.<br/>Just the data you need.</span></div></nav></header>
