@@ -11,7 +11,8 @@ import { type Capabilities, type Product, type Site, type Staff, type CashEviden
 import { sellingSiteId } from './selling-site';
 import VoucherShare from './VoucherShare';
 
-type Stock = { agentId: string; siteId: string; siteName: string; bundleId: string; quantity: number };
+// One pool per agent, usable at whichever site the agent records for the sale.
+type Stock = { agentId: string; bundleId: string; quantity: number };
 export type Sale = { id: string; agentId: string; siteId: string; siteName: string; bundleId: string; priceMinor: number; commissionMinor: number; commissionBps: number; currency: string; validitySeconds: number; soldAt: string; startBy: string; delivery: string; simulation: boolean; payment?: CashEvidence } & CamelAllowanceTerms;
 type SalePayload = { siteId: string; bundleId: string; delivery: 'receipt' | 'sms' | 'both' | 'paper'; pairingCode?: string; phone?: string; invoiceDelivery?: InvoiceDelivery; payment?: { method: 'cash'; confirmed: true; amountMinor: number; currency: string } };
 type CashReference = { code: string; status: string; expiresAt: string; quote: { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms };
@@ -84,7 +85,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     finally { if (live.current) setBusy(false); }
   }
   useEffect(() => { live.current = true; invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); void load(); return () => { live.current = false; printCleanup.current?.(); }; }, [staff.staffId, staff.version]);
-  const product = products.find(item => item.id === bundleId), available = stock.find(item => item.siteId === siteId && item.bundleId === bundleId)?.quantity ?? 0;
+  const product = products.find(item => item.id === bundleId), available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
   async function lookupReference() {
     if (busy || pending || !capabilities?.staffSales) return;
     const code = normalizedPairing(pairingCode);
@@ -183,15 +184,15 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     && !!receipt.voucher.code && receipt.sale.payment?.method === 'cash'
     && receipt.sale.payment.evidence === 'agent_attestation' && !!receipt.sale.payment.confirmedAt
     && receipt.sale.payment.receivedMinor === receipt.sale.priceMinor && receipt.sale.payment.currency === receipt.sale.currency;
-  return <div className="agent-workspace"><div className="workspace-section-head"><div><h3>Your sites and sales</h3><p>Sell from your assigned inventory. Open a cash shift before receiving cash; use a customer payment link for card and wallet sales below.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
-    {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading your assigned sites…</p>}
+  return <div className="agent-workspace"><div className="workspace-section-head"><div><h3>Your sites and sales</h3><p>You can sell at any active site: choose the site you are at for each shift and sale. Open a cash shift before receiving cash; use a customer payment link for card and wallet sales below.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
+    {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
     {loaded && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
       {!capabilities?.staffSales && <p className="notice">Voucher sales are not enabled in this environment.</p>}
       {!!capabilities?.staffSales && !pending && !siteCashApproved && <p className="notice">
         {siteId ? 'Cash sales are paused at this location. Choose an approved selling location.' : 'Choose the location where you’re selling.'}
       </p>}
       <form className="form-grid" onSubmit={sell}>
-        {/* The selected site's approval gates its sale, not choosing another assigned site. */}
+        {/* Agents may sell at any active site; the site chosen here is recorded on the sale. */}
         <label>Sale site<select required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => { setSiteId(event.target.value); setConfirmed(false); setCashReference(null); }}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
         <fieldset disabled={busy || !capabilities?.staffSales || (!siteCashApproved && !pending) || pending} onChange={() => { setConfirmed(false); setCashReference(null); }}>
         <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{item.id.toUpperCase()} · {money(item.price_minor, item.currency)} · {allowanceDataLabel(item)}</option>)}</select></label>
@@ -215,7 +216,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       </fieldset>{capabilities?.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { invoiceChoiceExplicit.current = true; setInvoiceDelivery(value); setConfirmed(false); }} disabled={busy || !capabilities.staffSales || (!siteCashApproved && !pending) || pending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}{pending && <p className="notice">This checks the original sale. Do not collect cash again. The recovered receipt will show its recorded amount and confirmation.</p>}<label className="check-label"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />{pending ? `I will retry this ${capabilities?.demo ? 'simulated sale' : 'saved sale'} without collecting payment again.` : capabilities?.demo ? `I confirm this simulated sale records ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash. No real money was received.` : `I have received ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash from this customer.`}</label>
         <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference)))}>{pending ? 'Retry saved sale safely' : capabilities?.demo ? 'Confirm demo sale' : 'Confirm cash and issue voucher'}</button>
       </form>
-    </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles for your site.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.siteId}:${item.bundleId}`}><div><strong>{item.siteName}</strong><span>{item.bundleId.toUpperCase()}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
+    </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{item.bundleId.toUpperCase()}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
     {loaded && <AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} />}
     <CashShifts staff={staff} selling={!!capabilities?.staffSales} />
     <CashRefunds staff={staff} />
