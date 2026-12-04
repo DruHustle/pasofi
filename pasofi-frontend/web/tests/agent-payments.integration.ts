@@ -10,6 +10,8 @@ import {fileURLToPath} from 'node:url';
 const execute=promisify(execFile);
 const identityDirectory=fileURLToPath(new URL('../../../pasofi-backend/services/identity-service/',import.meta.url));
 const site=process.env.PAMOFI_TEST_AGENT_STRIPE_SITE_ID!;
+// Off-Wi-Fi purchases are recorded against the reserved Online location (migration 046).
+const onlineLocation='0a11e000-0000-4000-8000-000000000001';
 const control=process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_URL!;
 const controlSecret=process.env.PAMOFI_TEST_AGENT_STRIPE_CONTROL_SECRET!;
 async function identityFixture<T>(args:string[]):Promise<T>{
@@ -25,10 +27,10 @@ async function login(page:Page,user:{staffId:string;email:string;password:string
  const {code}=await identityFixture<{code:string}>(['code',user.staffId]);
  await page.getByLabel('Authenticator code').fill(code);await page.getByRole('button',{name:'Verify authenticator'}).click();
 }
-async function provider(path:string,body:unknown){
+async function provider(path:string,body:unknown,expectedStatuses=[200,202,204]){
  const target=new URL(path,control);if(target.hostname!=='127.0.0.1')throw Error('Loopback provider fixture required');
  const result=await fetch(target,{method:'POST',headers:{authorization:'Bearer '+controlSecret,'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
- expect([200,202,204]).toContain(result.status);return result;
+ expect(expectedStatuses).toContain(result.status);return result;
 }
 async function syntheticStripe(page:Page){
  await page.addInitScript(()=>{
@@ -94,6 +96,10 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   expect(allocation.status()).toBe(201);
   await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Your sites and sales'})).toBeVisible();
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
+  // A syntactically valid but unowned reference must still be refused.
+  const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
+  expect(refused.status).toBe(400);
+  expect(await refused.json()).toEqual({error:'fixture_event_refused'});
   let remaining=3;
   for(const seller of ['customer','agent'])for(const choice of ['card','apple_pay','google_pay']){
    const context=await browser.newContext(),page=await context.newPage();
@@ -115,7 +121,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     }else{
      await page.goto(new URL('/#checkout?bundle=flex',baseURL).href);
      const contextResponse=await page.request.get(new URL('/api/sites',baseURL).href);expect(contextResponse.status()).toBe(200);
-     const purchaseContext=(await contextResponse.json()).purchaseContext;expect(purchaseContext.online).toMatchObject({status:'ready',site:{id:site}});
+     const purchaseContext=(await contextResponse.json()).purchaseContext;expect(purchaseContext.online).toMatchObject({status:'ready',site:{id:onlineLocation}});
      await expect(page.locator('.purchase-location')).toHaveCount(0);
      await expect(page.getByRole('combobox',{name:'Purchase site',exact:true})).toHaveCount(0);
     }
@@ -152,7 +158,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
      await expect(agentPage.getByLabel('Selected card or wallet sale').getByText('Payment verified',{exact:true})).toBeVisible();
      const paid=await (await agentPage.request.get(new URL('/api/staff/agent-checkouts/'+checkoutId,baseURL).href)).json();
      expect(paid.checkout.commission).toMatchObject({state:'earned',basisPoints:1000,amountMinor:10});expect(paid.checkout.stockState).toBe('consumed');
-     const inventory=await (await agentPage.request.get(new URL('/api/staff/inventory',baseURL).href)).json();expect(inventory.inventory.find((row:{siteId:string;bundleId:string})=>row.siteId===site&&row.bundleId==='flex').quantity).toBe(remaining);
+     const inventory=await (await agentPage.request.get(new URL('/api/staff/inventory',baseURL).href)).json();expect(inventory.inventory.find((row:{agentId:string;bundleId:string})=>row.agentId===agent.staffId&&row.bundleId==='flex').quantity).toBe(remaining);
      const shifts=await (await agentPage.request.get(new URL('/api/staff/cash-shifts',baseURL).href)).json();expect(shifts.shifts).toHaveLength(0);
      if(choice==='google_pay'){
       await provider('/event',{reference,outcome:'refund'});

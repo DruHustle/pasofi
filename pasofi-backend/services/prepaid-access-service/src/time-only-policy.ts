@@ -1,3 +1,4 @@
+import {onlineLocationId} from './online-location.js';
 /** Time-only issuance requires explicit enablement and the exact qualified site.
  * A demo environment is not a qualification bypass. These settings contain no
  * customer or credential data and are checked again at each issuance boundary. */
@@ -14,6 +15,11 @@ function qualifiedSites(env:NodeJS.ProcessEnv):Set<string>|null {
 }
 export function timeOnlyNetworkReady(env:NodeJS.ProcessEnv=process.env):boolean {
  return qualifiedSites(env)!==null;
+}
+/** Where an Unlimited bundle may be sold. A purchase recorded online is used
+ * later at a qualified site, and activation (grants.ts) still checks that site. */
+export function timeOnlySaleSiteEnabled(siteId:string,env:NodeJS.ProcessEnv=process.env):boolean {
+ return typeof siteId==='string'&&siteId.toLowerCase()===onlineLocationId?timeOnlyNetworkReady(env):timeOnlyNetworkSiteEnabled(siteId,env);
 }
 export function timeOnlyNetworkSiteEnabled(siteId:string,env:NodeJS.ProcessEnv=process.env):boolean {
  return typeof siteId==='string'&&uuid.test(siteId)&&qualifiedSites(env)?.has(siteId.toLowerCase())===true;
