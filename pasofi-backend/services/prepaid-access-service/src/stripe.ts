@@ -135,6 +135,21 @@ export class StripeAdapter implements PaymentAdapter {
   }
   return {state:'verified_success',providerStatus:charge.amount_refunded>0?'partially_refunded':'succeeded',...(charge.amount_refunded>0?{refundedMinor:charge.amount_refunded}:{})};
  }
+ async cancelUnpaid(terms:PaymentTerms):Promise<'canceled'|'in_progress'> {
+  const intent=await this.retrieve(terms.referenceNumber);
+  if(intent.id!==terms.referenceNumber||!this.matches(intent,terms))throw Error('stripe_intent_mismatch');
+  if(intent.amount_received!==0||intent.latest_charge)return 'in_progress';
+  if(intent.status==='canceled')return 'canceled';
+  if(!['requires_payment_method','requires_confirmation','requires_action'].includes(intent.status))return 'in_progress';
+  let canceled:Stripe.PaymentIntent;
+  try{canceled=await this.client.paymentIntents.cancel(intent.id,{cancellation_reason:'abandoned'},{idempotencyKey:`pasofi-cancel-unpaid-${intent.id}`});}
+  catch(error){
+   // Stripe refuses to cancel an intent that has started processing or succeeded.
+   if(error instanceof Stripe.errors.StripeInvalidRequestError)return 'in_progress';
+   throw error;
+  }
+  return canceled.id===intent.id&&canceled.status==='canceled'&&canceled.amount_received===0?'canceled':'in_progress';
+ }
  async presentation(terms:PaymentTerms):Promise<StripePresentation|null> {
   const intent=await this.retrieve(terms.referenceNumber);
   if(intent.id!==terms.referenceNumber||!this.matches(intent,terms))throw Error('stripe_intent_mismatch');
