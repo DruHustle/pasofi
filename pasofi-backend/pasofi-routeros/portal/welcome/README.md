@@ -11,7 +11,9 @@ and paid credentials are never added to external URLs.
 a timed connection expires, the open status page shows an expiry dialog with
 bundle and voucher links. A backgrounded status page shows it on return.
 Browsers without modal support still show the expiry message and actions on
-the page. The login and logout pages offer the same links. An unauthenticated
+the page. If the same browser tab returns to login within 15 minutes after its
+observed welcome deadline, the login page shows the missed expiry prompt.
+The login and logout pages offer the same links. An unauthenticated
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
 

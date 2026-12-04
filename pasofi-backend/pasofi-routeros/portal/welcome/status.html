@@ -16,7 +16,7 @@ $(if http-header == "Cache-Control")no-store$(endif)
   <main>
     <section class="hero">
       <span class="eyebrow">PASOFI WI-FI</span>
-      <h1 id="connection-title">You’re online.</h1>
+      <h1 id="connection-title" data-seconds="$(session-time-left-secs)">You’re online.</h1>
       $(if login-by == 'trial')
       <p id="connection-message" role="status">Your five-minute welcome connection is active.</p>
       <div id="trial-clock">
@@ -47,37 +47,6 @@ $(if http-header == "Cache-Control")no-store$(endif)
     <a class="button secondary" href="https://hotspot.pasofi.mobile.onesa.eu/connect#voucher">Redeem a voucher</a>
     <form method="dialog"><button>Dismiss</button></form>
   </dialog>
-  <script>
-    (function () {
-      const duration = '$(session-time-left-secs)';
-      const seconds = Number(duration);
-      const remaining = document.getElementById('remaining');
-      if (!duration || !Number.isSafeInteger(seconds) || seconds < 0 || (!seconds && !remaining)) return;
-
-      const deadline = Date.now() + seconds * 1000;
-      let timer;
-      let expired = false;
-
-      function update() {
-        if (expired || document.hidden) return;
-        const secondsLeft = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-        if (remaining) remaining.textContent = Math.floor(secondsLeft / 60) + ':' + String(secondsLeft % 60).padStart(2, '0');
-        if (secondsLeft === 0) {
-          expired = true;
-          clearInterval(timer);
-          if (remaining) document.getElementById('trial-clock').hidden = true;
-          document.getElementById('connection-title').textContent = remaining ? 'Your welcome time has ended.' : 'Your PasoFi session has ended.';
-          document.getElementById('connection-message').textContent = 'View bundles or redeem a voucher to get back online.';
-          const dialog = document.getElementById('expiry');
-          if (typeof dialog.showModal === 'function') dialog.showModal();
-        }
-      }
-
-      if (seconds > 0) timer = setInterval(update, 1000);
-      document.addEventListener('visibilitychange', update);
-      window.addEventListener('pageshow', update);
-      update();
-    })();
-  </script>
+  <script src="/pasofi-welcome.js"></script>
 </body>
 </html>

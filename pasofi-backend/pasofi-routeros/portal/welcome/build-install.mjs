@@ -45,7 +45,7 @@ const htmlText = value => value.replace(/[&<>"'$]/g, char => ({ '&': '&amp;', '<
 async function renderPages(config) {
   const pages = {};
   const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin };
-  for (const name of ['pasofi.css', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
+  for (const name of ['pasofi.css', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json', 'pasofi-welcome.js']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.

@@ -55,30 +55,39 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(render(source, { trial: 'no' }), new RegExp(label));
   assert.doesNotMatch(source, /\$\((?:link-orig|error|username)\)/);
 });
-function statusPage(template, vars, supportsModal = true) {
+const welcomeScript = await read('pasofi-welcome.js');
+function welcomePage(template, vars, { supportsModal = true, storage = new Map(), storageUnavailable = false, now = 0 } = {}) {
   const source = render(template, vars);
-  const script = /<script>([\s\S]*?)<\/script>/.exec(source)[1];
-  const page = { now: 0, opened: 0, events: {}, elements: { 'connection-title': {}, 'connection-message': {}, expiry: {} } };
-  const { elements } = page;
-  if (vars['login-by'] === 'trial') {
-    elements.remaining = {};
-    elements['trial-clock'] = {};
+  const elements = Object.fromEntries([...source.matchAll(/ id="([^"]+)"/g)].map(([, id]) => [id, {}]));
+  const page = { now, opened: 0, events: {}, elements, source };
+  if (elements['connection-title']) {
+    elements['connection-title'].dataset = { seconds: /data-seconds="([^"]*)"/.exec(source)[1] };
   }
-  if (supportsModal) elements.expiry.showModal = () => page.opened++;
+  if (supportsModal && elements.expiry) elements.expiry.showModal = () => page.opened++;
   page.document = { getElementById: id => elements[id] ?? null,
     addEventListener: (event, callback) => { page.events[event] = callback; } };
-  vm.runInNewContext(script, {
-    Date: { now: () => page.now },
-    document: page.document,
-    window: { addEventListener: (event, callback) => { page.events[event] = callback; } },
-    setInterval: callback => { page.tick = callback; return 42; },
-    clearInterval: timer => { page.cancelled = timer; },
-  });
-  return Object.assign(page, { source });
+  if (source.includes('<script src="/pasofi-welcome.js"></script>')) {
+    vm.runInNewContext(welcomeScript, {
+      Date: { now: () => page.now },
+      document: page.document,
+      get sessionStorage() {
+        if (storageUnavailable) throw Error('Storage unavailable');
+        return {
+          getItem: key => storage.get(key) ?? null,
+          setItem: (key, value) => storage.set(key, value),
+          removeItem: key => storage.delete(key),
+        };
+      },
+      window: { addEventListener: (event, callback) => { page.events[event] = callback; } },
+      setInterval: callback => { page.tick = callback; return 42; },
+      clearInterval: timer => { page.cancelled = timer; },
+    });
+  }
+  return page;
 }
 
 test('the expiry dialog opens once when the trial status page returns to the foreground', async () => {
-  const state = statusPage(await read('status.html'),
+  const state = welcomePage(await read('status.html'),
     { 'login-by': 'trial', 'session-time-left-secs': '300' });
   const { source, elements } = state;
   const dialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(source)[1];
@@ -106,19 +115,85 @@ test('the expiry dialog opens once when the trial status page returns to the for
 
 test('timed sessions prompt while open and untimed sessions stay online', async () => {
   const template = await read('status.html');
-  const timed = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': '2' });
+  const timed = welcomePage(template, { 'login-by': 'https', 'session-time-left-secs': '2' });
   timed.now = 2000;
   timed.tick();
   assert.equal(timed.opened, 1);
   assert.equal(timed.elements['connection-title'].textContent, 'Your PasoFi session has ended.');
-  const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
+  const fallback = welcomePage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, { supportsModal: false });
   assert.match(fallback.elements['connection-message'].textContent, /redeem a voucher/);
   for (const duration of ['', '0', 'invalid']) {
-    const untimed = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': duration });
+    const untimed = welcomePage(template, { 'login-by': 'https', 'session-time-left-secs': duration });
     assert.equal(untimed.tick, undefined);
     assert.equal(untimed.opened, 0);
   }
 });
+test('returning to the same tab after a trial status redirect restores the welcome expiry once', async () => {
+  const pages = await buildPages();
+  const storage = new Map();
+  const trial = welcomePage(pages['status.html'], {
+    'login-by': 'trial', 'session-time-left-secs': '300',
+  }, { storage });
+  assert.equal(trial.elements.remaining.textContent, '5:00');
+  assert.equal(trial.opened, 0);
+
+  const redirect = {};
+  render(pages['fstatus.html'], {}, redirect);
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.Location, 'https://login.pasofi.mobile.onesa.eu/login');
+  const stillWithinTrial = welcomePage(pages['login.html'], { trial: 'no' }, { now: 290_000, storage });
+  assert.equal(stillWithinTrial.opened, 0);
+  const expired = welcomePage(pages['login.html'], { trial: 'no' }, { now: 304_000, storage });
+  assert.equal(expired.opened, 1);
+  assert.equal(expired.elements['welcome-title'].textContent, 'Your welcome time has ended.');
+  assert.match(expired.elements['welcome-message'].textContent, /redeem a voucher/);
+  const dialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(expired.source)[1];
+  assert.match(dialog, /#bundles" autofocus>View bundles/);
+  assert.match(dialog, /#voucher">Redeem a voucher/);
+  assert.doesNotMatch(expired.source, /id="welcome"|\.submit\(\)/);
+  const secondVisit = welcomePage(pages['login.html'], { trial: 'no' }, { now: 304_000, storage });
+  assert.equal(secondVisit.opened, 0);
+});
+
+test('trial expiry feedback survives blocked storage and keeps legacy browser actions usable', async () => {
+  const pages = await buildPages();
+  const trialStatus = { 'login-by': 'trial', 'session-time-left-secs': '300' };
+  const active = welcomePage(pages['status.html'], trialStatus, { storageUnavailable: true });
+  active.now = 300_000;
+  active.tick();
+  assert.equal(active.opened, 1);
+  const unavailable = welcomePage(pages['login.html'], { trial: 'no' }, { storageUnavailable: true });
+  assert.equal(unavailable.opened, 0);
+  assert.match(unavailable.source, /Get back online/);
+
+  const storage = new Map();
+  welcomePage(pages['status.html'], trialStatus, { storage });
+  const legacy = welcomePage(pages['login.html'], { trial: 'no' }, { now: 301_000, storage, supportsModal: false });
+  assert.equal(legacy.opened, 0);
+  assert.equal(legacy.elements['welcome-title'].textContent, 'Your welcome time has ended.');
+  assert.match(legacy.source, /#voucher">Redeem a voucher/);
+});
+
+test('expired trial evidence cannot affect a new trial or a later paid visit', async () => {
+  const pages = await buildPages();
+  const storage = new Map();
+  const trialStatus = { 'login-by': 'trial', 'session-time-left-secs': '300' };
+  welcomePage(pages['status.html'], trialStatus, { storage });
+  const newTrial = welcomePage(pages['login.html'], { trial: 'yes' }, { now: 304_000, storage });
+  assert.equal(newTrial.opened, 0);
+  assert.match(newTrial.source, /getElementById\('welcome'\).submit/);
+  assert.doesNotMatch(newTrial.source, /pasofi-welcome\.js/);
+  const loggedIn = welcomePage(pages['login.html'], { trial: 'no', 'logged-in': 'yes' }, { now: 304_000, storage });
+  assert.equal(loggedIn.opened, 0);
+  assert.doesNotMatch(loggedIn.source, /pasofi-welcome\.js/);
+  const old = welcomePage(pages['login.html'], { trial: 'no' }, { now: 1_201_000, storage });
+  assert.equal(old.opened, 0);
+  assert.equal(storage.size, 0);
+  welcomePage(pages['status.html'], trialStatus, { storage });
+  welcomePage(pages['status.html'], { 'login-by': 'https', 'session-time-left-secs': '0' }, { storage });
+  assert.equal(storage.size, 0);
+});
+
 test('installer escapes templates, preserves the original folder, and changes no access controls', async () => {
   assert.equal(routerString('$x"\\\n'), '"\\$x\\"\\\\\\n"');
   assert.equal(routerString('→'), '"\\E2\\86\\92"');
@@ -126,7 +201,7 @@ test('installer escapes templates, preserves the original folder, and changes no
   assert.ok(script.indexOf('Target exists') < script.indexOf('/file copy'));
   assert.ok(script.indexOf('A separate portal override is active') < script.indexOf('/file copy'));
   assert.ok(script.indexOf('Portal file verification failed') < script.indexOf('html-directory=$target'));
-  for (const page of ['api.json', 'rlogin.html', 'fstatus.html', 'flogout.html', 'flogin.html']) {
+  for (const page of ['api.json', 'rlogin.html', 'fstatus.html', 'flogout.html', 'flogin.html', 'pasofi-welcome.js']) {
     assert.ok(script.includes(`/${page}"`), page);
   }
   assert.match(script, /\\\$\(mac\)/);
