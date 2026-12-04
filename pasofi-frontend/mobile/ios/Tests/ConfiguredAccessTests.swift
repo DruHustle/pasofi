@@ -32,13 +32,22 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
                                     allowNavigation: Bool = false, minimumY: CGFloat? = nil) -> Bool {
-        guard target.exists && target.isHittable else { return false }
-        let frame = target.frame
+        guard target.exists else { return false }
+        // WebKit can expose a clipped popup link with an invalid activation
+        // point. Validate geometry before asking XCTest to resolve hittability.
+        let frame = target.frame, viewport = app.frame
+        guard !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
+              frame.minX >= viewport.minX - 1, frame.maxX <= viewport.maxX + 1,
+              frame.minY >= (minimumY ?? viewport.minY), frame.maxY <= viewport.maxY else { return false }
         let home = button(app, "Home")
-        let bottom = !allowNavigation && home.exists && home.isHittable ? home.frame.minY - 8 : app.frame.maxY
-        return frame.width > 0 && frame.height > 0 && frame.minX >= app.frame.minX - 1
-            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= (minimumY ?? app.frame.minY)
-            && frame.maxY <= bottom
+        var bottom = viewport.maxY
+        if !allowNavigation && home.exists {
+            let homeFrame = home.frame
+            if !homeFrame.isEmpty && !homeFrame.isInfinite && viewport.contains(homeFrame) && home.isHittable {
+                bottom = homeFrame.minY - 8
+            }
+        }
+        return frame.maxY <= bottom && target.isHittable
     }
 
     @MainActor private func show(_ target: XCUIElement, in app: XCUIApplication,
@@ -75,7 +84,7 @@ final class ConfiguredAccessTests: XCTestCase {
                       abs(actual.width - expected.width) <= 3,
                       abs(actual.height - expected.height) <= 3 else {
                     capture(app, "Changed header geometry - " + screen)
-                    XCTFail("The installed " + screen + " header differs from the same device's Home geometry")
+                    XCTFail("The installed \(screen) header differs from Home for \(label): expected \(expected), observed \(actual)")
                     return nil
                 }
             }
