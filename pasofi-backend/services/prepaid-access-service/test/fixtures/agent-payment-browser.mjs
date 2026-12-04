@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import pg from 'pg';
 import {buildApp} from '../../dist/app.js';
+import {onlineLocationId} from '../../dist/customer-sites.js';
 import {createAgentStripeFixture} from './agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './agent-checkouts.mjs';
 
@@ -23,7 +24,8 @@ if(process.env.APP_ENV!=='demo'||process.env.NODE_ENV!=='development'||process.e
  ||!/^[a-f0-9]{64}$/.test(token||'')||!Number.isInteger(port)||port<1024||port>65535
  ||Object.keys(process.env).some(key=>key.startsWith('STRIPE_')))throw Error('Owned isolated synthetic provider environment required');
 const fixture=createAgentStripeFixture();
-Object.assign(process.env,fixture.environment([site]));
+// Purchases away from PasoFi Wi-Fi are recorded against the reserved Online location.
+Object.assign(process.env,fixture.environment([site,onlineLocationId]));
 const pool=new pg.Pool({connectionString:database.href,max:1,connectionTimeoutMillis:3000});
 await pool.query('INSERT INTO sales_locations(id,name,enabled) VALUES($1,$2,true)',[site,'Browser payment fixture '+site]);
 const app=buildApp(fixture.client);
