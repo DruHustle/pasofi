@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
-import { replayEnvironment } from './src/replay-config';
+import { replayEnvironment } from './src/replay-config.ts';
 
 // Server-only targets. Only explicit public customer/staff routes can reach the services.
 const rewrite = (path: string) => path.startsWith('/api/v2/') ? path.replace(/^\/api\//, '/') : path.replace(/^\/api\//, '/v1/');
