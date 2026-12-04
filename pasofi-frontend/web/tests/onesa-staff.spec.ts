@@ -123,7 +123,7 @@ test('an expired staff transaction explains how to restart sign-in', async ({ pa
 });
 
 for (const [error, heading] of [
-  ['staff_assignment_pending', 'Your seller application is waiting for approval'],
+  ['staff_assignment_pending', 'Your PasoFi staff access is awaiting approval'],
   ['staff_binding_review_required', 'Your staff record needs a check'],
 ]) test(`a ${error} staff result does not loop back into staff sign-in`, async ({ page }) => {
   const state = 'p'.repeat(43);
