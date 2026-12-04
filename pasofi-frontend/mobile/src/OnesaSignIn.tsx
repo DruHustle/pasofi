@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Browser } from '@capacitor/browser';
-import { startNativeSignIn, type NativeRegistration } from './native-oidc';
+import { flowKey, startNativeSignIn, verifiedCallback, type NativeRegistration } from './native-oidc';
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
@@ -13,8 +13,10 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const direct=Boolean(managedReturnReady && native && platform && native[platform]);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
+  const [browserRetry, setBrowserRetry] = useState(false);
+  const canUseSystemBrowser = platform === 'ios' && native?.verifiedCallback === verifiedCallback;
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage(''); setBrowserFailed(false);
+    const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
     api<{ origin: string | null; handoff?: boolean; native?: NativeRegistration }>('/api/onesa/availability', { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted) {
         setAvailable(value.origin === mobileApiOrigin);
@@ -31,20 +33,32 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     usedRegistration();
     void openBrowser(false);
   },[resumeRegistration,available,direct,loading]);
-  async function openBrowser(reauthenticate: boolean) {
-    if (busy || !available || !mobileApiOrigin || !direct || !native || !platform) return;
-    setBusy(true); setMessage(''); setBrowserFailed(false);
+  async function openBrowser(reauthenticate: boolean, browserMode?: 'system') {
+    if (busy || !available || !mobileApiOrigin || !direct || !native || !platform || (browserMode && !canUseSystemBrowser)) return;
+    setBusy(true); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
+    let transaction: string | null = null;
+    const discardAttempt = () => {
+      if (transaction && sessionStorage.getItem(flowKey) === transaction) sessionStorage.removeItem(flowKey);
+    };
     try {
-      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate});
+      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, appSession: platform === 'ios' && browserMode !== 'system'});
+      transaction = sessionStorage.getItem(flowKey);
       if (platform === 'ios') {
-        const result = await authenticateWithAppleBrowser(mobileApiOrigin, url);
-        if (result) deliverAppleCallback(result);
-        else setMessage('Complete sign-in in your browser to return to this screen.');
+        const result = await authenticateWithAppleBrowser(mobileApiOrigin, url, browserMode);
+        if (result.status === 'cancelled') {
+          discardAttempt();
+          setBrowserRetry(true);
+          setMessage('Sign-in cancelled.');
+        } else if (result.status === 'returned') {
+          deliverAppleCallback(result.callback);
+        } else {
+          setMessage('Complete sign-in in your browser to return to this screen.');
+        }
       } else {
         await Browser.open({url});
         setMessage('Complete sign-in in your browser to return to this screen.');
       }
-    } catch { setBrowserFailed(true); setMessage('The sign-in page could not be opened.'); }
+    } catch { discardAttempt(); setBrowserFailed(true); setBrowserRetry(true); setMessage('The sign-in page could not be opened.'); }
     finally { setBusy(false); }
   }
   return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
@@ -55,6 +69,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       : <><p>PasoFi will reopen this screen when you sign in.</p>
         <button className="primary" disabled={busy} onClick={() => openBrowser(true)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button></>}
     {message && <p role="status">{message}</p>}
+    {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Open secure sign-in in browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}
   </section>;
 }

@@ -123,28 +123,58 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
 
     private var authenticationSession: ASWebAuthenticationSession?
     private var authenticationPresentation: AuthenticationPresentation?
+    private var authenticationAttempt: UUID?
+    private var externalBrowserOpening = false
 
     @objc public func authenticate(_ call: CAPPluginCall) {
         let legacy = "com.onesa.pasofi.identity://login/callback"
         let hostName = "pasofi.mobile.onesa.eu", path = "/native/onesa-callback.html"
         let verified = "https://" + hostName + path
+        let fields = Set(call.jsObjectRepresentation.keys)
+        let systemBrowser = fields == ["authorizationUrl", "browserMode"] && call.getString("browserMode") == "system"
         guard configuredOrigin != nil, let issuer = getConfig().getString("identityOrigin"),
-              Set(call.jsObjectRepresentation.keys) == ["authorizationUrl"],
+              fields == ["authorizationUrl"] || systemBrowser,
               let raw = call.getString("authorizationUrl"), raw.utf8.count <= 8192,
               let url = URL(string: raw), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               url.scheme == "https", url.user == nil, url.password == nil, url.fragment == nil,
               let host = parts.host, url.port == nil, issuer == "https://" + host,
               let callbacks = parts.queryItems?.filter({ $0.name == "redirect_uri" }), callbacks.count == 1,
-              let callback = callbacks[0].value, [legacy, verified].contains(callback)
+              let callback = callbacks[0].value, [legacy, verified].contains(callback),
+              !systemBrowser || callback == verified
         else { reject(call, .request); return }
         DispatchQueue.main.async {
-            guard self.authenticationSession == nil, let window = self.bridge?.viewController?.view.window
+            guard self.authenticationSession == nil, !self.externalBrowserOpening,
+                  let window = self.bridge?.viewController?.view.window
             else { self.reject(call, .unavailable); return }
+
+            // An explicit alternate browser is allowed only for the already
+            // registered verified HTTPS return. Never open arbitrary origins.
+            func openVerifiedBrowser() {
+                self.externalBrowserOpening = true
+                UIApplication.shared.open(url, options: [:]) { opened in
+                    self.externalBrowserOpening = false
+                    if opened { call.resolve(["opened": true]) }
+                    else { self.reject(call, .network) }
+                }
+            }
+            if systemBrowser {
+                openVerifiedBrowser()
+                return
+            }
+            let attempt = UUID()
             let anchor = AuthenticationPresentation(window)
-            let finish: ASWebAuthenticationSession.CompletionHandler = { result, _ in
+            let finish: ASWebAuthenticationSession.CompletionHandler = { result, error in
                 DispatchQueue.main.async {
+                    // A late callback must not clear a newer presentation or
+                    // settle a call already rejected by a failed start.
+                    guard self.authenticationAttempt == attempt else { return }
+                    self.authenticationAttempt = nil
                     self.authenticationSession = nil
                     self.authenticationPresentation = nil
+                    if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+                        call.resolve(["cancelled": true])
+                        return
+                    }
                     guard let result, let prefix = result.absoluteString.components(separatedBy: "?").first,
                           prefix == callback, result.fragment == nil
                     else { self.reject(call, .network); return }
@@ -156,10 +186,7 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
                 if #available(iOS 17.4, *) {
                     session = ASWebAuthenticationSession(url: url, callback: .https(host: hostName, path: path), completionHandler: finish)
                 } else {
-                    UIApplication.shared.open(url, options: [:]) { opened in
-                        if opened { call.resolve(["opened": true]) }
-                        else { self.reject(call, .network) }
-                    }
+                    openVerifiedBrowser()
                     return
                 }
             } else {
@@ -169,7 +196,9 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
             session.prefersEphemeralWebBrowserSession = false
             self.authenticationPresentation = anchor
             self.authenticationSession = session
+            self.authenticationAttempt = attempt
             if !session.start() {
+                self.authenticationAttempt = nil
                 self.authenticationSession = nil
                 self.authenticationPresentation = nil
                 self.reject(call, .network)
