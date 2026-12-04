@@ -5,11 +5,16 @@ import { inspectBrowserSession, onSessionChange } from './session';
 
 // Sign-in uses the product client. New accounts use Onesa's approved enrollment
 // client and return through the browser's saved registration receipt.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false }: { prominent?: boolean; compact?: boolean }) {
+// `reserve` is for callers that already know the visitor is not a signed-in member
+// (a guest or signed-out account screen): the entry then holds its place while
+// availability is checked. Other callers keep rendering nothing until it is known.
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, guest = false, reserve = false }: { prominent?: boolean; compact?: boolean; guest?: boolean; reserve?: boolean }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
-  const [account, setAccount] = useState<'guest' | 'member' | null>(null);
+  // A caller that already knows this browser holds a guest session passes it in,
+  // so the guest choice is part of the first paint instead of pushing content down.
+  const [account, setAccount] = useState<'guest' | 'member' | null>(guest ? 'guest' : null);
   const retryAccount = hotspotPortal && new URLSearchParams(location.search).get('onesa') === 'retry';
 
   useEffect(() => {
@@ -37,32 +42,36 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     } catch { setError('Sign-in is temporarily unavailable. Please try again.'); setBusy(false); }
   }
 
-  if (available === null || (account === 'member' && !retryAccount)) return null;
-  if (!available) return <div className="pf-onesa-sign-in pf-onesa-sign-in-unavailable" role="group" aria-label="Customer sign-in">
+  if (account === 'member' && !retryAccount) return null;
+  // Keep the entry in place while availability is checked: rendering nothing and
+  // inserting it later shifts every card below it on the account screens.
+  const pending = available === null;
+  if (pending && !reserve) return null;
+  if (available === false) return <div className="pf-onesa-sign-in pf-onesa-sign-in-unavailable" role="group" aria-label="Customer sign-in">
     <span role="status">Sign-in unavailable</span>
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>
   </div>;
 
   // A compact entry sits beside another task (such as voucher redemption). A
   // guest there keeps what this browser already holds when signing in.
-  if (compact) return <div className="pf-onesa-sign-in pf-onesa-sign-in-compact" aria-busy={busy}>
-    <button type="button" className="text-button" disabled={busy} onClick={() => signIn(account === 'guest')}>
+  if (compact) return <div className="pf-onesa-sign-in pf-onesa-sign-in-compact" aria-busy={busy || pending}>
+    <button type="button" className="text-button" disabled={busy || pending} onClick={() => signIn(account === 'guest')}>
       {busy ? 'Opening sign-in…' : account === 'guest' ? 'Sign in and keep purchases' : 'Sign in'}
     </button>
     {error && <p role="alert">{error}</p>}
   </div>;
   const primary = prominent || hotspotPortal;
-  return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={busy}>
-    <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={busy} onClick={() => signIn()}>
+  return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={busy || pending}>
+    <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={busy || pending} onClick={() => signIn()}>
       {busy ? 'Opening sign-in…' : retryAccount ? 'Sign in with a different account' : 'Sign in'}
     </button>
-    {primary && <p className="pf-onesa-sign-in-hint">New to PasoFi? <a href={registrationUrl('user')} aria-disabled={busy || undefined} onClick={event => {
-      if (busy) event.preventDefault();
+    {primary && <p className="pf-onesa-sign-in-hint">New to PasoFi? <a href={registrationUrl('user')} aria-disabled={busy || pending || undefined} onClick={event => {
+      if (busy || pending) event.preventDefault();
       else rememberRegistration();
     }}>Sign up</a>.</p>}
     {account === 'guest' && <div className="pf-onesa-sign-in-intro">
       <p>Have guest purchases in this browser? Keep them when you sign in.</p>
-      <button className="text-button" type="button" disabled={busy} onClick={() => signIn(true)}>Keep guest purchases</button>
+      <button className="text-button" type="button" disabled={busy || pending} onClick={() => signIn(true)}>Keep guest purchases</button>
     </div>}
     {error && <p role="alert">{error}</p>}
   </div>;
