@@ -23,7 +23,7 @@ export function validProduct(value: unknown): value is Product {
     && typeof product.currency === 'string' && /^[A-Z]{3}$/.test(product.currency)
     && validAllowanceTerms(product) && Number.isSafeInteger(product.validity_seconds) && product.validity_seconds > 0;
 }
-export type Site = { id: string; name: string; enabled?: boolean; version?: string; cashSalesApproved?: boolean };
+export type Site = { id: string; name: string; enabled?: boolean; version?: string; cashSalesApproved?: boolean; kind?: 'physical' | 'online' };
 export type CashEvidence = { method: 'cash' | 'unrecorded'; evidence: 'agent_attestation' | 'unrecorded'; receivedMinor: number | null; currency: string | null; confirmedAt: string | null; confirmedBy: string | null };
 export function cashDescription(payment: CashEvidence | undefined, simulation: boolean) {
   return payment?.method === 'cash' && payment.evidence === 'agent_attestation' && payment.receivedMinor !== null && payment.currency
