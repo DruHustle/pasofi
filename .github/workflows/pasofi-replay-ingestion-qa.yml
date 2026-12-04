@@ -1,0 +1,107 @@
+name: Verify PasoFi replay ingestion
+
+on:
+  push:
+    branches: ['qa/pasofi-replay-ingestion-20261204']
+
+permissions:
+  contents: read
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: pasofi-frontend/web
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm exec playwright install --with-deps chromium
+      - name: Build the verified guest storefront for QA
+        env:
+          VITE_PASOFI_SENTRY_DSN: ${{ vars.PASOFI_REPLAY_QA_DSN }}
+          VITE_PASOFI_REPLAY_ENVIRONMENT: qa
+          VITE_PASOFI_HOTSPOT_PORTAL: '0'
+          VERCEL_ENV: preview
+        run: test -n "$VITE_PASOFI_SENTRY_DSN" && npm run build
+      - name: Verify the real EU Sentry ingestion endpoint
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, appendFileSync } from 'node:fs';
+          import { preview } from 'vite';
+          import { chromium } from 'playwright';
+
+          const headers = JSON.parse(readFileSync('vercel.json', 'utf8')).headers
+            .flatMap(rule => rule.headers);
+          const csp = headers.find(header => header.key === 'Content-Security-Policy').value;
+          const server = await preview({
+            configFile: false,
+            preview: { host: '127.0.0.1', port: 0 },
+            plugins: [{
+              name: 'pasofi-replay-qa-csp',
+              configurePreviewServer(s) {
+                s.middlewares.use((_req, res, next) => {
+                  res.setHeader('Content-Security-Policy', csp);
+                  next();
+                });
+              },
+            }],
+          });
+          const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+          const browser = await chromium.launch();
+          try {
+            const context = await browser.newContext();
+            await context.route(origin + '/api/**', async route => {
+              const path = new URL(route.request().url()).pathname;
+              if (path === '/api/capabilities') return route.fulfill({ json: {
+                demo: false, paymentMode: 'disabled', vouchers: true,
+                receiptPairing: false, staffSales: false, paymentCheckout: false,
+                networkAccess: false, deliverySms: false, mobileCookies: false,
+              } });
+              if (path === '/api/bundles') return route.fulfill({ json: { products: [], candidate: false } });
+              if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
+              if (path === '/api/session') return route.fulfill({ status: 401, json: { error: 'authentication_required' } });
+              return route.fulfill({ status: 404, json: { error: 'not_found' } });
+            });
+            const page = await context.newPage();
+            const isReplay = u => {
+              const address = new URL(u);
+              return address.hostname === 'o4512455848427520.ingest.de.sentry.io' &&
+                address.pathname === '/api/4512541030482000/envelope/';
+            };
+            let submissions = 0;
+            page.on('request', request => { if (isReplay(request.url())) submissions++; });
+            await page.goto(origin + '/#privacy');
+            const optIn = page.getByRole('checkbox', { name: 'Allow diagnostic replays' });
+            await optIn.waitFor();
+            assert.equal(await optIn.isChecked(), false);
+            await page.waitForTimeout(1000);
+            assert.equal(submissions, 0);
+            const receipt = page.waitForResponse(response => isReplay(response.url()), { timeout: 20000 });
+            await optIn.check();
+            await page.getByRole('button', { name: 'Help', exact: true }).click();
+            const response = await receipt;
+            assert.equal(response.status(), 200);
+            const submitted = response.request().postData().trimEnd().split('\n');
+            const event = JSON.parse(submitted[2]);
+            assert.equal(event.environment, 'qa');
+            assert.match(event.replay_id, /^[a-f0-9]{32}$/);
+            assert.deepEqual(event.urls, [origin + '/']);
+            assert.equal(event.user, undefined);
+            assert.equal(event.request, undefined);
+            await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+            await page.waitForTimeout(2500);
+            console.log('Sentry accepted synthetic replay ' + event.replay_id + ' with HTTP 200');
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Sentry accepted synthetic replay \u0060' + event.replay_id + '\u0060 with HTTP 200.\n');
+          } finally {
+            await browser.close();
+            await server.close();
+          }
+          NODE
