@@ -460,8 +460,10 @@ final class ConfiguredAccessTests: XCTestCase {
         let authSheet = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         let issuer = "auth.onesa.eu"
-        let consent = NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@ AND label CONTAINS[c] %@",
-                                  "PasoFi", issuer, "to Sign In")
+        // The configured simulator product is named App in Apple's system
+        // dialog. A distributed product can display its PasoFi name instead.
+        let consent = NSPredicate(format: "label MATCHES[c] %@",
+            #"^[“"]?(?:PasoFi|App)[”"]?\s+Wants\s+to\s+Use\s+[“"]?auth[.]onesa[.]eu[”"]?\s+to\s+Sign\s+In$"#)
         let issuerAddress = NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", issuer, issuer)
         let fallback = app.links.matching(NSPredicate(format: "label ==[c] %@", "Open PasoFi on the web")).firstMatch
         let failure = text(app, "The sign-in page could not be opened.", exact: true)
@@ -476,6 +478,7 @@ final class ConfiguredAccessTests: XCTestCase {
                 let cancel = button(owner, "Cancel")
                 let allow = button(owner, "Continue")
                 guard cancel.exists && allow.exists && cancel.isHittable else { continue }
+                capture(app, "Onesa system consent for auth.onesa.eu before authentication")
                 cancel.tap()
                 print("PASOFI_NATIVE_ONESA_ISSUER_CONSENT_OBSERVED host=auth.onesa.eu; consent dismissed without signing in.")
                 return
