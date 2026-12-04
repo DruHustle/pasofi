@@ -21,6 +21,7 @@ import AppDownloads from './AppDownloads';
 import AccountMenu from './AccountMenu';
 import WhatsAppLink from './WhatsAppLink';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
+import { protectStorefrontReplayNavigation, startStorefrontReplay, stopStorefrontReplay } from './storefront-replay';
 import './home.css';
 import './customer-journey.css';
 import './refinements.css';
@@ -29,7 +30,14 @@ import './clean-layout.css';
 const DemoPurchase = lazy(() => import('./DemoPurchase'));
 const Recovery = lazy(() => import('./Recovery'));
 const StaffWorkspace = lazy(() => import('./StaffWorkspace'));
-const CustomerAccess = lazy(() => import('./CustomerAccess'));
+const checkoutChunkReloaded = 'pasofi.checkoutChunkReloaded';
+const CustomerAccess = lazy(() => import('./CustomerAccess').then(module => {
+  try { sessionStorage.removeItem(checkoutChunkReloaded); } catch { /* The module still loads without storage. */ }
+  return module;
+}, error => {
+  recoverCheckoutChunk(error);
+  throw error;
+}));
 const Handoff = lazy(() => import('./Handoff'));
 type View = 'home' | 'usage' | 'bundles' | 'help' | 'history' | 'account' | 'wifi' | 'voucher' | 'connect' | 'checkout' | 'receipt' | 'staff' | 'handoff' | 'terms' | 'privacy';
 const customerViews: Partial<Record<View, CustomerTab>> = { usage: 'access', history: 'history', account: 'recovery', wifi: 'wifi', voucher: 'voucher', checkout: 'purchase', receipt: 'receipt' };
@@ -57,6 +65,24 @@ function locationBundleId() {
   return id && /^[a-z][a-z0-9-]{0,39}$/.test(id) ? id : null;
 }
 
+// An old document can refer to an asset that was removed by a deployment.
+// This only runs before CustomerAccess mounts, so it cannot interrupt a payment.
+function recoverCheckoutChunk(error: unknown) {
+  const view = locationView();
+  if ((view !== 'checkout' && view !== 'receipt') || !navigator.onLine || !(error instanceof TypeError)) return;
+
+  const assetUrl = /^(?:Failed to fetch dynamically imported module|error loading dynamically imported module): (.+)$/i.exec(error.message)?.[1];
+  const prefix = `${location.origin}/assets/CustomerAccess-`;
+  const failedCustomerAsset = assetUrl?.startsWith(prefix) && /^[a-z0-9_-]+\.js$/i.test(assetUrl.slice(prefix.length));
+  if (!failedCustomerAsset && error.message !== 'Importing a module script failed.') return;
+
+  try {
+    if (sessionStorage.getItem(checkoutChunkReloaded)) return;
+    sessionStorage.setItem(checkoutChunkReloaded, '1');
+    window.location.reload();
+  } catch { /* The screen boundary offers manual recovery when storage is unavailable. */ }
+}
+
 function App() {
   const [view, setView] = useState<View>(locationView);
   const [bundles, setBundles] = useState<Product[] | null>(null), [articles, setArticles] = useState<Article[] | null>(null);
@@ -76,6 +102,9 @@ function App() {
   const recoveryTarget = useRef<'demo' | 'customer'>('demo');
   const catalogueGeneration = useRef(0), capabilityGeneration = useRef(0);
 
+  useEffect(() => {
+    if (!workspace && !purchase) startStorefrontReplay();
+  }, [view, workspace, purchase]);
   useEffect(() => {
     if (capabilitiesChecking) return;
     setCatalogueChecking(true);
@@ -109,6 +138,7 @@ function App() {
     return () => controller.abort();
   }, [capabilityAttempt]);
   useEffect(() => onSessionChange(change => {
+    stopStorefrontReplay();
     setCustomerSession(change === 'signed_out' ? 'signed-out' : null);
     setPurchase(null); setWorkspace(null); setCheckoutBundle(null); setRequestedBundleId(null);
     history.replaceState(null, '', `${mainPath()}#home`); setView('home'); setCustomerTab('access');
@@ -133,6 +163,7 @@ function App() {
     const path = next === 'staff' && !hotspotPortal ? staffEntry
       : next === 'connect' ? '/connect' : hotspotPortal && next === 'voucher' ? '/connect#voucher'
       : `${mainPath()}#${next}${selected ? `?bundle=${encodeURIComponent(selected)}` : ''}`;
+    protectStorefrontReplayNavigation(path);
     setRequestedBundleId(selected);
     if (`${location.pathname}${location.hash}` !== path) history[replace ? 'replaceState' : 'pushState'](null, '', path);
     setView(next);
@@ -181,9 +212,11 @@ function App() {
     setNotice('You have signed out of PasoFi on this device.'); focusScreen();
   }
   function openDemo(next: Product | 'access', button: HTMLButtonElement) {
+    stopStorefrontReplay();
     opener.current = button; setNotice(''); setWorkspace(null); recoveryTarget.current = 'demo'; setPurchase(next); focusScreen();
   }
   function openRecovery(button?: HTMLButtonElement, target: 'demo' | 'customer' = demoEnabled ? 'demo' : 'customer') {
+    stopStorefrontReplay();
     if (button) opener.current = button; recoveryTarget.current = target; setWorkspace(null); setPurchase('recovery'); focusScreen();
   }
   const checkingAvailability = catalogueChecking || capabilitiesChecking;
@@ -230,7 +263,7 @@ function App() {
         ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} onSessionStatus={setCustomerSession} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
         : null;
 
-  return <div className="pf-app">
+  return <div className="pf-app" data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); content.current?.focus(); content.current?.scrollIntoView({ block: 'start', behavior: 'auto' }); }}>Skip to main content</a>
     <header className="pf-header"><a className="pf-brand" href="#home" onClick={event => { event.preventDefault(); navigate('home'); }} aria-label="PasoFi home" aria-describedby="pasofi-product-family"><span className="pf-brand-mark"><Icon name="wifi"/></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></a><span className="pf-header-tagline">More from every connection.</span><div className="pf-header-actions"><button className="pf-icon-button" onClick={() => navigate('help')} aria-label="Help" aria-current={view === 'help' ? 'page' : undefined}><Icon name="help"/><span>Help</span></button><AccountMenu session={customerSession} onSession={setCustomerSession} current={view === 'account'} vouchers={capabilities?.vouchers === true} open={(tab, button) => openCustomer(tab, button)} recover={button => openRecovery(button, 'customer')} help={button => navigate('help', button)} signedOut={signedOut}/></div>
     <nav className="pf-navigation" aria-label="Main navigation"><span className="pf-nav-title">YOUR PASOFI</span>{navItems.map(item => <button key={item.view} aria-current={activeNav === item.view ? 'page' : undefined} onClick={event => navigate(item.view, event.currentTarget)}><span className="pf-nav-icon"><Icon name={item.icon}/></span><span>{item.label}</span>{activeNav === item.view && <span className="pf-nav-dot"/>}</button>)}<div className="pf-nav-note"><Icon name="shield"/><strong>Connection on your terms.</strong><span>No subscriptions.<br/>Just the data you need.</span></div></nav></header>

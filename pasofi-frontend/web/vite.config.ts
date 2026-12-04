@@ -1,13 +1,17 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
+import { replayEnvironment } from './src/replay-config.ts';
 
 // Server-only targets. Only explicit public customer/staff routes can reach the services.
 const rewrite = (path: string) => path.startsWith('/api/v2/') ? path.replace(/^\/api\//, '/') : path.replace(/^\/api\//, '/v1/');
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'PAMOFI_');
-  const portal = { ...loadEnv(mode, '.', 'VITE_'), ...process.env }.VITE_PASOFI_HOTSPOT_PORTAL;
+  const browser = { ...loadEnv(mode, '.', 'VITE_'), ...process.env };
+  const portal = browser.VITE_PASOFI_HOTSPOT_PORTAL;
   if (portal !== undefined && portal !== '' && portal !== '0' && portal !== '1') throw Error('Invalid hotspot portal build flag');
+  const replay = portal === '1' ? null : replayEnvironment(browser.VITE_PASOFI_REPLAY_ENVIRONMENT, browser.VITE_PASOFI_SENTRY_DSN);
+  if (replay === 'qa' && process.env.VERCEL_ENV === 'production') throw Error('PasoFi Replay QA mode is limited to local builds and previews');
   const identity = env.PAMOFI_IDENTITY_URL || 'http://localhost:18081';
   const prepaid = env.PAMOFI_PREPAID_URL || 'http://localhost:18082';
   const assistant = env.PAMOFI_ASSISTANT_URL || 'http://localhost:18085';
