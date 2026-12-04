@@ -36,6 +36,7 @@ async function guestAvailability(page: Page) {
       return json(route, body);
     }
     if (path === '/api/help') return json(route, { articles: [{ question: 'How can I check availability?', answer: 'Browse the currently published bundles.' }] });
+    if (path === '/api/help/chat/availability') return json(route, { version: 1, available: false });
     if (path === '/api/sites') return json(route, { sites: [] });
     if (path === '/api/network/sites') return json(route, { accessPoints: [] });
     if (['/api/session', '/api/access', '/api/usage', '/api/orders', '/api/recovery/status'].includes(path)) {

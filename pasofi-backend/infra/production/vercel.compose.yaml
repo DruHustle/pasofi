@@ -18,6 +18,7 @@ services:
   assistant:
     environment:
       PUBLIC_ORIGIN: ${PAMOFI_PUBLIC_ORIGIN:?Set the exact HTTPS Vercel browser origin}
+      PUBLIC_ORIGIN_ALIASES: ${PASOFI_PUBLIC_ORIGIN_ALIASES:-[]}
   gateway:
     entrypoint: [sh, /opt/pamofi/vercel-entrypoint.sh]
     command: []
