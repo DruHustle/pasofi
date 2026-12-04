@@ -49,7 +49,10 @@ const control=createServer(async(request,response)=>{
     // Stock and allocations belong to the agent, not the site (migration 046); the
     // fixture's agent is the one who opened checkouts at this owned site.
     const agents=(await client.query('SELECT DISTINCT agent_id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.agent_id);
-    const orders=(await client.query('SELECT DISTINCT o.id,o.customer_id FROM purchase_orders o WHERE EXISTS(SELECT 1 FROM provider_payment_attempts a WHERE a.order_id=o.id AND a.site_id=$1) OR EXISTS(SELECT 1 FROM agent_checkouts c WHERE c.order_id=o.id AND c.site_id=$1)',[site])).rows;
+    // The reserved Online location is shared. Only references created by this
+    // isolated provider instance are owned there, including unfinished attempts.
+    const onlineReferences=[...fixture.intents.values()].filter(intent=>intent.livemode===false&&intent.metadata.pasofi_site_id===onlineLocationId).map(intent=>intent.id);
+    const orders=(await client.query('SELECT DISTINCT o.id,o.customer_id FROM purchase_orders o WHERE EXISTS(SELECT 1 FROM provider_payment_attempts a WHERE a.order_id=o.id AND (a.site_id=$1 OR (a.site_id=$2 AND a.provider_reference=ANY($3::text[])))) OR EXISTS(SELECT 1 FROM agent_checkouts c WHERE c.order_id=o.id AND c.site_id=$1)',[site,onlineLocationId,onlineReferences])).rows;
     const allocations=(await client.query('SELECT id FROM inventory_allocations WHERE site_id=$1 OR agent_id=ANY($2::uuid[])',[site,agents])).rows.map(row=>row.id);
     const checkouts=(await client.query('SELECT id FROM agent_checkouts WHERE site_id=$1',[site])).rows.map(row=>row.id);
     await cleanupAgentPaymentEvidence(client,{agentIds:agents,customerIds:orders.map(row=>row.customer_id),orderIds:orders.map(row=>row.id)});
@@ -64,7 +67,8 @@ const control=createServer(async(request,response)=>{
   }
   if(!input||typeof input.reference!=='string'||!/^pi_[A-Za-z0-9]+$/.test(input.reference)||!['succeed','cancel','refund','replay'].includes(input.outcome))throw Error('invalid_event');
   const intent=fixture.get(input.reference);
-  if(intent.metadata.pasofi_site_id!==site||intent.livemode!==false)throw Error('owned_intent_required');
+  // get() has already required a reference created by this exact synthetic provider.
+  if(![site,onlineLocationId].includes(intent.metadata.pasofi_site_id)||intent.livemode!==false)throw Error('owned_intent_required');
   if(input.wallet!==undefined&&!['apple_pay','google_pay'].includes(input.wallet))throw Error('invalid_wallet');
   if(input.outcome==='succeed')fixture.succeed(input.reference,{wallet:input.wallet});
   else if(input.outcome==='cancel')fixture.cancel(input.reference);
