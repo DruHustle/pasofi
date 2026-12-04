@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import { planName } from '../planName';
 import {api,ApiError} from '../api';
 import {type Staff,cashListUrl,finishMutation,localDate,messageFor,money,mutationIntent} from '../business';
 type Refund={id:string;saleId:string;siteName:string;bundleId:string;amountMinor:number;currency:string;reason:string;state:'requested'|'approved'|'rejected'|'paying'|'paid';requestedAt:string;decisionNote:string|null;auditHead:string;events:{sequence:number;state:string;actorId:string;recordedAt:string;hash:string}[]};
@@ -53,7 +54,7 @@ export default function CashRefunds({staff}:{staff:Staff}) {
   {(staff.role==='agent'||selected||draft)&&<form className="form-grid" onSubmit={submit}>
    <h4>{draft?'Recover saved refund request':selected?action==='prepare'?'Prepare cash return':action==='payout'?'Record cash returned':`${action==='approved'?'Approve':'Reject'} refund`:'Request a refund'}</h4>
    {draft?<p className="notice">The original request is saved. Retry it to recover the result without issuing another refund.</p>:<fieldset disabled={busy} onChange={()=>setConfirmed(false)}>
-    {selected?<p>{selected.siteName} · {selected.bundleId.toUpperCase()} · {money(selected.amountMinor,selected.currency)}<br/>Sale: {selected.saleId}</p>:<label>Refund sale reference<input required value={saleId} onChange={event=>setSaleId(event.target.value)} autoComplete="off"/></label>}
+    {selected?<p>{selected.siteName} · {planName(selected.bundleId)} · {money(selected.amountMinor,selected.currency)}<br/>Sale: {selected.saleId}</p>:<label>Refund sale reference<input required value={saleId} onChange={event=>setSaleId(event.target.value)} autoComplete="off"/></label>}
     {(!selected||['approved','rejected'].includes(action))&&<label>Refund reason<textarea required minLength={10} maxLength={500} value={reason} onChange={event=>setReason(event.target.value)}/></label>}
     {selected&&action==='prepare'&&<p className="notice">Prepare only when the customer is present and you can return this amount. Preparation reserves the cash and prevents this shift from closing until the return is recorded.</p>}
    </fieldset>}
@@ -62,7 +63,7 @@ export default function CashRefunds({staff}:{staff:Staff}) {
    {selected&&!draft&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setSelected(null);setConfirmed(false);setReason('');}}>Cancel review</button>}
   </form>}
   {canFilter&&<label className="check-label"><input type="checkbox" checked={activeOnly} disabled={busy} onChange={event=>void showPage(event.target.checked)}/>Pending refunds only</label>}
-  {!refunds.length?<p>{activeOnly?'No pending refunds.':'No refund requests recorded.'}</p>:<ul className="audit-list">{refunds.map(refund=><li key={refund.id}><strong>{refund.siteName} · {refund.bundleId.toUpperCase()} · {money(refund.amountMinor,refund.currency)} · {refund.state==='paying'?'cash reserved; return awaiting confirmation':refund.state==='paid'?'cash returned':refund.state}</strong><p>{refund.reason}</p>{refund.decisionNote&&<p>Supervisor: {refund.decisionNote}</p>}<small>Sale: {refund.saleId} · {localDate(refund.requestedAt)}</small>
+  {!refunds.length?<p>{activeOnly?'No pending refunds.':'No refund requests recorded.'}</p>:<ul className="audit-list">{refunds.map(refund=><li key={refund.id}><strong>{refund.siteName} · {planName(refund.bundleId)} · {money(refund.amountMinor,refund.currency)} · {refund.state==='paying'?'cash reserved; return awaiting confirmation':refund.state==='paid'?'cash returned':refund.state}</strong><p>{refund.reason}</p>{refund.decisionNote&&<p>Supervisor: {refund.decisionNote}</p>}<small>Sale: {refund.saleId} · {localDate(refund.requestedAt)}</small>
    <div className="purchase-actions">{staff.role==='admin'&&refund.state==='requested'&&<><button className="secondary" disabled={busy||!!draft} onClick={()=>choose(refund,'approved')}>Review approval</button><button className="secondary" disabled={busy||!!draft} onClick={()=>choose(refund,'rejected')}>Review rejection</button></>}{staff.role==='agent'&&refund.state==='approved'&&<button className="secondary" disabled={busy||!!draft} onClick={()=>choose(refund,'prepare')}>Prepare cash return</button>}{staff.role==='agent'&&refund.state==='paying'&&<button className="secondary" disabled={busy||!!draft} onClick={()=>choose(refund,'payout')}>Record returned cash</button>}</div>
    <details><summary>Refund audit trail</summary><ol>{refund.events.map(entry=><li key={entry.sequence}>{entry.state} · {localDate(entry.recordedAt)}<small>Actor: {entry.actorId}</small><small>Record hash: {entry.hash}</small></li>)}</ol><small>Audit head: {refund.auditHead}</small></details>
   </li>)}</ul>}
