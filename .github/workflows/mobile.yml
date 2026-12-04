@@ -48,6 +48,7 @@ defaults:
 
 jobs:
   android:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/codex/pasofi-ios-one-runner-qa'
     name: Android debug APK (API unconfigured)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -121,6 +122,7 @@ jobs:
           retention-days: 3
 
   ios:
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/codex/pasofi-ios-one-runner-qa'
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'iOS 27.2 unsigned Release simulator comparison (API unconfigured)' || 'iOS unsigned Release simulator app (API unconfigured)' }}
     outputs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
@@ -406,3 +408,245 @@ jobs:
       archive_sha256: ${{ needs.ios.outputs.configured_sha256 }}
       require_connection: ${{ github.event_name == 'workflow_dispatch' && inputs.require_native_connection == true }}
       ios_toolchain: ${{ inputs.ios_toolchain || 'current' }}
+
+  ios-simulator-qa:
+    name: Strict installed iOS simulator QA
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'DruHustle/pasofi' && github.ref == 'refs/heads/codex/pasofi-ios-one-runner-qa'
+      && inputs.require_native_connection == true && inputs.ios_toolchain == 'current'
+    runs-on: macos-26
+    timeout-minutes: 95
+    permissions:
+      contents: read
+    env:
+      VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+      PASOFI_IOS_TOOLCHAIN: current
+      PASOFI_REQUIRE_NATIVE_CONNECTION: 'true'
+      EXPECTED_SOURCE_SHA: ${{ github.sha }}
+    steps:
+    - name: Check out source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - name: Set up Node.js
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      with:
+        node-version: 24.22.1
+        cache: npm
+        cache-dependency-path: pasofi-frontend/mobile/package-lock.json
+    - name: Select and verify the requested Xcode toolchain
+      run: |
+        case "$PASOFI_IOS_TOOLCHAIN" in
+          current) ;;
+          27.2)
+            export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+            test -d "$DEVELOPER_DIR"
+            test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+            test "$(xcrun --sdk iphoneos --show-sdk-version)" = 27.2
+            test "$(xcrun --sdk iphonesimulator --show-sdk-version)" = 27.2
+            printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+            ;;
+          *) echo '::error::Unsupported iOS qualification toolchain'; exit 1 ;;
+        esac
+        xcodebuild -version
+        xcode_major=$(xcodebuild -version | awk '/^Xcode / {split($2, version, "."); print version[1]}')
+        test "$xcode_major" -ge 26
+        xcrun --sdk iphonesimulator --show-sdk-version
+    - name: Verify native customer request and session policy
+      run: |
+        mkdir -p native-build
+        xcrun swiftc -parse-as-library \
+          ios/App/App/CustomerApiPolicy.swift \
+          ios/Tests/CustomerApiPolicyTests.swift \
+          -o "$RUNNER_TEMP/pasofi-customer-policy-tests"
+        "$RUNNER_TEMP/pasofi-customer-policy-tests" | tee native-build/customer-policy-results.txt
+    - name: Install locked web and Capacitor dependencies
+      run: npm ci --no-audit --no-fund
+    - name: Build and sync fresh iOS assets
+      run: |
+        npm run build
+        npx --no-install cap sync ios
+    - name: Resolve pinned Swift packages in an isolated directory
+      timeout-minutes: 20
+      env:
+        GIT_TERMINAL_PROMPT: '0'
+      run: |
+        # Fetch the locked Stripe release without cloning its full binary history.
+        stripe_url=https://github.com/stripe/stripe-ios.git
+        stripe_tag=26.15.1
+        stripe_commit=2f4547639a5aed18d39e4ba44c0ba684dab3161b
+        stripe_mirror=$(mktemp -d "$RUNNER_TEMP/pasofi-stripe-XXXXXX")
+        git init --bare --quiet "$stripe_mirror"
+        git -C "$stripe_mirror" fetch --quiet --depth=1 --no-tags "$stripe_url" "refs/tags/$stripe_tag:refs/tags/$stripe_tag"
+        test "$(git -C "$stripe_mirror" rev-parse "refs/tags/$stripe_tag^{commit}")" = "$stripe_commit"
+        git -C "$stripe_mirror" update-ref refs/heads/pinned "$stripe_commit"
+        git -C "$stripe_mirror" symbolic-ref HEAD refs/heads/pinned
+        # The system Git transport uses this mirror only for the exact upstream URL.
+        # Package.resolved retains its published URL, version and commit.
+        # Bypass the missing shared cache checkout observed during package fetch.
+        # Retry dependency resolution once on its I/O exit code, never compilation.
+        for attempt in 1 2; do
+          swiftpm_directory=$(mktemp -d "$RUNNER_TEMP/pasofi-swiftpm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-XXXXXX")
+          mkdir -p "$swiftpm_directory/SourcePackages" "$swiftpm_directory/Cache"
+          if GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$stripe_mirror.insteadOf" GIT_CONFIG_VALUE_0="$stripe_url" \
+            xcodebuild -resolvePackageDependencies \
+            -project ios/App/App.xcodeproj -scheme App \
+            -clonedSourcePackagesDirPath "$swiftpm_directory/SourcePackages" \
+            -packageCachePath "$swiftpm_directory/Cache" \
+            -disablePackageRepositoryCache -scmProvider system; then
+            printf 'PASOFI_SWIFTPM_DIRECTORY=%s\n' "$swiftpm_directory" >> "$GITHUB_ENV"
+            break
+          else
+            resolve_status=$?
+            if [ "$resolve_status" -ne 74 ] || [ "$attempt" -eq 2 ]; then
+              exit "$resolve_status"
+            fi
+            printf '%s\n' '::warning::Swift package resolution exited 74; retrying once in another fresh directory.'
+          fi
+        done
+        node --input-type=module <<'JS'
+        import fs from 'node:fs';
+        const resolved = JSON.parse(fs.readFileSync('ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'utf8'));
+        const expected = [
+          ['capacitor-swift-pm', 'https://github.com/ionic-team/capacitor-swift-pm.git', '8.6.0', 'e9e932f7748d3b948bc47f5791c761ac5221ec6a'],
+          ['ion-ios-filesystem', 'https://github.com/ionic-team/ion-ios-filesystem.git', '2.0.1', '549c18ad9d9bb70d05df37cc3f6f7aa7f5d0ee52'],
+          ['stripe-ios', 'https://github.com/stripe/stripe-ios.git', '26.15.1', '2f4547639a5aed18d39e4ba44c0ba684dab3161b'],
+        ];
+        if (!Array.isArray(resolved.pins) || resolved.pins.length !== expected.length) throw Error('Unexpected Swift package dependencies');
+        for (const [identity, location, version, revision] of expected) {
+          const pin = resolved.pins.find(value => value.identity === identity);
+          if (pin?.kind !== 'remoteSourceControl' || pin.location !== location || pin.state?.version !== version || pin.state.revision !== revision) throw Error(`Unexpected ${identity} package resolution`);
+        }
+        JS
+        mkdir -p native-build
+        cp ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved native-build/ios-package-resolved.json
+    - name: Compile and retain the HTTPS-configured iPhone simulator Release
+      timeout-minutes: 35
+      id: configured
+      env:
+        VITE_PAMOFI_API_BASE_URL: https://pasofi.mobile.onesa.eu
+      run: |
+        xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator \
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath native-build/ios \
+          -clonedSourcePackagesDirPath "$PASOFI_SWIFTPM_DIRECTORY/SourcePackages" \
+          -packageCachePath "$PASOFI_SWIFTPM_DIRECTORY/Cache" -disablePackageRepositoryCache \
+          -disableAutomaticPackageResolution -scmProvider system CODE_SIGNING_ALLOWED=YES \
+          CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ONLY_ACTIVE_ARCH=NO \
+          PASOFI_SIMULATOR_ENTITLEMENTS="$PWD/ios/Tests/SimulatorKeychain.entitlements" -showBuildTimingSummary build
+        app="native-build/ios/Build/Products/Release-iphonesimulator/App.app"
+        # Simulator securityd reads Xcode's link-time simulated entitlements.
+        # Reject a build that merely carries an after-the-fact signature.
+        xcrun otool -arch arm64 -l "$app/App" | grep -E 'sectname __entitlements' > "$RUNNER_TEMP/pasofi-entitlement-section.txt"
+        codesign --verify --strict "$app"
+        node -e 'const c=require("./"+process.argv[1]+"/capacitor.config.json"); if(c.appId!=="com.onesa.pasofi" || c.plugins?.PasoFiCustomerApi?.origin!=="https://pasofi.mobile.onesa.eu")process.exit(1)' "$app"
+        grep -Fql 'https://pasofi.mobile.onesa.eu' "$app"/public/assets/*.js
+        mkdir -p "$RUNNER_TEMP/pasofi-configured"
+        tar -czf "$RUNNER_TEMP/pasofi-configured/PasoFi-configured-simulator.tar.gz" -C "$(dirname "$app")" App.app
+        echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/pasofi-configured/PasoFi-configured-simulator.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - name: Upload configured simulator Release
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: pasofi-ios-configured-simulator-${{ github.sha }}
+        path: ${{ runner.temp }}/pasofi-configured/PasoFi-configured-simulator.tar.gz
+        retention-days: 3
+        if-no-files-found: error
+        compression-level: 0
+    - name: Verify this runner's configured simulator archive
+      env:
+        ARCHIVE_SHA256: ${{ steps.configured.outputs.sha256 }}
+      run: |
+        check="$RUNNER_TEMP/pasofi-installed-client"
+        archive="$RUNNER_TEMP/pasofi-configured/PasoFi-configured-simulator.tar.gz"
+        test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE_SHA"
+        [[ "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+        mkdir -p "$check/package"
+        printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | shasum -a 256 -c -
+        tar -xzf "$archive" -C "$check/package"
+        xcodebuild -version > "$check/XCODE_VERSION.txt"
+        printf '%s\n' "$PASOFI_IOS_TOOLCHAIN" > "$check/REQUESTED_TOOLCHAIN.txt"
+        printf '%s\n' "$ARCHIVE_SHA256" > "$check/CONFIGURED_ARCHIVE_SHA256.txt"
+    - name: Compile the independent UI test host
+      timeout-minutes: 9
+      run: |
+        check="$RUNNER_TEMP/pasofi-installed-client"
+        if ! ruby -rxcodeproj -e 'exit' >/dev/null 2>&1; then
+          gem install xcodeproj --version 1.27.0 --install-dir "$check/gems" --no-document
+          export GEM_PATH="$check/gems:$(ruby -e 'puts Gem.path.join(":")')"
+        fi
+        ruby scripts/installed-ios-account.rb "$check/test-host" "$PWD/ios/Tests/ConfiguredAccessTests.swift"
+        connection_condition=''
+        if [ "$PASOFI_REQUIRE_NATIVE_CONNECTION" = true ]; then
+          python3 scripts/check-native-connection.py --origin https://pasofi.mobile.onesa.eu
+          connection_condition=PASOFI_REQUIRE_NATIVE_CONNECTION
+        fi
+        xcodebuild build-for-testing -project "$check/test-host/InstalledClient.xcodeproj" -scheme InstalledClient \
+          -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS="$connection_condition" \
+          CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -derivedDataPath "$check/test-build"
+    - name: Boot iPhone simulator and install the exact packaged application
+      timeout-minutes: 12
+      run: |
+        check="$RUNNER_TEMP/pasofi-installed-client"
+        xcrun simctl list runtimes -j > "$check/SIMULATOR_RUNTIMES.json"
+        xcrun simctl list devices available -j > "$check/SIMULATOR_DEVICES.json"
+        device=$(python3 - "$check" <<'PY'
+        import json, os, pathlib, sys
+        check = pathlib.Path(sys.argv[1])
+        devices = json.loads((check / 'SIMULATOR_DEVICES.json').read_text())['devices']
+        requested = os.environ['PASOFI_IOS_TOOLCHAIN']
+        for runtime, candidates in sorted(devices.items(), reverse=True):
+            if '.iOS-' not in runtime or (requested == '27.2' and runtime != 'com.apple.CoreSimulator.SimRuntime.iOS-27-2'):
+                continue
+            for device in candidates:
+                if not device['isAvailable'] or not device['name'].startswith('iPhone'):
+                    continue
+                if requested == '27.2' and device['name'] != 'iPhone 17':
+                    continue
+                (check / 'SIMULATOR_SELECTION.json').write_text(json.dumps({'runtime': runtime, 'device': device}, indent=2) + '\n')
+                print(device['udid'])
+                raise SystemExit(0)
+        raise SystemExit('No available iPhone matches the requested iOS qualification runtime')
+        PY
+        )
+        xcrun simctl boot "$device" || xcrun simctl list devices booted | grep -F "$device"
+        xcrun simctl bootstatus "$device" -b
+        echo "PASOFI_SIMULATOR=$device" >> "$GITHUB_ENV"
+        xcrun simctl install "$device" "$RUNNER_TEMP/pasofi-installed-client/package/App.app"
+        xcrun simctl launch "$device" com.onesa.pasofi
+    - name: Observe native account, navigation, Home and read-only purchase layouts
+      timeout-minutes: 11
+      run: |
+        check="$RUNNER_TEMP/pasofi-installed-client"
+        runs=("$check"/test-build/Build/Products/*.xctestrun)
+        test "${#runs[@]}" -eq 1
+        printf '%s\n' "$EXPECTED_SOURCE_SHA" > "$check/INSTALLED_SOURCE_SHA.txt"
+        xcodebuild test-without-building -xctestrun "${runs[0]}" -destination "platform=iOS Simulator,id=$PASOFI_SIMULATOR" \
+          -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 240 \
+          -resultBundlePath "$check/InstalledClient.xcresult" | tee "$check/installed-tests.log"
+        grep -Fq 'PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED' "$check/installed-tests.log"
+        grep -Eq 'PASOFI_NATIVE_ONESA_ISSUER_(CONSENT|FORM)_OBSERVED host=auth[.]onesa[.]eu' "$check/installed-tests.log"
+        grep -Fq 'PASOFI_NATIVE_ONESA_CANCELLATION_CONFIRMED' "$check/installed-tests.log"
+        grep -Fq 'PASOFI_NATIVE_PUBLIC_LOCATIONS_CONFIRMED' "$check/installed-tests.log"
+    - name: Export installed UI attachments for visual review
+      if: always()
+      run: |
+        check="$RUNNER_TEMP/pasofi-installed-client"
+        if [ -d "$check/InstalledClient.xcresult" ]; then
+          xcrun xcresulttool export attachments --path "$check/InstalledClient.xcresult" --output-path "$check/attachments"
+        fi
+    - name: Retain source-bound installed UI observations
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: pasofi-ios-installed-observations-${{ github.event.pull_request.head.sha || github.sha }}
+        path: |
+          ${{ runner.temp }}/pasofi-installed-client/InstalledClient.xcresult
+          ${{ runner.temp }}/pasofi-installed-client/attachments
+          ${{ runner.temp }}/pasofi-installed-client/INSTALLED_SOURCE_SHA.txt
+          ${{ runner.temp }}/pasofi-installed-client/XCODE_VERSION.txt
+          ${{ runner.temp }}/pasofi-installed-client/REQUESTED_TOOLCHAIN.txt
+          ${{ runner.temp }}/pasofi-installed-client/SIMULATOR_*.json
+          ${{ runner.temp }}/pasofi-installed-client/CONFIGURED_ARCHIVE_SHA256.txt
+          ${{ runner.temp }}/pasofi-installed-client/installed-tests.log
+        if-no-files-found: warn
+        retention-days: 3
