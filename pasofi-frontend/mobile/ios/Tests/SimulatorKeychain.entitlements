@@ -2,7 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Only the independently signed simulator build uses this fixture.
+	     Its HTTPS callback must match the app identifier in the public AASA. -->
 	<key>application-identifier</key>
-	<string>ONESASIM01.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<string>YSD6XK5CLU.$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:pasofi.mobile.onesa.eu</string>
+		<string>webcredentials:pasofi.mobile.onesa.eu</string>
+	</array>
 </dict>
 </plist>

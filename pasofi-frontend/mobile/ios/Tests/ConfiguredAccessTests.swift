@@ -427,6 +427,112 @@ final class ConfiguredAccessTests: XCTestCase {
         if connected { observePurchaseChoices(app, baseline: baseline) }
     }
 
+    @MainActor func testInstalledOnesaSignInLaunch() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
+        if app.state != .runningForeground { app.activate() }
+        guard returnHome(app) else { return }
+        let account = button(app, "My PasoFi")
+        guard show(account, in: app, towardTop: true) else {
+            XCTFail("The installed app did not offer My PasoFi")
+            return
+        }
+        account.tap()
+        let signIn = button(app, "Sign in")
+        guard signIn.waitForExistence(timeout: 25) else {
+            #if PASOFI_REQUIRE_NATIVE_CONNECTION
+            XCTFail("The published native account did not offer Sign in")
+            return
+            #else
+            throw XCTSkip("The public native sign-in entry is unavailable on this simulator")
+            #endif
+        }
+        guard show(signIn, in: app) else { XCTFail("The account Sign in control could not be tapped"); return }
+        signIn.tap()
+        let modalReady = text(app, "PasoFi will reopen this screen when you sign in.", exact: true)
+        guard modalReady.waitForExistence(timeout: 20), show(signIn, in: app), signIn.isEnabled else {
+            capture(app, "PasoFi sign-in modal did not become ready")
+            XCTFail("The installed sign-in modal did not offer its enabled Sign in control")
+            return
+        }
+        signIn.tap()
+
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let authSheet = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let issuer = "auth.onesa.eu"
+        // The configured simulator product is named App in Apple's system
+        // dialog. A distributed product can display its PasoFi name instead.
+        let consent = NSPredicate(format: "label MATCHES[c] %@",
+            #"^[“"]?(?:PasoFi|App)[”"]?\s+Wants\s+to\s+Use\s+[“"]?auth[.]onesa[.]eu[”"]?\s+to\s+Sign\s+In$"#)
+        let issuerAddress = NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", issuer, issuer)
+        let fallback = app.links.matching(NSPredicate(format: "label ==[c] %@", "Open PasoFi on the web")).firstMatch
+        let failure = text(app, "The sign-in page could not be opened.", exact: true)
+
+        func observeCancellation() {
+            let status = text(app, "Sign-in cancelled.", exact: true)
+            guard status.waitForExistence(timeout: 12), modalReady.exists, signIn.isEnabled,
+                  visible(signIn, in: app), !fallback.exists, !failure.exists else {
+                capture(app, "PasoFi sign-in cancellation did not return to a retryable screen")
+                XCTFail("Cancelling the iOS auth sheet did not restore the enabled PasoFi sign-in control")
+                return
+            }
+            capture(app, "PasoFi sign-in after the Onesa sheet was dismissed")
+            print("PASOFI_NATIVE_ONESA_CANCELLATION_CONFIRMED; the installed app can retry sign-in.")
+        }
+
+        let deadline = Date().addingTimeInterval(30)
+        repeat {
+            // The system consent prompt can belong to SpringBoard or the app.
+            // Its exact issuer and two actions distinguish it from a web fallback.
+            for owner in [springboard, app] {
+                let prompt = owner.staticTexts.matching(consent).firstMatch
+                guard prompt.exists else { continue }
+                let cancel = button(owner, "Cancel")
+                let allow = button(owner, "Continue")
+                guard cancel.exists && allow.exists && cancel.isHittable else { continue }
+                capture(app, "Onesa system consent for auth.onesa.eu before authentication")
+                cancel.tap()
+                print("PASOFI_NATIVE_ONESA_ISSUER_CONSENT_OBSERVED host=auth.onesa.eu; consent dismissed without signing in.")
+                observeCancellation()
+                return
+            }
+            // The embedded auth sheet may have a foreground accessibility owner
+            // distinct from the app. Require issuer chrome plus a hosted form.
+            for owner in [safari, authSheet, app] where owner.state == .runningForeground {
+                let address = owner.descendants(matching: .any).matching(issuerAddress).firstMatch
+                guard address.exists else { continue }
+                let fields = owner.webViews.firstMatch
+                guard fields.exists,
+                      fields.textFields.matching(NSPredicate(format: "label ==[c] %@ OR label ==[c] %@", "Email address", "Email")).firstMatch.exists
+                        || fields.secureTextFields.firstMatch.exists else { continue }
+                capture(owner, "Onesa issuer form before entering credentials")
+                print("PASOFI_NATIVE_ONESA_ISSUER_FORM_OBSERVED host=auth.onesa.eu; no credentials entered or submitted.")
+                guard let close = ["Cancel", "Done"].map({ button(owner, $0) })
+                    .first(where: { $0.exists && $0.isHittable }) else {
+                    XCTFail("The iOS authentication sheet did not expose a dismissal control")
+                    return
+                }
+                close.tap()
+                observeCancellation()
+                return
+            }
+            if app.state == .runningForeground && failure.exists && fallback.exists && fallback.isHittable {
+                capture(app, "PasoFi web fallback after native sign-in launch failure")
+                print("PASOFI_NATIVE_ONESA_WEB_FALLBACK_OBSERVED; native issuer launch was not observed.")
+                #if PASOFI_REQUIRE_NATIVE_CONNECTION
+                XCTFail("The installed PasoFi app fell back to the web instead of opening native Onesa sign-in")
+                return
+                #else
+                throw XCTSkip("The expected web fallback is visible. This simulator has not qualified native issuer launch.")
+                #endif
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        } while Date() < deadline
+
+        capture(app, "PasoFi sign-in launch remained unqualified")
+        XCTFail("Tapping enabled Sign in did not show the exact issuer consent, its hosted form, or the labelled web fallback")
+    }
+
     @MainActor func testHomeAndAccountNavigationLayout() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
         if app.state != .runningForeground { app.activate() }
