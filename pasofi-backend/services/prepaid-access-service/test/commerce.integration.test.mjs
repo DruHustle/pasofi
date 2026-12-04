@@ -35,7 +35,7 @@ async function setup(options={}){
  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:`http://127.0.0.1:${server.address().port}`,INTERNAL_IDENTITY_SECRET:identitySecret,INTERNAL_DELIVERY_SECRET:deliverySecret,PUBLIC_ORIGIN:origin,PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:'false',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PAMOFI_AGENT_COMMISSION_BPS:'1000',PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_MODE:'mock',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_SMS_DELIVERY_ENABLED:'false',...(options.env??{})};
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);const app=buildApp();
  const call=(method,path,body,who='admin',key=randomUUID())=>app.inject({method,url:path,headers:{origin,cookie:who.startsWith('customer')?`customer=${who==='customer2'?'other':'main'}`:`staff=${who}`,'idempotency-key':key},...(body===undefined?{}:{payload:body})});
- async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[site,otherSite]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+ async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent,support]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  await call('POST','/v1/admin/sites',{id:site,name:options.siteName??'Test site one'});await call('POST','/v1/admin/sites',{id:otherSite,name:'Test site two'});if(options.shifts!==false&&env.PAMOFI_COMMERCE_ENABLED==='true'){for(const who of ['agent','other'])for(const siteId of staff[who].siteIds){const opened=await call('POST','/v1/staff/cash-shifts',{siteId,currency:'USD',openingMinor:0},who);assert.equal(opened.statusCode,201);}}return {pool,app,call,cleanup,site,otherSite,customer,otherCustomer,admin,agent,otherAgent,support,staff,targetIdentity};
 }
 test('a global sales pause preserves exact retries and private paid receipts without issuing new vouchers',{skip:!url},async()=>{
@@ -65,7 +65,7 @@ test('a global sales pause preserves exact retries and private paid receipts wit
   const recovered=await retry(key);assert.equal(recovered.statusCode,200);assert.deepEqual(recovered.json().sale,sale);assert.equal(recovered.json().replayed,true);
   assert.equal((await retry(key,{...payload,bundleId:'flex'})).json().error,'idempotency_conflict');
   assert.equal((await retry(randomUUID())).json().error,'sale_not_recorded');
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2',[f.agent,f.site])).rows[0].quantity,1);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1',[f.agent])).rows[0].quantity,1);
   assert.equal((await paused.inject({method:'POST',url:'/v1/vouchers/redeem',headers:{origin,cookie:'customer=main'},payload:{code:receipt.voucher.code}})).statusCode,404);
 
   // A separately approved voucher recovery gate does not reopen sales, stock,
@@ -170,7 +170,7 @@ test('pausing a sales location blocks new cash sales but preserves paid receipt 
   const retry=await f.call('POST','/v1/staff/sales',body,'agent',key);assert.equal(retry.statusCode,200);assert.equal(retry.json().replayed,true);assert.equal(retry.json().sale.id,sale.sale.id);assert.equal(retry.json().invoice.id,sale.invoice.id);
   assert.equal((await f.call('GET','/v1/staff/sites',undefined,'agent')).json().sites.some(site=>site.id===f.site),false);
   const history=(await f.call('GET','/v1/staff/sales',undefined,'agent')).json().sales;assert.equal(history.length,1);assert.equal(history[0].id,sale.sale.id);
-  assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'agent')).json().inventory.find(row=>row.siteId===f.site).quantity,1);
+  assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'agent')).json().inventory.find(row=>row.bundleId==='mini').quantity,1);
   const receipt=await f.call('GET',`/v1/staff/sales/${sale.sale.id}/receipt`,undefined,'agent');assert.equal(receipt.statusCode,200);
   assert.equal((await f.call('GET',`/v1/staff/invoices/${sale.invoice.id}/pdf`,undefined,'agent')).statusCode,200);
   const privateReceipt=await f.call('GET',`/v1/receipt-pairings/${first.id}`,undefined,'customer');assert.equal(privateReceipt.statusCode,200);
@@ -192,7 +192,7 @@ test('a new cash sale waits for a concurrent location pause and cannot sell usin
   while(Date.now()<deadline){const waiting=await f.pool.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND $1::int=ANY(pg_blocking_pids(pid))',[pid]);if(waiting.rows[0].n>0){observed=true;break;}await new Promise(resolve=>setTimeout(resolve,10));}
   assert.equal(observed,true,'new sale must wait on the sales location status lock');await blocker.query('COMMIT');
   const response=await pending;pending=null;assert.equal(response.statusCode,409);assert.equal(response.json().error,'cash_sale_site_unavailable');
-  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM agent_sales WHERE site_id=$1',[f.site])).rows[0].n,0);assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2',[f.agent,f.site])).rows[0].quantity,1);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM agent_sales WHERE site_id=$1',[f.site])).rows[0].n,0);assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1',[f.agent])).rows[0].quantity,1);
  }finally{await blocker.query('ROLLBACK');blocker.release();if(pending)await Promise.allSettled([pending]);await f.cleanup();}
 });
 test('withdrawing a bundle blocks a concurrent cash sale and preserves paid receipt recovery', {skip:!url,timeout:15000}, async()=>{
@@ -227,7 +227,7 @@ test('withdrawing a bundle blocks a concurrent cash sale and preserves paid rece
   assert.equal(replay.statusCode,200);
   assert.deepEqual(replay.json().invoice,sold.json().invoice);
   assert.equal(replay.json().sale.id,sold.json().sale.id);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,bundleId])).rows[0].quantity,1);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,bundleId])).rows[0].quantity,1);
   assert.equal((await f.pool.query('SELECT sale_id FROM receipt_pairings WHERE id=$1',[second.id])).rows[0].sale_id,null);
  } finally {
   await blocker.query('ROLLBACK');
@@ -251,7 +251,8 @@ test('administrators can onboard agents and allocate scoped stock while commerce
   assert.equal((await f.call('GET','/v1/admin/bundles',undefined,'agent')).statusCode,403);
   assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'support')).statusCode,200);
   assert.equal((await f.call('GET','/v1/staff/sales',undefined,'agent')).statusCode,200);
-  assert.deepEqual((await f.call('GET','/v1/staff/sites',undefined,'agent')).json().sites.map(s=>s.id),[f.site]);
+  // Agents work at any enabled physical site, not only their identity assignment.
+  {const ids=(await f.call('GET','/v1/staff/sites',undefined,'agent')).json().sites.map(s=>s.id);assert.ok(ids.includes(f.site)&&ids.includes(f.otherSite),ids.join());}
   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.otherSite]);
   assert.equal((await f.call('GET','/v1/staff/sites')).json().sites.find(s=>s.id===f.otherSite).enabled,false);
   assert.equal((await f.call('GET','/v1/staff/sites',undefined,'other')).json().sites.some(s=>s.id===f.otherSite),false);
@@ -274,8 +275,9 @@ test('administrators can onboard agents and allocate scoped stock while commerce
   f.staff.admin.mfaVerified=false;assert.equal((await f.call('POST','/v1/admin/inventory/allocations',allocation)).statusCode,503);f.staff.admin.mfaVerified=true;
   assert.equal((await f.call('POST','/v1/admin/inventory/allocations',allocation,'admin',key)).statusCode,201);
   assert.equal((await f.call('POST','/v1/admin/inventory/allocations',allocation,'admin',key)).json().replayed,true);
-  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',{...allocation,siteId:f.otherSite})).statusCode,409);
-  assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'agent')).json().inventory.find(i=>i.bundleId==='mini').quantity,1);
+  // Stock belongs to the agent: a site sent by an older client is accepted and ignored.
+  {const any=await f.call('POST','/v1/admin/inventory/allocations',{...allocation,siteId:f.otherSite});assert.equal(any.statusCode,201,any.body);assert.equal((await f.pool.query('SELECT site_id FROM inventory_allocations WHERE id=$1',[any.json().allocationId])).rows[0].site_id,null);}
+  assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'agent')).json().inventory.find(i=>i.bundleId==='mini').quantity,2);
   assert.equal((await f.call('GET','/v1/staff/inventory',undefined,'other')).json().inventory.length,0);
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id WHERE s.site_id=$1',[f.site])).rows[0].n,0);
   assert.equal((await f.call('POST','/v1/staff/sales',{},'agent')).statusCode,404);
@@ -398,7 +400,7 @@ test('allocation replay survives target changes and new rejected allocations do 
   const unavailable=await f.call('POST','/v1/admin/inventory/allocations',{...body,bundleId:'not-published-for-test'});
   assert.equal(unavailable.statusCode,409);assert.equal(unavailable.json().error,'site_or_bundle_unavailable');
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM inventory_allocations WHERE actor_id=$1',[f.admin])).rows[0].n,1);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,'mini'])).rows[0].quantity,2);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,2);
  }finally{await f.cleanup();}
 });
 test('allocation identity outages never claim ineligibility and committed retries bypass target lookups',{skip:!url},async()=>{
@@ -424,11 +426,11 @@ test('allocation identity outages never claim ineligibility and committed retrie
    assert.equal(replay.statusCode,200);assert.equal(replay.json().allocationId,committed.json().allocationId);assert.equal(replay.json().replayed,true);assert.equal(f.targetIdentity.requests,requests);
   }
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM inventory_allocations WHERE actor_id=$1',[f.admin])).rows[0].n,1);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,'mini'])).rows[0].quantity,2);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,2);
   f.targetIdentity.response=null;
   const recovered=await f.call('POST','/v1/admin/inventory/allocations',body,'admin',pendingKey);assert.equal(recovered.statusCode,201);
   assert.equal((await f.call('POST','/v1/admin/inventory/allocations',body,'admin',pendingKey)).json().allocationId,recovered.json().allocationId);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,'mini'])).rows[0].quantity,4);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,4);
  }finally{await f.cleanup();}
 });
 test('saved order lookup is exact, owner-scoped and read-only while checkout and its bundle are unavailable',{skip:!url},async()=>{
@@ -481,7 +483,7 @@ test('approved roles and site scopes protect inventory, immutable sales and priv
   assert.equal((await f.call('POST','/v1/receipt-pairings',{bundleId:'mini',siteId:f.site},'customer',pairingKey)).json().pairing.code,paired.pairing.code);
   assert.equal((await f.call('GET',`/v1/receipt-pairings/${paired.pairing.id}`,undefined,'customer2')).statusCode,404);
   const payload={siteId:f.site,bundleId:'mini',delivery:'receipt',pairingCode:paired.pairing.code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}};
-  assert.equal((await f.call('POST','/v1/staff/sales',{...payload,siteId:f.otherSite},'agent')).statusCode,403);
+  {const elsewhere=await f.call('POST','/v1/staff/sales',{...payload,siteId:f.otherSite},'agent');assert.equal(elsewhere.statusCode,409,elsewhere.body);assert.notEqual(elsewhere.json().error,'site_forbidden');}
   assert.equal((await f.call('POST','/v1/staff/sales',payload,'support')).statusCode,403);
   assert.equal((await f.app.inject({method:'POST',url:'/v1/staff/sales',headers:{cookie:'staff=agent',origin:'https://foreign.example','idempotency-key':randomUUID()},payload})).statusCode,403);
   const key=randomUUID(),sales=await Promise.all(Array.from({length:6},()=>f.call('POST','/v1/staff/sales',payload,'agent',key)));
@@ -702,7 +704,7 @@ test('cash references bind server-priced terms and location, enforce lookup scop
   const allocation=await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,siteId:f.site,bundleId:'mini',quantity:1,reason:'Verify the assigned cashier can accept this payment'});
   assert.equal(allocation.statusCode,201);
   const lookup=await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.site},'agent');assert.equal(lookup.statusCode,200);assert.deepEqual(lookup.json().quote,pair.quote);assert.equal(lookup.json().customerId,undefined);assert.equal(lookup.json().code,undefined);assert.equal(lookup.headers['cache-control'],'no-store');
-  assert.equal((await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.otherSite},'agent')).statusCode,403);
+  assert.equal((await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.otherSite},'agent')).statusCode,404);
   assert.equal((await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.otherSite},'other')).statusCode,404);
   assert.equal((await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.site},'customer')).statusCode,401);
   assert.equal((await f.call('POST','/v1/receipt-pairings',{...payload,siteId:f.otherSite},'customer',key)).json().error,'idempotency_conflict');
@@ -732,13 +734,14 @@ test('a bundle-only cash reference records the authorizing agent and selling loc
   const receiptPath=`/v1/receipt-pairings/${pairing.id}`;
   assert.equal((await f.call('GET',receiptPath,undefined,'customer2')).statusCode,404);
   const lookup=(siteId,who)=>f.call('POST','/v1/staff/cash-references/lookup',{siteId,code:pairing.code},who);
-  assert.equal((await lookup(f.otherSite,'agent')).statusCode,403);
+  assert.equal((await lookup(f.otherSite,'agent')).statusCode,409);
   assert.equal((await lookup(f.site,'agent')).json().quote.siteName,'Kuwadzana');
   const verified=await lookup(f.otherSite,'other');
   assert.equal(verified.statusCode,200,verified.body);
   assert.deepEqual(verified.json().quote,{...pairing.quote,siteId:f.otherSite,siteName:'Goromonzi'});
   const sell=(siteId,who,code=pairing.code,key=randomUUID())=>f.call('POST','/v1/staff/sales',{siteId,bundleId:'mini',delivery:'receipt',pairingCode:code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}},who,key);
-  assert.equal((await sell(f.otherSite,'agent')).statusCode,403);
+  // The reference is already bound to the other agent's in-flight lookup site; any agent may try, the pairing decides.
+  assert.notEqual((await sell(f.otherSite,'agent')).statusCode,403);
   const sold=await sell(f.otherSite,'other',pairing.code,saleKey);assert.equal(sold.statusCode,201,sold.body);
   const sale=sold.json().sale;
   assert.equal(sale.agentId,f.otherAgent);assert.equal(sale.siteId,f.otherSite);assert.equal(sale.siteName,'Goromonzi');
@@ -757,7 +760,7 @@ test('a bundle-only cash reference records the authorizing agent and selling loc
   const results=await Promise.all([sell(f.site,'agent',raced.code),sell(f.otherSite,'other',raced.code)]);
   assert.deepEqual(results.map(result=>result.statusCode).sort(),[201,409]);
   assert.equal(results.find(result=>result.statusCode===409).json().error,'pairing_unavailable');
-  const stock=await f.pool.query('SELECT sum(quantity)::int AS quantity FROM agent_site_inventory WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
+  const stock=await f.pool.query('SELECT sum(quantity)::int AS quantity FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[[f.agent,f.otherAgent]]);
   assert.equal(stock.rows[0].quantity,2);
  } finally {await f.cleanup();}
 });
@@ -838,7 +841,7 @@ test('cash shifts enforce opening, retain immutable counts, and recover sales af
  try{
   const opening={siteId:f.site,currency:'USD',openingMinor:100},openKey=randomUUID();
   assert.equal((await f.call('POST','/v1/staff/cash-shifts',opening,'customer')).statusCode,401);
-  assert.equal((await f.call('POST','/v1/staff/cash-shifts',{...opening,siteId:f.otherSite},'agent')).statusCode,403);
+  assert.equal((await f.call('POST','/v1/staff/cash-shifts',{...opening,siteId:f.otherSite},'support')).statusCode,403);
   await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,siteId:f.site,bundleId:'mini',quantity:2,reason:'Cash shift accounting integration'});
   const reference=(await f.call('POST','/v1/receipt-pairings',{bundleId:'mini',siteId:f.site},'customer')).json().pairing;
   const sale={siteId:f.site,bundleId:'mini',delivery:'receipt',pairingCode:reference.code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}},saleKey=randomUUID();
@@ -1009,10 +1012,8 @@ test('paused sales allow the issuing agent to settle approved refunds without re
   assert.equal((await f.call('POST',shifts,normal,'agent')).json().error,'site_unavailable');
   assert.equal((await f.call('POST',shifts,refundShift,'other')).json().error,'refund_not_approved');
   assert.equal((await f.call('POST',shifts,{...refundShift,currency:'EUR'},'agent')).json().error,'refund_not_approved');
-  f.staff.agent.siteIds=[];
-  assert.deepEqual(await options('agent'),[]);
-  assert.equal((await f.call('POST',shifts,refundShift,'agent')).statusCode,403);
-  f.staff.agent.siteIds=[f.site];
+  // An agent's identity site assignment no longer limits where they work, so
+  // clearing it neither hides nor blocks their own approved refund here.
 
   process.env.PAMOFI_COMMERCE_ENABLED='false';
   paused=buildApp();
@@ -1072,10 +1073,10 @@ test('explicit paper cash receipt needs no customer app, keeps cash/stock guards
   const wrongCash=await f.call('POST','/v1/staff/sales',{...payload,payment:{...payload.payment,amountMinor:100}},'agent');assert.equal(wrongCash.json().error,'cash_amount_mismatch');
   for(const extra of [{phone:'263771234567'},{pairingCode:'ABCDEFGHJK'}])assert.equal((await f.call('POST','/v1/staff/sales',{...payload,...extra},'agent')).statusCode,400);
   assert.equal((await f.call('POST','/v1/staff/sales',{...payload,delivery:'receipt'},'agent')).statusCode,400,'paired receipt default still requires a customer pairing');
-  assert.equal((await f.call('POST','/v1/staff/sales',{...payload,siteId:f.otherSite},'agent')).statusCode,403);
+  {const elsewhere=await f.call('POST','/v1/staff/sales',{...payload,siteId:f.otherSite},'agent');assert.equal(elsewhere.statusCode,409,elsewhere.body);assert.notEqual(elsewhere.json().error,'site_forbidden');}
   const response=await f.call('POST','/v1/staff/sales',payload,'agent',key);assert.equal(response.statusCode,201,response.body);
   const sale=response.json().sale;assert.equal(sale.delivery,'paper');assert.equal(response.json().voucher,undefined);assert.equal(response.json().code,undefined);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,'mini'])).rows[0].quantity,1);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,1);
   const persisted=(await f.pool.query('SELECT channel,paired_customer_id FROM agent_sale_deliveries WHERE sale_id=$1',[sale.id])).rows[0];assert.deepEqual(persisted,{channel:'paper',paired_customer_id:null});
   assert.equal((await f.pool.query('SELECT count(*)::integer AS count FROM paid_invoices WHERE sale_id=$1',[sale.id])).rows[0].count,1);
   const path=`/v1/staff/sales/${sale.id}/receipt`;
@@ -1145,7 +1146,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,1);
   assert.equal((await f.pool.query('SELECT id FROM receipt_pairings WHERE customer_id=$1',[f.customer])).rowCount,0);
   assert.equal((await f.pool.query('SELECT id FROM agent_sales WHERE agent_id=$1',[f.agent])).rowCount,0);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,bundleId])).rows[0].quantity,2);
   process.env.PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED='true';
   assert.equal((await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.otherSite},'customer')).json().error,'time_only_site_unavailable');
   const cancellable=(await f.call('POST','/v2/receipt-pairings',{bundleId,siteId:f.site},'customer')).json().pairing;
@@ -1159,7 +1160,7 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
    const pairing=paired.json().pairing;assert.equal(pairing.quote.allowanceType,'time_only');assert.equal(pairing.quote.byteLimit,null);assert.equal(pairing.quote.siteId,null);
   const saleKey=randomUUID(),payload={siteId:f.site,bundleId,pairingCode:pairing.code,delivery:'receipt',payment:{method:'cash',confirmed:true,amountMinor:75,currency:'USD'}};
   assert.equal((await f.call('POST','/v1/staff/sales',payload,'agent',saleKey)).statusCode,426);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE site_id=$1 AND bundle_id=$2',[f.site,bundleId])).rows[0].quantity,2);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,bundleId])).rows[0].quantity,2);
   const sold=await f.call('POST','/v2/staff/sales',payload,'agent',saleKey);assert.equal(sold.statusCode,201,sold.body);
   const sale=sold.json().sale;assert.equal(sale.allowanceType,'time_only');assert.equal(sale.byteLimit,null);
   const receipt=(await f.call('GET',`/v2/receipt-pairings/${pairing.id}`,undefined,'customer')).json().receipt;

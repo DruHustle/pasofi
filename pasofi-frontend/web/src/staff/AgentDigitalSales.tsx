@@ -5,7 +5,7 @@ import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleDuration, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
 import { sellingSiteId } from './selling-site';
 
-type Stock = { siteId: string; bundleId: string; quantity: number };
+type Stock = { bundleId: string; quantity: number };
 type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
 type Checkout = {
   id: string; orderId: string | null; quote: Quote; createdAt: string; expiresAt: string; paidAt: string | null;
@@ -62,7 +62,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   const active = (expected: string) => mounted.current && ownerRef.current === expected;
   const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId);
   const product = products.find(item => item.id === bundleId);
-  const available = stock.find(item => item.siteId === siteId && item.bundleId === bundleId)?.quantity ?? 0;
+  const available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
   function clearPrivateView(error: unknown, expected: string) {
     if (!active(expected)) return;
     if (error instanceof ApiError && [401, 403].includes(error.status)) { selected.current = null; setCurrent(null); setHandoff(null); setRows([]); }
