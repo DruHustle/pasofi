@@ -192,6 +192,7 @@ async function savedCheckout(page: Page, checkoutEnabled: boolean, exactLookup =
     if (route.request().method() !== 'GET') return route.fallback();
     if (url.pathname === '/api/session') return json(route, { customerId: owner });
     if (url.pathname === '/api/access') return json(route, { customerId: owner, entitlements: [], hasMore: false, nextOffset: null });
+    if (url.pathname === '/api/usage' && url.searchParams.get('view') === 'activity') return json(route, accountActivity(owner));
     if (url.pathname === '/api/orders') {
       expect(url.searchParams.get('requestKey')).toBe(requestKey);
       return json(route, { customerId: owner, ...(exactLookup ? { lookupKey: requestKey } : {}), orders: [savedOrder] });
@@ -217,6 +218,19 @@ for (const checkoutEnabled of [true, false]) {
     expect(mutations).toEqual([]);
   });
 }
+
+test('a saved checkout leaves an opened History screen in place and links back to checkout', async ({ page }) => {
+  const mutations = await savedCheckout(page, true);
+  await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  const resume = page.getByRole('button', { name: /Your checkout is saved/ });
+  await expect(resume).toBeVisible();
+  await expect(page).toHaveURL(/#history$/);
+  await resume.click();
+  await expect(page).toHaveURL(/#checkout\?bundle=retired$/);
+  await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toBeVisible();
+  expect(mutations).toEqual([]);
+});
 
 test('a legacy or mismatched order-list response cannot restore an unrelated purchase', async ({ page }) => {
   const mutations = await savedCheckout(page, false, false);
@@ -265,7 +279,7 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
       await expect.poll(() => delayedStarted).toBe(true);
       await page.getByRole('button', { name: 'Check saved checkout status', exact: true }).click();
     } else {
-      await page.getByRole('button', { name: 'Close an expired unused quote', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true }).click();
       await expect.poll(() => delayedStarted).toBe(true);
       const navigation = page.getByRole('navigation', { name: 'Main navigation' });
       await navigation.getByRole('button', { name: 'Bundles', exact: true }).click();

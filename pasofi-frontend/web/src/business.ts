@@ -78,6 +78,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     voucher_unavailable: 'This voucher is expired, replaced, or unavailable. Ask the selling agent to review the receipt.',
     quote_still_valid: 'The quote is still valid. Review its terms or check payment status; no purchase retry details were discarded.',
     payment_attempt_exists: 'A payment attempt already exists for this order. Check its verified status; the saved purchase is preserved and no new charge was started.',
+    payment_in_progress: 'This payment has already started, so it cannot be cancelled. Check its verified status; you will not be charged twice.',
     order_not_payable: 'This order cannot begin payment. Check its verified status, or ask the service to close an expired unused quote.',
     pairing_unavailable: 'The pairing code is invalid, expired or already used. Ask the customer for a new private pairing code.',
     refund_payout_pending: 'A cash refund is reserved against this shift. Complete its cash return before closing the shift.',
