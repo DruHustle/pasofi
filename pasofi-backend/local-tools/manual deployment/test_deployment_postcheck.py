@@ -223,12 +223,19 @@ class PostcheckTests(unittest.TestCase):
         self.assertIn("baseline_flags_changed", result["problems"])
 
     def test_systemd_success_default_without_prior_exit_is_not_a_successful_run(self):
-        self.host.timer_override["pamofi-restore-drill.service"] = {"ExecMainExitTimestampMonotonic": "0", "ExecMainCode": "0"}
+        self.host.timer_override["pasofi-restore-drill.service"] = {"ExecMainExitTimestampMonotonic": "0", "ExecMainCode": "0"}
         result = self.collect()
-        timer = next(item for item in result["timers"] if item["timer"] == "pamofi-restore-drill.timer")
+        timer = next(item for item in result["timers"] if item["timer"] == "pasofi-restore-drill.timer")
         self.assertEqual(timer["last_run"], "not_run")
         self.assertEqual(timer["qualification"], "status_only")
         self.assertIn("timer_observation_incomplete", result["problems"])
+
+    def test_existing_restore_timer_is_observed_during_namespace_transition(self):
+        self.host.timer_override["pasofi-restore-drill.timer"] = {"LoadState": "not-found"}
+        result = self.collect()
+        observed = next(item for item in result["timers"] if item["timer"] == "pamofi-restore-drill.timer")
+        self.assertEqual(observed["last_run"], "succeeded")
+        self.assertTrue(result["software_checks_passed"])
 
     def test_unrelated_project_and_duplicate_inventory_are_rejected(self):
         self.host.rows[0]["Config"]["Labels"][postcheck.LABEL + "project"] = "foreign"

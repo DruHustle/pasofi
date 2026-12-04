@@ -3,8 +3,17 @@ set -euo pipefail
 umask 077
 tmp=$(mktemp -d /tmp/pamofi-alert-units.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+backup_unit='pasofi-backup@.service'
+restore_unit=pasofi-restore-drill.service
+if [ ! -e "/etc/systemd/system/$backup_unit" ] && [ -e '/etc/systemd/system/pamofi-backup@.service' ]; then
+  backup_unit='pamofi-backup@.service'
+fi
+if [ ! -e "/etc/systemd/system/$restore_unit" ] && [ -e /etc/systemd/system/pamofi-restore-drill.service ]; then
+  restore_unit=pamofi-restore-drill.service
+fi
+monitored_units=("$backup_unit" "$restore_unit" pamofi-cert-renew.service)
 for p in /usr/local/sbin/pamofi-send-alert /usr/local/sbin/pamofi-health-check /etc/systemd/system/pamofi-alert@.service /etc/systemd/system/pamofi-health.service /etc/systemd/system/pamofi-health.timer; do [ ! -e "$p" ] || { echo "Existing PamoFi alert file; refusing overwrite: $p" >&2; exit 1; }; done
-for unit in 'pamofi-backup@.service' pamofi-restore-drill.service pamofi-cert-renew.service; do [ ! -e "/etc/systemd/system/$unit.d/pamofi-alert.conf" ] || { echo "Existing PamoFi alert drop-in; refusing overwrite." >&2; exit 1; }; done
+for unit in "${monitored_units[@]}"; do [ ! -e "/etc/systemd/system/$unit.d/pamofi-alert.conf" ] || { echo "Existing PamoFi alert drop-in; refusing overwrite." >&2; exit 1; }; done
 cat > "$tmp/pamofi-send-alert" <<'EOF'
 #!/bin/bash
 set -euo pipefail
@@ -78,7 +87,7 @@ EOF
 bash -n "$tmp/pamofi-send-alert" "$tmp/pamofi-health-check"
 for name in pamofi-send-alert pamofi-health-check; do sudo -n install -o root -g root -m 0755 "$tmp/$name" "/usr/local/sbin/$name"; done
 for unit in pamofi-alert@.service pamofi-health.service pamofi-health.timer; do sudo -n install -o root -g root -m 0644 "$tmp/$unit" "/etc/systemd/system/$unit"; done
-for unit in 'pamofi-backup@.service' pamofi-restore-drill.service pamofi-cert-renew.service; do sudo -n install -d -o root -g root -m 0755 "/etc/systemd/system/$unit.d"; sudo -n install -o root -g root -m 0644 "$tmp/pamofi-alert.conf" "/etc/systemd/system/$unit.d/pamofi-alert.conf"; done
+for unit in "${monitored_units[@]}"; do sudo -n install -d -o root -g root -m 0755 "/etc/systemd/system/$unit.d"; sudo -n install -o root -g root -m 0644 "$tmp/pamofi-alert.conf" "/etc/systemd/system/$unit.d/pamofi-alert.conf"; done
 sudo -n systemd-analyze verify /etc/systemd/system/pamofi-alert@.service /etc/systemd/system/pamofi-health.service /etc/systemd/system/pamofi-health.timer
 sudo -n systemctl daemon-reload </dev/null
 sudo -n systemctl enable --now pamofi-health.timer </dev/null
