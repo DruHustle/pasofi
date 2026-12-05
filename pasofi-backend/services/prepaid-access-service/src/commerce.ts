@@ -14,7 +14,7 @@ import type {Pool} from 'pg';
 import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError} from './vouchers.js';
 import {loadDeliveryKeys,unseal} from './delivery-crypto.js';
 import {ecocashCheckoutAvailable,paymentConfiguration,paymentSiteQualifier} from './checkout.js';
-import {readCustomerSites} from './customer-sites.js';
+import {onlineLocationId,readCustomerSites} from './customer-sites.js';
 import {customerNetworkEnabled} from './network-lifecycle.js';
 import {registerNetworkAdmin} from './network-admin.js';
 import {registerRouterFleet,routerFleetCapabilities} from './router-fleet.js';
@@ -61,7 +61,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  const acceptedCashSites=demo?new Set<string>():approvedCashSiteIds(process.env.PAMOFI_CASH_APPROVED_SITE_IDS_JSON);
  const liveCashReady=demo||(process.env.PAMOFI_CASH_CUSTOMER_GO==='true'&&customerNetworkEnabled(demo)&&acceptedCashSites.size>0);
  const newCashSalesEnabled=enabled&&liveCashReady;
- const siteQualification={cash:(id:string)=>newCashSalesEnabled&&(demo||acceptedCashSites.has(id)),online:paymentSiteQualifier(demo)};
+ const siteQualification={cash:(id:string)=>id!==onlineLocationId&&newCashSalesEnabled&&(demo||acceptedCashSites.has(id)),online:paymentSiteQualifier(demo)};
  const customerSites=(customerId:string|null=null)=>{if(!pool)throw Error('unavailable');return readCustomerSites(pool,siteQualification,customerId);};
  // Existing paid vouchers may be redeemed during a sales outage only via an
  // independently approved recovery switch. No new sale or pairing is unlocked.
@@ -80,6 +80,10 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   try{const result=await identityStaff(request,demo);if(result.status!==200){reply.code(result.status).send({error:result.status===401?'not_authenticated':'staff_not_approved'});return null;}
    const s=result.data;if(!s||typeof s.staffId!=='string'||!uuid.test(s.staffId)||!['admin','agent','support'].includes(String(s.role))||!Array.isArray(s.siteIds)||s.siteIds.some(v=>typeof v!=='string'||!uuid.test(v))||s.mfaVerified!==true||!Number.isSafeInteger(s.version))throw Error('invalid_staff');
    if(!roles.includes(s.role as Staff['role'])){reply.code(403).send({error:'forbidden'});return null;}
+   // An agent may work at any physical site and names it per shift and sale;
+   // identity's site assignment no longer limits where they sell. Disabled
+   // sites stay in scope for their own history; every sale path refuses them.
+   if(s.role==='agent')s.siteIds=(await pool.query<{id:string}>("SELECT id::text FROM sales_locations WHERE kind='physical' ORDER BY id")).rows.map(row=>row.id);
    if(requireRecentMfa){
     const age=typeof s.mfaVerifiedAt==='string'?Date.now()-Date.parse(s.mfaVerifiedAt):NaN;
     if(!Number.isFinite(age)||age < -5000||age >= 300_000){reply.code(428).send({error:'staff_mfa_required'});return null;}
@@ -106,7 +110,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  // Administrators must be able to prepare the service while customer commerce
  // is paused. This bypasses only the selling switch, never staff/MFA/origin checks.
  const setupRoles:Staff['role'][]=['admin','agent','support'];
- app.get('/v1/staff/sites',async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{return {sites:(await pool!.query<{id:string;name:string;enabled:boolean;version:string}>('SELECT id,name,enabled,status_version::text AS version FROM sales_locations WHERE ($1::boolean OR (enabled AND id=ANY($2::uuid[]))) ORDER BY name,id',[s.role==='admin',s.siteIds])).rows.map(site=>({...site,cashSalesApproved:demo||acceptedCashSites.has(site.id.toLowerCase())}))};}catch{return errors(reply,null);}});
+ app.get('/v1/staff/sites',async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{return {sites:(await pool!.query<{id:string;name:string;enabled:boolean;version:string;kind:'physical'|'online'}>("SELECT id,name,enabled,status_version::text AS version,kind FROM sales_locations WHERE ($1::boolean OR (enabled AND kind='physical' AND id=ANY($2::uuid[]))) ORDER BY kind DESC,name,id",[s.role==='admin',s.siteIds])).rows.map(site=>({...site,cashSalesApproved:site.kind==='physical'&&(demo||acceptedCashSites.has(site.id.toLowerCase()))}))};}catch{return errors(reply,null);}});
  for(const version of [1,2] as const)app.get(`/v${version}/admin/bundles`,async(request,reply)=>{
   const actor=await staff(request,reply,['admin'],false);if(!actor)return;
   try {const rows=await pool!.query("SELECT id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,published FROM bundle_versions WHERE allowance_type='metered' OR $1::boolean ORDER BY price_minor,id",[version===2]);
@@ -157,15 +161,19 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   try{return await setSalesLocationStatus(pool!,s.staffId,key,{siteId:request.params.id.toLowerCase(),enabled:b.enabled,expectedVersion:b.expectedVersion,reason:b.reason.trim()});}
   catch(error){if(error instanceof SalesLocationError)return reply.code(error.code==='not_found'?404:409).send({error:error.code});return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.get(`/v${version}/staff/inventory`,async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{const rows=await pool!.query(`SELECT i.agent_id AS "agentId",i.site_id AS "siteId",l.name AS "siteName",i.bundle_id AS "bundleId",i.quantity,b.allowance_type FROM agent_site_inventory i JOIN sales_locations l ON l.id=i.site_id JOIN bundle_versions b ON b.id=i.bundle_id WHERE ($1::boolean OR i.agent_id=$2) AND ($1::boolean OR i.site_id=ANY($3::uuid[])) ORDER BY l.name,i.agent_id,i.bundle_id`,[s.role==='admin',s.staffId,s.siteIds]);return {inventory:rows.rows.map(row=>{assertAllowanceContract(row,version);const {allowance_type,...item}=row;return {...item,...(version===2?{allowanceType:allowance_type}:{})};})};}catch(error){return errors(reply,error);}});
+ for(const version of [1,2] as const)app.get(`/v${version}/staff/inventory`,async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{// Stock is one pool per agent, usable at whichever site they work.
+   // Support staff see no stock: it is not tied to their sites any more.
+   const rows=await pool!.query(`SELECT i.agent_id AS "agentId",i.bundle_id AS "bundleId",i.quantity,b.allowance_type FROM agent_stock i JOIN bundle_versions b ON b.id=i.bundle_id WHERE $1::boolean OR i.agent_id=$2 ORDER BY i.agent_id,i.bundle_id`,[s.role==='admin',s.role==='support'?null:s.staffId]);return {inventory:rows.rows.map(row=>{assertAllowanceContract(row,version);const {allowance_type,...item}=row;return {...item,...(version===2?{allowanceType:allowance_type}:{})};})};}catch(error){return errors(reply,error);}});
  for(const version of [1,2] as const)app.post(`/v${version}/admin/inventory/allocations`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
   const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request);
-  if(!key||typeof b.agentId!=='string'||!uuid.test(b.agentId)||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.bundleId!=='string'||!Number.isInteger(b.quantity)||Number(b.quantity)<1||Number(b.quantity)>100000||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'invalid_allocation'});
+  if(!key||typeof b.agentId!=='string'||!uuid.test(b.agentId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||typeof b.bundleId!=='string'||!Number.isInteger(b.quantity)||Number(b.quantity)<1||Number(b.quantity)>100000||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'invalid_allocation'});
   try{
    const client=await pool!.connect();try{
     await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`allocation:${s.staffId}:${key}`]);
     const previous=await client.query('SELECT a.*,b.allowance_type FROM inventory_allocations a JOIN bundle_versions b ON b.id=a.bundle_id WHERE a.actor_id=$1 AND a.request_key=$2',[s.staffId,key]);
-    if(previous.rowCount){const p=previous.rows[0];assertAllowanceContract(p,version);await client.query('ROLLBACK');if(p.agent_id!==b.agentId||p.site_id!==b.siteId||p.bundle_id!==b.bundleId||p.quantity!==b.quantity||p.reason!==b.reason.trim())return reply.code(409).send({error:'idempotency_conflict'});return {allocationId:p.id,replayed:true};}
+    if(previous.rowCount){const p=previous.rows[0];assertAllowanceContract(p,version);await client.query('ROLLBACK');// A site is no longer part of an allocation. Older clients still send one
+    // and older rows still store one; neither changes what was allocated.
+    if(p.agent_id!==b.agentId||p.bundle_id!==b.bundleId||p.quantity!==b.quantity||p.reason!==b.reason.trim())return reply.code(409).send({error:'idempotency_conflict'});return {allocationId:p.id,replayed:true};}
     // Recover a committed allocation before consulting mutable target permissions.
     // This distinct code proves the request passed the replay lock and rolled back;
     // older deployments' agent_not_eligible responses remain ambiguous to clients.
@@ -173,12 +181,12 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     // A service-authentication error or malformed response cannot establish the
     // target's eligibility. Preserve the saved request until identity recovers.
     if(target.status!==200||!agent||typeof agent.staffId!=='string'||!uuid.test(agent.staffId)||agent.staffId.toLowerCase()!==b.agentId.toLowerCase()||typeof agent.status!=='string'||!['pending','approved','rejected','disabled'].includes(agent.status)||(agent.role!==null&&(typeof agent.role!=='string'||!['admin','agent','support'].includes(agent.role)))||(agent.status==='approved'&&agent.role===null)||!Array.isArray(agent.siteIds)||agent.siteIds.some(value=>typeof value!=='string'||!uuid.test(value))||!Number.isSafeInteger(agent.version)||Number(agent.version)<1)throw Error('identity_unavailable');
-    if(agent.role!=='agent'||agent.status!=='approved'||!agent.siteIds.includes(b.siteId)){await client.query('ROLLBACK');return reply.code(409).send({error:'allocation_agent_not_eligible'});}
-    const valid=await client.query('SELECT b.allowance_type FROM sales_locations l,bundle_versions b WHERE l.id=$1 AND l.enabled AND b.id=$2 AND b.published',[b.siteId,b.bundleId]);if(!valid.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'site_or_bundle_unavailable'});}
-    assertAllowanceSale(valid.rows[0],version,String(b.siteId));
-    const id=randomUUID();await client.query('INSERT INTO inventory_allocations(id,actor_id,request_key,agent_id,site_id,bundle_id,quantity,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',[id,s.staffId,key,b.agentId,b.siteId,b.bundleId,b.quantity,b.reason.trim()]);
-    await client.query('INSERT INTO agent_site_inventory(agent_id,site_id,bundle_id,quantity) VALUES($1,$2,$3,$4) ON CONFLICT(agent_id,site_id,bundle_id) DO UPDATE SET quantity=agent_site_inventory.quantity+EXCLUDED.quantity',[b.agentId,b.siteId,b.bundleId,b.quantity]);
-    await client.query("INSERT INTO commerce_audit(id,actor_id,action,target_id,reason,details) VALUES($1,$2,'inventory.allocate',$3,$4,$5)",[randomUUID(),s.staffId,id,b.reason.trim(),JSON.stringify({agentId:b.agentId,siteId:b.siteId,bundleId:b.bundleId,quantity:b.quantity})]);await client.query('COMMIT');return reply.code(201).send({allocationId:id,replayed:false});
+    if(agent.role!=='agent'||agent.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'allocation_agent_not_eligible'});}
+    const valid=await client.query('SELECT allowance_type FROM bundle_versions WHERE id=$1 AND published',[b.bundleId]);if(!valid.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'site_or_bundle_unavailable'});}
+    assertAllowanceSale(valid.rows[0],version);
+    const id=randomUUID();await client.query('INSERT INTO inventory_allocations(id,actor_id,request_key,agent_id,site_id,bundle_id,quantity,reason) VALUES($1,$2,$3,$4,NULL,$5,$6,$7)',[id,s.staffId,key,b.agentId,b.bundleId,b.quantity,b.reason.trim()]);
+    await client.query('INSERT INTO agent_stock(agent_id,bundle_id,quantity) VALUES($1,$2,$3) ON CONFLICT(agent_id,bundle_id) DO UPDATE SET quantity=agent_stock.quantity+EXCLUDED.quantity',[b.agentId,b.bundleId,b.quantity]);
+    await client.query("INSERT INTO commerce_audit(id,actor_id,action,target_id,reason,details) VALUES($1,$2,'inventory.allocate',$3,$4,$5)",[randomUUID(),s.staffId,id,b.reason.trim(),JSON.stringify({agentId:b.agentId,bundleId:b.bundleId,quantity:b.quantity})]);await client.query('COMMIT');return reply.code(201).send({allocationId:id,replayed:false});
    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }catch(error){return errors(reply,error);}
  });

@@ -47,6 +47,7 @@
     "ecocash_checkout_contexts": ["SELECT", "INSERT", "UPDATE (ecocash_reference)"],
     "sales_locations": ["SELECT", "INSERT", "UPDATE"],
     "agent_site_inventory": ["SELECT", "INSERT", "UPDATE"],
+    "agent_stock": ["SELECT", "INSERT", "UPDATE (quantity)"],
     "inventory_allocations": ["SELECT", "INSERT"],
     "agent_sale_deliveries": ["SELECT", "INSERT", "UPDATE"],
     "receipt_pairings": ["SELECT", "INSERT", "UPDATE"],

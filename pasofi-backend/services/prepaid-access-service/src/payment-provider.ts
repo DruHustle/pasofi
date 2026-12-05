@@ -17,6 +17,9 @@ export interface PaymentAdapter {
  readonly initiationReplaySeconds?:number;
  initiate(input:PaymentInput):Promise<InitiationResult>;
  check(terms:PaymentTerms):Promise<VerifiedStatus>;
+ // Cancels an intent that never received money. Returns 'in_progress' whenever
+ // the provider cannot prove that; the caller must then keep the order open.
+ cancelUnpaid?(terms:PaymentTerms):Promise<'canceled'|'in_progress'>;
 }
 export function parseMinorUnits(value:unknown):number|null {
  if(typeof value!=='number'&&typeof value!=='string')return null;

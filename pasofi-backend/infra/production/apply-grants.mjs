@@ -9,7 +9,8 @@ const prepaidUpdates = {
   agent_checkouts: 'UPDATE (order_id, claimed_at, stock_state, reserved_at, consumed_at, released_at, fulfilled_charge_id, commission_review, closed_at)',
   receipt_printers: 'UPDATE (name, paper_width, copies, auto_print, is_default, enabled, removed_at, credential_hash, last_seen_at, device_status, device_status_at)',
   receipt_print_jobs: 'UPDATE (status, started_at, lease_expires_at, claim_token_hash, completed_at, error_code)',
-  receipt_native_print_handoffs: 'UPDATE (ticket_hash, issued_at, expires_at, claimed_at)'
+  receipt_native_print_handoffs: 'UPDATE (ticket_hash, issued_at, expires_at, claimed_at)',
+  agent_stock: 'UPDATE (quantity)'
 };
 const identifier = value => { if (!/^[a-z][a-z0-9_]{0,62}$/.test(value)) throw Error('Invalid database identifier.'); return `"${value}"`; };
 
