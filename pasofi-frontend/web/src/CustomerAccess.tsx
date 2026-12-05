@@ -756,7 +756,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         {!guestSession && <RecoverySetup verifySession={identity} />}
         {guestSession && <><RecoverySetup verifySession={identity} />{signout
           ? <div className="notice"><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></div>
-          : <button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Sign out</button>}</>}
+          : <button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Remove purchases from this browser…</button>}</>}
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">
           {savedCheckout && <button className="text-button" onClick={() => selectTab('purchase')}>Resume checkout</button>}
           {savedCashReference && <button className="text-button" onClick={() => selectTab('receipt')}>Resume cash purchase</button>}
