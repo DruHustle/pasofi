@@ -27,8 +27,9 @@ export function revealLocationControl(control: HTMLElement) {
 
 export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHeading }: Props) {
   const heading = useRef<HTMLHeadingElement>(null), copyInput = useRef<HTMLInputElement>(null);
+  const copyStatus = useRef<HTMLParagraphElement>(null);
   const mounted = useRef(false), copyRequest = useRef(0), browserRequest = useRef(0);
-  const [copyResult, setCopyResult] = useState<{ kind: 'copied' | 'manual' } | null>(null);
+  const [copyResult, setCopyResult] = useState<'copying' | 'copied' | 'manual' | null>(null);
   const [browserFailure, setBrowserFailure] = useState<'directions' | 'whatsapp' | null>(null);
   useEffect(() => {
     mounted.current = true;
@@ -38,10 +39,13 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
   useLayoutEffect(() => { updateLayout?.(); });
   useLayoutEffect(() => { if (focusHeading) heading.current?.focus({ preventScroll: true }); }, [focusHeading]);
   useLayoutEffect(() => {
-    if (copyResult?.kind === 'manual' && copyInput.current?.isConnected && isActive?.() !== false) {
+    if (isActive?.() === false) return;
+    if (copyResult === 'manual' && copyInput.current?.isConnected) {
       copyInput.current.focus({ preventScroll: true });
       copyInput.current.select();
       revealLocationControl(copyInput.current);
+    } else if (copyStatus.current?.isConnected) {
+      revealLocationControl(copyStatus.current);
     }
   }, [copyResult, isActive]);
 
@@ -56,13 +60,22 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
   }
 
   async function copy() {
+    if (copyResult === 'copying') return;
     const request = ++copyRequest.current;
-    setCopyResult(null);
+    setCopyResult('copying');
+    let deadline: number | undefined;
     try {
-      await Clipboard.write({ string: hotspot.address ?? hotspot.url });
-      if (mounted.current && request === copyRequest.current && isActive?.() !== false) setCopyResult({ kind: 'copied' });
+      await Promise.race([
+        Clipboard.write({ string: hotspot.address ?? hotspot.url }),
+        new Promise<never>((_, reject) => {
+          deadline = window.setTimeout(() => reject(new Error('Clipboard response timed out')), 4_000);
+        }),
+      ]);
+      if (mounted.current && request === copyRequest.current && isActive?.() !== false) setCopyResult('copied');
     } catch {
-      if (mounted.current && request === copyRequest.current && isActive?.() !== false) setCopyResult({ kind: 'manual' });
+      if (mounted.current && request === copyRequest.current && isActive?.() !== false) setCopyResult('manual');
+    } finally {
+      window.clearTimeout(deadline);
     }
   }
 
@@ -70,11 +83,12 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     <h2 ref={heading} tabIndex={-1}>{hotspot.name}</h2>
     <div className="mobile-location-actions">
       <WhatsAppLink className="mobile-location-contact" onClick={event => openExternal(event, pasofiContact.whatsappUrl, 'whatsapp')}/>
-      <button type="button" onClick={() => void copy()} aria-label={`Copy Address for ${hotspot.name}${hotspot.address ? '' : ' (map link)'}`}><Icon name="copy"/><span>Copy Address</span></button>
+      <button type="button" aria-disabled={copyResult === 'copying' || undefined} onClick={() => void copy()} aria-label={`Copy Address for ${hotspot.name}${hotspot.address ? '' : ' (map link)'}`}><Icon name="copy"/><span>Copy Address</span></button>
       <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Get Directions to ${hotspot.name}`} onClick={event => openExternal(event, hotspot.url, 'directions')}><img src={googleMapsPin} alt="" aria-hidden="true" width="16" height="16" draggable={false}/><span>Get Directions</span></a>
     </div>
-    {copyResult?.kind === 'copied' && <p role="status">{hotspot.address ? 'Address copied.' : 'Map link copied.'}</p>}
-    {copyResult?.kind === 'manual' && <label className="mobile-location-copy">{hotspot.address ? 'Copy this address' : 'Copy this map link'}<input readOnly value={hotspot.address ?? hotspot.url} aria-label={`${hotspot.address ? 'Address' : 'Map link'} for ${hotspot.name}`} ref={copyInput} onFocus={event => event.currentTarget.select()}/><span>Copy could not complete. Select the text above and copy it.</span></label>}
+    {copyResult === 'copying' && <p ref={copyStatus} role="status">Copying…</p>}
+    {copyResult === 'copied' && <p ref={copyStatus} role="status">{hotspot.address ? 'Address copied.' : 'Map link copied.'}</p>}
+    {copyResult === 'manual' && <label className="mobile-location-copy">{hotspot.address ? 'Copy this address' : 'Copy this map link'}<input readOnly value={hotspot.address ?? hotspot.url} aria-label={`${hotspot.address ? 'Address' : 'Map link'} for ${hotspot.name}`} ref={copyInput} onFocus={event => event.currentTarget.select()}/><span>Copy could not complete. Select the text above and copy it.</span></label>}
     {browserFailure && <p role="status">{browserFailure === 'directions' ? 'Directions' : 'WhatsApp'} could not be opened. Please try again.</p>}
   </div>;
 }

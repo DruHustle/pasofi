@@ -28,7 +28,7 @@ export async function lookupCashReference(pool: Pool, code: string, siteId: stri
     JOIN bundle_versions b ON b.id=p.bundle_id
     LEFT JOIN agent_sales a ON a.id=p.sale_id
     LEFT JOIN cash_shifts s ON s.agent_id=$3 AND s.site_id=l.id AND s.currency=p.currency AND s.closed_at IS NULL AND NOT s.refund_only
-    LEFT JOIN agent_site_inventory i ON i.agent_id=$3 AND i.site_id=l.id AND i.bundle_id=p.bundle_id
+    LEFT JOIN agent_stock i ON i.agent_id=$3 AND i.bundle_id=p.bundle_id
    WHERE p.code_hash=$1 AND (p.sale_id IS NULL OR a.site_id=l.id)`, [referenceHash(code),siteId,agentId]);
  const row=rows[0];
  if(!row)return null;
