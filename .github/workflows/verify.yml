@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_LINUX_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
       postgres:
@@ -55,6 +55,8 @@ jobs:
             pasofi-backend/services/*/package-lock.json
             pasofi-frontend/web/package-lock.json
             pasofi-frontend/mobile/package-lock.json
+      - name: Verify qualification runner contract
+        run: node --test pasofi-backend/local-tools/qualification-runners.test.mjs
       - name: Initialize the five disposable databases
         run: docker exec -i '${{ job.services.postgres.id }}' psql -v ON_ERROR_STOP=1 -U pamofi_test_bootstrap -d postgres < pasofi-backend/infra/postgres/init.sql
       - name: Install independent locked dependencies
