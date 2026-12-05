@@ -8,6 +8,7 @@ import type { Product } from './business';
 import MobileCatalogue from './MobileCatalogue';
 import MobileLocations from './MobileLocations';
 import WhatsAppHelp from './WhatsAppHelp';
+import HelpChat from './HelpChat';
 import Icon, { type IconName } from './Icon';
 import type { CustomerTab } from './CustomerAccess';
 import RegistrationLink, {AccountClosureLink, watchRegistrationReturn} from './RegistrationLink';
@@ -203,7 +204,7 @@ export default function MobileApp() {
 
       {tab === 'help' && <section aria-labelledby="mobile-help">
         <div className="mobile-page-heading"><span className="mobile-eyebrow">A LITTLE GUIDANCE</span><h1 tabIndex={-1} id="mobile-help">Here to help.</h1><p>Quick answers. More time for your day.</p></div>
-        <WhatsAppHelp/>
+        <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
         {Capacitor.isNativePlatform() && mobileApiOrigin === staffOrigin &&
           // Capacitor forwards this external HTTPS navigation to the device browser.

@@ -27,27 +27,31 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
     private var state: CustomerSessionState?
     private var generation: UInt64 = 0
     private var identityChangeInProgress = false
-    private var requests: [Int: ActiveRequest] = [:]
+    // Task identifiers are only unique within a URLSession. Identity keys keep
+    // the normal and chat sessions from colliding during concurrent requests.
+    private var requests: [ObjectIdentifier: ActiveRequest] = [:]
     private var networkSession: URLSession?
-    private func session() -> URLSession {
-        if let networkSession { return networkSession }
+    private var chatSession: URLSession?
+    private func session(for request: CustomerApiRequest) -> URLSession {
+        if request.isHelpChat, let chatSession { return chatSession }
+        if !request.isHelpChat, let networkSession { return networkSession }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 10
+        configuration.timeoutIntervalForRequest = request.timeout
+        configuration.timeoutIntervalForResource = request.timeout
         configuration.waitsForConnectivity = false
         let delegates = OperationQueue()
         delegates.maxConcurrentOperationCount = 1
         let value = URLSession(configuration: configuration, delegate: CustomerHttpDelegate(owner: self), delegateQueue: delegates)
-        networkSession = value
+        if request.isHelpChat { chatSession = value } else { networkSession = value }
         return value
     }
 
-    deinit { networkSession?.invalidateAndCancel() }
+    deinit { networkSession?.invalidateAndCancel(); chatSession?.invalidateAndCancel() }
 
     public override func load() {
         let origin = CustomerApiPolicy.origin(getConfig().getString("origin") ?? "")
@@ -275,7 +279,7 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
         if request.path == "/api/session" && request.method == "DELETE" { next.logoutPending = true }
         try commit(next)
         guard let url = URL(string: origin + request.path) else { throw CustomerApiFailure.request }
-        var http = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        var http = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: request.timeout)
         http.httpMethod = request.method
         http.httpShouldHandleCookies = false
         http.httpBody = request.body
@@ -287,9 +291,9 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
         if !request.isPublicRead, let cookie = next.cookieHeader(now: Date()) { http.setValue(cookie, forHTTPHeaderField: "Cookie") }
         let retry = request.path == "/api/session" && request.method == "POST" ? next.creationRetry : request.idempotencyKey
         if let retry { http.setValue(retry, forHTTPHeaderField: "Idempotency-Key") }
-        let task = session().dataTask(with: http)
+        let task = session(for: request).dataTask(with: http)
         let active = ActiveRequest(call: call, request: request, generation: generation, resumesLogout: resumesLogout, task: task)
-        requests[task.taskIdentifier] = active
+        requests[ObjectIdentifier(task)] = active
         if request.changesIdentity { identityChangeInProgress = true }
         task.resume()
     }
@@ -300,11 +304,11 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
         if candidate != state { try CustomerKeychain.write(candidate); state = candidate }
     }
     private func current(_ task: URLSessionTask) -> ActiveRequest? {
-        guard Self.owner === self, let active = requests[task.taskIdentifier], active.generation == generation else { return nil }
+        guard Self.owner === self, let active = requests[ObjectIdentifier(task)], active.generation == generation else { return nil }
         return active
     }
     private func remove(_ active: ActiveRequest) {
-        requests.removeValue(forKey: active.task.taskIdentifier)
+        requests.removeValue(forKey: ObjectIdentifier(active.task))
         if active.request.changesIdentity { identityChangeInProgress = false }
     }
     private func reject(_ call: CAPPluginCall, _ reason: CustomerApiFailure) { call.reject("The customer request could not be completed.", reason.rawValue) }
