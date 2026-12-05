@@ -59,6 +59,52 @@ test('a selected agent bundle survives reload and uses the published price', asy
   expect(mutations).toEqual([]);
 });
 
+for (const failure of ['transient', 'persistent', 'storage unavailable'] as const) {
+  test(`checkout preserves the selected bundle after an asset failure (${failure})`, async ({ page }) => {
+    const mutations = await guest(page, { staffSales: true, receiptPairing: true });
+    const asset = '/assets/CustomerAccess-retired.js';
+    let documents = 0, assetRequests = 0;
+    page.on('request', request => {
+      if (request.isNavigationRequest() && new URL(request.url()).pathname === '/') documents++;
+    });
+    if (failure === 'storage unavailable') {
+      await page.addInitScript(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(this: Storage, key, value) {
+          if (key === 'pasofi.checkoutChunkReloaded') throw new DOMException('Storage unavailable', 'QuotaExceededError');
+          setItem.call(this, key, value);
+        };
+      });
+    }
+    await page.route(url => url.pathname === asset, route => {
+      assetRequests++;
+      return route.fulfill({ status: 404, body: 'Missing test asset' });
+    });
+    await page.route(url => url.pathname === '/src/main.tsx', async route => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const stale = source.replace(/import\((['"])\/src\/CustomerAccess\.tsx\1\)/, `import(${JSON.stringify(asset)})`);
+      expect(stale).not.toBe(source);
+      await route.fulfill({ response, body: stale });
+    }, failure === 'transient' ? { times: 1 } : undefined);
+
+    await page.goto('/#bundles');
+    await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
+    await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
+    if (failure === 'transient') {
+      await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
+      await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
+      await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
+      expect(await page.evaluate(() => sessionStorage.getItem('pasofi.checkoutChunkReloaded'))).toBeNull();
+    } else {
+      await expect.poll(() => assetRequests).toBe(failure === 'persistent' ? 2 : 1);
+      await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
+    }
+    expect(documents).toBe(failure === 'storage unavailable' ? 1 : 2);
+    expect(mutations).toEqual([]);
+  });
+}
+
 test('an unpublished checkout link never silently selects another bundle', async ({ page }) => {
   const mutations = await guest(page, { paymentCheckout: true });
   await page.goto('/#checkout?bundle=retired');
@@ -192,6 +238,7 @@ async function savedCheckout(page: Page, checkoutEnabled: boolean, exactLookup =
     if (route.request().method() !== 'GET') return route.fallback();
     if (url.pathname === '/api/session') return json(route, { customerId: owner });
     if (url.pathname === '/api/access') return json(route, { customerId: owner, entitlements: [], hasMore: false, nextOffset: null });
+    if (url.pathname === '/api/usage' && url.searchParams.get('view') === 'activity') return json(route, accountActivity(owner));
     if (url.pathname === '/api/orders') {
       expect(url.searchParams.get('requestKey')).toBe(requestKey);
       return json(route, { customerId: owner, ...(exactLookup ? { lookupKey: requestKey } : {}), orders: [savedOrder] });
@@ -217,6 +264,19 @@ for (const checkoutEnabled of [true, false]) {
     expect(mutations).toEqual([]);
   });
 }
+
+test('a saved checkout leaves an opened History screen in place and links back to checkout', async ({ page }) => {
+  const mutations = await savedCheckout(page, true);
+  await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  const resume = page.getByRole('button', { name: /Your checkout is saved/ });
+  await expect(resume).toBeVisible();
+  await expect(page).toHaveURL(/#history$/);
+  await resume.click();
+  await expect(page).toHaveURL(/#checkout\?bundle=retired$/);
+  await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toBeVisible();
+  expect(mutations).toEqual([]);
+});
 
 test('a legacy or mismatched order-list response cannot restore an unrelated purchase', async ({ page }) => {
   const mutations = await savedCheckout(page, false, false);
@@ -265,7 +325,7 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
       await expect.poll(() => delayedStarted).toBe(true);
       await page.getByRole('button', { name: 'Check saved checkout status', exact: true }).click();
     } else {
-      await page.getByRole('button', { name: 'Close an expired unused quote', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true }).click();
       await expect.poll(() => delayedStarted).toBe(true);
       const navigation = page.getByRole('navigation', { name: 'Main navigation' });
       await navigation.getByRole('button', { name: 'Bundles', exact: true }).click();

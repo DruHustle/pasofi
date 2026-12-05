@@ -32,13 +32,22 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor private func visible(_ target: XCUIElement, in app: XCUIApplication,
                                     allowNavigation: Bool = false, minimumY: CGFloat? = nil) -> Bool {
-        guard target.exists && target.isHittable else { return false }
-        let frame = target.frame
+        guard target.exists else { return false }
+        // WebKit can expose a clipped popup link with an invalid activation
+        // point. Validate geometry before asking XCTest to resolve hittability.
+        let frame = target.frame, viewport = app.frame
+        guard !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
+              frame.minX >= viewport.minX - 1, frame.maxX <= viewport.maxX + 1,
+              frame.minY >= (minimumY ?? viewport.minY), frame.maxY <= viewport.maxY else { return false }
         let home = button(app, "Home")
-        let bottom = !allowNavigation && home.exists && home.isHittable ? home.frame.minY - 8 : app.frame.maxY
-        return frame.width > 0 && frame.height > 0 && frame.minX >= app.frame.minX - 1
-            && frame.maxX <= app.frame.maxX + 1 && frame.minY >= (minimumY ?? app.frame.minY)
-            && frame.maxY <= bottom
+        var bottom = viewport.maxY
+        if !allowNavigation && home.exists {
+            let homeFrame = home.frame
+            if !homeFrame.isEmpty && !homeFrame.isInfinite && viewport.contains(homeFrame) && home.isHittable {
+                bottom = homeFrame.minY - 8
+            }
+        }
+        return frame.maxY <= bottom && target.isHittable
     }
 
     @MainActor private func show(_ target: XCUIElement, in app: XCUIApplication,
@@ -75,7 +84,7 @@ final class ConfiguredAccessTests: XCTestCase {
                       abs(actual.width - expected.width) <= 3,
                       abs(actual.height - expected.height) <= 3 else {
                     capture(app, "Changed header geometry - " + screen)
-                    XCTFail("The installed " + screen + " header differs from the same device's Home geometry")
+                    XCTFail("The installed \(screen) header differs from Home for \(label): expected \(expected), observed \(actual)")
                     return nil
                 }
             }
@@ -365,11 +374,17 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testConfiguredAccountEntry() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        // Start from a known navigation state, as the independent installed
+        // navigation and sign-in tests do. A foreground WebView may still be
+        // on a previous route even when the shared header is visible.
+        app.launch()
+        guard returnHome(app) else { return }
         print("PASOFI_RELEASE_FOREGROUND")
-        let openAccount = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "My PasoFi")).firstMatch
-        guard openAccount.waitForExistence(timeout: 40) else {
-            XCTFail("The configured home did not offer My PasoFi")
+        let openAccount = button(app, "My PasoFi")
+        guard openAccount.waitForExistence(timeout: 40),
+              show(openAccount, in: app, towardTop: true), openAccount.isEnabled else {
+            capture(app, "Configured Home account entry unavailable")
+            XCTFail("The configured home did not offer an enabled, visible My PasoFi")
             return
         }
         guard let baseline = header(app, screen: "home") else { return }
@@ -429,7 +444,7 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testInstalledOnesaSignInLaunch() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        app.launch()
         guard returnHome(app) else { return }
         let account = button(app, "My PasoFi")
         guard show(account, in: app, towardTop: true) else {
@@ -467,12 +482,24 @@ final class ConfiguredAccessTests: XCTestCase {
         let issuerAddress = NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", issuer, issuer)
         let fallback = app.links.matching(NSPredicate(format: "label ==[c] %@", "Open PasoFi on the web")).firstMatch
         let failure = text(app, "The sign-in page could not be opened.", exact: true)
+        let cancelled = text(app, "Sign-in cancelled.", exact: true)
+
+        func observeCancellation() {
+            guard cancelled.waitForExistence(timeout: 12), modalReady.exists, visible(signIn, in: app),
+                  signIn.isEnabled, !fallback.exists, !failure.exists else {
+                capture(app, "PasoFi sign-in cancellation did not return to a retryable screen")
+                XCTFail("Cancelling the iOS auth sheet did not restore the enabled PasoFi sign-in control")
+                return
+            }
+            capture(app, "PasoFi sign-in after the Onesa sheet was dismissed")
+            print("PASOFI_NATIVE_ONESA_CANCELLATION_CONFIRMED; the installed app can retry sign-in.")
+        }
 
         let deadline = Date().addingTimeInterval(30)
         repeat {
             // The system consent prompt can belong to SpringBoard or the app.
             // Its exact issuer and two actions distinguish it from a web fallback.
-            for owner in [springboard, app] {
+            for owner in [app, springboard] {
                 let prompt = owner.staticTexts.matching(consent).firstMatch
                 guard prompt.exists else { continue }
                 let cancel = button(owner, "Cancel")
@@ -481,6 +508,7 @@ final class ConfiguredAccessTests: XCTestCase {
                 capture(app, "Onesa system consent for auth.onesa.eu before authentication")
                 cancel.tap()
                 print("PASOFI_NATIVE_ONESA_ISSUER_CONSENT_OBSERVED host=auth.onesa.eu; consent dismissed without signing in.")
+                observeCancellation()
                 return
             }
             // The embedded auth sheet may have a foreground accessibility owner
@@ -494,14 +522,29 @@ final class ConfiguredAccessTests: XCTestCase {
                         || fields.secureTextFields.firstMatch.exists else { continue }
                 capture(owner, "Onesa issuer form before entering credentials")
                 print("PASOFI_NATIVE_ONESA_ISSUER_FORM_OBSERVED host=auth.onesa.eu; no credentials entered or submitted.")
-                let cancel = button(owner, "Cancel")
-                if cancel.exists && cancel.isHittable { cancel.tap() }
+                guard let close = ["Cancel", "Done"].map({ button(owner, $0) })
+                    .first(where: { $0.exists && $0.isHittable }) else {
+                    XCTFail("The iOS authentication sheet did not expose a dismissal control")
+                    return
+                }
+                close.tap()
+                observeCancellation()
                 return
             }
             if app.state == .runningForeground && failure.exists && fallback.exists && fallback.isHittable {
                 capture(app, "PasoFi web fallback after native sign-in launch failure")
                 print("PASOFI_NATIVE_ONESA_WEB_FALLBACK_OBSERVED; native issuer launch was not observed.")
+                #if PASOFI_REQUIRE_NATIVE_CONNECTION
+                XCTFail("The installed PasoFi app fell back to the web instead of opening native Onesa sign-in")
+                return
+                #else
                 throw XCTSkip("The expected web fallback is visible. This simulator has not qualified native issuer launch.")
+                #endif
+            }
+            if app.state == .runningForeground && cancelled.exists {
+                capture(app, "iOS cancelled authentication before the Onesa issuer was observed")
+                XCTFail("The iOS authentication session cancelled before the test could observe auth.onesa.eu")
+                return
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         } while Date() < deadline
@@ -512,7 +555,7 @@ final class ConfiguredAccessTests: XCTestCase {
 
     @MainActor func testHomeAndAccountNavigationLayout() throws {
         let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
-        if app.state != .runningForeground { app.activate() }
+        app.launch()
         guard returnHome(app), let baseline = header(app, screen: "navigation-home") else { return }
         let destinations = [
             ("History", "Your activity", "history"),
@@ -575,7 +618,16 @@ final class ConfiguredAccessTests: XCTestCase {
                 XCTFail("The selected pin must show Contact Agent, Copy Address and Get Directions in three ordered rows: " + name); return
             }
             copy.tap()
-            guard text(app, confirmation).waitForExistence(timeout: 5) else { XCTFail("The location copy action did not complete: " + name); return }
+            guard text(app, confirmation, exact: true).waitForExistence(timeout: 8) else {
+                let manualCopy = text(app, "Copy could not complete. Select the text above and copy it.", exact: true)
+                capture(app, "PasoFi location copy after one tap - " + name)
+                if manualCopy.exists {
+                    XCTFail("The native clipboard did not confirm the copy. The manual fallback appeared for " + name)
+                } else {
+                    XCTFail("The location copy action did not show success or a manual fallback for " + name)
+                }
+                return
+            }
             capture(app, "PasoFi selected map pin - " + name)
             let close = button(app, "Close popup")
             guard close.waitForExistence(timeout: 5), show(close, in: app) else { XCTFail("The selected location popup lacks its close control: " + name); return }

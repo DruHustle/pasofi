@@ -211,6 +211,7 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw Error('Node.js 22 or newer is required; CI uses Node 24.22.1');
   const databases = integration ? databaseConfiguration() : null;
   const env = sanitizedEnvironment();
+  await run('Onesa QA account review safety', process.execPath, ['--test', 'local-tools/onesa-signin-lab/test-accounts.test.mjs'], backend, env);
   const projects = [...services.map(name => ({ name, cwd: serviceDirectory(name) })), ...['web', 'mobile'].map(name => ({ name, cwd: frontendDirectory(name) }))];
   say(integration ? 'Full integration mode: every database-backed test is required; no real providers are enabled.' : 'Unit mode: database and browser coverage is excluded. This is not the acceptance gate.');
   for (const project of projects) {

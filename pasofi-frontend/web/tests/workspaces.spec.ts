@@ -1,4 +1,5 @@
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
+import { readFile } from 'node:fs/promises';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
 
@@ -85,7 +86,7 @@ test('a lost agent sale response restores the exact intent and cannot debit stoc
   const keys: string[] = []; let sold = false;
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') { keys.push(route.request().headers()['idempotency-key']); expect(route.request().postDataJSON()).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } }); if (!sold) { sold = true; await route.abort('failed'); } else await json(route, { sale: sale(), replayed: true }); }
       else await json(route, { sales: sold ? [sale()] : [], hasMore: false, nextOffset: null }); return true;
@@ -114,7 +115,7 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await mock(page, async (route, path, method) => {
     if (path === '/api/capabilities') { await json(route, { ...capabilities, paperCashReceipts: paperEnabled, invoices: true, invoiceEmail: true }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') {
         keys.push(route.request().headers()['idempotency-key']); payloads.push(route.request().postDataJSON());
@@ -165,10 +166,79 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveValue('paper.customer@example.invalid');
 });
 
-test('unqualified paper delivery stays unavailable and never replaces the paired default', async ({ page }) => {
+test('a confirmed walk-in receipt offers optional voucher delivery and downloads the voucher', async ({ page }) => {
+  const confirmedSale = { ...sale(), delivery: 'paper', simulation: false, payment: {
+    method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD',
+    confirmedAt: new Date().toISOString(), confirmedBy: staffId,
+  } };
+  const voucherCode = 'WALK-IN-TEST-VOUCHER';
+  let refunded = false;
+  await mock(page, async (route, path) => {
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+    if (path === '/api/staff/sales') { await json(route, { sales: [confirmedSale], hasMore: false, nextOffset: null }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) {
+      await json(route, { receipt: { sale: confirmedSale, voucher: {
+        id: saleId, code: refunded ? '' : voucherCode, state: refunded ? 'refunded' : 'valid',
+      } } });
+      return true;
+    }
+    return false;
+  });
+  await page.addInitScript(() => {
+    window.print = () => { document.body.dataset.printed = 'yes'; };
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { document.body.dataset.copiedVoucher = value; },
+    } });
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openStaff(page);
+  await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
+
+  const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
+  const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
+  const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
+  const whatsapp = delivery.getByRole('checkbox', { name: 'Send voucher to WhatsApp', exact: true });
+  await expect(email).not.toBeChecked();
+  await expect(download).not.toBeChecked();
+  await expect(whatsapp).not.toBeChecked();
+  await expect(delivery.getByRole('button')).toHaveCount(0);
+  await email.check();
+  await whatsapp.check();
+  await download.check();
+  await delivery.getByLabel('Customer email', { exact: true }).fill('buyer@example.invalid');
+  await delivery.getByLabel('Customer WhatsApp number', { exact: true }).fill('077 123 4567');
+  await expect(delivery.getByRole('link', { name: 'Open email draft' })).toHaveAttribute('href',
+    'mailto:buyer@example.invalid?subject=PasoFi%20voucher');
+  await expect(delivery.getByRole('link', { name: 'Open WhatsApp chat' })).toHaveAttribute('href', 'https://wa.me/263771234567');
+  await delivery.getByRole('button', { name: 'Copy voucher message' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-voucher', new RegExp(voucherCode));
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    delivery.getByRole('button', { name: 'Save voucher file' }).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe('pasofi-voucher.txt');
+  expect(await readFile(await file.path(), 'utf8')).toContain(`\n${voucherCode}\n`);
+  expect(await page.locator('body').getAttribute('data-printed')).toBeNull();
+  await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await email.uncheck();
+  await expect(delivery.getByLabel('Customer email', { exact: true })).toHaveCount(0);
+  await expect(whatsapp).toBeChecked();
+  await expect(download).toBeChecked();
+  await page.getByRole('button', { name: 'Hide receipt' }).click();
+  refunded = true;
+  await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
+  await expect(page.getByText('State: refunded.', { exact: false })).toBeVisible();
+  await expect(delivery).toHaveCount(0);
+});
+
+test('unavailable walk-in and SMS delivery keep the paired default', async ({ page }) => {
   const mutations: string[] = [];
   await mock(page, async (route, path, method) => {
     if (method === 'POST') mutations.push(path);
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, paperCashReceipts: false, deliverySms: false }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
     if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
     if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
@@ -176,10 +246,46 @@ test('unqualified paper delivery stays unavailable and never replaces the paired
   });
   await openStaff(page);
   await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
-  await expect(page.getByRole('option', { name: 'Paper receipt · no customer app needed · not enabled', exact: true })).toHaveJSProperty('disabled', true);
+  await expect(page.getByRole('option', { name: 'Walk-in voucher · no customer app needed · not enabled', exact: true })).toHaveJSProperty('disabled', true);
+  await expect(page.getByLabel('Customer delivery').locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
   await expect(page.getByLabel('Customer pairing code')).toBeVisible();
   expect(mutations).toEqual([]);
 });
+
+for (const savedDelivery of ['sms', 'both'] as const) {
+  test(`saved ${savedDelivery} sale still retries unchanged when SMS becomes unavailable`, async ({ page }) => {
+    const key = '12345678-1234-4123-8123-123456789abc';
+    const legacy = { siteId, bundleId: 'flex', delivery: savedDelivery, phone: '263771234567',
+      ...(savedDelivery === 'both' ? { pairingCode: 'ABCD234567' } : {}) };
+    await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(
+      `pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) }),
+    ), { staffId, key, legacy });
+    await mock(page, async (route, path, method) => {
+      if (path === '/api/capabilities') { await json(route, { ...capabilities, deliverySms: false }); return true; }
+      if (path === '/api/staff/session') { await json(route, staff()); return true; }
+      if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+      if (path === '/api/staff/sales' && method === 'POST') {
+        expect(route.request().headers()['idempotency-key']).toBe(key);
+        expect(route.request().postDataJSON()).toEqual(legacy);
+        await json(route, { sale: { ...sale(), delivery: savedDelivery }, replayed: true });
+        return true;
+      }
+      if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
+      return false;
+    });
+    await openStaff(page);
+    const delivery = page.getByLabel('Customer delivery');
+    await expect(delivery).toHaveValue(savedDelivery);
+    await expect(delivery).toBeDisabled();
+    await expect(page.getByLabel('Customer mobile number')).toHaveValue(legacy.phone);
+    await page.getByRole('checkbox', { name: /without collecting payment again/ }).check();
+    await page.getByRole('button', { name: 'Retry saved sale safely' }).click();
+    await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible();
+    await expect(delivery).toHaveValue('receipt');
+    await expect(delivery.locator('option[value="sms"], option[value="both"]')).toHaveCount(0);
+    await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
+  });
+}
 
 test('support sees scoped delivery evidence but cannot expose vouchers or resend SMS', async ({ page }) => {
   await mock(page, async (route, path) => {
@@ -250,9 +356,9 @@ test('administrator approval uses the reviewed version and allocation excludes u
   await openStaff(page); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
   await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible();
   expect(decision).toEqual({ expectedVersion: 1, status: 'approved', role: 'agent', siteIds: [siteId], reason: 'Verified staff application and assigned site' });
-  await page.getByRole('button', { name: 'Inventory', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Site', exact: true }).selectOption(siteId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true }).locator('option')).toHaveCount(2); await expect(page.getByLabel('Reason', { exact: true })).toHaveAttribute('minlength', '10'); await page.getByLabel('Quantity').fill('3'); await page.getByLabel('Reason', { exact: true }).fill('Three bundles for the reviewed pilot'); await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
-  expect(allocation).toEqual({ agentId, siteId, bundleId: 'flex', quantity: 3, reason: 'Three bundles for the reviewed pilot' });
+  expect(allocation).toEqual({ agentId, bundleId: 'flex', quantity: 3, reason: 'Three bundles for the reviewed pilot' });
 });
 
 test('private pairing delivers a receipt and voucher redemption queues access without claiming connectivity', async ({ page }) => {
@@ -397,7 +503,7 @@ test('only a serialized rolled-back sale rejection unlocks the form; ambiguous g
   const keys: string[] = []; let attempts = 0, sold = false;
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: sold ? 0 : 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') {
         keys.push(route.request().headers()['idempotency-key']); attempts++;
@@ -432,8 +538,8 @@ test('an expired unused quote clears retry state only after verified idempotent 
     return false;
   });
   await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('This order cannot begin payment.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Close an expired unused quote' }).click(); await expect(page.getByText('verified that no payment attempt exists', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
+  await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('Your unpaid checkout was cancelled.', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
   await expect(page.locator('.purchase-location')).toHaveCount(0);
   await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(keys[0]);
 });
@@ -447,7 +553,7 @@ test('published cash-only bundles open private pairing and require the exact age
     // Other tests keep the default site unapproved to exercise the fail-closed path.
     if (path === '/api/staff/sites') { await json(route, { sites: [{ ...site, cashSalesApproved: true }] }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
     if (path === '/api/staff/sales') { if (method === 'POST') { received = route.request().postDataJSON(); await json(route, { sale: { ...sale(), simulation: false, payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD', confirmedAt: new Date().toISOString(), confirmedBy: staffId } }, replayed: false }); } else await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
@@ -463,7 +569,7 @@ test('an agent can switch from a paused cash site to an approved site without en
     if (path === '/api/capabilities') { await json(route, { ...capabilities, demo: false, paymentMode: 'disabled', paymentCheckout: false, deliverySms: false }); return true; }
     if (path === '/api/staff/session') { await json(route, { ...staff(), siteIds: [pausedSite.id, siteId] }); return true; }
     if (path === '/api/staff/sites') { await json(route, { sites: [pausedSite, { ...site, cashSalesApproved: true }] }); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') { received = route.request().postDataJSON(); await json(route, { sale: { ...sale(), simulation: false }, replayed: false }); }
       else await json(route, { sales: [], hasMore: false, nextOffset: null });
@@ -500,7 +606,7 @@ test('a legacy committed sale retries its exact saved body without inventing cas
   await page.addInitScript(({ staffId, key, legacy }) => sessionStorage.setItem(`pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { staffId, key, legacy });
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 0 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 0 }] }); return true; }
     if (path === '/api/staff/sales') { if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toBe(key); expect(route.request().postDataJSON()).toEqual(legacy); await json(route, { sale: sale(), replayed: true }); } else await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
@@ -552,18 +658,19 @@ test('paused commerce allows administrator onboarding and stock preparation with
   expect(draft).toEqual({ id: 'review-draft', priceMinor: 150, currency: 'ZWG', byteLimit: '3000000000', validitySeconds: 172800, published: false, reason: 'Prepare reviewed draft before launch' });
   await page.getByRole('button', { name: 'Inventory', exact: true }).click();
   await expect(page.getByText('Customer sales are paused.', { exact: false })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Site', exact: true }).selectOption(siteId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
   await page.getByLabel('Quantity', { exact: true }).fill('5'); await page.getByLabel('Reason', { exact: true }).fill('Prepare chosen agent before launch');
   await page.getByRole('button', { name: 'Allocate inventory', exact: true }).click();
   await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
-  expect(allocated).toEqual({ agentId, siteId, bundleId: 'flex', quantity: 5, reason: 'Prepare chosen agent before launch' });
+  expect(allocated).toEqual({ agentId, bundleId: 'flex', quantity: 5, reason: 'Prepare chosen agent before launch' });
 });
 
-test('new sales omit SMS and an invalid paired reference stays editable before sale', async ({ page }) => {
+test('new sales omit SMS when it is off and an invalid paired reference stays editable before sale', async ({ page }) => {
   const requests: unknown[] = [];
   await mock(page, async (route, path, method) => {
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, deliverySms: false }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') { requests.push(route.request().postDataJSON()); await json(route, { sale: sale(), replayed: false }, 201); }
       else await json(route, { sales: [], hasMore: false, nextOffset: null });
@@ -594,7 +701,7 @@ test('new sales omit SMS and an invalid paired reference stays editable before s
 });
 
 for (const confirmed of [false, true]) {
-  test(`a saved SMS sale replays unchanged and clears legacy delivery after ${confirmed ? 'confirmation' : 'rejection'}`, async ({ page }) => {
+  test(`with SMS off, a saved SMS sale replays unchanged and clears legacy delivery after ${confirmed ? 'confirmation' : 'rejection'}`, async ({ page }) => {
     const key = '12345678-1234-4123-8123-123456789abc';
     const draft = confirmed
       ? { siteId, bundleId: 'flex', delivery: 'both', pairingCode: 'ABCD234567', phone: '263771234567' }
@@ -604,8 +711,9 @@ for (const confirmed of [false, true]) {
     const requests: { key: string; body: unknown }[] = [];
     await page.addInitScript(({ storageKey, saved }) => sessionStorage.setItem(storageKey, saved), { storageKey, saved });
     await mock(page, async (route, path, method) => {
+      if (path === '/api/capabilities') { await json(route, { ...capabilities, deliverySms: false }); return true; }
       if (path === '/api/staff/session') { await json(route, staff()); return true; }
-      if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+      if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
       if (path !== '/api/staff/sales') return false;
       if (method === 'POST') {
         requests.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() });
@@ -648,7 +756,7 @@ test('an old malformed pending sale is editable after its authoritative validati
   await page.addInitScript(({ staffId, key, invalid }) => sessionStorage.setItem(`pamofi.operation:staff:${staffId}:sale`, JSON.stringify({ key, payload: JSON.stringify(invalid) })), { staffId, key, invalid });
   await mock(page, async (route, path, method) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toBe(key); expect(route.request().postDataJSON()).toEqual(invalid); await json(route, { error: 'invalid_sale' }, 400); }
       else await json(route, { sales: [], hasMore: false, nextOffset: null });
@@ -679,7 +787,7 @@ test('allocation rollbacks permit correction while legacy rejection and lost res
     return false;
   });
   await openStaff(page); await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Site', exact: true }).selectOption(siteId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex'); await page.getByLabel('Reason', { exact: true }).fill('Allocate reviewed stock to assigned site');
+  await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex'); await page.getByLabel('Reason', { exact: true }).fill('Allocate reviewed stock to assigned site');
   await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('The selected agent is no longer approved', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':allocation')))).toEqual([]);
   await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('The selected site or bundle is no longer available.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
@@ -805,7 +913,7 @@ test('an approved agent can inspect assigned stock before sales are enabled', as
     if (method !== 'GET') writes.push(path);
     if (path === '/api/capabilities') { await json(route, { ...capabilities, demo: false, staffSales: false, vouchers: false, receiptPairing: false, paymentCheckout: false }); return true; }
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
-    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, siteId, siteName: site.name, bundleId: 'flex', quantity: 5 }] }); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 5 }] }); return true; }
     if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });

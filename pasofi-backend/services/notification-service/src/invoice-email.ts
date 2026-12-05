@@ -23,6 +23,40 @@ export function validateInvoiceEmail(input: InvoiceEmailInput) {
     || !/^[A-Za-z0-9-]{1,80}\.pdf$/.test(input.filename) || input.pdf.length > 1048576 || input.pdf.subarray(0, 5).toString() !== '%PDF-') throw Error('invalid_invoice_email');
 }
 
+/** Self-contained transactional email; validated invoice number and filename are
+ * the only interpolated values. The saved PDF remains the authoritative record.
+ * No external images, links, tracking pixels or customer details are introduced. */
+function invoiceEmailHtml(input: InvoiceEmailInput): string {
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PasoFi paid invoice</title></head>
+<body style="margin:0;padding:0;background:#f2f5fa;color:#17233b;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.55">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f2f5fa">
+    <tr><td align="center" style="padding:24px 12px">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid #dce4ef;border-radius:16px;overflow:hidden;text-align:left">
+        <tr><td style="padding:22px 24px;background:#172b52;color:#ffffff;font-size:24px;font-weight:bold;letter-spacing:-0.5px">PasoFi</td></tr>
+        <tr><td style="padding:28px 24px">
+          <p style="margin:0 0 10px;color:#206241;font-size:14px;font-weight:bold">PAYMENT RECEIVED</p>
+          <h1 style="margin:0 0 14px;font-size:26px;line-height:1.25;color:#17233b">Your payment receipt</h1>
+          <p style="margin:0 0 20px">Thank you for your payment. Your paid invoice is attached to this email.</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f2f5fa;border:1px solid #dce4ef;border-radius:10px">
+            <tr><td style="padding:16px">
+              <p style="margin:0 0 4px;color:#48576f;font-size:14px;font-weight:bold">Invoice number</p>
+              <p style="margin:0;color:#172b52;font-size:20px;font-weight:bold;overflow-wrap:anywhere;word-break:break-word">${input.number}</p>
+            </td></tr>
+          </table>
+          <h2 style="margin:24px 0 8px;font-size:18px;color:#17233b">Your attached PDF</h2>
+          <p style="margin:0 0 8px;color:#172b52;font-weight:bold;overflow-wrap:anywhere;word-break:break-word">${input.filename}</p>
+          <p style="margin:0;color:#48576f">Open the attachment to review your purchase and payment details. Save a copy for your records.</p>
+        </td></tr>
+        <tr><td style="padding:18px 24px;border-top:1px solid #dce4ef;background:#f8fafc;color:#48576f;font-size:13px">This payment record is not a ZIMRA fiscal tax invoice.</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
 /** Fixed HTTPS destination; no remote attachment URLs or recipient data in logs. */
 export class ResendInvoiceAdapter implements InvoiceEmailAdapter {
   constructor(private readonly apiKey: string, private readonly fetcher: typeof fetch = fetch) {
@@ -36,6 +70,7 @@ export class ResendInvoiceAdapter implements InvoiceEmailAdapter {
         headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json', 'idempotency-key': `pasofi-invoice/${input.id}` },
         body: JSON.stringify({ from: input.from, to: [input.to], subject: `PasoFi paid invoice ${input.number}`,
           text: `Thank you for your payment. Your PasoFi paid invoice ${input.number} is attached. Keep it for your records. This payment record is not a ZIMRA fiscal tax invoice.`,
+          html: invoiceEmailHtml(input),
           attachments: [{ filename: input.filename, content: input.pdf.toString('base64') }],
           tags: [{ name: 'category', value: 'paid-invoice' }],
         }),
