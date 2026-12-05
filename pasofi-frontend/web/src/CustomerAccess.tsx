@@ -1,4 +1,5 @@
 import AllowanceUpgrade from './AllowanceUpgrade';
+import { planName } from './planName';
 import { allowanceDataLabel, isTimeOnly, validProduct, type AllowanceTerms, type CamelAllowanceTerms } from './business';
 import { agentCheckoutChanged, bindAgentCheckout, clearAgentCheckout, matchingAgentSource, readAgentCheckout, sameAgentCheckout, sameAgentSource, validAgentCheckout, validAgentPreview, validAgentQuote, type AgentCheckoutEntry, type AgentCheckoutIntent, type AgentCheckoutPreview, type AgentCheckoutQuote, type AgentCheckoutSource } from './agent-checkout';
 import { useEffect, useRef, useState } from 'react';
@@ -42,7 +43,6 @@ function paymentUnavailableMessage(value: PaymentMethods) {
 }
 type PaymentStatus = { order: Order; attempts: { id: string; state: string; failureCode?: string | null }[]; entitlementId: string | null; simulation: boolean; fulfillmentState: 'unconfirmed' | 'fulfilled' | 'reversed' | 'pending_review'; entitlementRevokedAt: string | null; safeToRequote?: boolean };
 // Plan names read like the bundle cards: "three-week-v1" shows as THREE WEEK.
-const planName = (id: string) => id.replace(/(?:-[0-9]+(?:gb|mb))?-v[0-9]+$/i, '').replaceAll('-', ' ').toUpperCase();
 export type CustomerTab = 'access' | 'wifi' | 'history' | 'voucher' | 'receipt' | 'purchase' | 'recovery';
 type CustomerIcon = 'data' | 'voucher' | 'wifi' | 'history' | 'shield' | 'receipt' | 'user' | 'arrow' | 'back';
 function CustomerGlyph({ name }: { name: CustomerIcon }) {
