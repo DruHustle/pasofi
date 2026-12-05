@@ -10,8 +10,8 @@ type Verify = () => Promise<unknown>;
 const invoiceFailure = (error: unknown) => error instanceof ApiError && [404, 405, 501].includes(error.status)
   ? 'Invoice PDFs are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Please try again.');
 
-export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false }: {
-  value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean;
+export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false, showUnavailableSms = true }: {
+  value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean; showUnavailableSms?: boolean;
 }) {
   if (!emailEnabled && !smsEnabled && value.channel === 'download') {
     return <p>Your paid invoice will be available in History.</p>;
@@ -20,7 +20,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
       <option value="download">Download PDF</option>
       <option value="email" disabled={!emailEnabled}>Email PDF{!emailEnabled ? ' · unavailable' : ''}</option>
-      <option value="sms" disabled={!smsEnabled}>SMS link{!smsEnabled ? ' · unavailable' : ''}</option>
+      {(smsEnabled || value.channel === 'sms' || showUnavailableSms) && <option value="sms" disabled={!smsEnabled}>SMS link{!smsEnabled ? ' · unavailable' : ''}</option>}
     </select></label>
     {value.channel !== 'download' && <label>{value.channel === 'email' ? 'Invoice email' : 'Invoice mobile number'}<input
       type={value.channel === 'email' ? 'email' : 'tel'} required maxLength={value.channel === 'email' ? 254 : 24}

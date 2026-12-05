@@ -41,14 +41,14 @@ async function fixture(t,provider='stripe'){
    await app.close();await new Promise(resolve=>identity.close(resolve));
    const orders=(await pool.query('SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]])).rows.map(row=>row.id);
    await cleanupAgentPaymentEvidence(pool,{agentIds:[agent],customerIds:[customer,otherCustomer],orderIds:orders});
-   await pool.query('DELETE FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2',[agent,site]);
+   await pool.query('DELETE FROM agent_stock WHERE agent_id=$1',[agent]);
    await pool.query('DELETE FROM commerce_audit WHERE actor_id=$1',[agent]);
    await pool.query('DELETE FROM sales_locations WHERE id=$1',[site]);await pool.query('DELETE FROM bundle_versions WHERE id=$1',[bundle]);
   }finally{await pool.end();for(const[key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
  });
  await pool.query("INSERT INTO sales_locations(id,name,enabled) VALUES($1,'Synthetic time-only payment site',true)",[site]);
  await pool.query("INSERT INTO bundle_versions(id,price_minor,currency,byte_limit,validity_seconds,published,allowance_type) VALUES($1,75,'USD',NULL,3600,true,'time_only')",[bundle]);
- await pool.query('INSERT INTO agent_site_inventory(agent_id,site_id,bundle_id,quantity) VALUES($1,$2,$3,1)',[agent,site,bundle]);
+ await pool.query('INSERT INTO agent_stock(agent_id,bundle_id,quantity) VALUES($1,$2,1)',[agent,bundle]);
  const call=(method,path,payload,cookie='customer=owner',key=randomUUID())=>app.inject({method,url:path,payload,headers:{origin,cookie,'idempotency-key':key}});
  const expect=(response,status)=>{assert.equal(response.statusCode,status,response.body);return response.json();};
  const quote=async({version=2,key=randomUUID(),mode='checkout',source}={})=>{
@@ -84,7 +84,7 @@ test('manual v2 payment and agent requests cannot bypass an unqualified contract
  assert.equal(await f.count('provider_payment_attempts',order.id),0);
  assert.equal((await f.pool.query('SELECT id FROM purchase_orders WHERE customer_id=$1',[f.customer])).rowCount,1);
  assert.equal((await f.pool.query('SELECT id FROM agent_checkouts WHERE agent_id=$1',[f.agent])).rowCount,0);
- assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,f.bundle])).rows[0].quantity,1);
+ assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,f.bundle])).rows[0].quantity,1);
  assert.equal(f.expect(await f.call('GET',`/v2/orders/${order.id}/status`),200).order.id,order.id);
 });
 
@@ -164,7 +164,7 @@ test('an attributed time-only Stripe sale preserves the customer terms, stock an
  assert.equal((await f.quote({version:1,source})).response.statusCode,426);
  const order=f.expect((await f.quote({source})).response,201).order,key=randomUUID();
  assert.equal((await f.start(order,key,1)).statusCode,426);assert.equal(f.stripe.createCalls.length,0);
- const quantity=async()=>Number((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[f.agent,f.site,f.bundle])).rows[0].quantity);
+ const quantity=async()=>Number((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,f.bundle])).rows[0].quantity);
  assert.equal(await quantity(),1);
  const started=f.expect(await f.start(order,key),200),ref=await f.reference(started.attemptId);assert.equal(await quantity(),0);
  f.pause();f.stripe.succeed(ref);await f.deliver(ref);

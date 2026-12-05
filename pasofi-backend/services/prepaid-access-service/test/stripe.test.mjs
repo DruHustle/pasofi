@@ -205,3 +205,31 @@ test('Stripe distinguishes a won dispute from a current contest and rejects fore
  dispute.charge='ch_Foreign';
  assert.equal((await adapter.check({...t,verifyPriorReversal:true})).state,'unknown');
 });
+
+test('an unpaid checkout intent is cancelled only when Stripe proves no money moved',async t=>{
+ const c=config(),termsValue=terms();
+ const unpaid={amount_received:0,latest_charge:null};
+ const cases=[
+  ['awaiting card details',{...unpaid,status:'requires_payment_method'},'canceled',true],
+  ['awaiting authentication',{...unpaid,status:'requires_action'},'canceled',true],
+  ['already cancelled',{...unpaid,status:'canceled'},'canceled',false],
+  ['processing',{...unpaid,status:'processing'},'in_progress',false],
+  ['succeeded',{status:'succeeded'},'in_progress',false],
+  ['charge attached',{status:'requires_payment_method',amount_received:0},'in_progress',false],
+ ];
+ for(const [name,changes,expected,cancels]of cases)await t.test(name,async()=>{
+  const requests=[];let cancelled=false;
+  const adapter=new StripeAdapter(c,clientFor(c,termsValue,()=>cancelled?{...unpaid,status:'canceled'}:changes,requests));
+  const original=adapter.client.paymentIntents.cancel.bind(adapter.client.paymentIntents);
+  adapter.client.paymentIntents.cancel=async(...args)=>{cancelled=true;return original(...args);};
+  assert.equal(await adapter.cancelUnpaid(termsValue),expected);
+  const posts=requests.filter(r=>r.url.pathname.endsWith('/cancel'));
+  assert.equal(posts.length,cancels?1:0);
+  if(cancels){
+   assert.equal(posts[0].url.pathname,`/v1/payment_intents/${termsValue.referenceNumber}/cancel`);
+   assert.match(String(posts[0].options.body),/cancellation_reason=abandoned/);
+   assert.equal(new Headers(posts[0].options.headers).get('idempotency-key'),`pasofi-cancel-unpaid-${termsValue.referenceNumber}`);
+  }
+ });
+ await assert.rejects(new StripeAdapter(c,clientFor(c,termsValue,()=>({...unpaid,status:'requires_payment_method'}))).cancelUnpaid({...termsValue,orderId:randomUUID()}),/stripe_intent_mismatch/);
+});

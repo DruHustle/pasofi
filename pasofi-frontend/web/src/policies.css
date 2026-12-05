@@ -5,6 +5,10 @@
 .pasofi-policy-eyebrow { font-size: 10px; font-weight: 750; letter-spacing: 1.2px; color: #175ec7; }
 .pasofi-policy-operator { display: flex; flex-direction: column; gap: 3px; padding: 12px 15px; border-left: 3px solid #1862e9; background: #edf4ff; border-radius: 0 10px 10px 0; }
 .pasofi-policy-operator small { color: #465b78; font-size: 12px; }
+.pasofi-policy-preference { margin-top: 15px; padding: 14px 15px; border: 1px solid #cbd9ec; border-radius: 12px; background: #fff; }
+.pasofi-policy-preference h2 { font-size: 16px; margin: 0 0 6px; }
+.pasofi-policy-preference label { display: flex; align-items: center; gap: 8px; min-height: 44px; width: fit-content; font-weight: 700; cursor: pointer; }
+.pasofi-policy-preference input { width: 18px; height: 18px; margin: 0; accent-color: #1862e9; }
 .pasofi-policy a { color: #1457be; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .pasofi-policy-summary { padding-left: 22px; margin: 15px 0; }
 .pasofi-policy-summary li { padding-left: 2px; margin: 4px 0; }
