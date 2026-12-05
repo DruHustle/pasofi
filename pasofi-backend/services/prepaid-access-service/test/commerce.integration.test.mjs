@@ -218,6 +218,7 @@ test('optional system printing survives a sales pause and authorizes one dispatc
   assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM agent_sales WHERE agent_id=$1',[f.agent])).rows[0].count,1);
   // Any-site stock is authoritative; receipt dispatch/reprint must not consume another unit.
   assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,0);
+  // Historical per-site rows may be absent, but must never retain sellable units.
   assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM agent_site_inventory WHERE agent_id=$1 AND quantity<>0',[f.agent])).rows[0].count,0);
  } finally {if(paused)await paused.close();await cleanPrinting(f);await f.cleanup();}
 });
