@@ -1,0 +1,51 @@
+name: Verify the NETUM iOS device build
+
+on:
+  pull_request:
+    paths:
+      - 'pasofi-frontend/mobile/ios/App/App/Netum/**'
+      - 'pasofi-frontend/mobile/ios/netum/**'
+      - '.github/workflows/netum-receipt-device.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pasofi-netum-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  netum-device:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      VITE_PAMOFI_API_BASE_URL: ''
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.1'
+      - name: Build the native app assets
+        working-directory: pasofi-frontend/mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx --no-install cap sync ios
+      - name: Link the verified NETUM SDK for iPhone
+        working-directory: pasofi-frontend/mobile
+        run: |
+          test "$(xcodebuild -version)" = $'Xcode 27.2\nBuild version 27B52'
+          sdk_dir=$(mktemp -d "$RUNNER_TEMP/pasofi-netum.XXXXXX")
+          trap 'rm -rf -- "$sdk_dir"' EXIT
+          curl --fail --silent --show-error --proto '=https' --max-filesize 13786013 --max-time 60 \
+            https://cdn.scandocs.net/sdk/printer/201-receipt-printer-sdk-ios.zip -o "$sdk_dir/sdk.zip"
+          python3 ios/netum/prepare-sdk.py --archive "$sdk_dir/sdk.zip" --output "$sdk_dir/prepared"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$sdk_dir/build" \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO \
+            "PASOFI_NETUM_SDK_BUILD_DIR=$sdk_dir/prepared" \
+            PASOFI_NETUM_SDK_CFLAGS=-DPASOFI_NETUM_SDK_ENABLED=1 \
+            PASOFI_NETUM_SDK_LDFLAGS=-lPrinterSDK build

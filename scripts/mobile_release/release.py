@@ -48,7 +48,11 @@ GOOGLE_PLAY_WIF_VARIABLE_NAMES = ("GOOGLE_PLAY_WORKLOAD_IDENTITY_PROVIDER", "GOO
 EPHEMERAL_CREDENTIAL_NAMES = ("GOOGLE_PLAY_ACCESS_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")
 PASOFI_APPLE_PAY_MERCHANT = "merchant.com.onesa.pasofi"
 PASOFI_APPLE_PAY_TEAM = "YSD6XK5CLU"
-PASOFI_ASSOCIATED_DOMAINS = ["applinks:pasofi.mobile.onesa.eu", "webcredentials:pasofi.mobile.onesa.eu"]
+PASOFI_ASSOCIATED_DOMAINS = [
+    "applinks:pasofi.mobile.onesa.eu",
+    "applinks:hotspot.pasofi.mobile.onesa.eu",
+    "webcredentials:pasofi.mobile.onesa.eu",
+]
 APPLE_SIGNING_PHASES = frozenset({
     "keychains-read", "profile-decode", "keychain-create", "keychain-settings", "keychain-unlock",
     "pkcs12-import", "key-access-configure", "certificates-read", "identity-read",
@@ -587,10 +591,22 @@ p.save
             wallet_args = (selection["merchantId"], selection["entitlements"]) if selection is not None else ()
             command("ruby", "-e", ruby, project, team, leaf_sha1, profile["UUID"], *wallet_args)
             source_guard.verify(config, work, ROOT, stage="app-target-signing", allowed=[source_guard.project_path(config)])
+            netum_args = []
+            if os.environ.get("PASOFI_NETUM_SDK_BUILD_DIR"):
+                require(config["repository"] == "DruHustle/pasofi", "The NETUM SDK is configured for PasoFi only")
+                sdk = Path(os.environ["PASOFI_NETUM_SDK_BUILD_DIR"]).resolve()
+                require(sdk.is_dir() and not sdk.is_relative_to(ROOT), "Use the prepared NETUM SDK directory outside the checkout")
+                command(sys.executable, mobile / "ios/netum/prepare-sdk.py", "--verify-prepared", sdk,
+                        env=public_environment())
+                netum_args = [
+                    f"PASOFI_NETUM_SDK_BUILD_DIR={sdk}",
+                    "PASOFI_NETUM_SDK_CFLAGS=-DPASOFI_NETUM_SDK_ENABLED=1",
+                    "PASOFI_NETUM_SDK_LDFLAGS=-lPrinterSDK",
+                ]
             command("xcodebuild", "-" + config["xcodeKind"], config["xcodeContainer"], "-scheme", config["scheme"],
                     "-configuration", "Release", "-sdk", "iphoneos", "-destination", "generic/platform=iOS",
                     "-archivePath", archive, "CURRENT_PROJECT_VERSION=" + record["buildNumber"],
-                    "MARKETING_VERSION=" + record["version"], "archive", cwd=mobile,
+                    "MARKETING_VERSION=" + record["version"], *netum_args, "archive", cwd=mobile,
                     env=public_environment(), quiet=False, timeout=5400)
             options = {"method": "app-store-connect", "destination": "export", "teamID": team,
                        "signingStyle": "manual", "signingCertificate": leaf_sha1,

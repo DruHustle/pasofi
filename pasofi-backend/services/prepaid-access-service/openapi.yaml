@@ -597,6 +597,54 @@ paths:
       responses:
         '200': {description: Terminal job metadata. Browser dialog completion is not device confirmation.}
         '409': {description: No active job or a conflicting result already recorded}
+  /v1/staff/print-jobs/{id}/native-handoff:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Hand off an existing 58 mm system print job to the requesting agent's iPhone
+      description: Requires the current staff session and trusted origin of the job requester. Available with nativeReceiptPrinting. A new ticket replaces the previous unclaimed ticket for that job.
+      responses:
+        '201': {description: One-use opaque ticket. Transfer it in the verified HTTPS app-link fragment. The claim window is 90 seconds.}
+        '404': {description: Feature disabled or job outside the requester's scope}
+        '409': {description: Job already started or printer unavailable for this path}
+  /v1/native/receipt-print/claim:
+    post:
+      summary: Claim a single authorized 58 mm print job using its one-use ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ticket]
+              properties:
+                ticket: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200': {description: 'Job and existing paid receipt. Test jobs return a null receipt.'}
+        '404': {description: Feature disabled or ticket unavailable}
+        '409': {description: Job already started, printer busy or receipt no longer available}
+  /v1/native/receipt-print/result:
+    post:
+      summary: Record an unconfirmed or failed outcome for a native claim
+      description: The consumed ticket authorizes this job's result and exact outcome replay during the two-minute print lease.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ticket, status, errorCode]
+              properties:
+                ticket: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+                status: {type: string, enum: [unknown, failed]}
+                errorCode: {type: string, enum: [submission_unverified, platform_unavailable]}
+      responses:
+        '200': {description: Terminal job metadata}
+        '404': {description: Feature disabled or ticket does not identify a claimed job}
+        '409': {description: Print lease expired or outcome conflicts with the recorded result}
   /v1/print-worker/claim:
     post:
       security: [{PrintWorker: []}]
