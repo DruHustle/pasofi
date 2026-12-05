@@ -159,7 +159,9 @@ test.describe('agent receipts access', () => {
   const workspace = `${staffOrigin}/admin`;
 
   for (const platform of ['ios', 'android'] as const) test(`${platform} Help opens the staff workspace without customer session data`, async ({ page, staffBaseURL }) => {
-    const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ products: [] }), {
+    const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+      : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false })
+      : reply({ products: [] }), {
       platform, availability: { origin: staffOrigin },
     });
     await page.route(`${staffOrigin}/**`, async route => {
@@ -167,15 +169,31 @@ test.describe('agent receipts access', () => {
       expect(route.request().method()).toBe('GET');
       expect(route.request().headers().authorization).toBeUndefined();
       expect(route.request().headers().referer).toBeUndefined();
+      expect(route.request().postData()).toBeNull();
       await route.fulfill({ contentType: 'text/html', body: '<h1>Staff sign-in</h1>' });
     });
     await page.goto(staffBaseURL);
     await afterLaunchReads(calls, callPath);
     await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await expect.poll(() => calls.some(call => callPath(call) === '/api/help/chat/availability')).toBe(true);
     await page.getByRole('link', { name: /Agent sales and receipts/ }).click();
     await expect(page).toHaveURL(workspace);
     await expect(page.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible();
-    expect(calls).toEqual([]);
+    // Help now checks the public AI availability before the staff handoff.
+    // Permit only that bodyless GET and cancellation of an outstanding bridge
+    // request. No customer session reads, authentication or mutations are allowed.
+    expect(calls.filter(call => call.method === 'request').length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.options.requestId).toEqual(expect.stringMatching(uuid));
+      if (call.method === 'cancel') {
+        expect(call.options).toEqual({ requestId: call.options.requestId });
+      } else {
+        expect(call).toEqual({ method: 'request', options: {
+          requestId: call.options.requestId, method: 'GET',
+          path: '/api/help/chat/availability', responseType: 'json',
+        } });
+      }
+    }
   });
 });
 
