@@ -8,7 +8,7 @@ accounts. This folder gives them three safer homes.
 | --- | --- | --- |
 | `run.mjs` | Runs real browser sign-in, sign-out and staff entry through the real identity service, against a local fake of the managed Onesa issuer (`fake-onesa.mjs`). | No. Everything is local and thrown away. |
 | `live-smoke.mjs` | Checks that the production entry points are up and point to the right places: availability, Onesa configuration, the start of customer and staff sign-in (PKCE, callback, audience), registration and the callback page. | Reads only. The two start checks leave a short-lived sign-in flow record that expires unused. Nobody is signed in. |
-| `test-accounts.mjs` | Lists throwaway test accounts in the Auth0 tenant (disposable-mail domains and test-only address patterns, never `@onesa.eu`). With `--delete` it removes them. | Lists by default. Deletes only with `--delete`. |
+| `test-accounts.mjs` | Lists possible test accounts for independent review (disposable-mail domains and test-only patterns, never Onesa domains). | Read-only. No deletion option. |
 
 ## Local journeys
 
@@ -52,8 +52,10 @@ node pasofi-backend/local-tools/onesa-signin-lab/live-smoke.mjs
 node pasofi-backend/local-tools/onesa-signin-lab/test-accounts.mjs
 ```
 
-```sh
-node pasofi-backend/local-tools/onesa-signin-lab/test-accounts.mjs --delete
-```
+`test-accounts.mjs` needs an authorized Auth0 CLI session on the intended tenant. Treat its output as private and as a shortlist only: real customers can use disposable addresses or similar names. Verify each exact account ID against a retained test creation record before requesting separately approved cleanup. The tool never deletes accounts, and rejects all command-line options before contacting Auth0.
 
-`test-accounts.mjs` needs a signed-in `auth0` CLI (`auth0 login`). Real sign-up checks on production still need a person to type the password. Use a disposable mailbox for those, then run `test-accounts.mjs --delete`.
+Offline safety regression tests (no tenant contact):
+
+```sh
+node --test pasofi-backend/local-tools/onesa-signin-lab/test-accounts.test.mjs
+```

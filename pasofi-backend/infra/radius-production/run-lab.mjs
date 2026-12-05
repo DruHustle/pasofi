@@ -35,7 +35,7 @@ function run(command,args,{cwd=here,env=process.env,input='',timeout=120000,allo
 const docker=(args,options={})=>run('docker',args,{env:dockerEnvironment,...options});
 const compose=(args,options={})=>docker(['compose','-p',project,'-f',file,...args],options);
 async function requireRadiusRunning(){
-  const names=['radius','radius-wrong-client','radius-wrong-ca'];
+  const names=['radius','radius-wrong-client','radius-wrong-ca','radius-site02'];
   const ids=(await compose(['ps','--all','--quiet',...names])).stdout.trim().split(/\s+/).filter(Boolean);
   if(ids.length!==names.length)throw Error('A RADIUS fixture container was not created');
   for(const state of JSON.parse((await docker(['inspect',...ids])).stdout)){
@@ -66,14 +66,20 @@ try{
   const engineMajor=Number(String(info.ServerVersion).split('.')[0]);
   if(info.OSType!=='linux'||!Number.isInteger(engineMajor)||engineMajor<28||(info.SecurityOptions||[]).some(value=>value.includes('rootless')))throw Error('The routing lab requires Linux Docker Engine 28+ in rootful mode (routed bridge and preserved NAS source)');
   directory=await mkdtemp(join(tmpdir(),project+'-'));file=join(directory,'compose.json');
-  const [nasPrefix,ingressPrefix,transportPrefix,controlPrefix,servicesPrefix,databasePrefix]=await unusedPrefixes(6);
+  const [nasPrefix,ingressPrefix,transportPrefix,controlPrefix,servicesPrefix,databasePrefix,nas02Prefix,ingress02Prefix,transport02Prefix]=await unusedPrefixes(9);
   const serverIp=nasPrefix+'.1',nasIp=nasPrefix+'.10',materials=join(directory,'material');
+  const site02ServerIp=nas02Prefix+'.1',site02NasIp=nas02Prefix+'.10',site02Materials=join(directory,'material-site02');
   stage='offline material preparation';
   await prepare({serverTunnelIp:serverIp,nases:[
     {nasId:randomUUID(),siteId:randomUUID(),clientName:'nas_a',siteName:'Disposable transport A',routerTunnelIp:nasIp,loginUrl:'https://login.example.com/login'},
     {nasId:randomUUID(),siteId:randomUUID(),clientName:'nas_b',siteName:'Disposable transport B',routerTunnelIp:nasPrefix+'.11',loginUrl:'https://login.example.com/login'},
   ]},materials);
-  const secretA=(await readFile(join(materials,'nas-nas_a.secret'),'utf8')).trim(),secretB=(await readFile(join(materials,'nas-nas_b.secret'),'utf8')).trim();redactions=[secretA,secretB];
+  await prepare({serverTunnelIp:site02ServerIp,nases:[
+    {nasId:randomUUID(),siteId:randomUUID(),clientName:'nas_a',siteName:'Disposable transport at site 02',routerTunnelIp:site02NasIp,loginUrl:'https://login-site02.example.com/login'},
+  ]},site02Materials);
+  const secretA=(await readFile(join(materials,'nas-nas_a.secret'),'utf8')).trim(),secretB=(await readFile(join(materials,'nas-nas_b.secret'),'utf8')).trim();
+  const site02Secret=(await readFile(join(site02Materials,'nas-nas_a.secret'),'utf8')).trim();
+  redactions=[secretA,secretB,site02Secret];
   await run('openssl',['req','-newkey','rsa:2048','-nodes','-keyout',join(materials,'wrong_client_key'),'-out',join(materials,'wrong_client.csr'),'-subj','/CN=wrong-lab-client']);
   await run('openssl',['x509','-req','-in',join(materials,'wrong_client.csr'),'-CA',join(materials,'radius_ca'),'-CAkey',join(materials,'radius_ca_key'),'-CAcreateserial','-out',join(materials,'wrong_client_cert'),'-days','1','-extfile',join(materials,'client.ext')]);
   await run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(materials,'wrong_ca_key'),'-out',join(materials,'wrong_ca'),'-days','1','-subj','/CN=wrong-lab-authority']);
@@ -97,8 +103,31 @@ try{
   assert.notEqual(rendered.networks.radius_ingress.internal,true);assert.notEqual(rendered.networks.router_control.internal,true);
   assert.deepEqual(Object.keys(radius.networks).sort(),['radius_ingress','radius_transport']);
   assert.deepEqual(Object.keys(rendered.services.network.networks).sort(),['database','router_control','services']);
+
+  stage='second-site Compose rendering';
+  const site02Environment={
+    ...environment,
+    PASOFI_RADIUS_SITE02_NETWORK_IMAGE:nodeImage,
+    PASOFI_RADIUS_SITE02_TUNNEL_IP:site02ServerIp,
+    PASOFI_RADIUS_SITE02_MATERIAL_DIR:site02Materials,
+    PASOFI_RADIUS_SITE02_SERVICES_NETWORK:project+'-svc-fixture',
+    PASOFI_RADIUS_SITE02_DATABASE_NETWORK:project+'-db-fixture',
+    PASOFI_RADIUS_SITE02_QUALIFIED:'true',
+    PASOFI_RADIUS_SITE02_CUSTOMER_NETWORK_ENABLED:'false',
+    PASOFI_RADIUS_SITE02_TIME_ONLY_ENABLED:'false',
+    PASOFI_RADIUS_SITE02_TIME_ONLY_SITE_IDS_JSON:'[]',
+  };
+  const site02=JSON.parse((await docker([
+    'compose','-p',project+'-site02','-f',join(here,'site02.compose.yaml'),
+    '--profile','radius-qualified','config','--format','json',
+  ],{env:site02Environment})).stdout);
+  const radius02=site02.services['radius-site02'];
+
+  stage='disposable two-site packet fixture setup';
   const secrets={};for(const name of ['radius_ca','radius_server_cert','radius_server_key','radius_client_fingerprint','radius_client_cert','radius_client_key','radius_bind_ip','wrong_client_cert','wrong_client_key','wrong_ca','nas_server_key','nas_server_cert'])secrets[name]={file:join(materials,name)};
+  for(const name of Object.keys(site02.secrets).filter(name=>name.startsWith('radius_')))secrets['site02_'+name]={file:site02.secrets[name].file};
   await mkdir(join(directory,'events'),{mode:0o700});
+  await mkdir(join(directory,'events-site02'),{mode:0o700});
   const fixtureUser=`${process.getuid()}:${process.getgid()}`;
   const authority={image:nodeImage,user:fixtureUser,entrypoint:['node','/lab/authority.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'96m',pids_limit:50,volumes:[`${join(here,'lab-authority.mjs')}:/lab/authority.mjs:ro`,`${join(directory,'events')}:/lab-events`],environment:{PAMOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture'},secrets:['radius_ca','radius_server_cert','radius_server_key','radius_client_fingerprint'],networks:{radius_transport:{ipv4_address:transportPrefix+'.3'}},healthcheck:{test:['CMD','node','-e',"const s=require('node:net').connect(3443,'127.0.0.1');s.setTimeout(1000);s.once('connect',()=>process.exit(0));s.once('error',()=>process.exit(1));s.once('timeout',()=>process.exit(1))"],interval:'1s',timeout:'2s',retries:20}};
   const cloneRadius=(suffix,authPort,replacements={})=>{
@@ -108,15 +137,30 @@ try{
     value.secrets=value.secrets.map(secret=>({...secret,source:replacements[secret.source]||secret.source}));
     value.depends_on={'radius-api':{condition:'service_healthy'}};return value;
   };
+  const site02Radius={
+    ...radius02,
+    profiles:undefined,
+    networks:{radius_transport_site02:{ipv4_address:transport02Prefix+'.2'},radius_ingress_site02:{ipv4_address:ingress02Prefix+'.2'}},
+    secrets:radius02.secrets.map(secret=>({...secret,source:'site02_'+secret.source,target:secret.target||secret.source})),
+  };
+  const site02Authority={
+    ...authority,
+    networks:{radius_transport_site02:{ipv4_address:transport02Prefix+'.3',aliases:['radius-api']}},
+    secrets:authority.secrets.map(secret=>({source:'site02_'+secret,target:secret})),
+    volumes:[authority.volumes[0],`${join(directory,'events-site02')}:/lab-events`],
+  };
   const nas=ip=>({image:radiusImage,entrypoint:['/bin/sh','-c','sleep 36000'],cap_drop:['ALL'],security_opt:['no-new-privileges:true'],networks:{nas:{ipv4_address:ip}}});
   const router={image:nodeImage,entrypoint:['node','/lab/nas.mjs'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],mem_limit:'64m',pids_limit:30,volumes:[`${join(here,'lab-nas.mjs')}:/lab/nas.mjs:ro`],environment:{PAMOFI_RADIUS_TRANSPORT_LAB:'disposable-fixture',EXPECTED_CONTROL_SOURCE:serverIp},secrets:['nas_server_key','nas_server_cert'],networks:{nas:{ipv4_address:nasIp}},ports:[{target:443,protocol:'tcp',host_ip:'0.0.0.0'}]};
   const control={image:nodeImage,user:fixtureUser,entrypoint:['node','-e','setInterval(()=>{},10000)'],read_only:true,cap_drop:['ALL'],security_opt:['no-new-privileges:true'],secrets:['radius_ca','wrong_ca'],networks:{services:{},database:{},router_control:{}}};
   const bridge=(prefix,options={})=>({driver:'bridge',ipam:{config:[{subnet:prefix+'.0/24',gateway:prefix+'.1'}]},...options});
-  const config={services:{'radius-api':authority,radius:cloneRadius('.2',1812),'radius-wrong-client':cloneRadius('.4',1814,{radius_client_cert:'wrong_client_cert',radius_client_key:'wrong_client_key'}),'radius-wrong-ca':cloneRadius('.5',1816,{radius_ca:'wrong_ca'}),'nas-a':router,'nas-a-packets':{...nas(nasIp),networks:undefined,network_mode:'service:nas-a'},'nas-b':nas(nasPrefix+'.11'),'nas-unknown':nas(nasPrefix+'.12'),control},networks:{
+  const config={services:{'radius-api':authority,radius:cloneRadius('.2',1812),'radius-wrong-client':cloneRadius('.4',1814,{radius_client_cert:'wrong_client_cert',radius_client_key:'wrong_client_key'}),'radius-wrong-ca':cloneRadius('.5',1816,{radius_ca:'wrong_ca'}),'nas-a':router,'nas-a-packets':{...nas(nasIp),networks:undefined,network_mode:'service:nas-a'},'nas-b':nas(nasPrefix+'.11'),'nas-unknown':nas(nasPrefix+'.12'),control,
+    'radius-site02':site02Radius,'radius-api-site02':site02Authority,'nas-site02':{...nas(site02NasIp),networks:{nas_site02:{ipv4_address:site02NasIp}}}},networks:{
     // Routed NAS network preserves source /32 at host DNAT. Its published
     // TCP443 uses direct container routing, without a host TCP binding.
     nas:bridge(nasPrefix,{driver_opts:{'com.docker.network.bridge.gateway_mode_ipv4':'routed','com.docker.network.bridge.enable_ip_masquerade':'false'}}),
+    nas_site02:bridge(nas02Prefix,{driver_opts:{'com.docker.network.bridge.gateway_mode_ipv4':'routed','com.docker.network.bridge.enable_ip_masquerade':'false'}}),
     radius_ingress:bridge(ingressPrefix),radius_transport:bridge(transportPrefix,{internal:true}),
+    radius_ingress_site02:bridge(ingress02Prefix),radius_transport_site02:bridge(transport02Prefix,{internal:true}),
     router_control:bridge(controlPrefix),services:bridge(servicesPrefix,{internal:true}),database:bridge(databasePrefix,{internal:true}),
   },secrets};
   await writeFile(file,JSON.stringify(config),{mode:0o600});
@@ -126,14 +170,15 @@ try{
   for(const state of JSON.parse((await docker(['inspect',...containers])).stdout)){
     const name=state.Config.Labels['com.docker.compose.service'],bindings=state.HostConfig.PortBindings||{};
     for(const ports of Object.values(bindings))for(const port of ports||[]){
-      if(name.startsWith('radius')&&name!=='radius-api')assert.equal(port.HostIp,serverIp);
+      if(name==='radius-site02')assert.equal(port.HostIp,site02ServerIp);
+      else if(name.startsWith('radius')&&!name.startsWith('radius-api'))assert.equal(port.HostIp,serverIp);
       else assert.equal(port.HostPort,'',`${name} must not publish a host port`);
     }
   }
   const meteredSession = 'TRANSPORT-LAB';
   const timedSession = 'TRANSPORT-LAB-TIMED';
   const auth = `User-Name = "fixture_user_123456"\nUser-Password = "fixture_password_32_characters_safe"\nAcct-Session-Id = "${meteredSession}"\nMessage-Authenticator = 0x00000000000000000000000000000000\n`;
-  const packet=(nasName,authPort,kind,secret,input)=>compose(['exec','-T',nasName==='nas-a'?'nas-a-packets':nasName,'/opt/bin/radclient','-x','-t','2','-r','1',`${serverIp}:${authPort+(kind==='auth'?0:1)}`,kind,secret],{input,timeout:10000,allowFailure:true});
+  const packet=(nasName,authPort,kind,secret,input,target=serverIp)=>compose(['exec','-T',nasName==='nas-a'?'nas-a-packets':nasName,'/opt/bin/radclient','-x','-t','2','-r','1',`${target}:${authPort+(kind==='auth'?0:1)}`,kind,secret],{input,timeout:10000,allowFailure:true});
   stage='published UDP authentication from off-bridge NAS';let accepted;
   for(let attempt=0;attempt<20;attempt++){
     await requireRadiusRunning();
@@ -181,6 +226,19 @@ try{
   assert.ok(events.some(e=>e.result==='pin-rejected'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_b'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_a'&&e.path==='/radius/accounting'));
   const timedEvents = events.filter(event => event.result === 'timed-accounting');
   assert.deepEqual(timedEvents, timedFrames.map(frame => ({result: 'timed-accounting', ...frame})));
+
+  stage='second-site accounting, credential and outage isolation';
+  const packet02=(kind,secret,input)=>packet('nas-site02',1812,kind,secret,input,site02ServerIp);
+  assert.match((await packet02('auth',site02Secret,auth)).stdout,/Received Access-Accept/);
+  assert.match((await packet02('acct',site02Secret,accounting)).stdout,/Received Accounting-Response/);
+  assert.doesNotMatch((await packet02('auth',secretA,auth)).stdout,/Received Access-Accept/);
+  assert.doesNotMatch((await packet('nas-a',1812,'auth',site02Secret,auth)).stdout,/Received Access-Accept/);
+  const site02Events=(await readFile(join(directory,'events-site02/events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.ok(site02Events.some(event=>event.result==='received'&&event.path==='/radius/accounting'));
+  await compose(['stop','radius-api-site02']);
+  assert.doesNotMatch((await packet02('auth',site02Secret,auth)).stdout,/Received Access-Accept/);
+  assert.match((await packet('nas-a',1812,'auth',secretA,auth)).stdout,/Received Access-Accept/);
+  await compose(['up','-d','--wait','radius-api-site02']);
   stage='HTTPS control routing and observed source NAT';
   const controlProbe=`import https from 'node:https';import fs from 'node:fs';const r=https.get('https://${nasIp}/rest/system/resource',{ca:fs.readFileSync('/run/secrets/'+process.argv[1]),headers:{'x-pamofi-lab':'disposable-fixture'},timeout:3000},res=>{let body='';res.on('data',x=>body+=x);res.on('end',()=>{console.log(body);process.exit(res.statusCode===200?0:1)});});r.on('error',()=>process.exit(1));r.on('timeout',()=>{r.destroy();process.exit(1)});`;
   const routed=await compose(['exec','-T','control','node','--input-type=module','-e',controlProbe,'radius_ca']);
@@ -192,11 +250,12 @@ try{
   await compose(['stop','radius-api']);
   assert.doesNotMatch((await packet('nas-a',1812,'auth',secretA,auth)).stdout,/Received Access-Accept/);
   assert.doesNotMatch((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);
+  assert.match((await packet02('auth',site02Secret,auth)).stdout,/Received Access-Accept/);
   console.log('Time-only transport fixture passed: finite Session-Timeout, no MikroTik byte-cap attributes, and correlated Start, Interim-Update and Stop. Metered Access-Accept retained both byte caps.');
-  console.log('Production RADIUS transport lab passed: actual overlay, private published UDP across bridges with NAS source preserved, HTTPS egress and observed host-source NAT, closed gates, source/secret/PAP isolation, mTLS CA/client-pin/no-certificate rejection, accounting and authority outage. This is synthetic transport evidence; real ledger behavior is covered separately by pasofi-radius/lab.');
+  console.log('Production RADIUS transport lab passed: first- and second-site private UDP binds, preserved NAS source, independent secrets, mTLS authorities and accounting, HTTPS egress with host-source NAT, closed gates and fail-closed authority outages. This is synthetic transport evidence; real ledger behavior is covered separately by pasofi-radius/lab.');
 }catch(error){
   let detail=error.message;for(const secret of redactions)detail=detail.replaceAll(secret,'[redacted]');console.error(`Production RADIUS transport lab failed during ${stage}: ${detail}`);
-  if(created&&!stopped){const logs=await compose(['logs','--tail','12','radius','radius-wrong-client','radius-wrong-ca','radius-api','nas-a'],{allowFailure:true});let output=logs.stdout+logs.stderr;for(const secret of redactions)output=output.replaceAll(secret,'[redacted]');console.error(output.slice(-7000));}
+  if(created&&!stopped){const logs=await compose(['logs','--tail','12','radius','radius-wrong-client','radius-wrong-ca','radius-api','nas-a','radius-site02','radius-api-site02','nas-site02'],{allowFailure:true});let output=logs.stdout+logs.stderr;for(const secret of redactions)output=output.replaceAll(secret,'[redacted]');console.error(output.slice(-7000));}
   process.exitCode=1;
 }finally{
   cleaning=true;
