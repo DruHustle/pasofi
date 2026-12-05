@@ -78,6 +78,64 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes = [node for node in self.nodes if not node.get("text", "").startswith("No account is active")]
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
+    def native_sign_in_nodes(self):
+        chrome = "com.android.chrome"
+        return [ET.Element("node", {"package": chrome, "resource-id": chrome + ":id/url_bar",
+                                    "text": "auth.onesa.eu/u/login?state=synthetic", "bounds": "[1,1][100,20]"}),
+                ET.Element("node", {"package": chrome, "password": "true", "enabled": "true",
+                                    "bounds": "[5,60][80,85]"})]
+
+    def test_native_issuer_requires_a_chrome_host_and_visible_login_form(self):
+        ready = HELPER["hosted_onesa_form_ready"]
+        nodes = self.native_sign_in_nodes()
+        self.assertTrue(ready(nodes))
+        self.assertFalse(ready(nodes[:1]))
+        self.assertFalse(ready(nodes[1:]))
+        nodes[1].set("bounds", "[0,0][0,0]")
+        self.assertFalse(ready(nodes))
+        nodes[1].set("bounds", "[5,60][80,85]")
+        nodes[1].set("enabled", "false")
+        self.assertFalse(ready(nodes))
+        nodes[1].set("enabled", "true")
+        nodes[0].set("package", "com.onesa.pasofi")
+        self.assertFalse(ready(nodes))
+
+    def test_native_issuer_rejects_an_address_with_a_different_origin(self):
+        ready = HELPER["hosted_onesa_form_ready"]
+        for address in ("http://auth.onesa.eu", "auth.onesa.eu.example.invalid",
+                        "auth.onesa.eu@example.invalid", "https://example.invalid/auth.onesa.eu",
+                        "auth.onesa.eu:1234", "[malformed"):
+            with self.subTest(address=address):
+                nodes = self.native_sign_in_nodes()
+                nodes[0].set("text", address)
+                self.assertFalse(ready(nodes))
+
+    def test_chrome_setup_requires_an_enabled_native_guest_control(self):
+        choice = HELPER["chrome_guest_setup"]
+        node = ET.Element("node", {"package": "com.android.chrome", "text": "Use without an account",
+                                   "resource-id": "com.android.chrome:id/signin_fre_dismiss_button",
+                                   "enabled": "true", "clickable": "true", "bounds": "[20,10][80,30]"})
+        self.assertEqual(choice([node]), (50, 20))
+        self.assertIsNone(choice([node, node]))
+        node.set("enabled", "false")
+        self.assertIsNone(choice([node]))
+        node.set("enabled", "true")
+        node.set("resource-id", "guest-action-in-example-page")
+        self.assertIsNone(choice([node]))
+        node.set("resource-id", "com.android.chrome:id/signin_fre_dismiss_button")
+        node.set("text", "Continue as another user")
+        self.assertIsNone(choice([node]))
+
+    def test_installed_sign_in_web_fallback_fails_without_following_it(self):
+        verify = HELPER["verify_onesa_sign_in_launch"]
+        tap_content = Mock()
+        fallback = ET.Element("node", {"package": "com.onesa.pasofi", "text": "Open PasoFi on the web",
+                                       "bounds": "[1,1][130,30]"})
+        with patch.dict(verify.__globals__, {"screen": Mock(return_value=[fallback]), "tap_content": tap_content}):
+            with self.assertRaisesRegex(RuntimeError, "web sign-in fallback"):
+                verify()
+        tap_content.assert_called_once_with("Sign in")
+
     def test_retained_catalogue_error_offers_a_read_only_retry(self):
         nodes = list(ET.parse(FIXTURE.with_name("installed-android-catalogue-retry.xml")).getroot().iter("node"))
         self.assertEqual(HELPER["offered_catalogue_retry"](nodes), "Retry bundles")
@@ -125,6 +183,69 @@ class InstalledAndroidGuestTests(unittest.TestCase):
             self.assertTrue(scan([], True))
         adb.assert_not_called()
         sleep.assert_called_once_with(1)
+
+    def test_catalogue_search_recovers_when_webview_exposes_no_panel_children_or_end_markers(self):
+        nodes = self.chrome_nodes()
+        next(node for node in nodes if node.get("text") == "Account navigation").set("text", "Main navigation")
+        nodes.extend([
+            ET.Element("node", {"text": "Weekly", "bounds": "[0,0][0,0]"}),
+            ET.Element("node", {"text": "Service terms, refunds & privacy", "bounds": "[0,0][0,0]"}),
+            ET.Element("node", {"text": "Fixed Bundles", "clickable": "false", "bounds": "[16,24][304,616]"}),
+        ])
+        adb = Mock()
+        scan = HELPER["scan_catalogue"]
+        with patch.dict(scan.__globals__, {"adb": adb}):
+            self.assertTrue(scan(nodes, False, seek_weekly=True))
+        adb.assert_called_once_with("shell", "input", "swipe", "20", "316", "20", "425", "600")
+
+    def test_weekly_filter_requires_an_enabled_action_within_catalogue_chrome(self):
+        nodes = self.chrome_nodes()
+        next(node for node in nodes if node.get("text") == "Account navigation").set("text", "Main navigation")
+        action = ET.Element("node", {"text": "Weekly", "class": "android.widget.ToggleButton",
+                                    "enabled": "true", "clickable": "true", "bounds": "[158,272][216,317]"})
+        nodes.append(action)
+        weekly_filter = HELPER["visible_weekly_filter"]
+        self.assertEqual(weekly_filter(nodes), (187, 294))
+        action.set("enabled", "false")
+        self.assertIsNone(weekly_filter(nodes))
+        action.set("enabled", "true")
+        action.set("bounds", "[158,506][216,557]")
+        self.assertIsNone(weekly_filter(nodes))
+
+    def collapsed_catalogue_nodes(self):
+        chrome = self.chrome_nodes()
+        next(node for node in chrome if node.get("text") == "Account navigation").set("text", "Main navigation")
+        web = ET.Element("node", {"class": "android.webkit.WebView", "package": "com.onesa.pasofi",
+                                  "bounds": "[0,25][320,616]", "scrollable": "true"})
+        # The failed emulator rendered Flex visually but the positively bounded
+        # Fixed Bundles panel had no accessibility children. Its off-screen
+        # summary and footer were retained with zero bounds.
+        ET.SubElement(web, "node", {"text": "Showing 6 of 6 bundles", "bounds": "[0,0][0,0]"})
+        ET.SubElement(web, "node", {"text": "Service terms, refunds & privacy", "bounds": "[0,0][0,0]"})
+        panel = ET.SubElement(web, "node", {"text": "Fixed Bundles", "class": "android.view.View",
+                                            "package": "com.onesa.pasofi", "clickable": "false",
+                                            "bounds": "[16,24][304,616]"})
+        return chrome + list(web.iter("node")), panel
+
+    def test_collapsed_catalogue_advances_focus_without_a_buy_tap(self):
+        nodes, _ = self.collapsed_catalogue_nodes()
+        advance, adb = HELPER["advance_collapsed_catalogue_focus"], Mock()
+        self.assertIsNone(HELPER["locate"]("Buy 5 GB for 7 days", exact=True, nodes=nodes))
+        with patch.dict(advance.__globals__, {"adb": adb}):
+            self.assertTrue(advance(nodes))
+        adb.assert_called_once_with("shell", "input", "keyevent", "KEYCODE_TAB")
+
+    def test_focus_recovery_requires_the_verified_empty_catalogue_panel(self):
+        advance, adb = HELPER["advance_collapsed_catalogue_focus"], Mock()
+        nodes, panel = self.collapsed_catalogue_nodes()
+        with patch.dict(advance.__globals__, {"adb": adb}):
+            self.assertFalse(advance([node for node in nodes if node.get("text") != "Main navigation"]))
+            panel.set("bounds", "[0,0][0,0]")
+            self.assertFalse(advance(nodes))
+            panel.set("bounds", "[16,24][304,616]")
+            ET.SubElement(panel, "node", {"text": "Buy 5 GB for 7 days"})
+            self.assertFalse(advance(nodes))
+        adb.assert_not_called()
 
     def positioned_review(self, offset=40):
         # Positioning model combines the historical checkout controls with the
