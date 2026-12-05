@@ -60,3 +60,78 @@ paths:
                           type: string
         '400':
           description: Search query exceeds the supported length or has an invalid shape
+  /v1/help/chat/availability:
+    get:
+      summary: Read configured AI Help availability without making a provider request
+      description: This Boolean describes explicit configured and qualified access, not a live inference or health probe. No account cookie or query is used.
+      responses:
+        '200':
+          description: Configuration readiness; FAQ remains independently available
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version, available]
+                properties:
+                  version: {const: 1}
+                  available: {type: boolean}
+        '429':
+          description: Availability rate limit; Retry-After is a bounded integer in seconds
+  /v1/help/chat:
+    post:
+      summary: Ask for AI guidance through the dedicated Onesa consumer
+      description: Guest text only. Exact approved Origin required. No account, payment, voucher or router authority. One provider attempt, no transcript persistence. Message plus history is at most 6000 Unicode code points; wire body at most 32 KiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [message]
+              properties:
+                message: {type: string, minLength: 1, maxLength: 1000}
+                history:
+                  type: array
+                  maxItems: 6
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [role, content]
+                    properties:
+                      role: {enum: [user, assistant]}
+                      content: {type: string, minLength: 1, maxLength: 6000}
+      responses:
+        '200':
+          description: Genuine completed plain-text model response; related help is server-selected reviewed guidance, not model-provided citations
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version, mode, answer]
+                properties:
+                  version: {const: 1}
+                  mode: {const: ai}
+                  answer: {type: string, minLength: 1, maxLength: 4000}
+                  sources:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, question]
+                      properties:
+                        id: {type: string, pattern: '^[a-z][a-z0-9-]{0,63}$'}
+                        question: {type: string, minLength: 1, maxLength: 200}
+        '400':
+          description: invalid_help_chat_request
+        '403':
+          description: help_chat_unavailable for a missing or foreign Origin
+        '413':
+          description: request_too_large
+        '429':
+          description: help_chat_rate_limited; Retry-After is an integer from 1 to 300 seconds
+        '503':
+          description: help_chat_unavailable; disabled, unqualified, misconfigured, revoked, unavailable or invalid provider response

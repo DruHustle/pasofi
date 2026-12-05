@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { allowsStorefrontReplay, chooseStorefrontReplay, offersStorefrontReplay, replayPreferenceKey } from './storefront-replay';
 import './policies.css';
 
-export const policyVersion = '1.0';
-export const policyUpdated = '5 November 2026';
+export const policyVersion = '1.1';
+export const policyUpdated = '29 November 2026';
 export type PolicyKind = 'terms' | 'privacy';
 type PolicySection = { title: string; paragraphs: string[]; escalation?: boolean };
 
@@ -37,6 +37,10 @@ const privacy: PolicySection[] = [
     'Onesa operates PasoFi and is responsible for the personal information used by this service. We use account and session identifiers, recovery and device records, purchases, vouchers, hotspot identifiers, connection times and data counters to provide access, calculate balances, protect accounts and resolve queries. IP addresses are handled for connection security and request controls. Network and hosting providers can also hold operational security records.',
     'We receive information you choose to send support. An enabled phone-delivery option uses the destination number for that delivery. Staff and agent accounts additionally use contact, authentication and authorized-action records. An ordinary customer account does not require a name or email address. Necessary account and connection processing is required to provide the service; optional uses will be explained separately. Joining the hotspot is not permission for unrelated marketing.',
     'If you allow diagnostic replays, Sentry processes a sample of eligible public browsing sessions in the EU to help us diagnose layout and navigation problems. Replays obscure text and inputs, block media, and end before account, voucher, checkout or staff tools. You can turn recording off from this Privacy page.',
+  ] },
+  { title: 'Optional AI help chat', paragraphs: [
+    'AI chat in Get help is optional. Sending a message shares that message and a limited number of earlier chat messages with Onesa AI and its configured model provider to generate a reply. The chat does not receive your PasoFi sign-in session or automatically look up your purchases, balance or connection. Do not send passwords, recovery keys, voucher codes or payment details.',
+    'PasoFi keeps the displayed conversation in memory for the current Help visit and does not add a transcript to your account records. Clearing the chat or leaving Help removes it from the screen; this does not itself delete any operational records held by model or hosting providers. Contact support about the provider and data handling for the enabled service. You can use reviewed help articles or WhatsApp instead.',
   ] },
   { title: 'Cookies, browser storage and account security', paragraphs: [
     'Essential cookies keep you signed in and protect sessions. Browser session storage preserves pending purchase requests so you can check an interrupted operation safely. Blocking or clearing these can interrupt account access. Save your recovery details first. Signing out revokes the current session; it does not erase your account, purchases or usage history.',
