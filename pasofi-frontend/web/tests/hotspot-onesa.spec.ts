@@ -42,16 +42,19 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false }));
   let enabled = false;
+  let signupEnabled = false;
   let completed = false;
   const returns: string[] = [];
+  const signupRequests: boolean[] = [];
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
       case '/portal-api/onesa/availability':
-        return route.fulfill({ json: { origin: canonical, ...(enabled ? { hotspotOrigin: captive } : {}) } });
+        return route.fulfill({ json: { origin: canonical, ...(enabled ? { hotspotOrigin: captive } : {}), ...(signupEnabled ? { signup: true } : {}) } });
       case '/portal-api/onesa/start':
         expect(route.request().method()).toBe('POST');
         returns.push(route.request().postDataJSON().returnTo);
+        signupRequests.push(route.request().postDataJSON().signup === true);
         return route.fulfill({ json: { authorizationUrl: authorize } });
       case '/portal-api/onesa/complete':
         expect(route.request().postDataJSON()).toEqual({ code: 'isolated-code', state });
@@ -84,6 +87,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.getByRole('button', { name: 'Retry sign-in' }).click();
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
   await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
   await expect(page.getByText('You appear to be offline.', { exact: false })).toHaveCount(0);
@@ -135,6 +139,19 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(returns.at(-1)).toBe('/connect');
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/connect');
+  expect(completed).toBe(true);
+  expect(signupRequests.every(value => !value)).toBe(true);
+  completed = false;
+  signupEnabled = true;
+  await page.goto(captive + '/connect#bundles');
+  await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await expect(page).toHaveURL(authorize);
+  expect(signupRequests.at(-1)).toBe(true);
+  expect(returns.at(-1)).toBe('/connect#bundles');
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/connect#bundles');
   expect(completed).toBe(true);
   expect(accountVisits).toBe(0);
   // Static assets may still be in flight through the fixture route.
