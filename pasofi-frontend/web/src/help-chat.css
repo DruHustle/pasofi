@@ -1,0 +1,38 @@
+.pasofi-help-chat{box-sizing:border-box;min-width:0;max-width:100%;margin:0 0 24px;padding:18px;border:1px solid #d8e3e8;border-radius:16px;background:#fff;color:#001a33}
+.pasofi-help-chat *,.pasofi-help-chat *::before,.pasofi-help-chat *::after{box-sizing:border-box}
+.help-chat-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.help-chat-kicker{font-size:10px;font-weight:750;letter-spacing:1px;color:#52697a}
+.pasofi-help-chat .help-chat-title{margin:3px 0 0;font-size:22px;line-height:1.25;color:#001a33}
+.pasofi-help-chat .help-chat-intro,.pasofi-help-chat .help-chat-privacy{margin:14px 0;font-size:14px;line-height:1.6}
+.pasofi-help-chat .help-chat-privacy{color:#52697a;font-size:12px}
+.pasofi-help-chat button{min-height:44px;max-width:100%;padding:9px 13px;border:1px solid transparent;border-radius:10px;font:inherit;font-size:13px;font-weight:700;line-height:1.4;cursor:pointer}
+.pasofi-help-chat .help-chat-secondary{border-color:#c4d2de;background:#fff;color:#084ac0}
+.pasofi-help-chat .help-chat-send{background:#084ac0;color:#fff}
+.pasofi-help-chat button:disabled{opacity:.55;cursor:default}
+.pasofi-help-chat :is(button,textarea,[role="log"]):focus-visible{outline:3px solid #0070f2;outline-offset:3px}
+.help-chat-starters,.help-chat-actions{display:flex;flex-wrap:wrap;gap:8px}
+.help-chat-starters{margin:12px 0}
+.help-chat-starters button{flex:1 1 190px;text-align:left}
+.help-chat-form{display:grid;gap:8px;margin-top:16px}
+.help-chat-form label{font-size:14px;font-weight:700}
+.help-chat-form textarea{display:block;width:100%;min-width:0;min-height:96px;max-height:260px;padding:11px;border:1px solid #aebfcd;border-radius:10px;background:#fff;color:#001a33;resize:vertical;font:inherit;font-size:16px;line-height:1.5}
+.help-chat-form textarea:disabled{background:#f3f6f8;color:#52697a}
+.help-chat-count{justify-self:end;font-size:12px;color:#52697a}
+.help-chat-actions .help-chat-send{flex:1 1 130px}
+.help-chat-transcript{max-height:360px;overflow:auto;overscroll-behavior:contain;margin:16px 0;padding:4px;scrollbar-width:thin}
+.help-chat-transcript>ol{display:grid;gap:16px;padding:0;margin:0;list-style:none}
+.help-chat-message{min-width:0;padding:12px;border-radius:12px;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.help-chat-message-user{margin-left:18px;background:#edf4ff}
+.help-chat-message-assistant{margin:8px 18px 0 0;background:#f1f7f3}
+.help-chat-message>strong{display:block;font-size:12px;color:#40586c}
+.pasofi-help-chat .help-chat-message p{margin:5px 0 0;white-space:pre-wrap}
+.help-chat-related{margin-top:12px;padding-top:10px;border-top:1px solid #cdded4;font-size:12px;line-height:1.5}
+.help-chat-related ul{margin:6px 0 0;padding-left:18px}
+.help-chat-turn-state{font-size:12px;color:#52697a}
+.help-chat-notice,.help-chat-error{margin:12px 0;font-size:13px;line-height:1.6}
+.help-chat-notice p,.help-chat-error p{margin:6px 0 10px}
+.help-chat-error{padding:12px;border:1px solid #e4c2a8;border-radius:10px;background:#fff8f1;color:#6d3515}
+.help-chat-contact{margin-top:20px;padding-top:16px;border-top:1px solid #d8e3e8}
+.help-chat-contact>p{margin:0 0 8px;font-size:13px;line-height:1.5;color:#52697a}
+.help-chat-contact .mobile-whatsapp-help{margin:0}
+@media(max-width:360px){.pasofi-help-chat{padding:14px}.help-chat-message-user{margin-left:8px}.help-chat-message-assistant{margin-right:8px}}

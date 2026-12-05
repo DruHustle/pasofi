@@ -75,6 +75,56 @@ function privateResponse(result) {
   assert(!result.body.includes(env.PAMOFI_VERCEL_PROXY_TOKEN));
 }
 
+test('AI Help exposes only its two exact guest routes and strips account/staff cookies for browser and native callers', async () => {
+  await withProxy({ env: { ...env, PAMOFI_NATIVE_CUSTOMER_ENABLED: 'true', PAMOFI_NATIVE_CUSTOMER_QUALIFIED: 'true' } }, async call => {
+    for (const native of [false, true]) for (const [path, method] of [['/api/help/chat/availability', 'GET'], ['/api/help/chat', 'POST']]) {
+      const body = method === 'POST' ? JSON.stringify({ message: '😀'.repeat(1000), history: [{ role: 'assistant', content: '😀'.repeat(5000) }] }) : undefined;
+      const response = await call(path, { method, body, headers: { origin: env.PAMOFI_PUBLIC_ORIGIN,
+        ...(native ? { 'x-pasofi-native-customer': '1' } : {}), ...(body ? { 'content-type': 'application/json' } : {}),
+        cookie: '__Host-pamofi_session=customer; __Host-pamofi_staff_session=staff; onesa_session=owner_must_not_forward',
+        authorization: 'Bearer must_not_forward' } });
+      assert.equal(response.status, 200); privateResponse(response);
+      assert.equal(events.at(-1).headers.cookie, undefined); assert.equal(events.at(-1).headers.authorization, undefined);
+      assert.equal(events.at(-1).url, path); if (body) assert.equal(events.at(-1).body, body);
+    }
+    const before = events.length;
+    for (const [path, method, status] of [
+      ['/api/help/chat', 'GET', 405], ['/api/help/chat/availability', 'POST', 405],
+      ['/api/help/chat/tools', 'POST', 404], ['/api/help/chat/availability?token=private', 'GET', 400],
+      ['/api/help/chat?model_id=other', 'POST', 400],
+    ]) assert.equal((await call(path, { method, headers: { origin: env.PAMOFI_PUBLIC_ORIGIN } })).status, status);
+    assert.equal(events.length, before);
+    behavior = (_request, response) => { response.setHeader('content-type', 'application/json');
+      response.setHeader('set-cookie', '__Host-pamofi_session=should_not_be_accepted; Path=/; HttpOnly; Secure; SameSite=Lax'); response.end('{}'); };
+    const invalid = await call('/api/help/chat', { method: 'POST', headers: { origin: env.PAMOFI_PUBLIC_ORIGIN } });
+    assert.equal(invalid.status, 502); assert.equal(invalid.headers['set-cookie'], undefined);
+  });
+});
+
+test('only exact chat POST receives the longer deadline; timeout cancels without retry and rate metadata passes through', async () => {
+  await withProxy({ timeoutMs: 20, chatTimeoutMs: 1000 }, async call => {
+    behavior = (_request, response) => {
+      const timer = setTimeout(() => { response.setHeader('content-type', 'application/json'); response.end('{"ok":true}'); }, 80);
+      response.once('close', () => clearTimeout(timer));
+    };
+    const chat = await call('/api/help/chat', { method: 'POST', body: '{"message":"help"}', headers: { origin: env.PAMOFI_PUBLIC_ORIGIN, 'content-type': 'application/json' } });
+    assert.equal(chat.status, 200);
+    for (const path of ['/api/help', '/api/help/chat/availability', '/api/session']) {
+      const ordinary = await call(path); assert.equal(ordinary.status, 504);
+    }
+    assert.equal(events.length, 4);
+    behavior = (_request, response) => { response.statusCode = 429; response.setHeader('content-type', 'application/json');
+      response.setHeader('retry-after', '60'); response.end('{"error":"help_chat_rate_limited"}'); };
+    const limited = await call('/api/help/chat', { method: 'POST', headers: { origin: env.PAMOFI_PUBLIC_ORIGIN } });
+    assert.equal(limited.status, 429); assert.equal(limited.headers['retry-after'], '60'); privateResponse(limited);
+  });
+  await withProxy({ chatTimeoutMs: 20 }, async call => {
+    behavior = () => {};
+    const result = await call('/api/help/chat', { method: 'POST', headers: { origin: env.PAMOFI_PUBLIC_ORIGIN } });
+    assert.equal(result.status, 504); assert.equal(events.length, 1);
+  });
+});
+
 test('actual HTTPS forwarding preserves public path, exact query, JSON bytes and idempotency while stripping spoofed trust headers', async () => {
   await withProxy({}, async call => {
     const body = '{ "name": "Private receipt", "amount": 123 }';

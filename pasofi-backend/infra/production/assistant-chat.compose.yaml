@@ -1,0 +1,32 @@
+# Optional AI Help candidate. Read ASSISTANT_CHAT.md before applying this overlay.
+# Neither this file nor a passing fixture commissions an Onesa consumer identity.
+services:
+  assistant:
+    environment:
+      PASOFI_ASSISTANT_CHAT_ENABLED: '${PASOFI_ASSISTANT_CHAT_ENABLED:-false}'
+      PASOFI_ASSISTANT_CHAT_QUALIFIED: '${PASOFI_ASSISTANT_CHAT_QUALIFIED:-false}'
+      PASOFI_ASSISTANT_ONESA_SESSION_FILE: /run/secrets/assistant_onesa_session
+      PASOFI_ASSISTANT_ONESA_CSRF_FILE: /run/secrets/assistant_onesa_csrf
+    # Only this opt-in service gets egress. Keep all other service/database
+    # isolation, existing networks and host-port settings unchanged.
+    networks:
+      services: {}
+      database: {}
+      assistant_chat_egress: {gw_priority: 1}
+    secrets:
+      - assistant_onesa_session
+      - assistant_onesa_csrf
+secrets:
+  assistant_onesa_session:
+    file: '${PAMOFI_SECRETS_DIR:?Set the protected secret directory}/assistant_onesa_session'
+  assistant_onesa_csrf:
+    file: '${PAMOFI_SECRETS_DIR:?Set the protected secret directory}/assistant_onesa_csrf'
+networks:
+  assistant_chat_egress:
+    labels:
+      eu.onesa.product: pasofi
+    driver: bridge
+    internal: false
+    ipam:
+      config:
+        - subnet: '${PASOFI_ASSISTANT_EGRESS_SUBNET:?Set a reviewed non-overlapping private IPv4 assistant-egress CIDR}'
