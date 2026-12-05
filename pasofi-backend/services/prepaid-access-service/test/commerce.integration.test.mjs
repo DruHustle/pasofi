@@ -151,6 +151,7 @@ test('optional system printing survives a sales pause and authorizes one dispatc
  let paused;
  try {
   const sell=await paperFixtures(f);
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,1);
   const sale=await sell();
   const receiptPath=`/v1/staff/sales/${sale.id}/receipt`;
   const receipt=(await f.call('GET',receiptPath,undefined,'agent')).json().receipt;
@@ -215,7 +216,9 @@ test('optional system printing survives a sales pause and authorizes one dispatc
   assert.deepEqual((await call('GET',receiptPath)).json().receipt,receipt);
   assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM issued_vouchers WHERE sale_id=$1',[sale.id])).rows[0].count,1);
   assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM agent_sales WHERE agent_id=$1',[f.agent])).rows[0].count,1);
-  assert.equal((await f.pool.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2',[f.agent,f.site])).rows[0].quantity,0);
+  // Any-site stock is authoritative; receipt dispatch/reprint must not consume another unit.
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,0);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS count FROM agent_site_inventory WHERE agent_id=$1 AND quantity<>0',[f.agent])).rows[0].count,0);
  } finally {if(paused)await paused.close();await cleanPrinting(f);await f.cleanup();}
 });
 
