@@ -20,7 +20,7 @@ permissions:
 jobs:
   package:
     name: Verify Android release packaging
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_ANDROID_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 60
     defaults:
       run:

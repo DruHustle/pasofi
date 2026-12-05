@@ -39,7 +39,7 @@ permissions:
 jobs:
   installed-ios-account:
     name: ${{ inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
-    runs-on: ${{ inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26' }}
+    runs-on: ${{ fromJSON(inputs.ios_toolchain == '27.2' && '"xcode-27"' || !github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-26"') }}
     timeout-minutes: 35
     defaults:
       run:

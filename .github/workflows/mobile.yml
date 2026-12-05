@@ -49,7 +49,7 @@ defaults:
 jobs:
   android:
     name: Android debug APK (API unconfigured)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_ANDROID_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -126,7 +126,7 @@ jobs:
       configured_sha256: ${{ steps.configured.outputs.sha256 }}
     # Preserve the current Intel qualification environment by default. The
     # standard xcode-27 runner is an explicit, separate manual qualification.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}
+    runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && '"xcode-27"' || !github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-26-intel"') }}
     # A cold Intel run spent the old 55-minute job budget in the first
     # Release build. Leave headroom for archive and configured simulator checks.
     timeout-minutes: 120
