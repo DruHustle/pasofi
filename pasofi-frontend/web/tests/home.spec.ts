@@ -430,7 +430,7 @@ test('signed-out Help offers the shared WhatsApp chat without submitting custome
   const box = await chat.boundingBox();
   expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.locator('.pf-support-card').screenshot({ path: testInfo.outputPath('help-whatsapp-320.png') });
+  await page.locator('.help-chat-contact').screenshot({ path: testInfo.outputPath('help-whatsapp-320.png') });
   expect(state.mutations).toEqual([]);
 });
 
