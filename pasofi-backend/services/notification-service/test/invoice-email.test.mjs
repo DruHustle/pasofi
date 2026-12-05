@@ -22,6 +22,13 @@ test('invoice email attaches the exact PDF, uses stable idempotency and awaits p
   assert.deepEqual(payload.to, [input.to]);
   assert.equal(payload.subject, 'PasoFi paid invoice PFI-000001');
   assert.match(payload.text, /Your PasoFi paid invoice PFI-000001 is attached/);
+  assert.match(payload.html, /<html lang="en">/);
+  assert.match(payload.html, /<h1[^>]*>Your payment receipt<\/h1>/);
+  assert.match(payload.html, /PAYMENT RECEIVED/);
+  assert.match(payload.html, /PFI-000001/);
+  assert.match(payload.html, /PFI-000001\.pdf/);
+  assert.match(payload.html, /not a ZIMRA fiscal tax invoice/);
+  assert.doesNotMatch(payload.html, /<img\b|<script\b|https?:\/\/|customer@example\.test/i);
   assert.deepEqual(Buffer.from(payload.attachments[0].content, 'base64'), input.pdf);
   assert.equal(payload.attachments[0].filename, input.filename);
   assert.equal(payload.attachments[0].path, undefined);
