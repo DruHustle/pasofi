@@ -39,7 +39,8 @@ permissions:
 jobs:
   installed-ios-account:
     name: ${{ inputs.ios_toolchain == '27.2' && 'installed-ios-27.2-account' || 'installed-ios-account' }}
-    runs-on: ${{ fromJSON(inputs.ios_toolchain == '27.2' && '"xcode-27"' || !github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-26"') }}
+    # Simulator UI journeys need a logged-in macOS session; ONESA_MAC_UI_RUNNER stays unset (hosted) until a local runner has one.
+    runs-on: ${{ fromJSON(inputs.ios_toolchain == '27.2' && '"xcode-27"' || !github.event.pull_request.head.repo.fork && vars.ONESA_MAC_UI_RUNNER || '"macos-26"') }}
     timeout-minutes: 35
     defaults:
       run:
