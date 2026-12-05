@@ -122,7 +122,7 @@
       } else if (!customer && data.error === 'staff_assignment_pending') {
         // Signing in again cannot change this; only an administrator's approval can.
         link('/', 'Back to PasoFi');
-        failure('Your seller application is waiting for approval', 'A PasoFi administrator will approve it and assign your location. You can sign in to PasoFi Staff once you’re approved.');
+        failure('Your PasoFi staff access is awaiting approval', 'A PasoFi administrator needs to review your application. Sign in again after they approve it.');
       } else if (!customer && data.error === 'staff_binding_review_required') {
         link('/', 'Back to PasoFi');
         failure('Your staff record needs a check', 'This email is already used by another PasoFi staff record. Ask a PasoFi administrator to review it before you sign in again.');

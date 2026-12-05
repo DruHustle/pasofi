@@ -1,0 +1,11 @@
+/* Loaded with the first page. The customer screens' full styles arrive with
+   their lazily loaded chunk, so on a first visit the loading placeholder would
+   otherwise be drawn with the generic workspace box and jump once the chunk's
+   styles land. These rules repeat the ones in customer-premium.css that size
+   the placeholder; keep them in step. */
+.customer-workspace{width:100%;max-width:1120px;margin:0 auto;padding:0;border:0;border-radius:0;background:transparent;line-height:1.5}
+.customer-workspace,.pf-workspace-loading{min-height:calc(100dvh - var(--pf-header-height,72px))}
+.customer-workspace h2{font-family:inherit;font-size:clamp(25px,3.7vw,36px);line-height:1.2;font-weight:750;letter-spacing:-1.15px}
+.customer-workspace .customer-page-heading{margin-bottom:24px;align-items:flex-start}
+.customer-workspace .customer-page-heading h2{margin:7px 0}
+@media(max-width:480px){.customer-workspace .customer-page-heading{margin-bottom:18px}.customer-workspace .customer-page-heading h2{font-size:28px;margin:4px 0}}

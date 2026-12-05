@@ -18,6 +18,9 @@ import '@fontsource-variable/plus-jakarta-sans';
 import './style.css';
 import './premium.css';
 import AppDownloads from './AppDownloads';
+import { watchForUpdates } from './update-reload';
+
+watchForUpdates();
 import AccountMenu from './AccountMenu';
 import WhatsAppLink from './WhatsAppLink';
 import HelpChat from './HelpChat';
@@ -27,11 +30,19 @@ import './home.css';
 import './customer-journey.css';
 import './refinements.css';
 import './clean-layout.css';
+import './customer-shell.css';
 
 const DemoPurchase = lazy(() => import('./DemoPurchase'));
 const Recovery = lazy(() => import('./Recovery'));
 const StaffWorkspace = lazy(() => import('./StaffWorkspace'));
-const CustomerAccess = lazy(() => import('./CustomerAccess'));
+const checkoutChunkReloaded = 'pasofi.checkoutChunkReloaded';
+const CustomerAccess = lazy(() => import('./CustomerAccess').then(module => {
+  try { sessionStorage.removeItem(checkoutChunkReloaded); } catch { /* The module still loads without storage. */ }
+  return module;
+}, error => {
+  recoverCheckoutChunk(error);
+  throw error;
+}));
 const Handoff = lazy(() => import('./Handoff'));
 type View = 'home' | 'usage' | 'bundles' | 'help' | 'history' | 'account' | 'wifi' | 'voucher' | 'connect' | 'checkout' | 'receipt' | 'staff' | 'handoff' | 'terms' | 'privacy';
 const customerViews: Partial<Record<View, CustomerTab>> = { usage: 'access', history: 'history', account: 'recovery', wifi: 'wifi', voucher: 'voucher', checkout: 'purchase', receipt: 'receipt' };
@@ -57,6 +68,24 @@ function locationBundleId() {
   if (!['checkout', 'receipt'].includes(locationView())) return null;
   const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('bundle');
   return id && /^[a-z][a-z0-9-]{0,39}$/.test(id) ? id : null;
+}
+
+// An old document can refer to an asset that was removed by a deployment.
+// This only runs before CustomerAccess mounts, so it cannot interrupt a payment.
+function recoverCheckoutChunk(error: unknown) {
+  const view = locationView();
+  if ((view !== 'checkout' && view !== 'receipt') || !navigator.onLine || !(error instanceof TypeError)) return;
+
+  const assetUrl = /^(?:Failed to fetch dynamically imported module|error loading dynamically imported module): (.+)$/i.exec(error.message)?.[1];
+  const prefix = `${location.origin}/assets/CustomerAccess-`;
+  const failedCustomerAsset = assetUrl?.startsWith(prefix) && /^[a-z0-9_-]+\.js$/i.test(assetUrl.slice(prefix.length));
+  if (!failedCustomerAsset && error.message !== 'Importing a module script failed.') return;
+
+  try {
+    if (sessionStorage.getItem(checkoutChunkReloaded)) return;
+    sessionStorage.setItem(checkoutChunkReloaded, '1');
+    window.location.reload();
+  } catch { /* The screen boundary offers manual recovery when storage is unavailable. */ }
 }
 
 function App() {

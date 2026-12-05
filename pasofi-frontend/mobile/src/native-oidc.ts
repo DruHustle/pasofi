@@ -72,7 +72,13 @@ export async function startNativeSignIn(
   platform: Platform,
   destination: CustomerTab,
   storage: Storage,
-  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean } = {},
+  // appSession: the return is captured by the in-app authentication sheet
+  // itself (iOS ASWebAuthenticationSession), so the private-scheme callback is
+  // used. It needs no associated-domain verification, which a fresh install,
+  // an unverified Apple CDN copy or a simulator build cannot guarantee. The
+  // verified HTTPS return stays for routes that leave the app (system browser,
+  // Android App Links).
+  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean } = {},
 ) {
   if (!destinations.has(destination)) throw Error('Invalid customer destination');
   const client = await publicClient(registration, platform, options.transport);
@@ -84,7 +90,7 @@ export async function startNativeSignIn(
     destination,
     clientId: registration[platform]!,
     issuer: registration.issuer,
-    callback: registration.verifiedCallback === verifiedCallback ? verifiedCallback : callback,
+    callback: !options.appSession && registration.verifiedCallback === verifiedCallback ? verifiedCallback : callback,
   };
   const url = oidc.buildAuthorizationUrl(client, {
     redirect_uri: flow.callback!,
