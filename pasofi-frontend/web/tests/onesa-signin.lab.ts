@@ -93,7 +93,7 @@ test('a guest keeps this browser\'s purchases by signing in', async ({ page }) =
   expect(created.ok(), await created.text()).toBe(true);
   const guest = (await session(page)).customerId;
   await page.reload();
-  await page.getByRole('button', { name: 'Keep guest purchases', exact: true }).click();
+  await page.getByRole('button', { name: 'Keep these purchases', exact: true }).click();
   await chooseAtOnesa(page, 'New customer (first sign-in)');
   await page.waitForURL(url => url.hash === '#account');
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();

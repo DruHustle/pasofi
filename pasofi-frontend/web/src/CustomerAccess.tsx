@@ -643,9 +643,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {message && <p className="feedback" role="status">{message}</p>}
     {!loading && !owner && (memberSignInRequired ? <p className="notice customer-session-notice">
-      Your session is no longer active. Sign in to access your existing purchases, or continue as a guest to buy a new voucher. <button className="text-button" disabled={busy} onClick={logout}>Continue as guest</button> <small>{hotspotPortal ? 'You’ll return to the Wi-Fi welcome screen.' : 'You’ll return to Home to choose a bundle.'}</small>
+      Your session is no longer active. Sign in to access your existing purchases, or continue without signing in to buy a new voucher. <button className="text-button" disabled={busy} onClick={logout}>Continue without signing in</button> <small>{hotspotPortal ? 'You’ll return to the Wi-Fi welcome screen.' : 'You’ll return to Home to choose a bundle.'}</small>
     </p> : (tab === 'purchase' && capabilities.paymentCheckout || tab === 'receipt' && agentPurchaseAvailable) ? <p className="notice customer-session-notice">
-      You can continue as a guest. PasoFi saves the purchase in this browser. Save your recovery key to use it on another device. <button className="text-button" onClick={recovered}>Recover an existing account</button>
+      You can buy without signing in. PasoFi saves the purchase in this browser. Save your recovery key to use it on another device. <button className="text-button" onClick={recovered}>Recover an existing account</button>
     </p> : (tab === 'access' || tab === 'wifi' || tab === 'history') && <p className="customer-signin-alt">Bought before without an account? <button className="text-button" onClick={recovered}>Recover an existing account</button></p>)}
     {recoveryReminder && owner && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep access to your bundle.</strong><p>Save your account reference and recovery key before changing devices or clearing this browser.</p><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Review recovery details</button></aside>}
     {showPurchaseOptions && <>
@@ -750,12 +750,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {owner ? <>
         <section className="customer-profile-card">
           <span className="customer-profile-avatar"><CustomerGlyph name="user" /></span>
-          <div className="customer-profile-identity"><h3>Your PasoFi account</h3><p>{guestSession ? 'Guest session' : 'Signed in'}</p>{!guestSession && memberEmail && <p className="customer-profile-email">{memberEmail}</p>}</div>
+          <div className="customer-profile-identity"><h3>Your PasoFi account</h3><p>{guestSession ? 'Not signed in · purchases saved in this browser' : 'Signed in'}</p>{!guestSession && memberEmail && <p className="customer-profile-email">{memberEmail}</p>}</div>
           {!guestSession && <button className="secondary" disabled={busy} onClick={logout}>Sign out</button>}
         </section>
         {!guestSession && <RecoverySetup verifySession={identity} />}
         {guestSession && <><RecoverySetup verifySession={identity} />{signout
-          ? <div className="notice"><p>Save your recovery details before signing out of a guest session.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of guest session</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></div>
+          ? <div className="notice"><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></div>
           : <button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Sign out</button>}</>}
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">
           {savedCheckout && <button className="text-button" onClick={() => selectTab('purchase')}>Resume checkout</button>}
