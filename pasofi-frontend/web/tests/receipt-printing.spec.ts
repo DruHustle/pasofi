@@ -14,7 +14,7 @@ const voucherCode = 'ABCD-EFGH-JKLM-NPQR';
 const capabilities: Capabilities = {
   demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true,
   receiptPairing: true, staffSales: true, paperCashReceipts: true, receiptPrinting: true,
-  deliverySms: true, networkAccess: false, mobileCookies: false,
+  deliverySms: false, networkAccess: false, mobileCookies: false,
 };
 const staff: Staff = {
   staffId, email: 'agent@example.invalid', displayName: 'Test agent', status: 'approved', role: 'agent',

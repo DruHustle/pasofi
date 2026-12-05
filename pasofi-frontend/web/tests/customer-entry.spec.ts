@@ -84,7 +84,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic provider sign-in' }));
   await page.goto('/#account');
   const notice = page.locator('.customer-session-notice');
-  await expect(notice).toContainText('Your session is no longer active. Sign in to access your existing purchases, or continue as a guest to buy a new voucher.');
+  await expect(notice).toContainText('Your session is no longer active. Sign in to access your existing purchases, or continue without signing in to buy a new voucher.');
   await expect(notice.getByText('You’ll return to Home to choose a bundle.', { exact: true })).toBeVisible();
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: savedPurchaseKey, value: savedPurchase });
   expect(mutations).toEqual([]);
@@ -96,10 +96,10 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   // Returning without authenticating must still offer the explicit choice;
   // beginning sign-in must not delete the old session or its saved purchase.
   await page.goto('/#account');
-  await expect(notice.getByRole('button', { name: 'Continue as guest', exact: true })).toBeVisible();
+  await expect(notice.getByRole('button', { name: 'Continue without signing in', exact: true })).toBeVisible();
   expect(await page.evaluate(key => sessionStorage.getItem(key), savedPurchaseKey)).toBe(savedPurchase);
   expect(mutations).toHaveLength(1);
-  await notice.getByRole('button', { name: 'Continue as guest', exact: true }).click();
+  await notice.getByRole('button', { name: 'Continue without signing in', exact: true }).click();
   await expect(page).toHaveURL(/\/#home$/);
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Buy 5 GB for 1 day from an agent', exact: true })).toBeEnabled();
@@ -154,7 +154,7 @@ test('normal sign-in and keeping guest purchases send distinct requests', async 
     return route.fulfill({ json: { products: [], candidate: false } });
   });
   await page.goto('/#account');
-  const keepPurchases = page.getByRole('button', { name: 'Keep guest purchases', exact: true });
+  const keepPurchases = page.getByRole('button', { name: 'Keep these purchases', exact: true });
   await expect(keepPurchases).toBeVisible();
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByText('Sign-in is temporarily unavailable. Please try again.')).toBeVisible();
