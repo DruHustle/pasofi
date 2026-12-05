@@ -6,6 +6,7 @@ const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';
 const printWorkerRoute = new RegExp(`^/api/print-worker/(claim|jobs/${UUID}/result)$`);
+const nativeReceiptRoute = /^\/api\/native\/receipt-print\/(claim|result)$/;
 const v2CustomerRules = [
   [/^\/api\/v2\/(bundles|access|usage|payments\/methods)$/, ['GET']],
   [/^\/api\/v2\/orders$/, ['GET', 'POST']],
@@ -60,7 +61,8 @@ const rules = [
   [/^\/api\/staff\/(printers|print-jobs)$/, ['GET', 'POST']],
   [new RegExp(`^/api/staff/printers/${UUID}$`), ['PATCH', 'DELETE']],
   [new RegExp(`^/api/staff/printers/${UUID}/credentials$`), ['POST']],
-  [new RegExp(`^/api/staff/print-jobs/${UUID}/(begin|result)$`), ['POST']],
+  [new RegExp(`^/api/staff/print-jobs/${UUID}/(begin|result|native-handoff)$`), ['POST']],
+  [nativeReceiptRoute, ['POST']],
   [printWorkerRoute, ['POST']],
   [/^\/api\/staff\/agent-checkouts$/, ['GET', 'POST']],
   [new RegExp(`^/api/staff/agent-checkouts/${UUID}$`), ['GET']],
@@ -400,14 +402,17 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       const frontend = host && config.frontends.find(value => value.host === host.toLowerCase());
       if (!frontend) throw new ProxyError(403, 'origin_not_allowed');
       const printWorker = printWorkerRoute.test(route.path);
+      const nativeReceipt = nativeReceiptRoute.test(route.path);
       let printAuthorization;
-      if (printWorker) {
+      if (printWorker || nativeReceipt) {
         if (nativeCustomer || frontend !== config.frontends[0]) throw new ProxyError(404, 'not_found');
         if (sourceOrigin !== undefined || header(req, 'cookie') !== undefined || route.target !== route.path) {
           throw new ProxyError(400, 'invalid_request');
         }
-        printAuthorization = header(req, 'authorization', 71);
-        if (!/^Bearer [0-9a-f]{64}$/.test(printAuthorization ?? '')) throw new ProxyError(401, 'printer_not_authenticated');
+        if (printWorker) {
+          printAuthorization = header(req, 'authorization', 71);
+          if (!/^Bearer [0-9a-f]{64}$/.test(printAuthorization ?? '')) throw new ProxyError(401, 'printer_not_authenticated');
+        } else if (header(req, 'authorization') !== undefined) throw new ProxyError(400, 'invalid_request');
       } else if ((sourceOrigin !== undefined && sourceOrigin !== frontend.origin) ||
           ((nativeCustomer || !['GET', 'HEAD'].includes(method)) && sourceOrigin !== frontend.origin)) throw new ProxyError(403, 'origin_not_allowed');
       if (nativeCustomer && !nativeCustomerRoute(route.path, method)) throw new ProxyError(404, 'not_found');
@@ -424,6 +429,7 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
       if (nativeCustomer && !config.nativeCustomerEnabled && !nativeCatalogue && route.path !== '/api/capabilities') throw new ProxyError(503, 'native_customer_disabled');
       const clientIp = canonicalClientIp(header(req, 'x-vercel-forwarded-for', 45));
       const body = await readBody(req, controller.signal, method);
+      if (nativeReceipt && body.length > 512) throw new ProxyError(413, 'request_too_large');
       const allowPdf = route.path === '/api/invoice-downloads' || new RegExp(`^/api/(customer|staff)/invoices/${UUID}/pdf$`).test(route.path);
       const headers = { accept: allowPdf ? 'application/pdf, application/json' : 'application/json', 'accept-encoding': 'identity', 'x-pamofi-proxy-token': config.token, 'x-pamofi-client-ip': clientIp };
       if (printWorker) headers.authorization = printAuthorization;
@@ -445,6 +451,7 @@ export function createProxyHandler({ env = process.env, request = httpsRequest, 
           (typeof response.retryAfter === 'string' && response.retryAfter.includes(config.token))) throw new ProxyError(502, 'upstream_unavailable');
       if (printWorker && (response.cookies.length || response.body.includes(Buffer.from(printAuthorization.slice(7))) ||
           response.retryAfter?.includes(printAuthorization.slice(7)))) throw new ProxyError(502, 'upstream_unavailable');
+      if (nativeReceipt && response.cookies.length) throw new ProxyError(502, 'upstream_unavailable');
       if (nativeCustomer) validateNativeCookieTransition(route.path, method, response);
       if (nativeCustomer && route.path === '/api/capabilities' && response.status === 200) {
         let capabilities;
