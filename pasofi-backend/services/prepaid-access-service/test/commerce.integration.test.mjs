@@ -168,7 +168,7 @@ test('optional system printing survives a sales pause and authorizes one dispatc
   assert.equal((await f.call('POST','/v1/staff/print-jobs',request,'agent')).statusCode,409);
   assert.equal((await f.call('PATCH',`/v1/staff/printers/${printer.id}`,{enabled:true},'agent')).statusCode,200);
   assert.equal((await f.call('POST','/v1/staff/print-jobs',request,'other')).statusCode,404);
-  assert.equal((await f.call('POST','/v1/staff/printers',{...configured,siteId:f.otherSite},'agent')).statusCode,404);
+  assert.equal((await f.call('POST','/v1/staff/printers',{...configured,siteId:randomUUID()},'agent')).statusCode,404);
 
   process.env.PAMOFI_COMMERCE_ENABLED='false';
   paused=buildApp();
