@@ -20,3 +20,15 @@ test('full product qualification retains isolated hosted Linux', () => {
 test('iOS qualification retains Intel default and explicit Xcode 27 path', () => {
   assert.equal(runnerFor(workflow('mobile.yml'), 'ios'), "    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}");
 });
+
+test('Android packaging reclaims only unused hosted Linux toolchains before building', () => {
+  const source = workflow('android-release-package.yml');
+  const step = source.match(/      - name: Reclaim unused hosted toolchain space for Android emulator\n([\s\S]*?)(?=\n      - name:)/);
+  assert.ok(step);
+  assert.match(step[1], /^        if: runner\.environment == 'github-hosted' && runner\.os == 'Linux'$/m);
+  assert.match(step[1], /^          sudo rm -rf -- \/usr\/share\/dotnet \/opt\/ghc$/m);
+  assert.ok(source.indexOf(step[0]) < source.indexOf('      - name: Install mobile dependencies'));
+  assert.ok(source.indexOf('      - name: Report free space before Android emulator startup') < source.indexOf('      - name: Observe the published checkout state in the installed application'));
+  assert.match(source, /adb install "\$RUNNER_TEMP\/pasofi-qualification\.apk"/);
+  assert.match(source, /python3 "\$GITHUB_WORKSPACE\/pasofi-frontend\/mobile\/scripts\/installed-checkout-status\.py"/);
+});

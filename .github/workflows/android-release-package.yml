@@ -49,6 +49,14 @@ jobs:
             pasofi-frontend/mobile/android/**/*.gradle
             pasofi-frontend/mobile/android/gradle/wrapper/gradle-wrapper.properties
             pasofi-frontend/mobile/scripts/maven-central-ci.init.gradle
+      - name: Reclaim unused hosted toolchain space for Android emulator
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: |
+          # These preinstalled SDKs are not used by the Java/Node Android build.
+          # Never remove toolchains or shared caches on self-hosted runners.
+          df -h "$HOME" "$RUNNER_TEMP"
+          sudo rm -rf -- /usr/share/dotnet /opt/ghc
+          df -h "$HOME" "$RUNNER_TEMP"
       - name: Install mobile dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Android package tools
@@ -116,6 +124,8 @@ jobs:
       - name: Require the enabled public native protocol
         if: env.PASOFI_REQUIRE_NATIVE_CONNECTION == 'true'
         run: python3 scripts/check-native-connection.py --origin "$VITE_PAMOFI_API_BASE_URL"
+      - name: Report free space before Android emulator startup
+        run: df -h "$HOME" "$RUNNER_TEMP"
       - name: Observe the published checkout state in the installed application
         id: installed
         env:
