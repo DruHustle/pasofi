@@ -118,6 +118,7 @@ jobs:
           sh -n pasofi-backend/infra/production/postgres-entrypoint.sh
           sh -n pasofi-backend/infra/production/postgres-ready.sh
           sh -n pasofi-backend/infra/radius-production/entrypoint.sh
+          python3 -B pasofi-backend/infra/radius-production/onesa-radius-ensure.test.py
           bash 'pasofi-backend/local-tools/manual deployment/test-production-volume-preflight.sh'
           python3 -m unittest discover -s 'pasofi-backend/local-tools/manual deployment' -p 'test_*.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_invoice_egress.py' -v

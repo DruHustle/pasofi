@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check and, if necessary, start the two reviewed Onesa RADIUS containers."""
 import json
+from ipaddress import IPv4Address, IPv4Network
 import os
 import subprocess
 import sys
@@ -9,8 +10,11 @@ from pathlib import Path
 
 RADIUS='pamofi-production-radius-1'
 AUTHORITY='pamofi-production-radius-api-1'
+SITE01_BIND='10.77.254.1'
+RADIUS_PORTS=(1812,1813)
+PRIVATE_IPV4_NETWORKS=tuple(IPv4Network(value) for value in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
 EXPECTED={RADIUS:'sha256:9e860a6d14ecbccc97448da1d0c5dd15b5e7e6b64777cea21b57e832187a2057',AUTHORITY:'sha256:8be2b1e92da61d4dc1063f911d3c02b1c4db85f176d1047cdcbea282502981aa'}
-PORTS={'1812/udp':[{'HostIp':'10.77.254.1','HostPort':'1812'}],'1813/udp':[{'HostIp':'10.77.254.1','HostPort':'1813'}]}
+PORTS={f'{port}/udp':[{'HostIp':SITE01_BIND,'HostPort':str(port)}] for port in RADIUS_PORTS}
 NETWORKS={RADIUS:{'pamofi-production_radius_ingress','pamofi-production_radius_transport'},AUTHORITY:{'pamofi-production_database','pamofi-production_radius_transport','pamofi-production_services'}}
 CERT_DIR=Path('/home/ubuntu/pamofi/production/radius-preparation-20261103/site01')
 SECRET_DIR=Path('/home/ubuntu/pamofi/production/secrets')
@@ -34,7 +38,7 @@ def validate_definition(name,obj):
     def exact_setting(key,value):
         return [item for item in env if isinstance(item,str) and item.startswith(key+'=')]==[key+'='+value]
     if not exact_setting('PAMOFI_RADIUS_QUALIFIED','true'):raise ValueError('RADIUS transport is not qualified')
-    if name==RADIUS and not exact_setting('PAMOFI_RADIUS_TUNNEL_IP','10.77.254.1'):raise ValueError('Unexpected tunnel binding')
+    if name==RADIUS and not exact_setting('PAMOFI_RADIUS_TUNNEL_IP',SITE01_BIND):raise ValueError('Unexpected tunnel binding')
 
 def run(args):
     return subprocess.run(args,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True).stdout
@@ -44,6 +48,19 @@ def inspect(name):
     if len(data)!=1:raise ValueError('Unexpected container count')
     validate_definition(name,data[0])
     return data[0]
+
+def validate_listeners(output, site02_bind=''):
+    primary={f'{SITE01_BIND}:{port}' for port in RADIUS_PORTS}
+    accepted=[primary]
+    if site02_bind:
+        address=IPv4Address(site02_bind)
+        if site02_bind==SITE01_BIND or not any(address in network for network in PRIVATE_IPV4_NETWORKS):
+            raise ValueError('Site-02 requires a distinct private RADIUS bind')
+        accepted.append(primary | {f'{site02_bind}:{port}' for port in RADIUS_PORTS})
+    addresses=[fields[3] for line in output.splitlines() if len(fields:=line.split())>=4]
+    observed=set(addresses)
+    if len(addresses)!=len(observed) or observed not in accepted:
+        raise ValueError('Unexpected live RADIUS listeners')
 
 def main():
     if os.geteuid()!=0 or sys.argv[1:]!=['ensure']:raise ValueError('Run as root with the ensure argument')
@@ -62,9 +79,8 @@ def main():
     if not radius['State']['Running']:run(['docker','start',RADIUS])
     radius=inspect(RADIUS)
     if not radius['State']['Running'] or radius['State'].get('Restarting'):raise ValueError('RADIUS is not running')
-    lines=run(['ss','-H','-lun','( sport = :1812 or sport = :1813 )']).splitlines()
-    addresses=[line.split()[3] for line in lines if len(line.split())>=4]
-    if sorted(addresses)!=['10.77.254.1:1812','10.77.254.1:1813']:raise ValueError('Unexpected live RADIUS listeners')
+    listeners=run(['ss','-H','-lun','( sport = :1812 or sport = :1813 )'])
+    validate_listeners(listeners,os.environ.get('PASOFI_RADIUS_SITE02_TUNNEL_IP',''))
     print('Private RADIUS containers and tunnel bindings are ready; NAS and customer eligibility are checked separately.')
 
 if __name__=='__main__':

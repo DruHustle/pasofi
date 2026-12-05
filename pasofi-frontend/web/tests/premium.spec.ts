@@ -365,3 +365,29 @@ test('a cancelled cash reference cannot overwrite a replacement when its status 
   expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':receipt-pairing')))).toBe(true);
   expect(created).toBe(2);
 });
+
+test('a first visit to Account keeps the loading screen steady while its styles arrive', async ({ page }) => {
+  await fixture(page);
+  // Hold the customer chunk back so the placeholder is drawn before its styles exist.
+  let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/src\/CustomerAccess\.tsx/, async route => { await held; await route.continue(); });
+  await page.goto('/#home');
+  await expect(navigation(page).getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const shifts: number[] = [];
+    (window as unknown as { __shifts: number[] }).__shifts = shifts;
+    new PerformanceObserver(list => { for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) if (!entry.hadRecentInput) shifts.push(entry.value); }).observe({ type: 'layout-shift' });
+  });
+  await navigation(page).getByRole('button', { name: 'Account', exact: true }).click();
+  const placeholder = page.locator('section.customer-workspace[aria-busy="true"]');
+  await expect(placeholder).toBeVisible();
+  const before = await placeholder.boundingBox();
+  const viewport = page.viewportSize()!;
+  expect(before!.y + before!.height).toBeGreaterThanOrEqual(viewport.height - 1);
+  release();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  const after = await page.locator('section.customer-workspace').first().boundingBox();
+  expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(1);
+  const total = await page.evaluate(() => (window as unknown as { __shifts: number[] }).__shifts.reduce((sum, value) => sum + value, 0));
+  expect(total).toBeLessThan(0.05);
+});
