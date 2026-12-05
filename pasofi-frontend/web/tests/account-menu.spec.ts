@@ -56,7 +56,7 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover a guest account', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
@@ -155,11 +155,11 @@ test('a guest keeps purchases when signing in and signs out only after the recov
   await page.goto('/');
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
-  await expect(menu.getByRole('status')).toHaveText('Guest session');
+  await expect(menu.getByRole('status')).toHaveText('Not signed in');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
-  await menu.getByRole('menuitem', { name: 'Sign out of guest session…' }).click();
+  await menu.getByRole('menuitem', { name: 'Remove purchases from this browser…' }).click();
   await expect(page).toHaveURL(/#account$/);
-  await expect(page.locator('.customer-profile-card').getByText('Guest session', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-card').getByText('Not signed in · purchases saved in this browser', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-profile-email')).toHaveCount(0);
   expect(state.deletes).toBe(0);
 
