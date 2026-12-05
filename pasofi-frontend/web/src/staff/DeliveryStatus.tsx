@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { planName } from '../planName';
 import { api, ApiError } from '../api';
 import { type Staff, finishMutation, localDate, messageFor, mutationIntent } from '../business';
 import type { Sale } from './AgentWorkspace';
@@ -35,7 +36,7 @@ export default function DeliveryStatus({ staff, sale, enabled, close }: { staff:
     } catch (error) { if (live.current) setMessage(messageFor(error, 'The resend could not be confirmed. Retry the saved request to check the same attempt.')); }
     finally { if (live.current) setBusy(false); }
   }
-  return <section className="workspace-card" aria-label="Delivery status"><div className="workspace-section-head"><div><h3>Voucher delivery</h3><p>{sale.siteName} · {sale.bundleId.toUpperCase()} · {localDate(sale.soldAt)}</p></div><button className="secondary" onClick={close}>Close delivery status</button></div>
+  return <section className="workspace-card" aria-label="Delivery status"><div className="workspace-section-head"><div><h3>Voucher delivery</h3><p>{sale.siteName} · {planName(sale.bundleId)} · {localDate(sale.soldAt)}</p></div><button className="secondary" onClick={close}>Close delivery status</button></div>
     {message && <p className="feedback" role="status">{message}</p>}
     {!smsRequested ? <p>{sale.delivery === 'paper' ? 'This sale uses a paper receipt. No SMS was requested. Print or hand the authorized receipt to this customer.' : 'This sale uses a private Wi-Fi receipt. No SMS was requested. The customer can open the receipt in their paired account.'}</p> : <>
       {delivery && <><p className="notice"><strong>{delivery.simulation ? 'Simulated SMS: ' : 'SMS: '}{labels[delivery.state] ?? 'Status requires review'}</strong></p><p>A submitted message or accepted sale does not confirm delivery. An unknown outcome must be reconciled before a resend is allowed.</p>

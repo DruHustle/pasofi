@@ -26,6 +26,7 @@ import './home.css';
 import './customer-journey.css';
 import './refinements.css';
 import './clean-layout.css';
+import './customer-shell.css';
 
 const DemoPurchase = lazy(() => import('./DemoPurchase'));
 const Recovery = lazy(() => import('./Recovery'));
