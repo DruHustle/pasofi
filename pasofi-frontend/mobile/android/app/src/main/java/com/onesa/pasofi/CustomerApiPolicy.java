@@ -37,7 +37,9 @@ final class CustomerApiPolicy {
         boolean sessionRead() { return method.equals("GET") && basePath.equals("/api/session"); }
         boolean recovery() { return method.equals("POST") && (basePath.equals("/api/recovery") || basePath.equals("/api/handoff/redeem") || basePath.equals("/api/onesa/native-session")); }
         boolean changesIdentity() { return creation() || logout() || recovery(); }
-        boolean publicRead() { return (method.equals("GET") && basePath.matches("^/api/(capabilities|bundles|sites|help|payments/methods|v2/bundles|v2/payments/methods)$")) || (method.equals("POST") && (basePath.equals("/api/agent-checkouts/preview") || basePath.equals("/api/v2/agent-checkouts/preview"))); }
+        boolean helpChat() { return method.equals("POST") && path.equals("/api/help/chat"); }
+        int timeoutSeconds() { return helpChat() ? 30 : 10; }
+        boolean publicRead() { return (method.equals("GET") && basePath.matches("^/api/(capabilities|bundles|sites|help|help/chat/availability|payments/methods|v2/bundles|v2/payments/methods)$")) || (method.equals("POST") && (basePath.equals("/api/agent-checkouts/preview") || basePath.equals("/api/v2/agent-checkouts/preview") || basePath.equals("/api/help/chat"))); }
     }
 
     static boolean isAccountHandoffReturn(String action, String dataString) {
@@ -97,11 +99,11 @@ final class CustomerApiPolicy {
         }
 
         if (path.equals("/api/session")) return true;
-        if (method.equals("GET")) return path.equals("/api/onesa/availability") || path.matches("^/api/(bundles|capabilities|sites|access|usage|help|payments/methods|orders|recovery/status|network/sites|network/session)$") ||
+        if (method.equals("GET")) return path.equals("/api/help/chat/availability") || path.equals("/api/onesa/availability") || path.matches("^/api/(bundles|capabilities|sites|access|usage|help|payments/methods|orders|recovery/status|network/sites|network/session)$") ||
             path.matches("^/api/orders/" + UUID + "/status$") || path.matches("^/api/customer/invoices(?:/" + UUID + "(?:/pdf)?)?$") ||
             path.matches("^/api/receipt-pairings/" + UUID + "$" );
         if (!method.equals("POST")) return false;
-        return path.matches("^/api/(agent-checkouts/preview|orders|onesa/native-session|recovery(?:/(setup|rotate))?|handoff(?:/redeem)?|invoice-downloads|receipt-pairings|vouchers/redeem|network/credentials|network/disconnect)$") ||
+        return path.matches("^/api/(help/chat|agent-checkouts/preview|orders|onesa/native-session|recovery(?:/(setup|rotate))?|handoff(?:/redeem)?|invoice-downloads|receipt-pairings|vouchers/redeem|network/credentials|network/disconnect)$") ||
             path.matches("^/api/orders/" + UUID + "/(checkout|mock-payment|expire-unused)$") ||
             path.matches("^/api/customer/invoices/" + UUID + "/resend$") ||
             path.matches("^/api/receipt-pairings/" + UUID + "/cancel$");
