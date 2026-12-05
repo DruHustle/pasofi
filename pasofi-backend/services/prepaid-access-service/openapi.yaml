@@ -295,7 +295,7 @@ paths:
       security: [{StaffSession: []}]
       summary: Read authorized stock quantities
       responses:
-        '200': {description: 'inventory array of agentId, siteId, siteName, bundleId, quantity'}
+        '200': {description: 'inventory array of agentId, bundleId, quantity. Stock is one pool per agent, sold at any active physical site the agent records with each sale.'}
   /v1/admin/sites:
     post:
       security: [{StaffSession: []}]
@@ -410,7 +410,7 @@ paths:
     post:
       security: [{StaffSession: []}]
       summary: Allocate stock to an approved agent at an approved site
-      description: An approved MFA-authenticated administrator and an available ledger are required. Stock can be prepared while customer sales are paused; inventoryAllocation reports availability independently of staffSales. A matching recorded request is replayed before rechecking target eligibility. New allocations validate the approved agent, assigned active site and published bundle under the request lock.
+      description: An approved MFA-authenticated administrator and an available ledger are required. Stock can be prepared while customer sales are paused; inventoryAllocation reports availability independently of staffSales. A matching recorded request is replayed before rechecking target eligibility. New allocations validate the approved agent and published bundle under the request lock. Stock belongs to the agent, not a site; a siteId sent by an older client is accepted and ignored.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -419,7 +419,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [agentId, siteId, bundleId, quantity, reason]
+              required: [agentId, bundleId, quantity, reason]
               properties:
                 agentId: {type: string, format: uuid}
                 siteId: {type: string, format: uuid}

@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { flowKey, verifiedCallback } from '../src/native-oidc';
 import { usageSnapshot } from './usage-fixture';
 
 const apiOrigin = 'https://api.pamofi.test';
@@ -14,6 +15,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type NativeRequest = { requestId: string; path: string; method: string; data?: string; idempotencyKey?: string; responseType: 'json' | 'pdf' };
 type NativeReply = { requestId?: string; status: number; data: unknown; contentType: string; retryAfterMs?: number };
 type NativeFailure = { nativeFailure: { code: string; message?: string } };
+type NativeAuthentication = (url: string, browserMode?: unknown) => Promise<string | { cancelled: true } | { opened: true }>;
 const reply = (data: unknown, status = 200): NativeReply => ({ status, data, contentType: 'application/json' });
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true,
   staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: true, nativeCustomerApiVersion: 1 };
@@ -62,13 +64,16 @@ async function afterLaunchReads<T>(records: T[], path: (record: T) => string | u
 const requestPath = (request: NativeRequest) => request.path;
 const callPath = (call: { method: string; options: Record<string, unknown> }) => call.method === 'request' ? String(call.options.path) : undefined;
 async function nativeBridge(page: Page, handler: (request: NativeRequest) => NativeReply | NativeFailure | Promise<NativeReply | NativeFailure>,
-  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: (url: string) => Promise<string>; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
+  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: NativeAuthentication; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   await page.exposeFunction('__syntheticCustomerApi', async (method: string, input: Record<string, unknown>) => {
     calls.push({ method, options: input });
     if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1, ...options.availability };
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
-    if (method === 'authenticate' && options.authenticate) return {callback: await options.authenticate(String(input.authorizationUrl))};
+    if (method === 'authenticate' && options.authenticate) {
+      const result = await options.authenticate(String(input.authorizationUrl), input.browserMode);
+      return typeof result === 'string' ? { callback: result } : result;
+    }
     if (method === 'openDirections' && options.openDirections) return options.openDirections(String(input.url));
     if (method === 'writeClipboard' && options.writeClipboard) return options.writeClipboard(String(input.string));
     if (method === 'cancel') { options.cancel?.(String(input.requestId)); return { requestId: input.requestId }; }
@@ -210,17 +215,21 @@ test('failed Android return setup offers web sign-in without a code transfer', a
   await expect(page.getByText('Preparing the secure sign-in return…')).toHaveCount(0);
 });
 
-test('iOS shows a working web fallback when the sign-in page fails to open', async ({ page, configuredBaseURL }) => {
+async function mockAppleSignIn(page: Page, authenticate: NativeAuthentication, useVerifiedCallback = false) {
   const issuer = 'https://id.pasofi.test/';
   await page.route(issuer + '.well-known/openid-configuration', route => route.fulfill({
     headers: { 'Access-Control-Allow-Origin': '*' },
     json: { issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
       response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] },
   }));
-  const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
-    : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: 'pasofi_apple_test_client' } })
-    : reply({ error: 'not_authenticated' }, 401), {
-    authenticate: async () => { throw Error('Synthetic native browser failure'); },
+  return nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+    : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: 'pasofi_apple_test_client', ...(useVerifiedCallback ? { verifiedCallback } : {}) } })
+    : reply({ error: 'not_authenticated' }, 401), { authenticate });
+}
+
+test('iOS shows a working web fallback when the sign-in page fails to open', async ({ page, configuredBaseURL }) => {
+  const calls = await mockAppleSignIn(page, async () => {
+    throw Error('Synthetic native browser failure');
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
@@ -235,6 +244,68 @@ test('iOS shows a working web fallback when the sign-in page fails to open', asy
   await expect(webLink).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
   await expect(button).toBeEnabled();
   expect(calls.filter(call => call.method === 'authenticate')).toHaveLength(1);
+  expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
+});
+
+test('iOS sign-in cancellation returns to a retryable sign-in screen', async ({ page, configuredBaseURL }) => {
+  const states: (string | null)[] = [];
+  const calls = await mockAppleSignIn(page, async url => {
+    states.push(new URL(url).searchParams.get('state'));
+    return { cancelled: true };
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  const button = signIn.getByRole('button', { name: 'Sign in', exact: true });
+  for (const attempt of [1, 2]) {
+    await button.click();
+    await expect.poll(() => states.length).toBe(attempt);
+    await expect(signIn.getByRole('status')).toHaveText('Sign-in cancelled.');
+    await expect(button).toBeEnabled();
+    await expect(signIn.getByRole('link', { name: 'Open PasoFi on the web' })).toHaveCount(0);
+    expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).toBeNull();
+  }
+  expect(new Set(states).size).toBe(2);
+  for (const state of states) expect(state).toMatch(/^[A-Za-z0-9_-]+$/);
+  expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
+});
+
+test('iOS offers an explicit verified system-browser retry after cancellation without establishing a session', async ({ page, configuredBaseURL }) => {
+  const starts: { url: URL; mode: unknown }[] = [];
+  const calls = await mockAppleSignIn(page, async (url, mode) => {
+    starts.push({ url: new URL(url), mode });
+    return mode === 'system' ? { opened: true } : { cancelled: true };
+  }, true);
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  const button = signIn.getByRole('button', { name: 'Sign in', exact: true });
+  const alternate = signIn.getByRole('button', { name: 'Open secure sign-in in browser', exact: true });
+  await expect(button).toBeEnabled();
+  await expect(alternate).toHaveCount(0);
+  await button.click();
+  await expect(signIn.getByRole('status')).toHaveText('Sign-in cancelled.');
+  await expect(alternate).toBeVisible();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).toBeNull();
+  expect(starts).toHaveLength(1);
+  await alternate.click();
+  await expect(signIn.getByRole('status')).toHaveText('Complete sign-in in your browser to return to this screen.');
+  expect(starts).toHaveLength(2);
+  expect(starts[0].mode).toBeUndefined();
+  expect(starts[1].mode).toBe('system');
+  for (const { url } of starts) {
+    expect(url.origin).toBe('https://id.pasofi.test');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+  }
+  // The in-app sheet captures its own private-scheme return, which needs no
+  // associated-domain verification; only the system browser uses the verified HTTPS return.
+  expect(starts[0].url.searchParams.get('redirect_uri')).toBe('com.onesa.pasofi.identity://login/callback');
+  expect(starts[1].url.searchParams.get('redirect_uri')).toBe(verifiedCallback);
+  expect(starts[0].url.searchParams.get('state')).not.toBe(starts[1].url.searchParams.get('state'));
+  expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).not.toBeNull();
   expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
 });
 
@@ -1030,6 +1101,28 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
   await expect(fallback).toHaveCount(0);
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeFocused();
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
+});
+
+test('a stalled native clipboard offers manual copying on the selected pin', async ({ page, configuredBaseURL }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ contentType: 'image/png', body: mapTile }));
+  const calls = await nativeBridge(page, availableCatalogueReply, {
+    writeClipboard: () => new Promise<void>(() => {}),
+  });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
+  const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
+  await map.getByRole('button', { name: 'Kuwadzana', exact: true }).click();
+
+  const copy = map.getByRole('button', { name: 'Copy Address for Kuwadzana', exact: true });
+  await copy.click();
+  await expect(map.getByText('Copying…', { exact: true })).toBeVisible();
+  await expect(copy).toBeDisabled();
+  const fallback = map.getByRole('textbox', { name: 'Address for Kuwadzana', exact: true });
+  await expect(fallback).toHaveValue('3964, Kuwadzana 5', { timeout: 6_000 });
+  await expect(fallback).toBeFocused();
+  await expect(copy).toBeEnabled();
+  await expect(map.getByText('Address copied.', { exact: true })).toHaveCount(0);
+  expect(calls.filter(call => call.method === 'writeClipboard')).toHaveLength(1);
 });
 
 test('a failed native map module preserves directions and copying for one selected location', async ({ page, configuredBaseURL }) => {
