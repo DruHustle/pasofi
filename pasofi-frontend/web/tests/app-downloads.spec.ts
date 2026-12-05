@@ -26,7 +26,7 @@ test('both platforms are visible without inactive download links on phones', asy
   const section = page.getByRole('region', { name: 'Mobile apps' });
   await expect(section.getByText('iOS', { exact: true })).toBeVisible();
   await expect(section.getByText('Android', { exact: true })).toBeVisible();
-  await expect(section.getByText('Not yet available')).toHaveCount(2);
+  await expect(section.getByText('Available soon')).toHaveCount(2);
   await expect(section.getByRole('link')).toHaveCount(0);
   expect(await section.locator('img').evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
