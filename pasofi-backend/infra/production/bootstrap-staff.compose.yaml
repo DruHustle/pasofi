@@ -25,13 +25,15 @@ services:
     environment:
       APP_ENV: production
       NODE_ENV: production
+      PASOFI_ROLE_PREFIX: ${PASOFI_ROLE_PREFIX-${PAMOFI_ROLE_PREFIX-pamofi}}
+      PAMOFI_ROLE_PREFIX: ${PAMOFI_ROLE_PREFIX-${PASOFI_ROLE_PREFIX-pamofi}}
       PAMOFI_SERVICE: identity
       PUBLIC_ORIGIN: https://${PAMOFI_PUBLIC_HOST:?Set the qualified public hostname}
       MIGRATION_DATABASE_URL_FILE: /run/secrets/identity_migrate_url
       STAFF_MFA_ENCRYPTION_KEY_FILE: /run/secrets/staff_mfa_encryption_key
       STAFF_BOOTSTRAP_CONFIRM: ${STAFF_BOOTSTRAP_CONFIRM:?Explicit first-admin acknowledgment required}
       STAFF_BOOTSTRAP_ENVIRONMENT: production
-      STAFF_BOOTSTRAP_DATABASE: pamofi_identity
+      STAFF_BOOTSTRAP_DATABASE: ${PASOFI_ROLE_PREFIX:-${PAMOFI_ROLE_PREFIX:-pamofi}}_identity
     volumes:
       - ./entrypoint.mjs:/opt/pamofi/entrypoint.mjs:ro
     secrets: [identity_migrate_url, staff_mfa_encryption_key, first_staff_password]

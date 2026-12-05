@@ -65,7 +65,7 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', recovered, onSessionStatus, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
@@ -79,6 +79,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [savedCheckout, setSavedCheckout] = useState(false), [savedCashReference, setSavedCashReference] = useState(false);
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null);
+  useEffect(() => { if (printedVoucher && initialTab === 'voucher') setVoucherCode(printedVoucher.code); }, [printedVoucher, initialTab]);
+  useEffect(() => { if (tab !== 'voucher' && initialTab !== 'voucher') setVoucherCode(''); }, [tab, initialTab]);
   const [products, setProducts] = useState<Product[]>([]), [bundleId, setBundleId] = useState(selectedBundle?.id ?? requestedBundleId ?? ''), [siteId, setSiteId] = useState('');
   const [publicPurchaseContext, setPublicPurchaseContext] = useState<PurchaseContext | null>(null);
   const [referencePending, setReferencePending] = useState(false);

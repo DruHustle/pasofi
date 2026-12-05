@@ -51,6 +51,8 @@
     "inventory_allocations": ["SELECT", "INSERT"],
     "agent_sale_deliveries": ["SELECT", "INSERT", "UPDATE"],
     "receipt_pairings": ["SELECT", "INSERT", "UPDATE"],
+    "receipt_printers": ["SELECT", "INSERT", "UPDATE (name, paper_width, copies, auto_print, is_default, enabled, removed_at, credential_hash, last_seen_at, device_status, device_status_at)"],
+    "receipt_print_jobs": ["SELECT", "INSERT", "UPDATE (status, started_at, lease_expires_at, claim_token_hash, completed_at, error_code)"],
     "commerce_audit": ["SELECT", "INSERT"],
     "network_account_holds": ["SELECT", "INSERT", "UPDATE", "DELETE"],
     "grant_reconciliation_events": ["SELECT", "INSERT"],

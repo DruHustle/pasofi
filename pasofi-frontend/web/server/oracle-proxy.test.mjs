@@ -146,6 +146,52 @@ test('actual HTTPS forwarding preserves public path, exact query, JSON bytes and
   });
 });
 
+test('only exact machine printing routes relay a printer credential without browser authority', async () => {
+  const token = randomBytes(32).toString('hex');
+  const authorization = `Bearer ${token}`;
+  const claimPath = '/api/print-worker/claim';
+  const resultPath = `/api/print-worker/jobs/${id}/result`;
+  const headers = { authorization, 'content-type': 'application/json' };
+  await withProxy({ env: { ...env, PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://pasofi.example"]' } }, async call => {
+    for (const [path, overrides, status] of [
+      [claimPath, { authorization: 'Bearer invalid' }, 401],
+      [claimPath, { origin: env.PAMOFI_PUBLIC_ORIGIN }, 400],
+      [claimPath, { cookie: '__Host-pamofi_staff_session=staff' }, 400],
+      [claimPath, { 'x-pasofi-native-customer': '1' }, 404],
+      [claimPath, { host: 'pasofi.example' }, 404],
+      [`${claimPath}?extra=1`, {}, 400],
+      ['/api/print-worker/other', {}, 404],
+      ['/api/staff/print-jobs', {}, 403],
+    ]) {
+      const rejected = await call(path, { method: 'POST', headers: { ...headers, ...overrides }, body: '{}' });
+      assert.equal(rejected.status, status);
+      privateResponse(rejected);
+    }
+    assert.equal((await call(claimPath, { headers })).status, 405);
+    assert.equal(events.length, 0);
+    for (const path of [claimPath, `/api/gateway?__pamofi_path=print-worker/jobs/${id}/result`]) {
+      const response = await call(path, { method: 'POST', headers, body: '{}' });
+      assert.equal(response.status, 200);
+      privateResponse(response);
+      assert.equal(events.at(-1).headers.authorization, authorization);
+      assert.equal(events.at(-1).headers.origin, undefined);
+      assert.equal(events.at(-1).headers.cookie, undefined);
+    }
+    assert.equal(events[0].url, claimPath);
+    assert.equal(events[1].url, resultPath);
+    const request = await call('/api/staff/print-jobs', { method: 'POST', headers: { ...headers, origin: env.PAMOFI_PUBLIC_ORIGIN }, body: '{}' });
+    assert.equal(request.status, 200);
+    assert.equal(events.at(-1).headers.authorization, undefined);
+    behavior = (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ diagnostic: token }));
+    };
+    const reflected = await call(claimPath, { method: 'POST', headers, body: '{}' });
+    assert.equal(reflected.status, 502);
+    assert.equal(reflected.body.includes(token), false);
+  });
+});
+
 test('customer/staff cookies, comma-containing expiry and clearing survive separately; API responses never become cacheable', async () => {
   await withProxy({}, async call => {
     const cookies = ['__Host-pamofi_session=customer; Path=/; HttpOnly; Secure; SameSite=Lax',
