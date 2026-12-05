@@ -107,6 +107,7 @@ jobs:
             exit 1
           fi
       - name: Enable KVM for the Android emulator
+        if: runner.os == 'Linux'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -121,7 +122,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
         with:
           api-level: 35
-          arch: x86_64
+          # Apple Silicon runners emulate ARM natively; hosted Ubuntu uses x86_64 with KVM.
+          arch: ${{ runner.arch == 'ARM64' && 'arm64-v8a' || 'x86_64' }}
           target: google_apis
           disable-animations: true
           script: |
