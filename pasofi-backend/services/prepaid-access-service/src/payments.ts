@@ -130,20 +130,46 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
   return {attemptId:attempt.row.id,state:'unknown',redirectUrl:null};
  }
 }
-export async function expireUnusedOrder(pool:Pool,customerId:string,orderId:string,version:AllowanceContractVersion=1){
+// A customer may abandon an unpaid checkout. Without cancellation options only an
+// expired quote with no provider attempt can be closed. With them, the customer may
+// close it at any time: each open provider intent must first be cancelled by a
+// provider that proves no money moved. Anything ambiguous keeps the order open.
+export type UnpaidCancellation={providers:readonly Adapter[];beforeExpiry:boolean};
+export async function expireUnusedOrder(pool:Pool,customerId:string,orderId:string,version:AllowanceContractVersion=1,cancellation?:UnpaidCancellation){
  return tx(pool,async client=>{
-  const found=await client.query(`SELECT purchase_mode,status,allowance_type,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
+  const found=await client.query(`SELECT purchase_mode,status,allowance_type,price_minor,currency,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
    FROM purchase_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE`,[orderId,customerId]);
   if(!found.rowCount)throw new PaymentError('order_not_found');
   const order=found.rows[0];assertAllowanceContract(order,version);
   if(order.purchase_mode!=='checkout')throw new PaymentError('wrong_order_mode');
   if(order.expired_unused_at)return {orderId,state:'expired_unused',safeToRequote:true,replayed:true};
   if(order.status!=='awaiting_payment')throw new PaymentError('order_not_expirable');
-  if(!order.expired)throw new PaymentError('quote_still_valid');
-  const used=await client.query(`SELECT EXISTS(SELECT 1 FROM provider_payment_attempts WHERE order_id=$1)
-    OR EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1)
+  if(!order.expired&&!cancellation?.beforeExpiry)throw new PaymentError('quote_still_valid');
+  const settled=await client.query(`SELECT EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1)
     OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) AS present`,[orderId]);
-  if(used.rows[0].present)throw new PaymentError('payment_attempt_exists');
+  if(settled.rows[0].present)throw new PaymentError('payment_attempt_exists');
+  const attempts=(await client.query(`SELECT id,provider,state,provider_reference,customer_id,site_id,method_code
+    FROM provider_payment_attempts WHERE order_id=$1 ORDER BY created_at`,[orderId])).rows;
+  // Agent-prepared card checkouts keep their reserved stock until the provider's
+  // own terminal outcome; the customer cannot close them here.
+  if(attempts.length&&(!cancellation||await lockAgentCheckoutForOrder(client,orderId)))throw new PaymentError('payment_attempt_exists');
+  const canceled:string[]=[];
+  for(const attempt of attempts){
+   if(attempt.state==='failed')continue;
+   const provider=cancellation!.providers.find(item=>item.provider===attempt.provider&&item.cancelUnpaid);
+   if(attempt.state!=='pending'||!attempt.provider_reference||!provider)throw new PaymentError('payment_attempt_exists');
+   const outcome=await provider.cancelUnpaid!({referenceNumber:attempt.provider_reference,amountMinor:order.price_minor,currency:order.currency,
+    attemptId:attempt.id,orderId,customerId:attempt.customer_id,siteId:attempt.site_id,methodCode:attempt.method_code});
+   if(outcome!=='canceled')throw new PaymentError('payment_in_progress');
+   canceled.push(attempt.id);
+  }
+  // The provider's own verified status still settles each attempt, and releases
+  // any reserved agent stock, through the ordinary reconciliation worker.
+  for(const attemptId of canceled)await client.query(`INSERT INTO payment_reconciliation_jobs(attempt_id) VALUES($1)
+   ON CONFLICT(attempt_id) DO UPDATE SET requested_version=payment_reconciliation_jobs.requested_version+1,
+    state=CASE WHEN payment_reconciliation_jobs.state='leased' THEN 'leased' ELSE 'pending' END,
+    attempt_count=CASE WHEN payment_reconciliation_jobs.state IN ('idle','dead') THEN 0 ELSE payment_reconciliation_jobs.attempt_count END,
+    due_at=CASE WHEN payment_reconciliation_jobs.state='leased' THEN payment_reconciliation_jobs.due_at ELSE now() END,updated_at=now()`,[attemptId]);
   await client.query('UPDATE purchase_orders SET expired_unused_at=clock_timestamp() WHERE id=$1',[orderId]);
   return {orderId,state:'expired_unused',safeToRequote:true,replayed:false};
  });

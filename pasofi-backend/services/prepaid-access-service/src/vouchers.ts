@@ -90,7 +90,7 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
    if(!shift)throw new VoucherError('shift_required');shiftId=shift.id;
   }
   const stock=options.siteInventory?
-   await client.query('SELECT quantity FROM agent_site_inventory WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3 FOR UPDATE',[agentId,siteId,bundleId]):
+   await client.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2 FOR UPDATE',[agentId,bundleId]):
    await client.query('SELECT quantity FROM agent_inventory WHERE agent_id=$1 AND bundle_id=$2 FOR UPDATE',[agentId,bundleId]);
   if(!stock.rowCount || stock.rows[0].quantity<1) throw new VoucherError('out_of_stock');
   let pairedCustomer:string|null=null,pairingId:string|null=null;
@@ -108,7 +108,7 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   const baseFingerprint=options.siteInventory?fingerprint:legacyFingerprint,saleFingerprint=allowanceType(item)==='time_only'?digest('allowance:time_only:'+baseFingerprint.toString('hex')):baseFingerprint;
   await client.query(`INSERT INTO agent_sales (id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,site_name,commission_bps,commission_minor,delivery,simulation,request_hash,payment_method,cash_received_minor,cash_confirmed_at,shift_id,allowance_type)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()+interval '30 days',$10,$11,$12,$13,$14,$15,$16,$17,CASE WHEN $16='cash' THEN now() ELSE NULL END,$18,$19)`,[saleId,agentId,siteId,requestKey,bundleId,item.price_minor,item.currency,item.byte_limit,item.validity_seconds,siteName,commissionBps,Math.floor(item.price_minor*commissionBps/10000),delivery,options.simulation??true,saleFingerprint,options.siteInventory?'cash':null,options.siteInventory?item.price_minor:null,shiftId,allowanceType(item)]);
-  if(options.siteInventory)await client.query('UPDATE agent_site_inventory SET quantity=quantity-1 WHERE agent_id=$1 AND site_id=$2 AND bundle_id=$3',[agentId,siteId,bundleId]);
+  if(options.siteInventory)await client.query('UPDATE agent_stock SET quantity=quantity-1 WHERE agent_id=$1 AND bundle_id=$2',[agentId,bundleId]);
   else await client.query('UPDATE agent_inventory SET quantity=quantity-1 WHERE agent_id=$1 AND bundle_id=$2',[agentId,bundleId]);
   if(options.siteInventory){
    const details=seal(JSON.stringify({phone:options.phone??null}),deliveryKey,`sale:${saleId}`);

@@ -28,9 +28,25 @@ The original deployment used a Vercel frontend at `https://pamofi.onesa.eu` and 
 `install-alerts.sh` records the Onesa-specific health and notification setup. It uses an official pinned OCI CLI container with the instance identity, a dedicated PamoFi notification topic and a narrowly scoped Oracle policy that permits this instance to publish only within the PamoFi alerts compartment. It adds PamoFi-only systemd failure hooks and a recurring HTTPS/container/disk/certificate check, with per-unit notification rate limiting. The configured email subscription was confirmed and a test message reached the operator; verify delivery again if notification settings change. A separate Oracle Monitoring absence alarm reports when the shared host stops emitting compute metrics. The exact topic and IAM policy must be reviewed before using these scripts on any other account or host.
 
 The owner-selected destination for infrastructure failures, capacity/usage warnings
-and recovery notifications is `it-infrastructure@onesa.eu`. The `pasofi-operations` Oracle
-Notifications email subscription must be ACTIVE before mail delivery is considered
-configured; an accepted publish is not proof of mailbox delivery. The alert helper
+and recovery notifications is `it.infrastructure@onesa.eu` (dot, not hyphen).
+The earlier recorded destination was `it-infrastructure@onesa.eu`; the new
+address is the required target, not a claim that the live cutover has completed.
+
+For the notification cutover, inspect the installed VM health, backup, recovery
+and host-absence alarm routes and identify each actual Oracle Notifications topic.
+Use the enrolled OCI CLI container and instance principal for its existing
+permitted operations; do not broaden the production instance policy merely to
+administer subscriptions. If its existing permissions do not allow subscription
+administration, use the authorized Oracle account instead. Create the new EMAIL
+subscription for each applicable topic only if it does not already exist. Confirm
+it through the target mailbox and verify ACTIVE subscription state and actual
+receipt of a clearly labeled synthetic alert. Keep any existing subscription
+until replacement delivery is verified on every applicable topic, then remove
+only the superseded infrastructure email endpoint. Do not remove unrelated
+subscriptions or modify alarm thresholds, backup schedules, customer email,
+credentials or spending controls. Record the topic names, subscription states,
+mailbox delivery timestamps and final route readback without secrets.
+An accepted publish is not proof of mailbox delivery. The alert helper
 accepts both retained `pamofi-` and current `pasofi-` unit names. Every new
 operational job, including one-time backup verification, needs an explicit
 `OnFailure=pamofi-alert@%n.service` hook. Keep provider spending limits unchanged

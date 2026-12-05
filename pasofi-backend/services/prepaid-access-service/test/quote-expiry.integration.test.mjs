@@ -105,3 +105,41 @@ test('a new checkout which waits on the order row sees its current deadline',{sk
   assert.equal(calls,0);
  }finally{await blocker.query('ROLLBACK');blocker.release();if(pending)await pending;await f.cleanup();}
 });
+
+test('a customer can cancel an unpaid checkout before expiry only when every open intent is provably cancelled',{skip:!url},async()=>{
+ const insertAttempt=async(f,state,reference)=>{const id=randomUUID();await f.pool.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state,provider_reference) VALUES($1,$2,$3,$4,$5,'STRIPE_CARD','stripe_test',$6,$7)",[id,f.order,f.customer,randomUUID(),f.site,state,reference]);return id;};
+ const provider=outcome=>{const calls=[];return {calls,adapter:{provider:'stripe_test',initiate:async()=>({state:'unknown'}),check:async()=>({state:'pending',providerStatus:'requires_payment_method'}),cancelUnpaid:async terms=>{calls.push(terms);return outcome;}}};};
+ // Without a provider attempt the quote closes at once.
+ let f=await fixture();
+ try{
+  const result=await expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[],beforeExpiry:true});
+  assert.deepEqual([result.state,result.safeToRequote,result.replayed],['expired_unused',true,false]);
+ }finally{await f.cleanup();}
+ // An intent the provider cancels is fenced, queued for reconciliation and closed.
+ f=await fixture();
+ try{
+  const reference=`pi_${randomUUID().replaceAll('-','')}`,attempt=await insertAttempt(f,'pending',reference),{calls,adapter}=provider('canceled');
+  const result=await expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[adapter],beforeExpiry:true});
+  assert.equal(result.safeToRequote,true);
+  assert.deepEqual(calls.map(c=>[c.referenceNumber,c.attemptId,c.orderId,c.customerId,c.siteId,c.methodCode,c.amountMinor,c.currency]),[[reference,attempt,f.order,f.customer,f.site,'STRIPE_CARD',100,'USD']]);
+  assert.equal((await f.pool.query("SELECT state FROM payment_reconciliation_jobs WHERE attempt_id=$1",[attempt])).rows[0]?.state,'pending');
+  assert.ok((await f.pool.query('SELECT expired_unused_at FROM purchase_orders WHERE id=$1',[f.order])).rows[0].expired_unused_at);
+  assert.equal((await expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[adapter],beforeExpiry:true})).replayed,true);
+  assert.equal(calls.length,1);
+  await f.pool.query('DELETE FROM payment_reconciliation_jobs WHERE attempt_id=$1',[attempt]);
+ }finally{await f.cleanup();}
+ // An intent that may have taken money keeps the order open.
+ f=await fixture();
+ try{
+  await insertAttempt(f,'pending',`pi_${randomUUID().replaceAll('-','')}`);const {adapter}=provider('in_progress');
+  await assert.rejects(expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[adapter],beforeExpiry:true}),{code:'payment_in_progress'});
+  assert.equal((await f.pool.query('SELECT expired_unused_at FROM purchase_orders WHERE id=$1',[f.order])).rows[0].expired_unused_at,null);
+ }finally{await f.cleanup();}
+ // An attempt without a known provider reference stays ambiguous.
+ f=await fixture();
+ try{
+  await insertAttempt(f,'unknown',null);const {calls,adapter}=provider('canceled');
+  await assert.rejects(expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[adapter],beforeExpiry:true}),{code:'payment_attempt_exists'});
+  assert.equal(calls.length,0);
+ }finally{await f.cleanup();}
+});

@@ -26,6 +26,13 @@ PROTECTED = ("postgres", "radius", "radius-api")
 LABEL = "com.docker.compose."
 NODE_IMAGE = "node:24.22.1-alpine"
 RETAINED_ID = Path("/home/ubuntu/pamofi/production/cluster-system-id")
+# Physical installation provenance survives the product rename.
+PREVIOUS_NAMESPACE = "pamofi"
+NOTIFICATION_UNIT = "pasofi-notification-startup.service"
+NOTIFICATION_ORIGIN = Path("/var/lib/onesa/pasofi-invoice-delivery/notification")
+SYSTEMD_MANAGER = Path("/run/systemd/system")
+SYSTEMD_UNIT_DIRS = tuple(Path(folder) for folder in (
+    "/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system"))
 HOTSPOT_HOST = "hotspot.pasofi.mobile.onesa.eu"
 HOTSPOT_ORIGIN = "https://" + HOTSPOT_HOST
 HOTSPOT_CALLBACK = "PASOFI_ONESA_HOTSPOT_REDIRECT_URI"
@@ -176,6 +183,41 @@ def inspect_project(project=None):
     require({"postgres", "prepaid-access", "gateway", "internal-gateway"} <= set(services),
             "Required existing production services are missing.")
     return project, services
+
+
+def require_unmanaged_notification(project, selected, containers):
+    """The ordinary launcher cannot re-enroll the exact container held by the startup unit."""
+    if "notification" not in selected:
+        return
+    labels = containers.get("notification", {}).get("Config", {}).get("Labels", {})
+    guarded = ("The notification worker belongs to the protected startup workflow. "
+               "Update it through the notification handover procedure.")
+    require(labels.get(LABEL + "project.working_dir") != str(NOTIFICATION_ORIGIN), guarded)
+    if project not in ("pasofi-production", PREVIOUS_NAMESPACE + "-production"):
+        return
+    unknown = "Could not verify notification startup ownership. Check the system unit and its enrollment on this host."
+    try:
+        # lstat also detects a masked unit or a dangling enrollment. An operator
+        # can inspect unit presence without opening the private deployment record.
+        for marker in (NOTIFICATION_ORIGIN / "manifest.json", *(folder / NOTIFICATION_UNIT for folder in SYSTEMD_UNIT_DIRS)):
+            try:
+                marker.lstat()
+            except FileNotFoundError:
+                continue
+            raise Refusal(guarded)
+        try:
+            SYSTEMD_MANAGER.stat()
+        except FileNotFoundError:
+            return
+        result = subprocess.run(["systemctl", "--system", "show", "--all", "--property=Id,LoadState,ActiveState",
+                                 NOTIFICATION_UNIT], stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, timeout=8, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refusal(unknown) from error
+    state = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    require(result.returncode in (0, 4) and state.get("Id") == NOTIFICATION_UNIT
+            and state.get("LoadState") and state.get("ActiveState"), unknown)
+    require(state["LoadState"] == "not-found" and state["ActiveState"] == "inactive", guarded)
 
 
 def discover_stack(containers):
@@ -1130,6 +1172,7 @@ def deploy(args):
     project, containers = inspect_project(args.project)
     if getattr(args, "capture_baseline", None):
         return capture_service_baseline(args, manifest, project, containers)
+    require_unmanaged_notification(project, manifest["services"], containers)
     if getattr(args, "baseline", None):
         directory, files, env_files, base, model, args.expected_database_id, input_files = load_service_baseline(
             args, manifest, project, containers)
@@ -1173,7 +1216,8 @@ def deploy(args):
     with ExitStack() as locks:
         for lock_directory in sorted(lock_directories):
             locks.enter_context(apply_lock(Path(lock_directory), project))
-        # Recheck the captured snapshot after acquiring all historical locks.
+        # Recheck enrollment and the captured snapshot after acquiring all historical locks.
+        require_unmanaged_notification(project, manifest["services"], containers)
         if getattr(args, "baseline", None):
             _, current = inspect_project(project)
             recheck_discovered_inputs(args, current)
@@ -1222,6 +1266,7 @@ def apply_release(args, manifest, project, containers, directory, files, env_fil
     _, current = inspect_project(project)
     require({n: c["Id"] for n, c in current.items()} == {n: c["Id"] for n, c in containers.items()},
             "The running installation changed during build; stopped before migration.")
+    require_unmanaged_notification(project, manifest["services"], current)
     recheck_discovered_inputs(args, current)
     database_identity(current["postgres"], args.expected_database_id)
     planned = resolved_compose(upgrade)
@@ -1231,6 +1276,7 @@ def apply_release(args, manifest, project, containers, directory, files, env_fil
         run(upgrade + ["run", "--rm", "--no-deps", "--pull", "never", service + "-migrate"], log=log)
     completed = []
     for phase in phases:
+        require_unmanaged_notification(project, phase, current)
         print("Updating runtime phase: " + ", ".join(phase) + ".", flush=True)
         run(upgrade + ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", *phase], log=log)
         completed.extend(phase)

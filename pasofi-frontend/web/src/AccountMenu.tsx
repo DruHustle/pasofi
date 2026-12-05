@@ -115,16 +115,16 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) }, voucher,
       { label: 'Save recovery details', icon: 'shield', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) },
-      { label: 'Sign out of guest session…', icon: 'logout', run: go(button => open('recovery', button)), tone: 'danger' }],
+      { label: 'Remove purchases from this browser…', icon: 'logout', run: go(button => open('recovery', button)), tone: 'danger' }],
   ] : [
     [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(false), tone: 'primary', disabled: !!busy },
       { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
     [voucher, { label: 'Check usage', icon: 'clock', run: go(button => open('access', button)) },
-      { label: 'Recover a guest account', icon: 'shield', run: go(recover) }],
+      { label: 'Recover earlier purchases', icon: 'shield', run: go(recover) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
-  const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Guest session' : 'Not signed in';
-  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
+  const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : 'Not signed in';
+  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>

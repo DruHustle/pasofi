@@ -1,11 +1,12 @@
 import { allowanceDataLabel, validCamelAllowanceTerms, type CamelAllowanceTerms } from '../business';
+import { planName } from '../planName';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleDuration, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
 import { sellingSiteId } from './selling-site';
 
-type Stock = { siteId: string; bundleId: string; quantity: number };
+type Stock = { bundleId: string; quantity: number };
 type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
 type Checkout = {
   id: string; orderId: string | null; quote: Quote; createdAt: string; expiresAt: string; paidAt: string | null;
@@ -62,7 +63,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   const active = (expected: string) => mounted.current && ownerRef.current === expected;
   const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId);
   const product = products.find(item => item.id === bundleId);
-  const available = stock.find(item => item.siteId === siteId && item.bundleId === bundleId)?.quantity ?? 0;
+  const available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
   function clearPrivateView(error: unknown, expected: string) {
     if (!active(expected)) return;
     if (error instanceof ApiError && [401, 403].includes(error.status)) { selected.current = null; setCurrent(null); setHandoff(null); setRows([]); }
@@ -170,7 +171,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     <div className="workspace-columns"><form className="form-grid" onSubmit={create} aria-label="Create customer payment link">
       <fieldset disabled={busy || pending || !selling}>
         <label>Digital sale site<select required value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
-        <label>Digital bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{item.id.toUpperCase()} · {money(item.price_minor, item.currency)}</option>)}</select></label>
+        <label>Digital bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{planName(item.id)} · {money(item.price_minor, item.currency)}</option>)}</select></label>
         {product && <div className="summary-tile"><small>Customer’s bundle</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} available</span></div>}
       </fieldset>
       {pending && <p className="notice">The original link request is saved. Retrying recovers the same link.</p>}
@@ -179,7 +180,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <small>Payment is credited after verification. Card and wallet sales do not add cash to your shift.</small>
     </form>
     {current && <div className="summary-tile" aria-label="Selected card or wallet sale">
-      <small>{current.quote.siteName} · {current.quote.bundleId.toUpperCase()}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
+      <small>{current.quote.siteName} · {planName(current.quote.bundleId)}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
       <span role="status">{statusLabels[current.status]}</span>{current.simulation && <p className="notice">Test payment · no real money is collected.</p>}
       {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy customer payment link</button><small>Open on the customer’s device · expires {localDate(current.expiresAt)}</small></>}
       {current.stockState === 'reserved' && <p>One bundle is held while this payment is checked. Ask the customer to resume their saved checkout instead of paying again.</p>}
@@ -187,7 +188,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <span>Commission: {money(current.commission.amountMinor, current.commission.currency)} · {commissionLabels[current.commission.state]}</span>
       <button type="button" className="secondary" disabled={busy} onClick={() => void inspect(current.id)}>Check this payment</button>
     </div>}</div>
-    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>No card or wallet sales recorded yet.</p> : <div className="table-scroll"><table><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td>{item.quote.bundleId.toUpperCase()}<small>{localDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td>{item.quote.siteName}</td><td>{money(item.quote.priceMinor, item.quote.currency)}</td><td>{statusLabels[item.status]}</td><td>{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
+    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>No card or wallet sales recorded yet.</p> : <div className="table-scroll"><table><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td>{planName(item.quote.bundleId)}<small>{localDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td>{item.quote.siteName}</td><td>{money(item.quote.priceMinor, item.quote.currency)}</td><td>{statusLabels[item.status]}</td><td>{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => void load(nextOffset)}>Load more card and wallet sales</button>}
   </section>;
 }

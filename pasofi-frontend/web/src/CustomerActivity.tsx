@@ -90,7 +90,7 @@ export default function CustomerActivity({ owner, verify, invalid, children, onU
       </div>
       {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Activity could not be loaded. Your history has not been shown.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
         {visible.scope === 'account' ? <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Total recorded account usage</span></p>
-          : <p>Guest activity shows only the current authorized hotspot session.</p>}
+          : <p>Without signing in, activity shows only the current authorized hotspot session.</p>}
         {sessions.length ? <ul className="customer-activity-list">{sessions.map(session => <li key={session.grantId}>
           <div><strong>{session.siteName || 'PasoFi hotspot'}</strong><span>{session.connected ? 'Connected at last check' : session.state === 'closed' ? 'Ended' : session.state === 'pending' ? 'Connection pending' : session.state === 'uncertain' ? 'Needs review' : 'Recorded session'}</span></div>
           <p><strong>{dataAmount(session.chargedBytes)}</strong> used {visible.scope === 'session' ? 'this session' : 'in this session'}</p>
