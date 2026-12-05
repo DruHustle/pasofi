@@ -108,6 +108,15 @@ async function main() {
         query(runtimeEnv, `DELETE FROM staff_audit_events WHERE id='${auditId}'`, true);
       }
       if (service === 'prepaid-access') {
+        // The pooled inventory may be allocated and adjusted, but runtime must
+        // not reassign the stock key or remove rows.
+        query(runtimeEnv, 'SELECT quantity FROM agent_stock WHERE false FOR UPDATE');
+        query(runtimeEnv, 'INSERT INTO agent_stock(agent_id,bundle_id,quantity) SELECT agent_id,bundle_id,quantity FROM agent_stock WHERE false ON CONFLICT(agent_id,bundle_id) DO UPDATE SET quantity=agent_stock.quantity+EXCLUDED.quantity');
+        query(runtimeEnv, 'UPDATE agent_stock SET quantity=quantity-1 WHERE false');
+        query(runtimeEnv, 'UPDATE agent_stock SET agent_id=agent_id WHERE false', true);
+        query(runtimeEnv, 'UPDATE agent_stock SET bundle_id=bundle_id WHERE false', true);
+        query(runtimeEnv, 'DELETE FROM agent_stock WHERE false', true);
+        query(runtimeEnv, 'TRUNCATE agent_stock', true);
         query(runtimeEnv, 'SELECT id FROM agent_checkouts WHERE false FOR UPDATE');
         query(runtimeEnv, 'UPDATE agent_checkouts SET commission_review=true WHERE false');
         for (const column of ['agent_id', 'price_minor', 'commission_minor', 'token_cipher', 'expires_at']) {

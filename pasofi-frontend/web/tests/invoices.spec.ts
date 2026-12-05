@@ -166,9 +166,19 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
 });
 
+test('checkout offers PDF download and email when SMS delivery is unavailable', async ({ page }) => {
+  await mock(page, { ...capabilities, staffSales: false, invoiceSms: false });
+  await customer(page, 'Online payment');
+  const copy = page.getByRole('combobox', { name: 'Invoice copy', exact: true });
+  await expect(copy.locator('option')).toHaveText(['Download PDF', 'Email PDF']);
+  await copy.selectOption('email');
+  await expect(page.getByLabel('Invoice email', { exact: true })).toBeEditable();
+});
+
 test('checkout preserves the chosen invoice recipient through an unresolved order retry', async ({ page }) => {
   const writes: { key: string; body: unknown }[] = [];
   await mock(page, { ...capabilities, staffSales: false }, async (route, path, method) => {
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, staffSales: false, invoiceSms: writes.length === 0 }); return true; }
     if (path === '/api/orders') {
       if (method === 'POST') {
         writes.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() });
@@ -187,7 +197,10 @@ test('checkout preserves the chosen invoice recipient through an unresolved orde
   await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Invoice mobile number', { exact: true })).toHaveValue('263771234567');
-  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toBeDisabled();
+  const copy = page.getByRole('combobox', { name: 'Invoice copy', exact: true });
+  await expect(copy).toBeDisabled();
+  await expect(copy).toHaveValue('sms');
+  await expect(copy.locator('option:checked')).toHaveText('SMS link · unavailable');
   await page.getByRole('checkbox', { name: /I have reviewed the price/ }).check();
   await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
   await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();

@@ -118,7 +118,10 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     {hasBundleTypes && <p className="pf-bundle-description" id={`${catalogueId}-description`}>{bundleType === 'unlimited' ? 'Unlimited data at your fingertips.' : fixedCatchphrase}</p>}
     {preview ? null : compact || narrowHotspotCatalogue ? <details className="pf-catalogue-options"><summary>{narrowHotspotCatalogue ? 'Filter & sort' : 'Filter & sort bundles'}</summary>{controls}</details> : controls}
     {sort.startsWith('price-') && multipleCurrencies && <p className="pf-sort-note">Prices are grouped by currency.</p>}
-    {!demo && publishedProducts !== null && publishedProducts.length > 0 && !error && !availableToBuy && <div className="pf-purchase-availability">
+    {/* The quick availability check shows on the Buy buttons ("Checking…"); a banner that
+        appears and vanishes above the cards would push them down and back up. */}
+    {!demo && checkingAvailability && publishedProducts !== null && publishedProducts.length > 0 && !error && <p className="pf-sr-only" role="status">{purchaseStatus}</p>}
+    {!demo && !checkingAvailability && publishedProducts !== null && publishedProducts.length > 0 && !error && !availableToBuy && <div className="pf-purchase-availability">
       <div role="status">
         <strong>{purchaseStatus}</strong>
         {capabilities === null && !checkingAvailability && <p>Check availability before making a payment.</p>}
@@ -129,7 +132,11 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     {error ? <div className="pf-empty" role="status"><span className="pf-empty-icon"><Icon name="wifi"/></span><CardHeading>Let’s try that again.</CardHeading><p>Bundle information is temporarily unavailable.</p><button className="pf-button pf-button-secondary" onClick={retry}>Retry bundles</button></div>
       : publishedProducts === null ? <div className="pf-bundle-grid" role="status" aria-label="Loading bundle information"><span className="pf-sr-only">Loading bundle information…</span>{[1, 2, 3].map(i => <div key={i} className="pf-bundle-skeleton" aria-hidden="true"><span/><span/><span/></div>)}</div> : null}
   </>;
-  const noMatches = <div className="pf-empty"><CardHeading>No bundles match this duration.</CardHeading><p role="status">Try another filter.</p><button className="pf-button pf-button-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
+  // The duration row is shared by both bundle types, so a bucket can be empty on one tab
+  // and full on the other (Daily: no fixed bundle, four unlimited ones). Point there.
+  const otherType: BundleType = bundleType === 'fixed' ? 'unlimited' : 'fixed';
+  const otherMatches = !hasBundleTypes ? 0 : otherType === 'unlimited' ? visibleUnlimited.filter(entry => entry.kind === 'published').length : visible.length;
+  const noMatches = <div className="pf-empty"><CardHeading>No bundles match this duration.</CardHeading><p role="status">{otherMatches ? `${otherMatches} ${otherType === 'unlimited' ? 'Unlimited' : 'Fixed'} ${otherMatches === 1 ? 'bundle matches' : 'bundles match'}.` : 'Try another filter.'}</p>{otherMatches > 0 && <button className="pf-button pf-button-primary" onClick={() => setBundleType(otherType)}>See {otherType === 'unlimited' ? 'Unlimited' : 'Fixed'} bundles</button>}<button className="pf-button pf-button-secondary" onClick={() => setFilter('all')}>Show all bundles</button></div>;
   const fixedBundles = <>
     {error || bundles === null ? null
       : bundles.length === 0 ? <div className="pf-empty"><span className="pf-empty-icon"><Icon name="grid"/></span><CardHeading>More connection is on the way.</CardHeading><p role="status">No bundles are published yet. Check back when PasoFi launches.</p><div className="purchase-actions"><button className="pf-button pf-button-secondary" onClick={refreshAvailability}>Refresh availability</button><button className="pf-button pf-button-secondary" onClick={help}>Explore help <Icon name="arrow"/></button></div></div>
