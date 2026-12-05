@@ -115,6 +115,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   const profile = page.locator('.customer-profile-card');
   await expect(profile.getByRole('heading', { name: 'Your PasoFi account' })).toBeVisible();
   await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
+  await expect(profile.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(await profile.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -150,8 +151,10 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
 
-test('a guest keeps purchases when signing in and signs out only after the recovery reminder', async ({ page }) => {
+test('a browser customer can cancel purchase removal or sign in and keep purchases', async ({ page }) => {
   const state = await fixture(page, 'guest');
+  const checkoutKey = `pamofi.operation:customer:${customerId}:purchase-details`;
+  await page.addInitScript(key => sessionStorage.setItem(key, 'synthetic-saved-checkout'), checkoutKey);
   await page.goto('/');
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
@@ -161,6 +164,20 @@ test('a guest keeps purchases when signing in and signs out only after the recov
   await expect(page).toHaveURL(/#account$/);
   await expect(page.locator('.customer-profile-card').getByText('Not signed in · purchases saved in this browser', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-profile-email')).toHaveCount(0);
+  const removePurchases = page.getByRole('button', { name: 'Remove purchases from this browser…', exact: true });
+  const confirmRemoval = page.getByRole('button', { name: 'Remove from this browser', exact: true });
+  const resumeCheckout = page.getByRole('button', { name: 'Resume checkout', exact: true });
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  await expect(resumeCheckout).toBeVisible();
+  await expect(confirmRemoval).toHaveCount(0);
+  await removePurchases.click();
+  await expect(confirmRemoval).toBeVisible();
+  expect(state.deletes).toBe(0);
+  await page.getByRole('button', { name: 'Keep them here', exact: true }).click();
+  await expect(confirmRemoval).toHaveCount(0);
+  await expect(removePurchases).toBeVisible();
+  await expect(resumeCheckout).toBeVisible();
+  expect(await page.evaluate(key => sessionStorage.getItem(key), checkoutKey)).toBe('synthetic-saved-checkout');
   expect(state.deletes).toBe(0);
 
   await button.click();
