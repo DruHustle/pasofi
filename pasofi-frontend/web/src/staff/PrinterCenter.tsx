@@ -3,7 +3,7 @@ import { localDate, type Site, type Staff } from '../business';
 import PrintHistory from './PrintHistory';
 import {
   type Printer, type PrinterPreferences, type PrinterTransport, type PrintJob, type VerifyPrinterAccess,
-  addPrinter, editPrinter, enrollPrinter, listPrinters, openSystemPrint, printJobFeedback, printMessage, queuePrint, removePrinter,
+  addPrinter, canPrintWithPasoFi, editPrinter, enrollPrinter, listPrinters, nativeReceiptLink, openSystemPrint, printJobFeedback, printMessage, queuePrint, removePrinter,
 } from './receipt-printing';
 
 type SettingsDraft = PrinterPreferences & { transport: PrinterTransport; address: string };
@@ -25,13 +25,14 @@ function printerStatus(printer: Printer) {
   return 'Awaiting the outlet print worker';
 }
 
-function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
-  staff: Staff; siteId: string; verify: VerifyPrinterAccess; refreshVersion: number; onChanged?: () => void;
+function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeEnabled }: {
+  staff: Staff; siteId: string; verify: VerifyPrinterAccess; refreshVersion: number; onChanged?: () => void; nativeEnabled: boolean;
 }) {
   const [printers, setPrinters] = useState<Printer[]>([]);
   const [draft, setDraft] = useState<SettingsDraft>(initialSettings);
   const [editing, setEditing] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
+  const [appLink, setAppLink] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -69,6 +70,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
     pending.current = true;
     setBusy(true);
     setFeedback('');
+    setAppLink('');
     setCredential(null);
     setConfirmation(null);
     const current = () => active.current;
@@ -115,6 +117,16 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
     });
   }
 
+  function testWithPasoFi(printer: Printer) {
+    void perform(async current => {
+      const job = await queuePrint(owner, printer);
+      if (!current()) return '';
+      const link = await nativeReceiptLink(job);
+      if (current()) setAppLink(link);
+      return '';
+    });
+  }
+
   function confirm() {
     if (!confirmation) return;
     const { printer, kind } = confirmation;
@@ -136,6 +148,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
         <button type="button" className="secondary" disabled={busy || loading} onClick={() => setRevision(value => value + 1)}>Refresh printers</button>
       </div>
       {feedback && <p className="feedback" role="status">{feedback}</p>}
+      {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
       {!loading && !printers.length && <p>No printers configured for this outlet.</p>}
       {!!printers.length && <ul className="inventory-list printer-list">
@@ -153,6 +166,8 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
               return printer.enabled ? 'Printer disconnected.' : 'Printer enabled for this outlet.';
             })}>{printer.enabled ? 'Disconnect' : 'Connect'}</button>
             <button type="button" className="secondary" disabled={busy || !printer.enabled} onClick={() => test(printer)}>Print test receipt</button>
+            {nativeEnabled && canPrintWithPasoFi(printer) && <button type="button" className="secondary"
+              disabled={busy || !printer.enabled} onClick={() => testWithPasoFi(printer)}>Test in PasoFi</button>}
             {staff.role === 'admin' && printer.transport === 'epson_epos' && <button type="button" className="secondary"
               disabled={busy || !printer.enabled} onClick={() => { setCredential(null); setConfirmation({ printer, kind: 'credential' }); }}>Set up print worker</button>}
             <button type="button" className="secondary" disabled={busy} onClick={() => { setCredential(null); setConfirmation({ printer, kind: 'remove' }); }}>Remove printer</button>
@@ -207,8 +222,8 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged }: {
   </>;
 }
 
-export default function PrinterCenter({ staff, sites, preferredSiteId, verify, refreshVersion = 0, onChanged }: {
-  staff: Staff; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void;
+export default function PrinterCenter({ staff, sites, preferredSiteId, verify, refreshVersion = 0, onChanged, nativeEnabled = false }: {
+  staff: Staff; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void; nativeEnabled?: boolean;
 }) {
   const [selected, setSelected] = useState('');
   const outlets = staff.role === 'admin' ? sites : sites.filter(site => staff.siteIds.includes(site.id));
@@ -220,7 +235,7 @@ export default function PrinterCenter({ staff, sites, preferredSiteId, verify, r
       {outlets.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
     </select></label>
     {site ? <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff}
-      verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} />
+      verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />
       : <p>{outlets.length ? 'Choose an outlet to manage its printers and see print history.' : 'No outlets are assigned.'}</p>}
   </div>;
 }

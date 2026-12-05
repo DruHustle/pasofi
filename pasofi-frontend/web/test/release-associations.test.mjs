@@ -29,6 +29,7 @@ test('a qualified Vercel production build must publish both native link associat
     return emitted;
   }
   assert.deepEqual(files({}), ['.well-known/apple-app-site-association', '.well-known/assetlinks.json']);
+  assert.deepEqual(files({ VITE_PASOFI_HOTSPOT_PORTAL: '1' }), ['.well-known/apple-app-site-association']);
   for (const key of ['PASOFI_ASSOCIATED_IOS_APP_ID', 'PASOFI_ANDROID_APP_LINK_CERT_SHA256']) {
     assert.throws(() => files({ [key]: '' }), /requires PASOFI_ASSOCIATED_IOS_APP_ID/);
   }

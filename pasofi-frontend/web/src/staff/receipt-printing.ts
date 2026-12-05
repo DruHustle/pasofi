@@ -50,6 +50,12 @@ export const cashReceiptPaid = (sale: Sale) => sale.payment?.method === 'cash' &
   && !!sale.payment.confirmedAt;
 export const printEligible = (sale: Sale) => sale.delivery === 'paper' && cashReceiptPaid(sale);
 
+export function canPrintWithPasoFi(printer: Pick<Printer, 'transport' | 'paperWidth'>) {
+  const ios = /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return ios && printer.transport === 'system' && printer.paperWidth === 58;
+}
+
 export const printStatus = {
   queued: 'Queued',
   printing: 'Printing',
@@ -135,6 +141,15 @@ export async function queuePrint(owner: string, printer: Printer, sale?: Sale, p
   if (!job || job.printerId !== printer.id || job.siteId !== printer.siteId || job.saleId !== (sale?.id ?? null)
     || job.kind !== payload.kind || job.reprint !== !!priorJob) throw new Error('print_response_unverified');
   return job;
+}
+
+export async function nativeReceiptLink(job: PrintJob) {
+  if (job.status !== 'queued' || !canPrintWithPasoFi(job)) throw new Error('print_job_not_active');
+  const { ticket } = await api<{ ticket: string }>(`${jobsPath}/${job.id}/native-handoff`, jsonRequest('POST', {}));
+  if (typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) throw new Error('print_response_unverified');
+  const link = new URL('https://hotspot.pasofi.mobile.onesa.eu/native/receipt-print.html');
+  link.hash = new URLSearchParams({ ticket }).toString();
+  return link.href;
 }
 
 export async function openSystemPrint(job: PrintJob, isCurrent: () => boolean) {

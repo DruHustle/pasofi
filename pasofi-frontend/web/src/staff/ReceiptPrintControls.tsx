@@ -3,15 +3,18 @@ import { localDate, type Staff } from '../business';
 import type { Receipt } from './AgentWorkspace';
 import {
   type Printer, type PrintJob, type VerifyPrinterAccess, listPrinters, listPrintJobs,
-  openSystemPrint, printJobFeedback, printMessage, printStatus, queuePrint, terminalPrintJob,
+  canPrintWithPasoFi, nativeReceiptLink, openSystemPrint, printJobFeedback, printMessage, printStatus, queuePrint, terminalPrintJob,
 } from './receipt-printing';
 
-export default function ReceiptPrintControls({ receipt, staff, verify, refreshVersion, onChanged }: {
+type PrintMethod = 'system' | 'pasofi';
+
+export default function ReceiptPrintControls({ receipt, staff, verify, refreshVersion, onChanged, nativeEnabled = false }: {
   receipt: Receipt;
   staff: Staff;
   verify: VerifyPrinterAccess;
   refreshVersion: number;
   onChanged: () => void;
+  nativeEnabled?: boolean;
 }) {
   const { sale } = receipt;
   const [printers, setPrinters] = useState<Printer[]>([]);
@@ -22,7 +25,8 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
   const [loading, setLoading] = useState(true);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [confirmReprint, setConfirmReprint] = useState(false);
+  const [confirmReprint, setConfirmReprint] = useState<PrintMethod | null>(null);
+  const [appLink, setAppLink] = useState('');
   const [feedback, setFeedback] = useState('');
   const active = useRef(false), pending = useRef(false);
   const latest = jobs[0], inProgress = latest && !terminalPrintJob(latest);
@@ -65,17 +69,23 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
     };
   }, [sale.id, sale.siteId, refresh, refreshVersion, inProgress]);
 
-  async function print(resume?: PrintJob) {
+  async function print(method: PrintMethod, resume?: PrintJob) {
     if (pending.current || (!resume && (!printer || !ready || inProgress))) return;
     pending.current = true;
     setBusy(true);
     setFeedback('');
-    setConfirmReprint(false);
+    setConfirmReprint(null);
+    setAppLink('');
     const isCurrent = () => active.current;
     try {
       await verify();
       if (!isCurrent()) return;
       const request = resume ?? await queuePrint(`staff:${staff.staffId}`, printer!, sale, latest);
+      if (method === 'pasofi') {
+        const link = await nativeReceiptLink(request);
+        if (isCurrent()) setAppLink(link);
+        return;
+      }
       const job = await openSystemPrint(request, isCurrent);
       if (isCurrent()) {
         setJobs(previous => [job, ...previous.filter(item => item.id !== job.id)]);
@@ -94,6 +104,13 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
     }
   }
 
+  const printReady = !busy && !loading && ready && !!receipt.voucher.code;
+  const canResume = latest?.status === 'queued' && latest.transport === 'system' && latest.requestedBy === staff.staffId;
+  function requestPrint(method: PrintMethod) {
+    if (latest) setConfirmReprint(method);
+    else void print(method);
+  }
+
   return <section className="receipt-print-controls" aria-label="Receipt printing">
     <div className="workspace-section-head">
       <div>
@@ -108,19 +125,26 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
     {feedback && <p className="feedback" role="status">{feedback}</p>}
     {ready && !printer && !inProgress && <p>Add a printer for this outlet in Printer settings. The voucher and invoice can still be given to the customer.</p>}
     {printer && !inProgress && <div className="purchase-actions">
-      <label>Receipt printer<select value={printer.id} disabled={busy} onChange={event => { setSelection(event.target.value); setConfirmReprint(false); }}>
+      <label>Receipt printer<select value={printer.id} disabled={busy} onChange={event => { setSelection(event.target.value); setConfirmReprint(null); }}>
         {available.map(item => <option key={item.id} value={item.id}>{item.name} · {item.paperWidth} mm</option>)}
       </select></label>
-      <button type="button" className="secondary" disabled={busy || loading || !ready || !receipt.voucher.code}
-        onClick={() => latest ? setConfirmReprint(true) : void print()}>{latest ? 'Reprint receipt' : 'Print receipt'}</button>
+      <button type="button" className="secondary" disabled={!printReady}
+        onClick={() => requestPrint('system')}>{latest ? 'Reprint receipt' : 'Print receipt'}</button>
+      {nativeEnabled && canPrintWithPasoFi(printer) && <button type="button" className="secondary"
+        disabled={!printReady} onClick={() => requestPrint('pasofi')}>Print with PasoFi</button>}
     </div>}
-    {latest?.status === 'queued' && latest.transport === 'system' && latest.requestedBy === staff.staffId
-      && <button type="button" className="secondary" disabled={busy} onClick={() => print(latest)}>Open print dialog</button>}
+    {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
+    {canResume && !appLink && <div className="purchase-actions">
+      <button type="button" className="secondary" disabled={busy} onClick={() => print('system', latest)}>Open print dialog</button>
+      {nativeEnabled && canPrintWithPasoFi(latest) && <button type="button" className="secondary"
+        disabled={busy} onClick={() => print('pasofi', latest)}>Print with PasoFi</button>}
+    </div>}
     {confirmReprint && <div className="notice">
       <p>{latest?.status === 'unknown' ? 'Check whether the previous copy came out. ' : ''}This prints a duplicate with the same voucher code.</p>
       <div className="purchase-actions">
-        <button type="button" className="secondary" disabled={busy || !ready || !!inProgress} onClick={() => print()}>Confirm duplicate copy</button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmReprint(false)}>Cancel</button>
+        <button type="button" className="secondary" disabled={busy || !ready || !!inProgress}
+          onClick={() => print(confirmReprint)}>Confirm duplicate copy</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmReprint(null)}>Cancel</button>
       </div>
     </div>}
   </section>;
