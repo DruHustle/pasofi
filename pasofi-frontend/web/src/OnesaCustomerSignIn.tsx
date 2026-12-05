@@ -78,8 +78,8 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
           else rememberRegistration();
         }}>Sign up</a>}.</p>}
     {account === 'guest' && <div className="pf-onesa-sign-in-intro">
-      <p>Have guest purchases in this browser? Keep them when you sign in.</p>
-      <button className="text-button" type="button" disabled={busy || pending} onClick={() => signIn(true)}>Keep guest purchases</button>
+      <p>Have purchases in this browser? Keep them when you sign in.</p>
+      <button className="text-button" type="button" disabled={busy || pending} onClick={() => signIn(true)}>Keep these purchases</button>
     </div>}
     {error && <p role="alert">{error}</p>}
   </div>;

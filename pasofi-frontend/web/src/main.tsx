@@ -18,6 +18,9 @@ import '@fontsource-variable/plus-jakarta-sans';
 import './style.css';
 import './premium.css';
 import AppDownloads from './AppDownloads';
+import { watchForUpdates } from './update-reload';
+
+watchForUpdates();
 import AccountMenu from './AccountMenu';
 import WhatsAppLink from './WhatsAppLink';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
