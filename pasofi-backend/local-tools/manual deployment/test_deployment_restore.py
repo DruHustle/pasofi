@@ -189,7 +189,7 @@ class ExactRestoreTests(unittest.TestCase):
 
     def test_scheduler_checks_and_creation_use_the_same_disjoint_restore_range(self):
         installer = Path(__file__).with_name('onesa').joinpath('install-restore-timer.sh').read_text()
-        script = installer.split('cat > "$tmp/pamofi-restore-drill" <<\'EOF\'\n', 1)[1].split('\nEOF\n', 1)[0]
+        script = installer.split('cat > "$tmp/pasofi-restore-drill" <<\'EOF\'\n', 1)[1].split('\nEOF\n', 1)[0]
         lines = script.splitlines()
         create = shlex.split(next(line for line in lines if line.startswith('docker network create ')))
         self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')

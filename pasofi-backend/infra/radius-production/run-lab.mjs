@@ -16,7 +16,7 @@ const here=dirname(fileURLToPath(import.meta.url)),production=resolve(here,'../p
 const radiusImage='freeradius/freeradius-server:3.2.9-alpine@sha256:9e860a6d14ecbccc97448da1d0c5dd15b5e7e6b64777cea21b57e832187a2057';
 const nodeImage='node:24.22.1-alpine',project='pamo-rad-'+randomUUID().slice(0,12);
 const dockerEnvironment={...process.env,COMPOSE_DISABLE_ENV_FILE:'1'};
-for(const name of ['COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES'])delete dockerEnvironment[name];
+for(const name of ['COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES','PASOFI_ROLE_PREFIX','PAMOFI_ROLE_PREFIX'])delete dockerEnvironment[name];
 const ownedProcesses=new Set();
 let directory,file,created=false,stage='local Docker validation',redactions=[],stopped=false,cleaning=false;
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{stopped=true;for(const child of ownedProcesses)child.kill('SIGTERM');});

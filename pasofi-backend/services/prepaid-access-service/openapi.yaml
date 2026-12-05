@@ -456,7 +456,7 @@ paths:
               properties:
                 siteId: {type: string, format: uuid}
                 bundleId: {type: string}
-                delivery: {type: string, enum: [receipt, sms, both]}
+                delivery: {type: string, enum: [receipt, sms, both, paper]}
                 pairingCode: {type: string, minLength: 10, maxLength: 32}
                 phone: {type: string, description: Zimbabwe mobile number normalized to 263 and nine digits}
                 payment: {$ref: '#/components/schemas/CashConfirmation'}
@@ -475,6 +475,157 @@ paths:
         '200': {description: 'receipt {sale,voucher:{id,code,state}} and simulation; no-store'}
         '403': {description: Support or another unauthorized role cannot reveal vouchers}
         '404': {description: Sale outside current ownership/site scope}
+  /v1/staff/printers:
+    get:
+      security: [{StaffSession: []}]
+      summary: List outlet printers and the last verified integration status
+      parameters:
+        - {in: query, name: siteId, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Printers visible to the administrator or outlet-assigned agent. Worker credentials are excluded.}
+    post:
+      security: [{StaffSession: []}]
+      summary: Add a system print profile or register a private Epson address
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [siteId, name, transport, paperWidth, copies]
+              properties:
+                siteId: {type: string, format: uuid}
+                name: {type: string, minLength: 1, maxLength: 80}
+                transport: {type: string, enum: [system, epson_epos]}
+                address: {type: [string, 'null'], description: Private IPv4 required for Epson and omitted for system printing}
+                paperWidth: {type: integer, enum: [58, 80]}
+                copies: {type: integer, minimum: 1, maximum: 5}
+                enabled: {type: boolean, default: false}
+                isDefault: {type: boolean, default: false}
+                autoPrint: {type: boolean, default: false}
+      responses:
+        '201': {description: Configured printer}
+        '200': {description: Exact configuration request replay}
+  /v1/staff/printers/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    patch:
+      security: [{StaffSession: []}]
+      summary: Update the printer name and preferences
+      description: Each outlet has up to one enabled default. The transport and address are fixed for the configured printer.
+      responses:
+        '200': {description: Updated printer configuration}
+    delete:
+      security: [{StaffSession: []}]
+      summary: Archive the printer and revoke its worker credential
+      description: Queued jobs fail and any active lease becomes unknown. History is retained.
+      responses:
+        '200': {description: Printer archived}
+  /v1/staff/printers/{id}/credentials:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Rotate an enabled Epson printer's worker credential
+      description: Administrator with recent MFA only. The previous credential immediately expires.
+      responses:
+        '201': {description: One-time worker token. Store only on the assigned worker.}
+        '428': {description: Fresh MFA required}
+  /v1/staff/print-jobs:
+    get:
+      security: [{StaffSession: []}]
+      summary: List scoped test and receipt job history
+      parameters:
+        - {in: query, name: siteId, schema: {type: string, format: uuid}}
+        - {in: query, name: saleId, schema: {type: string, format: uuid}}
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Offset'}
+      responses:
+        '200': {description: 'jobs, hasMore and nextOffset. Voucher codes and worker tokens are excluded.'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Queue a test receipt or a receipt for an existing paid paper sale
+      description: Reprints require an explicit request after earlier attempts are terminal. Reprints preserve the original sale and voucher.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, printerId]
+              properties:
+                kind: {type: string, enum: [receipt, test]}
+                printerId: {type: string, format: uuid}
+                saleId: {type: string, format: uuid, description: Required for receipt jobs}
+                reprint: {type: boolean, default: false}
+      responses:
+        '201': {description: Queued job}
+        '200': {description: Original job metadata on exact request replay}
+        '409': {description: Ineligible receipt, concurrent print job or conflicting idempotency key}
+  /v1/staff/print-jobs/{id}/begin:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Claim a queued system job as its authenticated requester
+      description: One response contains the original receipt payload. Any duplicate submission returns the current job metadata without the voucher code.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200': {description: 'Job and paid receipt content. Test jobs have no receipt content.'}
+        '409': {description: Job already started, printer busy or receipt no longer available}
+  /v1/staff/print-jobs/{id}/result:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Record an unknown or failed system-print outcome
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: {type: string, enum: [unknown, failed]}
+                code: {type: string, enum: [submission_unverified, platform_unavailable]}
+      responses:
+        '200': {description: Terminal job metadata. Browser dialog completion is not device confirmation.}
+        '409': {description: No active job or a conflicting result already recorded}
+  /v1/print-worker/claim:
+    post:
+      security: [{PrintWorker: []}]
+      summary: Claim a job on the authenticated outlet printer
+      description: The two-minute claim can be delivered once. An expired claim becomes unknown and is never automatically sent again.
+      responses:
+        '200': {description: 'Job, claimToken, printer and receipt content when available. Otherwise job is null.'}
+        '401': {description: Printer credential required}
+  /v1/print-worker/jobs/{id}/result:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{PrintWorker: []}]
+      summary: Record confirmed, failed or unknown from the local Epson integration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [claimToken, status]
+              properties:
+                claimToken: {type: string, pattern: '^[0-9a-f]{64}$'}
+                status: {type: string, enum: [confirmed, failed, unknown]}
+                code: {type: string, enum: [paper_out, cover_open, offline, timeout, device_error, submission_unverified, configuration_mismatch]}
+      responses:
+        '200': {description: Terminal job metadata including a replay of the exact result}
+        '404': {description: No job for that printer and claim token}
+        '409': {description: Claim expired or terminal result conflicts with the report}
   /v1/staff/sales/{id}/delivery:
     parameters:
       - {$ref: '#/components/parameters/Id'}
@@ -901,6 +1052,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Scoped service-to-service JWT with issuer/subject/audience/iat/exp validation; never a browser authorization token.
+    PrintWorker:
+      type: http
+      scheme: bearer
+      bearerFormat: Opaque hex
+      description: One enrolled Epson printer. Disconnected printers cannot claim jobs. No browser origin, session cookie or native customer marker is accepted.
   parameters:
     Id: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
     IdempotencyKey: {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
