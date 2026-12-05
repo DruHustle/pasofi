@@ -10,6 +10,7 @@ import NetworkReviews from './NetworkReviews';
 import HotspotConnections from './HotspotConnections';
 import SalesHistory from './SalesHistory';
 import SalesLocationStatus from './SalesLocationStatus';
+import PrinterCenter from './PrinterCenter';
 import { type Capabilities, type Product, type Site, type Staff, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
 
@@ -25,6 +26,7 @@ const tabLabels = {
   sites: 'Sites',
   catalogue: 'Bundle catalogue',
   sales: 'Sales and delivery',
+  printers: 'Printer settings',
   cash: 'Cash reconciliation',
   network: 'Network reviews',
   routers: 'Routers',
@@ -67,7 +69,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const live = useRef(false), owner = `staff:${staff.staffId}`;
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
-  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'purchases' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
+  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'purchases' || tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
   async function verify() { try { const current = await api<Staff>('/api/staff/session'); if (current.staffId !== staff.staffId || current.version !== staff.version || current.status !== 'approved' || current.role !== 'admin') throw new ApiError(401, 'staff_changed'); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); } throw error; } }
   async function load() {
@@ -188,7 +190,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   }
   return <div className="admin-workspace"><div className="workspace-section-head"><div><h3>Administration</h3><p>Approve staff, assign site access, and manage voucher stock with recorded reasons.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh administration</button></div>
     <div className="workspace-tabs" aria-label="Administration sections">
-      {(Object.keys(tabLabels) as AdminTab[]).map(value => <button key={value}
+      {(Object.keys(tabLabels) as AdminTab[]).filter(value => value !== 'printers' || capabilities?.receiptPrinting).map(value => <button key={value}
         className={tab === value ? 'selected' : ''} aria-pressed={tab === value}
         onClick={() => { setTab(value); setMessage(''); if (value === 'audit') void audit(); }}>{tabLabels[value]}</button>)}
     </div>
@@ -213,6 +215,8 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       {loaded && !sectionErrors.sites && <SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} />}
     </div>}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
+    {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
+      && <PrinterCenter staff={staff} sites={sites} verify={verify} />}
     {tab === 'network' && <><HotspotConnections key={`${staff.staffId}:${staff.version}`} /><NetworkReviews staff={staff} /></>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
     {tab === 'audit' && <section className="workspace-card"><div className="workspace-section-head"><h3>Staff access decisions</h3><button className="secondary" disabled={busy} onClick={() => audit()}>Refresh audit history</button></div>{events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{event.action.replace(/_/g, ' ')} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}{auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older audit entries</button>}</section>}

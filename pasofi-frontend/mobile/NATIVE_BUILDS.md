@@ -83,6 +83,14 @@ mutation retries; the extra TLS handshake uses the existing request deadline.
 
 CI runs Java policy/state tests and a pure Foundation Swift policy/state executable before building the actual plugins. Those tests cover route/query/authority-header limits, cookie transition validation, private creation confirmation, terminal retry handling and durable logout semantics. The iOS artifact includes the pure-test result. Device acceptance still must verify OS credential persistence and relaunch, interrupted requests, genuine TLS/redirect handling, no private cookie or retry material in bridge/log output, and customer identity throughout recovery/logout. A simulator build or synthetic bridge response does not establish these properties on a physical device.
 
+## Agent sales and receipt printing
+
+On an iOS or Android build configured for `https://pasofi.mobile.onesa.eu`, open **Help → Agent sales and receipts**. The link opens `/admin` on that origin in the device browser. Complete the staff sign-in and MFA there. The link carries only the workspace address and the browser maintains the separate staff session.
+
+Use the outlet printer queue from the staff workspace when an Ethernet printer is configured. For manual printing, open the authorized receipt PDF in a viewer with a print action. iPhone and iPad use an available AirPrint-compatible printer. Android requires a print service compatible with the selected printer. [Apple print instructions](https://support.apple.com/en-gb/109349) · [Android Chrome print instructions](https://support.google.com/chrome/answer/1069693?co=GENIE.Platform%3DAndroid)
+
+Qualify the browser switch with the signed iOS and Android builds. At the outlet, print a paid receipt on the configured printer and verify the paper width, legibility, voucher code and QR redemption. Repeat with a duplicate receipt for the same sale and verify the voucher is identical.
+
 ## Native Stripe checkout
 
 The local `PasoFiStripe` Capacitor bridge presents Stripe's native PaymentSheet. It supports cards, Apple Pay on eligible iOS devices and Google Pay on eligible Android devices. It does not depend on a React Native runtime or a Capacitor Stripe package with incompatible React peers.

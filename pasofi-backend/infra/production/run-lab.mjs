@@ -21,7 +21,7 @@ const backupContainer = `${project}-backup-config`;
 const serviceNames = ['identity', 'prepaid-access', 'network', 'notification', 'assistant'];
 const ownedProcesses = new Set(), images = [];
 const dockerEnvironment = { ...process.env, COMPOSE_DISABLE_ENV_FILE: '1' };
-for (const name of ['COMPOSE_FILE', 'COMPOSE_PROFILES', 'COMPOSE_PROJECT_NAME', 'COMPOSE_ENV_FILES']) delete dockerEnvironment[name];
+for (const name of ['COMPOSE_FILE', 'COMPOSE_PROFILES', 'COMPOSE_PROJECT_NAME', 'COMPOSE_ENV_FILES', 'PASOFI_ROLE_PREFIX', 'PAMOFI_ROLE_PREFIX']) delete dockerEnvironment[name];
 let directory, rendered, volumeCreated = false, stopped = false, cleaning = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopped = true; for (const process of ownedProcesses) process.kill('SIGTERM'); });
 const active = () => { if (stopped && !cleaning) throw Error('Production lab interrupted.'); };
@@ -72,7 +72,7 @@ async function main() {
   const secrets = join(directory, 'secrets');
   try {
     console.log('Production lab: generating private disposable secrets and certificates.');
-    await run(process.execPath, [join(here, 'generate-secrets.mjs'), '--directory', secrets, '--new-install-only']);
+    await run(process.execPath, [join(here, 'generate-secrets.mjs'), '--directory', secrets, '--new-install-only'], { env: dockerEnvironment });
     if (vercel) await run(process.execPath, [join(here, 'generate-vercel-secret.mjs'), '--directory', secrets, '--add-vercel-proxy']);
     await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(directory, 'ca.key'), '-out', join(directory, 'ca.crt'), '-days', '1', '-subj', '/CN=PamoFi production configuration lab CA']);
     await copyFile(join(directory, 'ca.crt'), join(secrets, 'internal_ca')); await chmod(join(secrets, 'internal_ca'), 0o444);

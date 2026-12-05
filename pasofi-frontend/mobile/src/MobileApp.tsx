@@ -3,7 +3,7 @@ import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checko
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { pendingNativeDestination } from './native-oidc';
-import { api, mobileApiConfigured, usesNativeCustomerApi } from './api';
+import { api, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
 import type { Product } from './business';
 import MobileCatalogue from './MobileCatalogue';
 import MobileLocations from './MobileLocations';
@@ -23,6 +23,7 @@ import './mobile-web.css';
 
 type Tab = 'home' | 'bundles' | 'history' | 'account' | 'help' | 'locations';
 type MainTab = Exclude<Tab, 'help' | 'locations'>;
+const staffOrigin = 'https://pasofi.mobile.onesa.eu';
 // Illustrative offers for the unconfigured preview only; configured builds show
 // the live published catalogue, exactly like the website.
 const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 300, 20, 7], ['fortnight', 500, 35, 14], ['month', 1000, 75, 30]] as const)
@@ -205,6 +206,13 @@ export default function MobileApp() {
         <div className="mobile-page-heading"><span className="mobile-eyebrow">A LITTLE GUIDANCE</span><h1 tabIndex={-1} id="mobile-help">Here to help.</h1><p>Quick answers. More time for your day.</p></div>
         <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
+        {Capacitor.isNativePlatform() && mobileApiOrigin === staffOrigin &&
+          // Capacitor forwards this external HTTPS navigation to the device browser.
+          <a className="mobile-help-link" href={`${staffOrigin}/admin`} rel="noreferrer">
+            <span className="mobile-help-icon"><Icon name="voucher" /></span>
+            <span><strong>Agent sales and receipts</strong><small>Opens the staff workspace in your browser</small></span>
+            <Icon name="arrow" />
+          </a>}
         <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a private voucher, password or recovery key.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p></details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
       </section>}

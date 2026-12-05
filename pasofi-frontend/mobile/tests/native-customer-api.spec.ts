@@ -8,6 +8,7 @@ import { flowKey, verifiedCallback } from '../src/native-oidc';
 import { usageSnapshot } from './usage-fixture';
 
 const apiOrigin = 'https://api.pamofi.test';
+const staffOrigin = 'https://pasofi.mobile.onesa.eu';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,33 +20,36 @@ const reply = (data: unknown, status = 200): NativeReply => ({ status, data, con
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true,
   staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: true, nativeCustomerApiVersion: 1 };
 
-const test = base.extend<{}, { configuredBaseURL: string }>({
-  configuredBaseURL: [async ({}, use) => {
-    const port = await new Promise<number>((resolve, reject) => {
-      const socket = createServer(); socket.once('error', reject); socket.listen(0, '127.0.0.1', () => {
-        const address = socket.address(); if (!address || typeof address === 'string') return reject(Error('No loopback address'));
-        socket.close(error => error ? reject(error) : resolve(address.port));
-      });
+async function useNativePreview(configuredOrigin: string, use: (baseURL: string) => Promise<void>) {
+  const port = await new Promise<number>((resolve, reject) => {
+    const socket = createServer(); socket.once('error', reject); socket.listen(0, '127.0.0.1', () => {
+      const address = socket.address(); if (!address || typeof address === 'string') return reject(Error('No loopback address'));
+      socket.close(error => error ? reject(error) : resolve(address.port));
     });
-    const directory = fileURLToPath(new URL('../', import.meta.url));
-    const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-      { cwd: directory, env: { ...process.env, VITE_PAMOFI_API_BASE_URL: apiOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = ''; server.stdout.on('data', data => { output = (output + data).slice(-4000); }); server.stderr.on('data', data => { output = (output + data).slice(-4000); });
-    const origin = `http://127.0.0.1:${port}`;
-    try {
-      let ready = false;
-      for (let attempt = 0; attempt < 60; attempt++) {
-        if (server.exitCode !== null) throw Error(`Native test preview exited: ${output}`);
-        try { if ((await fetch(origin)).ok) { ready = true; break; } } catch {}
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      if (!ready) throw Error(`Native test preview unavailable: ${output}`);
-      await use(origin);
-    } finally {
-      server.kill('SIGTERM');
-      await new Promise<void>(resolve => { if (server.exitCode !== null) return resolve(); const timer = setTimeout(() => { server.kill('SIGKILL'); resolve(); }, 3000); server.once('exit', () => { clearTimeout(timer); resolve(); }); });
+  });
+  const directory = fileURLToPath(new URL('../', import.meta.url));
+  const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    { cwd: directory, env: { ...process.env, VITE_PAMOFI_API_BASE_URL: configuredOrigin }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = ''; server.stdout.on('data', data => { output = (output + data).slice(-4000); }); server.stderr.on('data', data => { output = (output + data).slice(-4000); });
+  const origin = `http://127.0.0.1:${port}`;
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      if (server.exitCode !== null) throw Error(`Native test preview exited: ${output}`);
+      try { if ((await fetch(origin)).ok) { ready = true; break; } } catch {}
+      await new Promise(resolve => setTimeout(resolve, 100));
     }
-  }, { scope: 'worker' }],
+    if (!ready) throw Error(`Native test preview unavailable: ${output}`);
+    await use(origin);
+  } finally {
+    server.kill('SIGTERM');
+    await new Promise<void>(resolve => { if (server.exitCode !== null) return resolve(); const timer = setTimeout(() => { server.kill('SIGKILL'); resolve(); }, 3000); server.once('exit', () => { clearTimeout(timer); resolve(); }); });
+  }
+}
+
+const test = base.extend<{ staffBaseURL: string }, { configuredBaseURL: string }>({
+  configuredBaseURL: [async ({}, use) => useNativePreview(apiOrigin, use), { scope: 'worker' }],
+  staffBaseURL: async ({}, use) => useNativePreview(staffOrigin, use),
 });
 
 // This fixture mocks only the Capacitor boundary. The production API/session
@@ -150,6 +154,55 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
   }, { platform: options.platform || 'ios', absent: !!options.absent, apiOrigin, managed: Boolean(options.authenticate), publicDirections: Boolean(options.openDirections), publicClipboard: Boolean(options.writeClipboard), launchUrlFailure: Boolean(options.launchUrlFailure), handoffPending: Boolean(options.handoffPending) });
   return calls;
 }
+
+test.describe('agent receipts access', () => {
+  const workspace = `${staffOrigin}/admin`;
+
+  for (const platform of ['ios', 'android'] as const) test(`${platform} Help opens the staff workspace without customer session data`, async ({ page, staffBaseURL }) => {
+    const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+      : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false })
+      : reply({ products: [] }), {
+      platform, availability: { origin: staffOrigin },
+    });
+    await page.route(`${staffOrigin}/**`, async route => {
+      expect(route.request().url()).toBe(workspace);
+      expect(route.request().method()).toBe('GET');
+      expect(route.request().headers().authorization).toBeUndefined();
+      expect(route.request().headers().referer).toBeUndefined();
+      expect(route.request().postData()).toBeNull();
+      await route.fulfill({ contentType: 'text/html', body: '<h1>Staff sign-in</h1>' });
+    });
+    await page.goto(staffBaseURL);
+    await afterLaunchReads(calls, callPath);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await expect.poll(() => calls.some(call => callPath(call) === '/api/help/chat/availability')).toBe(true);
+    await page.getByRole('link', { name: /Agent sales and receipts/ }).click();
+    await expect(page).toHaveURL(workspace);
+    await expect(page.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible();
+    // Help now checks the public AI availability before the staff handoff.
+    // Permit only that bodyless GET and cancellation of an outstanding bridge
+    // request. No customer session reads, authentication or mutations are allowed.
+    expect(calls.filter(call => call.method === 'request').length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.options.requestId).toEqual(expect.stringMatching(uuid));
+      if (call.method === 'cancel') {
+        expect(call.options).toEqual({ requestId: call.options.requestId });
+      } else {
+        expect(call).toEqual({ method: 'request', options: {
+          requestId: call.options.requestId, method: 'GET',
+          path: '/api/help/chat/availability', responseType: 'json',
+        } });
+      }
+    }
+  });
+});
+
+test('agent receipts access does not send an alternate native build to production', async ({ page, configuredBaseURL }) => {
+  await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ products: [] }));
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await expect(page.getByRole('link', { name: /Agent sales and receipts/ })).toHaveCount(0);
+});
 
 test('failed Android launch inspection removes its partially initialized return listener', async ({ page, configuredBaseURL }) => {
   await nativeBridge(page, () => reply(capabilities), {

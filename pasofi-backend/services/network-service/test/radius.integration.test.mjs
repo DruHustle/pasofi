@@ -25,7 +25,8 @@ function certs(dir){
  return Object.fromEntries(['ca.crt','server.crt','server.key','radius.crt','radius.key','other.crt','other.key'].map(f=>[f,readFileSync(p(f))]));
 }
 function post(url,ca,client,body,nas){return new Promise((resolve,reject)=>{
- const req=https.request(url,{method:'POST',ca,cert:client?.cert,key:client?.key,headers:{'content-type':'application/json','x-pamofi-nas':nas}},res=>{let data='';res.setEncoding('utf8');res.on('data',x=>data+=x);res.on('end',()=>resolve({status:res.statusCode,body:data ? JSON.parse(data) : null}));});
+ const headers=typeof nas==='string'?{'x-pamofi-nas':nas}:nas;
+ const req=https.request(url,{method:'POST',ca,cert:client?.cert,key:client?.key,headers:{'content-type':'application/json',...headers}},res=>{let data='';res.setEncoding('utf8');res.on('data',x=>data+=x);res.on('end',()=>resolve({status:res.statusCode,body:data ? JSON.parse(data) : null}));});
  req.on('error',reject);req.end(JSON.stringify(body));
 });}
 test('mutual TLS and two registered NASes share one authoritative reservation', {skip:!networkUrl||!prepaidDb||!prepaidUrl,timeout:60000}, async()=>{
@@ -99,7 +100,9 @@ test('stored v2 capability authorizes a time-only TLS session without byte caps 
   const rejected=await post(`${base}/radius/authorize`,c['ca.crt'],radius,{...access(legacy,'legacy-time-only'),'Access-Contract-Version':attr(2)},clientName);
   assert.equal(rejected.status,401,'a browser or NAS attribute cannot upgrade the stored legacy credential');
   assert.equal((await prepaid.query('SELECT count(*)::int AS n FROM access_grants WHERE customer_id=$1',[customer])).rows[0].n,0);
-  const first=await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),clientName);
+  const canonicalNas={'x-pasofi-nas':clientName};
+  assert.equal((await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),{...canonicalNas,'x-pamofi-nas':clientName})).status,401);
+  const first=await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),canonicalNas);
   assert.equal(first.status,200);
   assert.equal(Object.hasOwn(first.body,'reply:Mikrotik-Total-Limit'),false);
   assert.equal(Object.hasOwn(first.body,'reply:Mikrotik-Total-Limit-Gigawords'),false);
@@ -110,7 +113,7 @@ test('stored v2 capability authorizes a time-only TLS session without byte caps 
   process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
   assert.equal((await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(current,'timed-current'),clientName)).status,401);
   const context={'Class':attr(first.body['reply:Class'].value[0]),'Acct-Session-Id':attr('timed-current')};
-  assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,{...context,'Acct-Status-Type':attr('Start')},clientName)).status,204);
+  assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,{...context,'Acct-Status-Type':attr('Start')},canonicalNas)).status,204);
   const counters={'Acct-Input-Octets':attr(0xffffffff),'Acct-Input-Gigawords':attr(0xffffffff),'Acct-Output-Octets':attr(0xffffffff),'Acct-Output-Gigawords':attr(0xffffffff)};
   const interim={...context,...counters,'Acct-Status-Type':attr('Interim-Update')};
   for(let i=0;i<2;i++)assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,interim,clientName)).status,204);

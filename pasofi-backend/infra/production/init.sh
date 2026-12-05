@@ -1,6 +1,8 @@
 #!/bin/sh
 (
 set -eu
+. /opt/pamofi/postgres-role-prefix.sh
+prefix=$(resolve_role_prefix)
 
 # Executed only by the official PostgreSQL entrypoint on an empty, dedicated
 # cluster. All real passwords arrive through explicitly mounted secret files.
@@ -20,8 +22,8 @@ for service in identity prepaid network notification assistant; do
     notification) suffix=notification; migration_file=${NOTIFICATION_MIGRATE_PASSWORD_FILE:?required}; runtime_file=${NOTIFICATION_RUNTIME_PASSWORD_FILE:?required};;
     assistant) suffix=assistant; migration_file=${ASSISTANT_MIGRATE_PASSWORD_FILE:?required}; runtime_file=${ASSISTANT_RUNTIME_PASSWORD_FILE:?required};;
   esac
-  export PAMOFI_ROLE_DATABASE="pamofi_$suffix" PAMOFI_ROLE_OWNER="pamofi_${suffix}_owner"
-  export PAMOFI_ROLE_MIGRATOR="pamofi_${suffix}_migrate" PAMOFI_ROLE_RUNTIME="pamofi_${suffix}_runtime"
+  export PAMOFI_ROLE_DATABASE="${prefix}_${suffix}" PAMOFI_ROLE_OWNER="${prefix}_${suffix}_owner"
+  export PAMOFI_ROLE_MIGRATOR="${prefix}_${suffix}_migrate" PAMOFI_ROLE_RUNTIME="${prefix}_${suffix}_runtime"
   PAMOFI_ROLE_MIGRATION_PASSWORD=$(read_password "$migration_file")
   PAMOFI_ROLE_RUNTIME_PASSWORD=$(read_password "$runtime_file")
   export PAMOFI_ROLE_MIGRATION_PASSWORD PAMOFI_ROLE_RUNTIME_PASSWORD

@@ -4,6 +4,8 @@
 # container's own filesystem before invoking the selected image's entrypoint.
 # The official entrypoint runs it only when initializing an empty cluster.
 set -eu
+. /opt/pamofi/postgres-role-prefix.sh
+resolve_role_prefix >/dev/null
 cp /opt/pamofi/init.sh /docker-entrypoint-initdb.d/10-pamofi.sh
 chmod 755 /docker-entrypoint-initdb.d/10-pamofi.sh
 # The production backup image must render its private pgBackRest configuration

@@ -15,12 +15,15 @@ function qualification(t){
 test('metered v1 and v2 retain both exact byte-limit words and the existing session controls',()=>{
  const legacy=grantRadiusReply({...base,reservedBytes:'5000000000'},1,site,now);
  const upgraded=grantRadiusReply({...base,contractVersion:2,allowanceType:'metered',reservedBytes:'5000000000'},2,site,now);
- assert.deepEqual(upgraded,legacy);
+ const {'reply:Class':legacyClass,...legacyControls}=legacy;
+ const {'reply:Class':upgradedClass,...upgradedControls}=upgraded;
+ assert.deepEqual(upgradedControls,legacyControls);
  assert.equal(legacy['reply:Mikrotik-Total-Limit'],705032704);
  assert.equal(legacy['reply:Mikrotik-Total-Limit-Gigawords'],1);
  assert.equal(legacy['reply:Session-Timeout'],3570);
  assert.equal(legacy['reply:Acct-Interim-Interval'],60);
- assert.equal(Buffer.from(legacy['reply:Class'].value[0].slice(2),'hex').toString(),`pamofi:${base.grantId}:${base.generation}`);
+ assert.equal(Buffer.from(legacyClass.value[0].slice(2),'hex').toString(),`pamofi:${base.grantId}:${base.generation}`);
+ assert.equal(Buffer.from(upgradedClass.value[0].slice(2),'hex').toString(),`pasofi:${base.grantId}:${base.generation}`);
  assert.deepEqual(paidRateReply(),{'reply:Mikrotik-Rate-Limit':'5M/15M'});
 });
 test('qualified v2 time-only access omits both byte caps while retaining correlation, timeout and interim accounting',t=>{
@@ -30,7 +33,7 @@ test('qualified v2 time-only access omits both byte caps while retaining correla
  assert.deepEqual(Object.keys(reply).sort(),['reply:Acct-Interim-Interval','reply:Class','reply:Session-Timeout']);
  assert.equal(reply['reply:Session-Timeout'],3570);
  assert.equal(reply['reply:Acct-Interim-Interval'],60);
- assert.deepEqual(reply['reply:Class'],grantRadiusReply({...base,reservedBytes:'1'},1,site,now)['reply:Class']);
+ assert.deepEqual(reply['reply:Class'],grantRadiusReply({...base,contractVersion:2,allowanceType:'metered',reservedBytes:'1'},2,site,now)['reply:Class']);
  assert.equal(grantRadiusReply(grant,2,site,now+15000)['reply:Session-Timeout'],3555,'a retry never resets the absolute deadline');
  assert.throws(()=>grantRadiusReply(grant,2,other,now));
  process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';

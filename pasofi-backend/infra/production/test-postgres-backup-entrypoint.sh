@@ -27,6 +27,7 @@ docker run -d --name "$container" --network none --entrypoint /bin/sh \
   -e B2_KEY_ID_FILE=/fixture/key-id -e B2_APPLICATION_KEY_FILE=/fixture/application-key -e BACKUP_CIPHER_FILE=/fixture/cipher \
   -v "$work:/fixture:ro" -v "$work/init.sh:/opt/pamofi/init.sh:ro" \
   -v "$here/postgres-entrypoint.sh:/opt/pamofi/postgres-entrypoint.sh:ro" \
+  -v "$here/postgres-role-prefix.sh:/opt/pamofi/postgres-role-prefix.sh:ro" \
   "$image" /opt/pamofi/postgres-entrypoint.sh postgres >/dev/null
 for attempt in $(seq 1 90); do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U pamofi_bootstrap -d postgres >/dev/null 2>&1; then break; fi
@@ -41,6 +42,7 @@ docker exec "$container" test -x /docker-entrypoint-initdb.d/10-pamofi.sh
 if missing_output=$(docker run --rm --network none --entrypoint /bin/sh -e PGBACKREST_CONFIG=/tmp/required \
   -v "$work/init.sh:/opt/pamofi/init.sh:ro" \
   -v "$here/postgres-entrypoint.sh:/opt/pamofi/postgres-entrypoint.sh:ro" \
+  -v "$here/postgres-role-prefix.sh:/opt/pamofi/postgres-role-prefix.sh:ro" \
   postgres:17.11-alpine3.23@sha256:2ad58d61b036d41f2613302e8c0fee03f6fe51e94d68087327ac45d1cebd4b5e \
   /opt/pamofi/postgres-entrypoint.sh postgres 2>&1); then
   echo 'PostgreSQL started with a missing required backup wrapper.' >&2; exit 1

@@ -10,7 +10,9 @@ The [central router administration overlay](ROUTER_FLEET.md) adds one administra
 
 ## Independent database roles
 
-Each of the five databases has three distinct roles. The database names remain `pamofi_identity`, `pamofi_prepaid_access`, `pamofi_network`, `pamofi_notification`, and `pamofi_assistant`.
+Each of the five databases has three distinct roles. The default database names are `pamofi_identity`, `pamofi_prepaid_access`, `pamofi_network`, `pamofi_notification`, and `pamofi_assistant`.
+
+For a new dedicated cluster that uses `pasofi` as its database and application role prefix, set `PASOFI_ROLE_PREFIX=pasofi` when generating its secret files and in its Compose environment. Use the same setting for the RADIUS authority. Existing configurations can supply `PAMOFI_ROLE_PREFIX`. When both are set, their values must match. Existing clusters require the prefix of their actual databases and roles. Renaming those objects requires a separate database migration. The bootstrap login retains `pamofi_bootstrap` for the installed backup configuration. The existing production restore verification expects the default application database names.
 
 | Role suffix | Login | Privileges and purpose |
 | --- | --- | --- |
@@ -118,6 +120,18 @@ node pasofi-backend/infra/production/test-roles.mjs
 ```
 
 Run from the repository root after independently building the services. `psql` must be on PATH, or set `PSQL_BIN` to its absolute executable. This proof does not connect to a public database or alter the existing five demo databases. It does not claim to validate an off-site backup, public TLS issuance, live provider delivery, actual router termination or production capacity. Those have separate qualification procedures.
+
+### Rehearse a database namespace rename
+
+Install the five services' locked dependencies and connect directly to a disposable PostgreSQL 17 cluster over loopback with password authentication. Supply a superuser for its `postgres` maintenance database. The rehearsal generates both sets of names and cleans up its own fixtures.
+
+```bash
+PASOFI_TEST_CONFIRM_ISOLATED=1 \
+PASOFI_TEST_BOOTSTRAP_DATABASE_URL='postgresql://<test-bootstrap>:<test-password>@127.0.0.1:<test-port>/postgres' \
+node pasofi-backend/infra/production/test-db-namespace.mjs
+```
+
+The rehearsal initializes all five databases with the production role template, then runs their existing migrations and runtime grants. It checks that an open application connection blocks the rename. After a forward rename and again after rollback it verifies object identities, ownership, memberships, grants, existing rows and migration checksums. Runtime credentials still reach only their own databases. The test also covers the requirement to connect as a separate user to rename the bootstrap login and verifies what happens to SCRAM and MD5 credentials.
 
 ## Disposable production Compose and TLS lab
 
