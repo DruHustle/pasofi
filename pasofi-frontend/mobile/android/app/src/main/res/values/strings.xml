@@ -4,4 +4,29 @@
     <string name="title_activity_main">PasoFi</string>
     <string name="package_name">com.onesa.pasofi</string>
     <string name="custom_url_scheme">com.onesa.pasofi</string>
+
+    <string name="netum_title">Print receipt</string>
+    <string name="netum_section">NETUM printer</string>
+    <string name="netum_scan">Find nearby printers</string>
+    <string name="netum_scanning">Looking for printers</string>
+    <string name="netum_printer">Printer</string>
+    <string name="netum_model">Model on the label</string>
+    <string name="netum_model_1809" translatable="false">NT-1809</string>
+    <string name="netum_model_1809dd" translatable="false">NT-1809DD</string>
+    <string name="netum_print">Print receipt</string>
+    <string name="netum_close">Close</string>
+    <string name="netum_done">Done</string>
+    <string name="netum_device">%1$s · %2$s</string>
+    <string name="netum_unavailable">This device has no Bluetooth. Return to the receipt to use the system print dialog.</string>
+    <string name="netum_link_expired">This print link is incomplete or was already used. Open a new print link from the receipt.</string>
+    <string name="netum_allow_nearby">Allow PasoFi to find and connect to nearby devices, then scan again. You can change this in Android settings.</string>
+    <string name="netum_bluetooth_off">Turn on Bluetooth, then scan again.</string>
+    <string name="netum_scan_failed">Turn on Bluetooth and allow PasoFi to find your printer.</string>
+    <string name="netum_none_found">Turn on the printer, keep it near this device and scan again. You can also pair it in Android Bluetooth settings first.</string>
+    <string name="netum_connecting">Connecting to your printer…</string>
+    <string name="netum_sending">Sending the receipt…</string>
+    <string name="netum_connect_failed">Could not connect. Check the printer, then scan and try again.</string>
+    <string name="netum_submitted">Receipt sent. Check the paper before printing another copy.</string>
+    <string name="netum_interrupted">The printer connection ended while sending. Check the paper before printing another copy.</string>
+    <string name="netum_not_printed">Printing could not finish. Open a new print link from the receipt.</string>
 </resources>

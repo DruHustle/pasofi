@@ -89,6 +89,8 @@ On an iOS or Android build configured for `https://pasofi.mobile.onesa.eu`, open
 
 Use the outlet printer queue from the staff workspace when an Ethernet printer is configured. For manual printing, open the authorized receipt PDF in a viewer with a print action. iPhone and iPad use an available AirPrint-compatible printer. Android requires a print service compatible with the selected printer. [Apple print instructions](https://support.apple.com/en-gb/109349) · [Android Chrome print instructions](https://support.google.com/chrome/answer/1069693?co=GENIE.Platform%3DAndroid)
 
+Agents with a NETUM NT-1809 or NT-1809DD can print a paid 58 mm receipt from the staff page through **Print with PasoFi**. The link opens the installed app, which connects over Bluetooth, sends the receipt and reports it as submitted. iPhone and iPad use the NETUM SDK route in [ios/netum/README.md](ios/netum/README.md). Android uses standard Bluetooth serial ESC/POS, described with its App Link deployment order and bench steps in [android/netum/README.md](android/netum/README.md). `PASOFI_NETUM_PRINT_ENABLED` gates both apps, and `PASOFI_NETUM_ANDROID_PRINT_ENABLED` additionally gates Android.
+
 Qualify the browser switch with the signed iOS and Android builds. At the outlet, print a paid receipt on the configured printer and verify the paper width, legibility, voucher code and QR redemption. Repeat with a duplicate receipt for the same sale and verify the voucher is identical.
 
 ## Native Stripe checkout

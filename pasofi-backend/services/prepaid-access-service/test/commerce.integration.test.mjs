@@ -55,7 +55,7 @@ async function cleanPrinting(f) {
  await f.pool.query('DELETE FROM receipt_printers WHERE site_id=ANY($1::uuid[])',[[f.site,f.otherSite]]);
 }
 test('native 58 mm printing authorizes a paid receipt once through a private handoff while sales are paused',{skip:!url},async()=>{
- const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'false'}});
+ const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'false',PASOFI_NETUM_ANDROID_PRINT_ENABLED:'true'}});
  let nativeApp;
  try {
   const sell=await paperFixtures(f),sale=await sell();
@@ -67,7 +67,10 @@ test('native 58 mm printing authorizes a paid receipt once through a private han
   const handoff=`/v1/staff/print-jobs/${job.id}/native-handoff`;
   const claimPath='/v1/native/receipt-print/claim';
   const resultPath='/v1/native/receipt-print/result';
-  assert.equal((await f.call('GET','/v1/capabilities')).json().nativeReceiptPrinting,false);
+  const disabled=(await f.call('GET','/v1/capabilities')).json();
+  assert.equal(disabled.nativeReceiptPrinting,false);
+  // The Android gate never opens a route the shared native gate keeps closed.
+  assert.equal(disabled.nativeReceiptPrintingAndroid,false);
   assert.equal((await f.call('POST',handoff,{},'agent')).statusCode,404);
   assert.equal((await f.app.inject({method:'POST',url:claimPath,payload:{ticket:randomBytes(32).toString('base64url')}})).statusCode,404);
   assert.equal((await f.app.inject({method:'POST',url:resultPath,payload:{}})).statusCode,404);
@@ -81,6 +84,7 @@ test('native 58 mm printing authorizes a paid receipt once through a private han
   const capabilities=(await nativeApp.inject({url:'/v1/capabilities'})).json();
   assert.equal(capabilities.staffSales,false);
   assert.equal(capabilities.nativeReceiptPrinting,true);
+  assert.equal(capabilities.nativeReceiptPrintingAndroid,true);
   assert.equal((await staffCall(handoff,{},'other')).statusCode,404);
   assert.equal((await nativeCall(handoff,{}, {cookie:'staff=agent'})).statusCode,403);
   const replaced=(await staffCall(handoff,{})).json().ticket;
@@ -116,8 +120,9 @@ test('native 58 mm printing authorizes a paid receipt once through a private han
 });
 
 test('native handoff expires without releasing the queue and supports 58 mm voucher-free test jobs',{skip:!url},async()=>{
- const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'true'}});
+ const f=await setup({env:{PASOFI_NETUM_PRINT_ENABLED:'true',PASOFI_NETUM_ANDROID_PRINT_ENABLED:''}});
  try {
+  assert.equal((await f.call('GET','/v1/capabilities')).json().nativeReceiptPrintingAndroid,false);
   const claimPath='/v1/native/receipt-print/claim';
   const resultPath='/v1/native/receipt-print/result';
   const jobFor=async paperWidth=>{
