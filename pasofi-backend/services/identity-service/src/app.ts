@@ -162,7 +162,11 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     try {
       const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
-      if ((await pool.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[id])).rowCount) return {configured:false,authentication:'onesa'};
+      // A PasoFi-login account is deleted in the app; an account made with the
+      // shared Onesa login is closed where it was made.
+      const linked=await pool.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1',[id]);
+      if (linked.rowCount) return {configured:false,authentication:'onesa',
+        closure:onesaCustomer?.closureAvailable && linked.rows[0].issuer===onesaCustomer.realmIssuer?'in-app':'onesa-account'};
       const result=await pool.query('SELECT account_reference,version FROM customer_recovery WHERE customer_id=$1',[id]);
       return result.rowCount?{configured:true,accountReference:result.rows[0].account_reference,version:result.rows[0].version}:{configured:false};
     } catch{return reply.code(503).send({error:'identity_unavailable'});}

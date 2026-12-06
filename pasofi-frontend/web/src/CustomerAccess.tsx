@@ -16,7 +16,7 @@ import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
-import { followOnesaLogout } from './onesa-browser-logout';
+import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import './customer-premium.css';
 import './customer-voucher.css';
 
@@ -44,7 +44,7 @@ function paymentUnavailableMessage(value: PaymentMethods) {
 type PaymentStatus = { order: Order; attempts: { id: string; state: string; failureCode?: string | null }[]; entitlementId: string | null; simulation: boolean; fulfillmentState: 'unconfirmed' | 'fulfilled' | 'reversed' | 'pending_review'; entitlementRevokedAt: string | null; safeToRequote?: boolean };
 // Plan names read like the bundle cards: "three-week-v1" shows as THREE WEEK.
 export type CustomerTab = 'access' | 'wifi' | 'history' | 'voucher' | 'receipt' | 'purchase' | 'recovery';
-type CustomerIcon = 'data' | 'voucher' | 'wifi' | 'history' | 'shield' | 'receipt' | 'user' | 'arrow' | 'back';
+type CustomerIcon = 'data' | 'voucher' | 'wifi' | 'history' | 'shield' | 'receipt' | 'user' | 'arrow' | 'back' | 'help' | 'document';
 function CustomerGlyph({ name }: { name: CustomerIcon }) {
   const paths: Record<CustomerIcon, string> = {
     data: 'M12 3v18M3 12h18',
@@ -56,6 +56,8 @@ function CustomerGlyph({ name }: { name: CustomerIcon }) {
     user: 'M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 8 0 0 1 16 0v2',
     arrow: 'M5 12h14m-6-6 6 6-6 6',
     back: 'M19 12H5m6-6-6 6 6 6',
+    help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm-2.6-11.4a2.6 2.6 0 1 1 3.7 2.4c-.7.3-1.1.9-1.1 1.6v.6m0 3h.01',
+    document: 'M7 3h7l4 4v14H7V3Zm7 0v4h4m-8 5h5m-5 4h5',
   };
   return <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
@@ -65,7 +67,7 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onAccountDeleted, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
@@ -619,7 +621,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const accountArea = tab === 'recovery' || tab === 'access' || tab === 'wifi';
   const flow = tab === 'voucher' || tab === 'receipt' || tab === 'purchase';
   const sectionLinks: { tab: CustomerTab; label: string }[] = accountArea
-    ? [{ tab: 'access', label: 'Usage' }, { tab: 'wifi', label: 'Wi-Fi' }, { tab: 'recovery', label: 'Profile' }]
+    ? [{ tab: 'recovery', label: 'Profile' }, { tab: 'access', label: 'Usage' }, { tab: 'wifi', label: 'Wi-Fi' }]
     : (tab === 'receipt' || tab === 'purchase') && agentPurchaseAvailable && capabilities.paymentCheckout
       ? [{ tab: 'receipt', label: 'Cash with an agent' }, { tab: 'purchase', label: 'Online payment' }] : [];
   // Signed out, every account section shows the same sign-in card, so the switch steps aside.
@@ -756,19 +758,38 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'recovery' && !loading && <>
       {owner ? <>
-        <section className="customer-profile-card">
+        {/* Standard account order: who you are, then shortcuts, then sign out, then the destructive action set apart. */}
+        {!guestSession && <section className="customer-profile-card" aria-labelledby="customer-profile-heading">
           <span className="customer-profile-avatar"><CustomerGlyph name="user" /></span>
-          <div className="customer-profile-identity"><h3>Your PasoFi account</h3><p>{guestSession ? 'Not signed in · purchases saved in this browser' : 'Signed in'}</p>{!guestSession && memberEmail && <p className="customer-profile-email">{memberEmail}</p>}</div>
-          {!guestSession && <button className="secondary" disabled={busy} onClick={logout}>Sign out</button>}
-        </section>
-        {!guestSession && <RecoverySetup verifySession={identity} />}
-        {guestSession && <><RecoverySetup verifySession={identity} />{signout
-          ? <div className="notice"><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></div>
-          : <button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Remove purchases from this browser…</button>}</>}
+          <div className="customer-profile-identity">
+            <h3 id="customer-profile-heading">{memberEmail ? <span className="customer-profile-email">{memberEmail}</span> : 'Your PasoFi account'}</h3>
+            <p>Signed in</p>
+          </div>
+        </section>}
+        {guestSession && <RecoverySetup verifySession={identity} />}
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">
           {savedCheckout && <button className="text-button" onClick={() => selectTab('purchase')}>Resume checkout</button>}
           {savedCashReference && <button className="text-button" onClick={() => selectTab('receipt')}>Resume cash purchase</button>}
         </div>}
+        <nav className="customer-account-links" aria-label="More from your account"><ul>
+          <li><button type="button" onClick={() => selectTab('history')}><CustomerGlyph name="history" /><span>Purchases and receipts</span><CustomerGlyph name="arrow" /></button></li>
+          {capabilities.vouchers && <li><button type="button" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" /><span>Redeem a voucher</span><CustomerGlyph name="arrow" /></button></li>}
+          <li><a href="#help"><CustomerGlyph name="help" /><span>Help</span><CustomerGlyph name="arrow" /></a></li>
+          <li><a href="#terms"><CustomerGlyph name="document" /><span>Service terms</span><CustomerGlyph name="arrow" /></a></li>
+          <li><a href="#privacy"><CustomerGlyph name="shield" /><span>Privacy</span><CustomerGlyph name="arrow" /></a></li>
+        </ul></nav>
+        {!guestSession ? <>
+          <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
+          {/* Shows account deletion for a signed-in login, or the recovery key for an older key-based account. */}
+          <RecoverySetup verifySession={identity} onAccountDeleted={result => {
+            invalidateAccount();
+            if (onAccountDeleted) onAccountDeleted(result); else { close(); followOnesaLogout(result); }
+          }} />
+        </> : <section className="customer-danger-zone" aria-labelledby="remove-purchases-heading">
+          <h3 id="remove-purchases-heading">Remove purchases from this browser</h3>
+          {signout ? <><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></>
+            : <><p>Without your recovery details, purchases removed from this browser cannot be restored.</p><button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Remove purchases from this browser…</button></>}
+        </section>}
       </> : <button className="text-button" onClick={recovered}>Recover my account</button>}
     </>}
     {flow && <PolicyNotice/>}

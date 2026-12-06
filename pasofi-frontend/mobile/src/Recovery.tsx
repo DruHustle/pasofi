@@ -3,9 +3,40 @@ import { api, ApiError, usesNativeCustomerApi } from './api';
 import { announceSessionChange, clearSessionSecrets, currentSession } from './session';
 import { AccountClosureLink } from './RegistrationLink';
 
-type Status = { authentication?: 'onesa'; configured: boolean; accountReference?: string; version?: number };
+type Status = { authentication?: 'onesa'; closure?: 'in-app' | 'onesa-account'; configured: boolean; accountReference?: string; version?: number };
 type Secret = { accountReference: string; recoveryKey: string };
-export function RecoverySetup({ verify = currentSession }: { verify?: () => Promise<string> }) {
+// Deletes a PasoFi-login account in the app after an explicit confirmation.
+export function AccountDeletion({ onDeleted }: { onDeleted: () => Promise<void> }) {
+  const [step, setStep] = useState<'start' | 'confirm' | 'deleting'>('start'), [error, setError] = useState('');
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  async function remove() {
+    if (step === 'deleting') return;
+    setStep('deleting'); setError('');
+    try {
+      const closed = await api<{ closed?: unknown }>('/api/onesa/close-account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'delete-account' }) });
+      if (closed?.closed !== true) throw Error('closure_unconfirmed');
+      await onDeleted();
+    } catch (reason) {
+      if (!mounted.current) return;
+      setStep('confirm');
+      setError(reason instanceof ApiError && reason.status === 401 ? 'Your sign-in has expired. Sign in again, then delete your account.'
+        : reason instanceof ApiError && reason.status === 409 ? 'This account cannot be deleted here. Contact PasoFi support for help.'
+          : 'Your account could not be deleted right now. Nothing was changed. Check your connection and try again.');
+    }
+  }
+  return <section className="recovery-box customer-danger-zone" aria-labelledby="account-deletion-heading" aria-busy={step === 'deleting'}>
+    <h3 id="account-deletion-heading">Delete your account</h3>
+    <p>Deleting your account closes it straight away and removes your PasoFi login and account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes.</p>
+    {error && <p role="alert">{error}</p>}
+    {step === 'start' ? <button className="secondary" onClick={() => setStep('confirm')}>Delete account…</button>
+      : <><p><strong>Delete your PasoFi account? This cannot be undone.</strong></p><div className="purchase-actions">
+        <button className="secondary" disabled={step === 'deleting'} onClick={remove}>{step === 'deleting' ? 'Deleting your account…' : 'Delete my account'}</button>
+        <button className="secondary" disabled={step === 'deleting'} onClick={() => { setStep('start'); setError(''); }}>Keep my account</button>
+      </div></>}
+  </section>;
+}
+export function RecoverySetup({ verify = currentSession, onAccountDeleted }: { verify?: () => Promise<string>; onAccountDeleted?: () => Promise<void> }) {
   const [status, setStatus] = useState<Status | null>(null), [secret, setSecret] = useState<Secret | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [replace, setReplace] = useState(false);
   const mounted = useRef(false), owner = useRef<string | null>(null);
@@ -52,7 +83,8 @@ export function RecoverySetup({ verify = currentSession }: { verify?: () => Prom
       try { await loadStatus(); } catch { /* Keep replacement disabled until the current version is known. */ }
     } finally { if (mounted.current) setBusy(false); }
   }
-  if (status?.authentication === 'onesa') return <div className="recovery-box"><h3>Your account</h3><p>Your PasoFi account is linked to Onesa. Use the same Onesa account on another device.</p><AccountClosureLink /></div>;
+  if (status?.authentication === 'onesa' && status.closure === 'in-app' && onAccountDeleted) return <AccountDeletion onDeleted={onAccountDeleted} />;
+  if (status?.authentication === 'onesa') return <div className="recovery-box"><h3>Your account</h3><p>Sign in with the same email and password on another device to use this account there.</p><AccountClosureLink /></div>;
   return <div className="recovery-box" aria-busy={busy}>
     <h3>Keep your access recoverable</h3><p>Save an account reference and recovery key somewhere private. You need both to restore this account on another device. Never send the key to support or paste it into chat.</p>
     {status?.configured && !secret && <p>Account reference: <strong>{status.accountReference}</strong></p>}

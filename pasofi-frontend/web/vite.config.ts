@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
     '^/api/help(?:\\?|$)': { target: assistant, rewrite },
     '^/api/help/chat(?:/availability)?(?:\\?|$)': { target: assistant, rewrite },
     '^/api/session(?:\\?|$)': { target: identity, rewrite },
-    '^/api/onesa/(?:availability|start|complete|native-session)(?:\\?|$)': { target: identity, rewrite },
+    '^/api/onesa/(?:availability|start|complete|native-session|close-account)(?:\\?|$)': { target: identity, rewrite },
     '^/api/orders(?:/[0-9a-fA-F-]+/(?:demo-confirm|checkout|status|mock-payment|expire-unused))?(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/(?:customer|staff)/invoices(?:/[0-9a-fA-F-]+(?:/(?:pdf|resend))?)?(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/invoice-downloads(?:\\?|$)': { target: prepaid, rewrite },

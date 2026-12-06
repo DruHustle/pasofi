@@ -7,7 +7,10 @@ export const callback = 'com.onesa.pasofi.identity://login/callback';
 export const verifiedCallback = 'https://pasofi.mobile.onesa.eu/native/onesa-callback.html';
 export const flowKey = 'pasofi-native-oidc-v1';
 const signInLifetimeMs = 15 * 60 * 1000;
-export type NativeRegistration = { issuer: string; audience: string; ios: string | null; android: string | null; verifiedCallback?: string; renewal?: boolean };
+export type NativeRegistration = { issuer: string; audience: string; ios: string | null; android: string | null; connection?: string; verifiedCallback?: string; renewal?: boolean };
+// PasoFi's own customer login is named explicitly, so the sign-in page never
+// offers another product's login.
+const connectionName = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,126}[A-Za-z0-9])?$/;
 export type Platform = 'ios' | 'android';
 type Flow = {
   state: string;
@@ -78,7 +81,7 @@ export async function startNativeSignIn(
   // an unverified Apple CDN copy or a simulator build cannot guarantee. The
   // verified HTTPS return stays for routes that leave the app (system browser,
   // Android App Links).
-  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean } = {},
+  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean } = {},
 ) {
   if (!destinations.has(destination)) throw Error('Invalid customer destination');
   const client = await publicClient(registration, platform, options.transport);
@@ -95,11 +98,13 @@ export async function startNativeSignIn(
   const url = oidc.buildAuthorizationUrl(client, {
     redirect_uri: flow.callback!,
     response_type: 'code',
-    ...(options.reauthenticate ? {prompt:'login'} : {}),
+    // Sign-up opens PasoFi's own login on its create-account screen.
+    ...(options.signUp ? {screen_hint:'signup',prompt:'login'} : options.reauthenticate ? {prompt:'login'} : {}),
     scope: registration.renewal === true ? 'openid email offline_access' : 'openid email',
     state: flow.state,
     nonce: flow.nonce,
     audience: registration.audience,
+    ...(typeof registration.connection === 'string' && connectionName.test(registration.connection) ? { connection: registration.connection } : {}),
     acr_values: 'urn:onesa:authentication:pasofi-customer',
     code_challenge_method: 'S256',
     code_challenge: await oidc.calculatePKCECodeChallenge(flow.verifier),

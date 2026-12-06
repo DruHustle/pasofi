@@ -1,9 +1,10 @@
 import * as oidc from 'openid-client';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type pg from 'pg';
 import type { FastifyInstance } from 'fastify';
 import { OnesaStaff, OnesaError, customerAssertion, configuredOnesaStaff, nativeCustomerClient, type Admin } from './onesa-staff.js';
 import { freshOpaque, isOpaque, mfaKey, opaqueHash } from './staff-crypto.js';
+import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 
 const denied = () => new OnesaError(401, 'onesa_sign_in_rejected');
 const managedIssuer = 'https://auth.onesa.eu/';
@@ -22,6 +23,16 @@ export function customerReturnTo(value: unknown, hotspot = false): string {
   if (value === '/#connect' || (hotspot && ['/connect', '/connect#bundles', '/connect#voucher'].includes(value))) return value;
   return /^\/#(?:home|usage|bundles|history|account|wifi|voucher|checkout|receipt)(?:\?bundle=[a-z][a-z0-9-]{0,39})?$/.test(value) ? value : '/#account';
 }
+// The tenant's canonical Management API origin, for deleting a closed PasoFi
+// login. The custom sign-in domain does not serve the Management API.
+function managementOrigin() {
+  const value = process.env.PASOFI_ONESA_MANAGEMENT_ORIGIN;
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && value === url.origin && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.auth0\.com$/.test(url.hostname) ? url.origin : null;
+  } catch { return null; }
+}
 export class OnesaCustomer extends OnesaStaff {
   constructor(config: OnesaStaff['config'], key: Buffer, readonly hotspotCallback?: URL) { super(config, key); }
   protected get staffFlow() { return false; }
@@ -35,9 +46,33 @@ export class OnesaCustomer extends OnesaStaff {
       ? 'https://pasofi.mobile.onesa.eu/native/onesa-callback.html' : undefined;
   }
   nativeClient(platform: 'ios' | 'android') {
+    // PasoFi's own customer login serves the web, hotspot and both apps.
+    if (this.config.managed?.customer) return this.config.managed.customer.clientId;
     if (process.env.PASOFI_ONESA_NATIVE_CLIENT_ID && !this.verifiedNativeCallback) return null;
     return nativeCustomerClient(platform, this.config.clientId);
   }
+  // The client a customer sign-in uses: PasoFi's own public application when
+  // configured (PKCE without a secret), otherwise the shared confidential one.
+  private customerProvider?: Promise<oidc.Configuration>;
+  private async signInClient() {
+    const customer = this.config.managed?.customer;
+    if (!customer) return this.protocolClient();
+    this.customerProvider ??= this.protocolClient().then(confidential => {
+      const provider = new oidc.Configuration(confidential.serverMetadata(), customer.clientId, { id_token_signed_response_alg: 'RS256' }, oidc.None());
+      provider.timeout = 5;
+      provider[oidc.customFetch] = (url, init) => fetch(url, { ...init, redirect: 'error' } as RequestInit);
+      oidc.enableNonRepudiationChecks(provider);
+      return provider;
+    }).catch(error => { this.customerProvider = undefined; throw error; });
+    return this.customerProvider;
+  }
+  // New sign-ins through PasoFi's own application must come from its login.
+  private assertSignIn(identity: Admin, client: string) {
+    const customer = this.config.managed?.customer;
+    if (identity.authorizedClient !== client || customer && client === customer.clientId && identity.realm !== 'pasofi-customer') throw denied();
+  }
+  issuerFor(identity: Admin) { return identity.realm ? this.realmIssuer : this.recordIssuer; }
+  private knownIssuer(issuer: unknown) { return issuer === this.recordIssuer || issuer === this.realmIssuer; }
   // Keep the opaque member locator after provider authorization expires. Its
   // database privileges still end at expires_at and it cannot create a guest.
   private cookieAge(expires: number) {
@@ -55,8 +90,11 @@ export class OnesaCustomer extends OnesaStaff {
   async start(db: pg.Pool | pg.PoolClient, returnTo: unknown = '/#account', callback = this.config.callback, guestToken?: string, signup = false) {
     if (signup && (!this.signupEnabled || guestToken)) throw new OnesaError(403, 'onesa_signup_unavailable');
     const state = freshOpaque(), browser = freshOpaque(), verifier = oidc.randomPKCECodeVerifier(), nonce = freshOpaque();
-    const authorization = oidc.buildAuthorizationUrl(await this.protocolClient(), {
+    const customer = this.config.managed?.customer;
+    const authorization = oidc.buildAuthorizationUrl(await this.signInClient(), {
       redirect_uri: callback.href, response_type: 'code', ...this.authorizationParameters,
+      // Name the store explicitly; customers never see the shared Onesa login.
+      ...(customer ? { connection: customer.connection } : {}),
       state, nonce, code_challenge_method: 'S256', code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
       // A customer entry asks Onesa for the customer role only. Onesa's Actions
       // then skip the staff authenticator detour for administrators and issue
@@ -79,14 +117,15 @@ export class OnesaCustomer extends OnesaStaff {
     if (guestHash && (!isOpaque(guestToken) || !guestHash.equals(opaqueHash(guestToken)))) throw denied();
     const url = new URL(callback);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    const tokens = await oidc.authorizationCodeGrant(await this.protocolClient(), url, {
+    const tokens = await oidc.authorizationCodeGrant(await this.signInClient(), url, {
       pkceCodeVerifier: result.rows[0].verifier, expectedNonce: result.rows[0].nonce, expectedState: params.state, idTokenExpected: true,
       ...(guestHash ? {maxAge:300} : {}),
     }).catch(() => { throw denied(); });
     if (tokens.token_type.toLowerCase() !== 'bearer' || !tokens.access_token || tokens.access_token.length > (this.config.managed ? 16384 : 2048)) throw denied();
     const identity = await this.inspect(tokens.access_token);
     if (tokens.claims()?.sub !== (identity.providerSubject ?? identity.subject)) throw denied();
-    if (this.config.managed && identity.authorizedClient && identity.authorizedClient !== this.config.clientId) throw denied();
+    if (this.config.managed?.customer) this.assertSignIn(identity, this.config.managed.customer.clientId);
+    else if (this.config.managed && identity.authorizedClient && identity.authorizedClient !== this.config.clientId) throw denied();
     return {
       ...await this.saveCustomer(db, tokens.access_token, identity, undefined, tokens.refresh_token, guestHash),
       returnTo: customerReturnTo(result.rows[0].return_to, callback.href === this.hotspotCallback?.href),
@@ -96,7 +135,7 @@ export class OnesaCustomer extends OnesaStaff {
     const id = this.nativeClient(platform);
     if (!this.config.managed || !id) throw new OnesaError(503,'onesa_unavailable');
     const identity = await this.inspect(access);
-    if (identity.authorizedClient !== id) throw denied();
+    this.assertSignIn(identity, id);
     return this.saveCustomer(db, access, identity, existingToken, refresh);
   }
   private async saveCustomer(db: pg.Pool, access: string, identity: Admin, existingToken?: string, refresh?: string, guestHash?: Buffer | null) {
@@ -110,8 +149,12 @@ export class OnesaCustomer extends OnesaStaff {
         const occupied = await transaction.query('SELECT 1 FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() UNION ALL SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()', [opaqueHash(existingToken)]);
         if (occupied.rowCount) throw new OnesaError(409, 'session_already_exists');
       }
-      await transaction.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [this.recordIssuer + ':' + identity.subject]);
-      const existing = await transaction.query('SELECT customer_id FROM customer_onesa_identities WHERE issuer=$1 AND subject=$2', [this.recordIssuer,identity.subject]);
+      const issuer = this.issuerFor(identity);
+      await transaction.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [issuer + ':' + identity.subject]);
+      const existing = await transaction.query('SELECT customer_id FROM customer_onesa_identities WHERE issuer=$1 AND subject=$2', [issuer,identity.subject]);
+      // A deleted account never reopens, even before its login is removed.
+      if (existing.rowCount && (await transaction.query('SELECT 1 FROM customer_account_closures WHERE customer_id=$1',[existing.rows[0].customer_id])).rowCount)
+        throw new OnesaError(403,'account_closed');
       let guestId: string | undefined;
       if (guestHash) {
         const presented = await transaction.query('SELECT customer_id FROM customer_sessions WHERE token_hash=$1',[guestHash]);
@@ -127,7 +170,7 @@ export class OnesaCustomer extends OnesaStaff {
       customerId = existing.rows[0]?.customer_id ?? guestId ?? randomUUID();
       if (!existing.rowCount) {
         if (!guestId) await transaction.query('INSERT INTO customers(id) VALUES($1)',[customerId]);
-        await transaction.query('INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES($1,$2,$3)',[this.recordIssuer,identity.subject,customerId]);
+        await transaction.query('INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES($1,$2,$3)',[issuer,identity.subject,customerId]);
         if (guestId) await transaction.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1',[guestId]);
       }
       const renewal = await this.startRenewal(transaction,access,refresh,identity);
@@ -159,7 +202,7 @@ export class OnesaCustomer extends OnesaStaff {
       JOIN customer_onesa_sessions s ON s.token_hash=h.source_session_hash AND s.customer_id=h.customer_id
       JOIN customer_onesa_identities i ON i.customer_id=s.customer_id
       WHERE h.code_hash=$1 AND h.consumed_at IS NULL AND h.expires_at>now() AND s.revoked_at IS NULL AND s.expires_at>now()`,[codeHash])).rows[0];
-    if (!source || source.issuer !== this.recordIssuer) throw denied();
+    if (!source || !this.knownIssuer(source.issuer)) throw denied();
     if (await this.customerByHash(db,source.token_hash,source.customer_id) !== source.customer_id) throw denied();
     const access = this.readAccess(source.access_ciphertext, 'onesa-customer:'+source.token_hash.toString('hex'));
     const token=freshOpaque(),hash=opaqueHash(token),expires=Math.floor(source.expires_at.getTime()/1000);
@@ -207,12 +250,12 @@ export class OnesaCustomer extends OnesaStaff {
       return undefined;
     }
   }
-  private async customerSessionByHash(db: pg.Pool, hash: Buffer, customerId: string, includeEmail = false): Promise<CustomerSession | null> {
+  private async customerSessionByHash(db: pg.Pool, hash: Buffer, customerId: string, includeEmail = false, live?: { identity?: Admin }): Promise<CustomerSession | null> {
     const row = (await db.query(`SELECT i.issuer,i.subject,s.access_ciphertext,s.renewal_id FROM customer_onesa_identities i
       LEFT JOIN customer_onesa_sessions s ON s.token_hash=$2 AND s.customer_id=i.customer_id AND s.revoked_at IS NULL AND s.expires_at>now()
       WHERE i.customer_id=$1`, [customerId, hash])).rows[0];
     if (!row) return { customerId };
-    if (row.issuer !== this.recordIssuer || !row.access_ciphertext) return null;
+    if (!this.knownIssuer(row.issuer) || !row.access_ciphertext) return null;
     let identity: Admin;
     let access: string;
     try {
@@ -229,18 +272,111 @@ export class OnesaCustomer extends OnesaStaff {
       }
       throw error;
     }
-    if (row.subject !== identity.subject) {
+    if (row.subject !== identity.subject || row.issuer !== this.issuerFor(identity)) {
       await db.query('UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1 AND customer_id=$2',[hash,customerId]);
       return null;
     }
+    if (live) live.identity = identity;
     const email = includeEmail ? await this.sessionEmail(access,identity) : undefined;
     // Recheck the same session and immutable identity binding after external
     // verification/profile retrieval, so concurrent logout or reassignment wins.
     const current = await db.query(`SELECT 1 FROM customer_onesa_sessions s
       JOIN customer_onesa_identities i ON i.customer_id=s.customer_id
       WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
-        AND i.issuer=$3 AND i.subject=$4`, [hash, customerId, this.recordIssuer, identity.subject]);
+        AND i.issuer=$3 AND i.subject=$4`, [hash, customerId, this.issuerFor(identity), identity.subject]);
     return current.rowCount ? { customerId, ...(email ? { email } : {}) } : null;
+  }
+
+  // In-app account deletion for customers who use PasoFi's own login.
+  get closureAvailable() { return Boolean(this.config.managed?.customer && managementOrigin()); }
+  private managementToken?: { value: string; expires: number };
+  private async management(path: string, method: 'GET' | 'DELETE') {
+    const origin = managementOrigin();
+    if (!origin) throw new OnesaError(503, 'closure_unavailable');
+    if (!this.managementToken || this.managementToken.expires <= Date.now() + 60000) {
+      // The confidential PasoFi application holds only read and delete user
+      // permissions for this; the token never leaves this service.
+      const response = await fetch(origin + '/oauth/token', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ grant_type: 'client_credentials', client_id: this.config.clientId, client_secret: this.config.clientSecret, audience: origin + '/api/v2/' }),
+      });
+      const body = response.ok ? await response.json().catch(() => null) as Record<string, unknown> | null : null;
+      if (!body || typeof body.access_token !== 'string' || !body.access_token || body.access_token.length > 16384 ||
+          String(body.token_type).toLowerCase() !== 'bearer' || !Number.isSafeInteger(body.expires_in) || (body.expires_in as number) <= 0)
+        throw new OnesaError(503, 'closure_unavailable');
+      this.managementToken = { value: body.access_token, expires: Date.now() + (body.expires_in as number) * 1000 };
+    }
+    return fetch(origin + '/api/v2/' + path, { method, redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { authorization: 'Bearer ' + this.managementToken.value, accept: 'application/json' } });
+  }
+  // Only a user of PasoFi's own customer store can be deleted from here.
+  // Returns false when the provider user is already gone.
+  private async providerUser(providerSubject: string) {
+    const connection = this.config.managed?.customer?.connection;
+    if (!connection || !/^auth0\|[A-Za-z0-9_-]{1,128}$/.test(providerSubject)) throw new OnesaError(409, 'closure_unavailable');
+    const found = await this.management('users/' + encodeURIComponent(providerSubject) + '?fields=user_id%2Cidentities&include_fields=true', 'GET');
+    if (found.status === 404) return false;
+    const user = found.ok ? await found.json().catch(() => null) as { user_id?: unknown; identities?: { connection?: unknown; provider?: unknown }[] } | null : null;
+    if (!user) throw new OnesaError(503, 'closure_unavailable');
+    if (user.user_id !== providerSubject || !Array.isArray(user.identities) || user.identities.length !== 1 ||
+        user.identities[0]?.connection !== connection || user.identities[0]?.provider !== 'auth0') throw new OnesaError(409, 'closure_unavailable');
+    return true;
+  }
+  private async removeProviderUser(db: pg.Pool, customerId: string, providerSubject: string) {
+    try {
+      if (await this.providerUser(providerSubject)) {
+        const removed = await this.management('users/' + encodeURIComponent(providerSubject), 'DELETE');
+        if (!removed.ok && removed.status !== 404) throw new OnesaError(503, 'closure_unavailable');
+      }
+    } catch (error) {
+      // A foreign user is never retried; an outage is retried in the background.
+      const foreign = error instanceof OnesaError && error.status === 409;
+      await db.query('UPDATE customer_account_closures SET attempts=CASE WHEN $2 THEN 1000 ELSE attempts+1 END WHERE customer_id=$1 AND provider_deleted_at IS NULL', [customerId, foreign]);
+      return false;
+    }
+    await db.query(`UPDATE customer_account_closures SET provider_deleted_at=now(),provider_subject=NULL
+      WHERE customer_id=$1 AND provider_deleted_at IS NULL`, [customerId]);
+    return true;
+  }
+  async closeAccount(db: pg.Pool, token: string) {
+    if (!this.closureAvailable) throw new OnesaError(503, 'closure_unavailable');
+    const hash = opaqueHash(token);
+    const session = (await db.query('SELECT customer_id FROM customer_onesa_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()', [hash])).rows[0];
+    if (!session) throw new OnesaError(401, 'not_authenticated');
+    const customerId = session.customer_id as string, live: { identity?: Admin } = {};
+    if (!await this.customerSessionByHash(db, hash, customerId, false, live)) throw new OnesaError(401, 'not_authenticated');
+    const identity = live.identity;
+    // Accounts made with the shared Onesa login close where they were made.
+    if (!identity?.providerSubject || identity.realm !== 'pasofi-customer') throw new OnesaError(409, 'closure_unavailable');
+    // Confirm the provider user belongs to PasoFi's store before closing anything.
+    await this.providerUser(identity.providerSubject);
+    const issuer = this.issuerFor(identity), client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [issuer + ':' + identity.subject]);
+      const mapped = await client.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1 AND issuer=$2 AND subject=$3', [customerId, issuer, identity.subject]);
+      const closed = mapped.rowCount && await client.query(`INSERT INTO customer_account_closures(customer_id,provider_subject) VALUES($1,$2)
+        ON CONFLICT (customer_id) DO NOTHING RETURNING 1`, [customerId, identity.providerSubject]);
+      if (!closed || !closed.rowCount) throw new OnesaError(401, 'not_authenticated');
+      // The mapping stays as a tombstone. Sign out everywhere and discard
+      // every stored provider credential, transfer code and recovery key.
+      await client.query(`UPDATE onesa_session_renewals SET expires_at=now(),access_ciphertext='',refresh_ciphertext=''
+        WHERE id IN (SELECT renewal_id FROM customer_onesa_sessions WHERE customer_id=$1 AND renewal_id IS NOT NULL)`, [customerId]);
+      await client.query("UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now()),access_ciphertext='' WHERE customer_id=$1", [customerId]);
+      await client.query('UPDATE customer_onesa_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
+      await client.query('UPDATE customer_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
+      await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1', [customerId]);
+      await client.query('UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now() WHERE customer_id=$1', [customerId, randomBytes(32)]);
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+    return { loginRemoved: await this.removeProviderUser(db, customerId, identity.providerSubject) };
+  }
+  // Finish provider deletions that an outage interrupted.
+  async retryClosures(db: pg.Pool) {
+    if (!this.closureAvailable) return;
+    const pending = await db.query(`SELECT customer_id,provider_subject FROM customer_account_closures
+      WHERE provider_deleted_at IS NULL AND attempts<50 ORDER BY closed_at LIMIT 20`);
+    for (const row of pending.rows) await this.removeProviderUser(db, row.customer_id, row.provider_subject);
   }
 }
 export function configureOnesaCustomer(demo: boolean, allowed: (value: string | undefined) => boolean) {
@@ -276,6 +412,7 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
     return { origin, handoff: Boolean(origin), ...(origin && onesa?.signupEnabled ? { signup: true } : {}),
       ...(hotspotOrigin ? { hotspotOrigin } : {}), ...(origin && managed ? { native: {
       issuer: onesa.config.issuer, audience: managed.audience, ios: onesa.nativeClient('ios'), android: onesa.nativeClient('android'),
+      ...(managed.customer ? { connection: managed.customer.connection } : {}),
       ...(managed.renewal ? { renewal: true } : {}),
       ...(onesa.verifiedNativeCallback ? {
         verifiedCallback: onesa.verifiedNativeCallback,
@@ -299,6 +436,32 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
       return {customerId:issued.customerId};
     } catch(error) { return reply.code(error instanceof OnesaError ? error.status : 503).send({error:error instanceof OnesaError ? error.code : 'onesa_unavailable'}); }
   });
+  // Deletes a PasoFi-login account from inside the app (App Store 5.1.1).
+  app.post<{Body:{confirm:'delete-account'}}>('/v1/onesa/close-account', {
+    config:{rateLimit:{max:5,timeWindow:'1 minute'}},
+    schema:{body:{type:'object',additionalProperties:false,required:['confirm'],properties:{confirm:{const:'delete-account'}}}},
+  }, async (request,reply)=>{
+    reply.header('Cache-Control','no-store');
+    if (!pool || !onesa?.closureAvailable) return reply.code(503).send({error:'closure_unavailable'});
+    if (request.headers.origin !== onesa.config.callback.origin) return reply.code(403).send({error:'origin_rejected'});
+    const token = request.cookies[sessionCookie];
+    if (!isOpaque(token)) return reply.code(401).send({error:'not_authenticated'});
+    try {
+      const result = await onesa.closeAccount(pool, token);
+      // Every session is already revoked. Clients then run their ordinary
+      // sign-out, which clears the browser cookie or the app's stored session.
+      const endSessionUrl = managedBrowserLogoutUrl(onesa.config, { preference:'onesa', publicOrigin:onesa.config.callback.origin,
+        requestOrigin:request.headers.origin, revokedManagedSession:true });
+      return { closed:true, loginRemoved:result.loginRemoved, ...(endSessionUrl ? {endSessionUrl} : {}) };
+    } catch(error) { return reply.code(error instanceof OnesaError ? error.status : 503).send({error:error instanceof OnesaError ? error.code : 'closure_unavailable'}); }
+  });
+  if (pool && onesa?.closureAvailable) {
+    const retry = () => { onesa.retryClosures(pool).catch(() => { /* Retried on the next run. */ }); };
+    const timer = setInterval(retry, 15 * 60 * 1000);
+    timer.unref();
+    app.addHook('onReady', async () => { retry(); });
+    app.addHook('onClose', async () => { clearInterval(timer); });
+  }
   for (const action of ['start', 'complete'] as const) app.post<{Body:Record<string,unknown>}>(`/v1/onesa/${action}`, {
     config: { rateLimit: { max: 240, timeWindow: '1 minute' } },
     schema: { body: { type: 'object', additionalProperties: false, required: action === 'complete' ? ['code','state'] : [], properties: action === 'start' ? {

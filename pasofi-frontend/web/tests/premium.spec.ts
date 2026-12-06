@@ -99,11 +99,13 @@ for (const width of [320, 390, 430, 1280]) {
   });
 }
 
-test('account settings link directly to Onesa account closure', async ({ page }) => {
+test('account settings explain deletion before linking to account closure', async ({ page }) => {
   await fixture(page);
   await page.route('**/api/recovery/status', route => json(route, { authentication: 'onesa', configured: false }));
   await page.goto('/#account');
-  await expect(page.getByRole('link', { name: 'Delete your Onesa account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
+  const closure = page.getByRole('region', { name: 'Delete your account' });
+  await expect(closure).toContainText('Use any remaining bundles first');
+  await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
 });
 
 test('shared duration filters keep fixed offers exact and planned unlimited offers non-purchasable', async ({ page }) => {

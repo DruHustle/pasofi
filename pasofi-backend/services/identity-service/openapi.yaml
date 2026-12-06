@@ -106,7 +106,10 @@ paths:
       summary: Check whether the authenticated customer has a recovery verifier
       responses:
         '200':
-          description: Recovery configuration and current version
+          description: >-
+            Recovery configuration and current version. A signed-in account instead reports
+            authentication onesa and closure in-app (PasoFi's own login, deleted with
+            /v1/onesa/close-account) or onesa-account (closed where the shared login was made).
         '401':
           description: No valid session
   /v1/recovery/setup:
@@ -219,7 +222,34 @@ paths:
     get:
       summary: Read the configured Onesa customer sign-in origin and handoff capability
       responses:
-        '200': {description: Canonical customer origin or null, plus the exact optional hotspotOrigin when commissioned}
+        '200': {description: "Canonical customer origin or null, plus the exact optional hotspotOrigin when commissioned. In managed mode native names the public app client and, for PasoFi's own login, its connection."}
+  /v1/onesa/close-account:
+    post:
+      summary: Delete a PasoFi-login customer account and its login
+      description: >-
+        Requires the configured Origin and a live session from PasoFi's own login. The provider
+        user is checked to belong to PasoFi's customer store before anything changes; the local
+        account then closes in one transaction (sign-in mapping removed, every session revoked,
+        stored provider credentials and recovery details discarded) and the provider user is
+        deleted. An interrupted provider deletion is retried in the background, and that login
+        cannot open an account until it completes. Purchase records keep their account reference.
+        The client then signs out with DELETE /v1/session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm: {type: string, const: delete-account}
+      responses:
+        '200': {description: "closed true, loginRemoved, and an optional endSessionUrl for the browser"}
+        '401': {description: No live session}
+        '403': {description: Origin rejected}
+        '409': {description: Account was made with the shared Onesa login, or the provider user is not a PasoFi customer login}
+        '503': {description: Closure not configured, or the provider is unavailable; nothing was changed}
   /v1/onesa/native-session:
     post:
       summary: Establish a native customer session from a platform-issued PasoFi access token
