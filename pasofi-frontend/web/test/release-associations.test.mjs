@@ -20,16 +20,30 @@ test('a qualified Vercel production build must publish both native link associat
       else process.env[key] = value;
     }
   });
-  function files(overrides) {
+  function assets(overrides) {
     Object.assign(process.env, environment, overrides);
     const config = configure({ command: 'build', mode: 'production' });
     const plugin = config.plugins.find(plugin => plugin.name === 'pasofi-native-link-associations');
     const emitted = [];
-    plugin.generateBundle.call({ emitFile: asset => emitted.push(asset.fileName) });
+    plugin.generateBundle.call({ emitFile: asset => emitted.push(asset) });
     return emitted;
   }
+  const files = overrides => assets(overrides).map(asset => asset.fileName);
   assert.deepEqual(files({}), ['.well-known/apple-app-site-association', '.well-known/assetlinks.json']);
-  assert.deepEqual(files({ VITE_PASOFI_HOTSPOT_PORTAL: '1' }), ['.well-known/apple-app-site-association']);
+  // The hotspot host serves the receipt-print link to both apps.
+  const hotspot = Object.fromEntries(assets({ VITE_PASOFI_HOTSPOT_PORTAL: '1' }).map(asset => [asset.fileName, JSON.parse(asset.source)]));
+  assert.deepEqual(Object.keys(hotspot), ['.well-known/apple-app-site-association', '.well-known/assetlinks.json']);
+  assert.deepEqual(hotspot['.well-known/apple-app-site-association'].applinks.details[0].components, [{ '/': '/native/receipt-print.html' }]);
+  assert.equal(hotspot['.well-known/apple-app-site-association'].webcredentials, undefined);
+  assert.deepEqual(hotspot['.well-known/assetlinks.json'], [{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: 'com.onesa.pasofi', sha256_cert_fingerprints: [android] },
+  }]);
+  assert.deepEqual(files({ VITE_PASOFI_HOTSPOT_PORTAL: '1', PASOFI_ASSOCIATED_IOS_APP_ID: '' }), ['.well-known/assetlinks.json']);
+  assert.deepEqual(files({ VITE_PASOFI_HOTSPOT_PORTAL: '1', PASOFI_ANDROID_APP_LINK_CERT_SHA256: '' }), ['.well-known/apple-app-site-association']);
+  for (const portal of ['0', '1']) {
+    assert.throws(() => files({ VITE_PASOFI_HOTSPOT_PORTAL: portal, PASOFI_ANDROID_APP_LINK_CERT_SHA256: 'AB:CD' }), /Invalid PasoFi Android app signing fingerprints/);
+  }
   for (const key of ['PASOFI_ASSOCIATED_IOS_APP_ID', 'PASOFI_ANDROID_APP_LINK_CERT_SHA256']) {
     assert.throws(() => files({ [key]: '' }), /requires PASOFI_ASSOCIATED_IOS_APP_ID/);
   }
