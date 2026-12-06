@@ -123,6 +123,28 @@ test('a failed background check leaves the menu to check when it opens', async (
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
 });
 
+test('after a sign-in runs out the account menu opens straight to signed out', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  let reads = 0, held: Route | undefined;
+  // The service still knows this browser, but its sign-in has run out.
+  await page.route('**/api/session?restore=1', route => {
+    if (++reads > 1) { held = route; return; }
+    return json(route, { error: 'onesa_sign_in_required' }, 401);
+  });
+  await page.goto('/');
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  await expect(button).toHaveAttribute('data-session', 'signed-out');
+  await expect(page.locator('.pf-avatar-status')).toHaveCount(0);
+  await button.click();
+  await expect.poll(() => !!held).toBe(true);
+  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(page.getByText('Checking your account…')).toHaveCount(0);
+  await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
+  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  expect(state.sessionReads).toBe(0);
+});
+
 test('account menu signup preserves the current screen and opens central registration', async ({ page }) => {
   const state = await fixture(page, 'signed-out');
   await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
