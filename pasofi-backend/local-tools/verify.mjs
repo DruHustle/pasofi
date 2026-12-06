@@ -305,7 +305,7 @@ async function main() {
       await mkdir(dirname(report), { recursive: true });
       await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json'], cwd, { ...uiEnv,
         PAMOFI_TEST_CONFIRM_ISOLATED:'1', PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity, PAMOFI_TEST_PREPAID_DATABASE_URL:databases['prepaid-access'],
-        PLAYWRIGHT_JSON_OUTPUT_FILE: report });
+        PLAYWRIGHT_JSON_OUTPUT_FILE: report }, 1_200_000); // 344+ serial browser tests outgrow the 600s default on shared CI runners.
       const stats = JSON.parse(await readFile(report, 'utf8')).stats;
       if (!stats || !['expected', 'unexpected', 'skipped', 'flaky'].every(field => Number.isInteger(stats[field])) || stats.expected < 1 || stats.unexpected || stats.skipped || stats.flaky) throw Error(`${name}: browser gate requires passing tests with no skipped, flaky, or unexpected cases`);
       counts.push({ project: `${name} browser`, tests: stats.expected, passed: stats.expected, skipped: 0, todo: 0 });

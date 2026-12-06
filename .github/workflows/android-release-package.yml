@@ -20,7 +20,8 @@ permissions:
 jobs:
   package:
     name: Verify Android release packaging
-    runs-on: ubuntu-24.04
+    # The installed-app emulator journey needs a dedicated, logged-in device session; ONESA_ANDROID_UI_RUNNER stays unset (hosted) until a local runner has one.
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_ANDROID_UI_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 60
     defaults:
       run:
@@ -48,6 +49,14 @@ jobs:
             pasofi-frontend/mobile/android/**/*.gradle
             pasofi-frontend/mobile/android/gradle/wrapper/gradle-wrapper.properties
             pasofi-frontend/mobile/scripts/maven-central-ci.init.gradle
+      - name: Reclaim unused hosted toolchain space for Android emulator
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        run: |
+          # These preinstalled SDKs are not used by the Java/Node Android build.
+          # Never remove toolchains or shared caches on self-hosted runners.
+          df -h "$HOME" "$RUNNER_TEMP"
+          sudo rm -rf -- /usr/share/dotnet /opt/ghc
+          df -h "$HOME" "$RUNNER_TEMP"
       - name: Install mobile dependencies
         run: npm ci --no-audit --no-fund
       - name: Install Android package tools
@@ -107,6 +116,7 @@ jobs:
             exit 1
           fi
       - name: Enable KVM for the Android emulator
+        if: runner.os == 'Linux'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -114,6 +124,8 @@ jobs:
       - name: Require the enabled public native protocol
         if: env.PASOFI_REQUIRE_NATIVE_CONNECTION == 'true'
         run: python3 scripts/check-native-connection.py --origin "$VITE_PAMOFI_API_BASE_URL"
+      - name: Report free space before Android emulator startup
+        run: df -h "$HOME" "$RUNNER_TEMP"
       - name: Observe the published checkout state in the installed application
         id: installed
         env:
@@ -121,7 +133,8 @@ jobs:
         uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
         with:
           api-level: 35
-          arch: x86_64
+          # Apple Silicon runners emulate ARM natively; hosted Ubuntu uses x86_64 with KVM.
+          arch: ${{ runner.arch == 'ARM64' && 'arm64-v8a' || 'x86_64' }}
           target: google_apis
           disable-animations: true
           script: |
