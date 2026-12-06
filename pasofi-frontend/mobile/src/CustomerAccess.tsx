@@ -540,6 +540,17 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     catch (error) { if (isCurrent(revision)) setMessage(customerMessage(error)); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
+  // The account is already closed and every session revoked; signing out
+  // clears this app's stored session the same way as Sign out.
+  async function accountDeleted() {
+    const revision = generation.current; setLeaving(true);
+    ++profileRevision.current; setSessionProfile(null);
+    try { await api('/api/session', { method: 'DELETE' }); } catch { /* The server already revoked every session. */ }
+    clearSessionSecrets();
+    try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* Private view is still cleared. */ }
+    announceSessionChange('signed_out');
+    if (isCurrent(revision)) { invalidateAccount(); setLeaving(false); setMessage('Your PasoFi account has been deleted and you are signed out. You can sign up again with the same email at any time.'); }
+  }
   async function logout() {
     if (busy) return; const revision = generation.current; setBusy(true); setLeaving(true);
     ++profileRevision.current; setSessionProfile(null);
@@ -684,7 +695,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'recovery' && <>
       <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : sessionProfile?.guest === true ? 'Guest access on this device.' : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>
-      {owner ? <><div className="customer-account-grid"><RecoverySetup verify={identity} /></div><section className="workspace-card customer-signout-card"><h3>Sign out of this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details before you leave. Signing out does not end an active hotspot session; use the connection controls for that.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of customer account</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></> : <button className="secondary" onClick={() => setSignout(true)}>Sign out</button>}</section></> : <section className="workspace-card"><h3>Save or restore access</h3><p>Use your saved reference and recovery key to restore a guest purchase. Sign in to recover a registered account.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button></div></section>}
+      {owner ? <><div className="customer-account-grid"><RecoverySetup verify={identity} onAccountDeleted={accountDeleted} /></div><section className="workspace-card customer-signout-card"><h3>Sign out of this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details before you leave. Signing out does not end an active hotspot session; use the connection controls for that.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of customer account</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></> : <button className="secondary" onClick={() => setSignout(true)}>Sign out</button>}</section></> : <section className="workspace-card"><h3>Save or restore access</h3><p>Use your saved reference and recovery key to restore a guest purchase. Sign in to recover a registered account.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button></div></section>}
     </>}
     {flow && <PolicyNotice/>}
   </section>;

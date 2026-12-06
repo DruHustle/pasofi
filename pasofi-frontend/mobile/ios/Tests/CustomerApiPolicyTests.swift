@@ -46,6 +46,9 @@ struct CustomerApiPolicyTests {
         _ = try request("/api/onesa/native-session","POST"); checks += 1
         rejects("Native session requires POST") { _ = try request("/api/onesa/native-session") }
         rejects("Native session never accepts credentials in the query") { _ = try request("/api/onesa/native-session?token=invalid","POST") }
+        let closure = try request("/api/onesa/close-account", "POST", data: "{\"confirm\":\"delete-account\"}")
+        check(!closure.changesIdentity && !closure.isPublicRead, "Account deletion sets no session; the following sign-out clears it")
+        rejects("Account deletion requires POST") { _ = try request("/api/onesa/close-account") }
         let preview = try request("/api/agent-checkouts/preview", "POST", data: "{\"id\":\"" + id + "\",\"code\":\"" + token + "\"}")
         check(preview.isPublicRead && !preview.changesIdentity, "Agent preview is a public quote read without customer or staff authority")
         rejects("Agent preview cannot use GET") { _ = try request("/api/agent-checkouts/preview") }
