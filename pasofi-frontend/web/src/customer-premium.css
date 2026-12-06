@@ -144,6 +144,8 @@
 .customer-workspace .pairing-card>span{color:#a9cdbd;font-size:9px;letter-spacing:1.6px}
 .customer-workspace .pairing-card>strong{font-size:34px;color:#fff;letter-spacing:5px;line-height:1.4}
 .customer-workspace .pairing-card>small{color:#c6ddcf;font-size:11px}
+/* The bundle summary sits on the dark card: keep it readable (WCAG AA). */
+.customer-workspace .pairing-card>p{color:#d7e8df;font-size:12px;line-height:1.5;margin:0}
 .customer-workspace .customer-history-summary{display:flex;align-items:flex-start;gap:16px;margin:2px 0 25px}
 .customer-workspace .customer-history-summary h3{font-size:16px;margin:0 0 5px}
 .customer-workspace .customer-history-summary p{font-size:12px;margin:0;max-width:630px}

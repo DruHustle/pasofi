@@ -17,10 +17,14 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByRole('heading', { name: 'Service terms', exact: true })).toBeVisible();
     await expect(policy.getByText('Operated by Onesa', { exact: true })).toBeVisible();
     await expect(policy.getByText('3964 98th Crescent Kuwadzana 5', { exact: true })).toBeVisible();
-    await expect(policy.getByText('Version 1.1 · Updated 29 November 2026', { exact: true })).toBeVisible();
+    await expect(policy.getByText('Version 1.2 · Updated 6 December 2026', { exact: true })).toBeVisible();
     const refund = policy.locator('summary').filter({ hasText: 'Refunds, failed connections and complaints' });
     await refund.focus(); await page.keyboard.press('Enter');
     await expect(policy.getByText('A request is not automatic approval', { exact: false })).toBeVisible();
+    await expect(policy.getByText('returned through Stripe to the original card or wallet', { exact: false })).toBeVisible();
+    await policy.locator('summary').filter({ hasText: 'Paying by card' }).click();
+    await expect(policy.getByText('PasoFi never receives your full card number or security code', { exact: false })).toBeVisible();
+    await expect(policy.getByText('reopen the same order instead of starting a new purchase', { exact: false })).toBeVisible();
     await expect(policy.getByRole('link', { name: 'Submit a POTRAZ complaint (opens a new tab)', exact: true })).toHaveAttribute('href', 'https://www.potraz.gov.zw/?page_id=987');
     await expect(policy).not.toContainText('finalized before service launch');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -30,6 +34,7 @@ for (const width of [320, 390, 1280]) {
     await policy.getByText('Who receives information and where', { exact: true }).click();
     await expect(policy.getByText('Frankfurt, Germany', { exact: false })).toBeVisible();
     await expect(policy.getByText('Amsterdam, Netherlands', { exact: false })).toBeVisible();
+    await expect(policy.getByText('Stripe processes your card or wallet details', { exact: false })).toBeVisible();
     await page.reload();
     await expect(policy.getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();
     expect(mutations).toEqual([]);
