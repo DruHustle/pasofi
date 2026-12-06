@@ -74,7 +74,7 @@ const printErrors: Record<string, string> = {
   print_job_result_unavailable: 'Check the printer and print history. The browser could not save the print outcome.',
   print_job_not_found: 'This print request is unavailable. Refresh print history and check the receipt.',
   printer_not_available: 'Connect this printer in Printer settings before using it.',
-  printer_not_found: 'This printer is unavailable at the selected outlet.',
+  printer_not_found: 'This printer is unavailable at the selected site.',
   print_job_not_active: 'This print attempt has ended. Check print history for its outcome.',
   print_voucher_unavailable: 'This voucher is no longer available for printing. Check its state on the private receipt.',
   invalid_printer_settings: 'Check the printer name, paper width and copy count. Epson requires a private IPv4 address.',
@@ -180,6 +180,6 @@ export function printJobFeedback(job: PrintJob) {
   if (job.status === 'unknown') return 'Printing is unconfirmed. Check the paper before issuing a duplicate.';
   if (job.status === 'failed') return 'Printing failed. Check the printer or give the customer the on-screen voucher.';
   if (job.status === 'confirmed') return 'The printer confirmed this job.';
-  if (job.transport === 'epson_epos') return 'Queued for the outlet printer. Refresh print history to check its outcome.';
+  if (job.transport === 'epson_epos') return 'Queued for the site printer. Refresh print history to check its outcome.';
   return 'Print request saved. Open the print dialog to submit it.';
 }
