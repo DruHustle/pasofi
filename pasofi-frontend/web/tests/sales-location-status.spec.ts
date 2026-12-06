@@ -33,11 +33,11 @@ async function setup(page:Page,{capable=true,version='1',role='admin',patch}:{ca
 }
 async function openSites(page:Page){await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await page.getByRole('button',{name:'Sites',exact:true}).click();await expect(page.getByRole('heading',{name:'Sales locations',exact:true})).toBeVisible();}
 
-test('PasoFi Admin offers purchase status and sales-location controls together',async({page})=>{
+test('PasoFi Admin opens on Sites with purchase status and sales-location controls together',async({page})=>{
  const state=await setup(page);
  await page.setViewportSize({width:390,height:844});
  await page.goto('/admin');
- await page.getByRole('button',{name:'Purchases',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Sites',exact:true})).toHaveAttribute('aria-pressed','true');
  const availability=page.getByRole('region',{name:'Purchase availability'});
  await expect(availability.getByText('Cash vouchers',{exact:true})).toBeVisible();
  await expect(availability.getByText('Paused',{exact:true})).toHaveCount(5);

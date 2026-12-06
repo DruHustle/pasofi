@@ -353,7 +353,7 @@ test('administrator approval uses the reviewed version and allocation excludes u
     if (path === '/api/admin/inventory/allocations' && method === 'POST') { allocation = route.request().postDataJSON(); expect(route.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/); await json(route, { allocated: true }, 201); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
+  await openStaff(page); await page.getByRole('button', { name: 'Staff approvals', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
   await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible();
   expect(decision).toEqual({ expectedVersion: 1, status: 'approved', role: 'agent', siteIds: [siteId], reason: 'Verified staff application and assigned site' });
   await page.getByRole('button', { name: 'Inventory', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
@@ -625,7 +625,7 @@ test('managed staff can be approved when unrelated commerce reads fail', async (
       decided = true; await json(route, { ...staff('agent', 'approved', agentId), mfaEnrolled: false, managedSignIn: true, version: 2 }); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Review access' }).click();
+  await openStaff(page); await page.getByRole('button', { name: 'Staff approvals', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click();
   await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Reviewed assigned-site agent application');
   await page.getByRole('button', { name: 'Save staff decision' }).click(); await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible(); expect(decided).toBe(true);
   await page.getByRole('button', { name: 'Bundle catalogue', exact: true }).click();
@@ -649,7 +649,7 @@ test('paused commerce allows administrator onboarding and stock preparation with
     }
     return false;
   });
-  await openStaff(page);
+  await openStaff(page); await page.getByRole('button', { name: 'Staff approvals', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Onboard your agents' })).toBeVisible();
   await expect(page.getByLabel('Agent application link')).toHaveValue(new URL('/#staff?apply=1', page.url()).href);
   await page.getByRole('button', { name: 'Bundle catalogue', exact: true }).click();
@@ -811,7 +811,7 @@ test('administrator must confirm identity verification before recovering another
     }
     return false;
   });
-  await openStaff(page);
+  await openStaff(page); await page.getByRole('button', { name: 'Staff approvals', exact: true }).click();
   await page.getByRole('button', { name: 'Review access' }).click();
   await page.getByLabel('Decision').selectOption('recover_mfa');
   await page.getByLabel('Reason', { exact: true }).fill('Verified identity by independent process');
@@ -1039,7 +1039,7 @@ test('production staff invitations and requests can be managed from PasoFi admin
     return true;
   });
 
-  await page.goto('/admin');
+  await page.goto('/admin'); await page.getByRole('button', { name: 'Staff approvals', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Staff invitations and requests' })).toBeVisible();
   await page.getByLabel('Seller email').fill('new-agent@example.test');
   await page.getByRole('button', { name: 'Create seller invitation' }).click();
