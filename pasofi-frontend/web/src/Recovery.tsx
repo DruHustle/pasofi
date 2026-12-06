@@ -4,6 +4,14 @@ import { announceSessionChange, clearSessionSecrets, currentSession } from './se
 
 type Status = { authentication?: 'onesa'; configured: boolean; accountReference?: string; version?: number };
 type Secret = { accountReference: string; recoveryKey: string };
+// The page says what deletion does before linking out to the closure page.
+export function AccountClosure() {
+  return <section className="customer-danger-zone" aria-labelledby="account-closure-heading">
+    <h3 id="account-closure-heading">Delete your account</h3>
+    <p>Deleting your account closes it straight away and removes your account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes. If you sign in to another Onesa app with the same email and password, that login closes too.</p>
+    <a className="customer-danger-link" href="https://account.onesa.eu/account/closure" target="_blank" rel="noopener noreferrer">Delete account<span className="customer-visually-hidden"> (opens in a new tab)</span></a>
+  </section>;
+}
 export function RecoverySetup({ verifySession = currentSession }: { verifySession?: () => Promise<string> } = {}) {
   const [status, setStatus] = useState<Status | null>(null), [secret, setSecret] = useState<Secret | null>(null);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [replace, setReplace] = useState(false);
@@ -51,7 +59,7 @@ export function RecoverySetup({ verifySession = currentSession }: { verifySessio
       try { await loadStatus(); } catch { /* Keep replacement disabled until the current version is known. */ }
     } finally { if (mounted.current) setBusy(false); }
   }
-  if (status?.authentication === 'onesa') return <div className="recovery-box"><h3>Your account</h3><p>Sign in on any device to reopen the same PasoFi account.</p><a href="https://account.onesa.eu/account/closure" target="_blank" rel="noopener noreferrer">Delete your Onesa account</a></div>;
+  if (status?.authentication === 'onesa') return <AccountClosure />;
   return <div className="recovery-box" aria-busy={busy}>
     <h3>Keep your access recoverable</h3><p>Save an account reference and recovery key somewhere private. You need both to restore this account in another browser. Never send the key to support or paste it into chat.</p>
     {status?.configured && !secret && <p>Account reference: <strong>{status.accountReference}</strong></p>}
