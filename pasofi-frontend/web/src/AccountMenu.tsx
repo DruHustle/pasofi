@@ -24,7 +24,10 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const check = useRef(0), profileRevision = useRef(0);
+  const check = useRef(0), profileRevision = useRef(0), background = useRef(0);
+  // The last confirmed member email, held only while the menu is mounted.
+  const knownEmail = useRef<string | null>(null), sessionNow = useRef(session);
+  sessionNow.current = session;
   const menuId = useId();
 
   function items() { return Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []); }
@@ -35,14 +38,19 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   function toggle() {
     if (expanded) { close(); return; }
     stopStorefrontReplay();
-    setExpanded(true); setEmail(null); setError('');
-    // Check only when asked: the public Home never looks up a session on load.
+    ++background.current;
+    setExpanded(true); setEmail(session === 'member' ? knownEmail.current : null); setError('');
+    // Always confirm on open. A status found in the background opens the menu
+    // straight away; only an unknown status shows the checking state.
     const attempt = ++check.current, profile = ++profileRevision.current;
     setChecking(session === null);
     peekCustomerSession()
       .then(value => {
         if (attempt !== check.current) return;
-        if (profile === profileRevision.current) setEmail(value?.guest === false ? value.email ?? null : null);
+        if (profile === profileRevision.current) {
+          knownEmail.current = value?.guest === false ? value.email ?? null : null;
+          setEmail(knownEmail.current);
+        }
         onSession(value === null ? 'signed-out' : value.guest === true ? 'guest' : 'member');
       })
       .catch(reason => {
@@ -52,9 +60,35 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       })
       .finally(() => { if (attempt === check.current) setChecking(false); });
   }
-  useEffect(() => onCustomerProfileCleared(() => { ++profileRevision.current; setEmail(null); }), []);
-  useEffect(() => onSessionChange(() => close(false)), []);
-  useEffect(() => { if (session !== 'member') { ++check.current; setEmail(null); setChecking(false); } }, [session]);
+  useEffect(() => onCustomerProfileCleared(() => { ++profileRevision.current; knownEmail.current = null; setEmail(null); }), []);
+  useEffect(() => onSessionChange(() => { ++background.current; knownEmail.current = null; close(false); }), []);
+  useEffect(() => { if (session !== 'member') { ++check.current; knownEmail.current = null; setEmail(null); setChecking(false); } }, [session]);
+  // While the status is unknown (after a page load or a session change), look
+  // it up once in the background when the page is idle, so the menu opens
+  // already knowing it. Only a confirmed answer is used: after a failure the
+  // menu checks when it opens, as before.
+  useEffect(() => {
+    if (session !== null) return;
+    let idle: number | undefined, timer: number | undefined;
+    const run = () => {
+      if (sessionNow.current !== null) return;
+      const attempt = ++background.current, profile = profileRevision.current;
+      peekCustomerSession()
+        .then(value => {
+          if (attempt !== background.current || sessionNow.current !== null) return;
+          knownEmail.current = value?.guest === false && profile === profileRevision.current ? value.email ?? null : null;
+          onSession(value === null ? 'signed-out' : value.guest === true ? 'guest' : 'member');
+        })
+        .catch(() => { /* The menu checks again when it opens. */ });
+    };
+    if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(run, { timeout: 2000 });
+    else timer = window.setTimeout(run, 300);
+    return () => {
+      ++background.current;
+      if (idle !== undefined) cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [session]);
   useEffect(() => () => { ++check.current; }, []);
   useEffect(() => {
     if (!expanded) return;
