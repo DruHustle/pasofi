@@ -47,7 +47,23 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="pasofi.mobile.onesa.eu" android:path="/native/onesa-callback.html" />
             </intent-filter>
+            <!-- The staff receipt hands a one-use print ticket to the installed app. Android 11 and lower verify
+                 every autoVerify host together, so hotspot.pasofi.mobile.onesa.eu must serve assetlinks.json
+                 before a build with this filter is distributed. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="hotspot.pasofi.mobile.onesa.eu" android:path="/native/receipt-print.html" />
+            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".netum.ReceiptPrintActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
+            android:exported="false"
+            android:label="@string/netum_title"
+            android:theme="@style/AppTheme.ReceiptPrint" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -63,4 +79,13 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- NETUM receipt printing over Bluetooth serial. Requested only when the agent scans for a printer. -->
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <!-- Android 11 and lower require location access to discover unpaired Bluetooth devices. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 </manifest>
