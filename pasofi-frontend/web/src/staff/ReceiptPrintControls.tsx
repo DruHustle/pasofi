@@ -123,7 +123,7 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
       <button type="button" className="secondary" disabled={busy || loading} onClick={() => { setLoading(true); setFeedback(''); setRefresh(value => value + 1); }}>Refresh print status</button>
     </div>
     {feedback && <p className="feedback" role="status">{feedback}</p>}
-    {ready && !printer && !inProgress && <p>Add a printer for this outlet in Printer settings. The voucher and invoice can still be given to the customer.</p>}
+    {ready && !printer && !inProgress && <p>Add a printer for this site in Printer settings. The voucher and invoice can still be given to the customer.</p>}
     {printer && !inProgress && <div className="purchase-actions">
       <label>Receipt printer<select value={printer.id} disabled={busy} onChange={event => { setSelection(event.target.value); setConfirmReprint(null); }}>
         {available.map(item => <option key={item.id} value={item.id}>{item.name} · {item.paperWidth} mm</option>)}

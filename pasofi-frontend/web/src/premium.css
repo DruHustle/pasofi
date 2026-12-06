@@ -321,3 +321,65 @@ html{scroll-padding-top:calc(var(--pf-header-height) + 8px);scroll-padding-botto
   .pf-captive .pf-quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pf-captive .pf-quick-actions > .pf-captive-voucher-quick-action { display: none; }
 }
+
+/* Administration: one menu grouped by job, one page at a time. */
+.admin-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+.admin-menu-toggle { display: none; }
+.admin-nav { display: grid; gap: 16px; position: sticky; top: 24px; }
+.workspace .admin-nav-title { margin: 0; padding: 0 12px; font-size: 15px; }
+.admin-nav-group { display: grid; gap: 4px; }
+.admin-nav-label { padding: 0 12px 2px; color: #6a8378; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.admin-nav-items { display: grid; gap: 2px; }
+.pf-main .admin-nav-items button, .admin-nav-items button { min-height: 40px; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; color: #36564a; font-size: 14px; font-weight: 600; text-align: left; }
+.admin-nav-items button:hover { background: #f0f5f0; }
+.pf-main .admin-nav-items button.selected, .admin-nav-items button.selected { background: var(--pf-forest, #174f46); color: #fff; }
+.admin-panel, .admin-stack { min-width: 0; }
+.admin-page-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #e2ebe4; }
+.workspace .admin-page-head h3 { margin: 0 0 4px; font: 400 26px Georgia, serif; letter-spacing: -.4px; }
+.workspace .admin-page-head p { margin: 0; }
+.admin-page-head button { flex-shrink: 0; }
+.admin-panel .attention-list li { align-items: center; }
+.admin-panel .workspace-columns { align-items: start; }
+.admin-panel .inventory-list .status-pill { padding: 4px 12px; font-size: 12px; font-weight: 600; }
+.admin-panel .inventory-list .status-approved { color: #1c613b; }
+.admin-panel .inventory-list .status-pending { color: #765b22; }
+.admin-panel td .status-pill { padding: 3px 10px; margin-right: 4px; font-size: 12px; font-weight: 600; }
+.admin-panel td strong + small + .status-pill { margin-top: 6px; }
+.admin-panel .inventory-list li > button { align-self: center; flex-shrink: 0; }
+.publication-row td { background: #f6faf5; }
+.workspace .publication-confirm { max-width: 560px; gap: 10px; }
+.workspace .publication-confirm h4, .workspace .publication-confirm p { margin: 0; }
+.button-row { display: flex; flex-wrap: wrap; gap: 10px; }
+@media (min-width: 861px) {
+  .admin-panel .bundle-draft-form { max-width: none; }
+  .admin-panel .bundle-draft-form fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+  .admin-panel .bundle-draft-form fieldset > label:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 860px) {
+  .admin-layout { grid-template-columns: 1fr; gap: 14px; }
+  .pf-main .admin-menu-toggle, .admin-menu-toggle { display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 46px; }
+  .admin-nav { position: static; padding: 12px 6px; border: 1px solid #dce7df; border-radius: 12px; background: #fff; }
+  .admin-nav:not(.open), .workspace .admin-nav-title { display: none; }
+  .workspace .admin-page-head h3 { font-size: 22px; }
+}
+@media (max-width: 600px) {
+  .stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .stack-table tr { display: block; padding: 6px 0; border-bottom: 1px solid #e2ebe4; }
+  .stack-table tr:last-child { border-bottom: 0; }
+  .table-scroll .stack-table td { display: block; padding: 7px 12px; border: 0; }
+  .stack-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 3px; color: #6a8378; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+}
+
+/* Staff account: one quiet line above the work. */
+.workspace .workspace-account { gap: 8px 18px; padding: 4px 0 16px; margin-bottom: 22px; }
+.workspace .workspace-account > p { margin: 0 auto 0 0; color: #36564a; overflow-wrap: anywhere; }
+.workspace-account-actions { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.workspace .workspace-account-actions .text-button { padding: 6px 0; }
+.reauth-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin: 0 0 18px; padding: 12px 16px; background: #fff4d6; border: 1px solid #e9cf8a; border-radius: 10px; }
+.workspace .reauth-bar p { margin: 0; color: #5e4a1c; font-weight: 600; }
+
+/* Staff view: no customer menu, so the workspace uses the full width. */
+.pf-app--staff .pf-main { padding-bottom: 40px; }
+@media (min-width: 1000px) {
+  .pf-app--staff .pf-main { width: 100%; max-width: 1320px; margin-left: auto; margin-right: auto; }
+}

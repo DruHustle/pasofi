@@ -22,7 +22,7 @@ function printerStatus(printer: Printer) {
     return `Last reported ${deviceLabels[printer.deviceStatus] ?? 'device status'} · ${localDate(printer.deviceStatusAt)}`;
   }
   if (printer.lastSeenAt) return `Worker last seen ${localDate(printer.lastSeenAt)} · awaiting printer status`;
-  return 'Awaiting the outlet print worker';
+  return 'Awaiting the site print worker';
 }
 
 function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeEnabled }: {
@@ -95,7 +95,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
       if (editing) await editPrinter(editing, preferences);
       else await addPrinter(owner, { ...preferences, siteId, transport, ...(transport === 'epson_epos' ? { address: address.trim() } : {}) });
       if (current()) reset();
-      return editing ? 'Printer settings saved.' : 'Printer added to this outlet.';
+      return editing ? 'Printer settings saved.' : 'Printer added to this site.';
     });
   }
 
@@ -150,7 +150,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
       {feedback && <p className="feedback" role="status">{feedback}</p>}
       {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
-      {!loading && !printers.length && <p>No printers configured for this outlet.</p>}
+      {!loading && !printers.length && <p>No printers set up for this site yet.</p>}
       {!!printers.length && <ul className="inventory-list printer-list">
         {printers.map(printer => <li key={printer.id}>
           <div>
@@ -163,7 +163,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
             <button type="button" className="secondary" disabled={busy} onClick={() => edit(printer)}>Edit</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => perform(async () => {
               await editPrinter(printer.id, { enabled: !printer.enabled });
-              return printer.enabled ? 'Printer disconnected.' : 'Printer enabled for this outlet.';
+              return printer.enabled ? 'Printer disconnected.' : 'Printer enabled for this site.';
             })}>{printer.enabled ? 'Disconnect' : 'Connect'}</button>
             <button type="button" className="secondary" disabled={busy || !printer.enabled} onClick={() => test(printer)}>Print test receipt</button>
             {nativeEnabled && canPrintWithPasoFi(printer) && <button type="button" className="secondary"
@@ -183,8 +183,8 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
         </div>
       </div>}
       {credential && <div className="notice">
-        <p>Keep this credential private. Enter it in the outlet’s print worker. This is the only time it appears.</p>
-        <label>Outlet ID<input readOnly value={siteId} onFocus={event => event.currentTarget.select()} /></label>
+        <p>Keep this credential private. Enter it in this site’s print worker. This is the only time it appears.</p>
+        <label>Site ID<input readOnly value={siteId} onFocus={event => event.currentTarget.select()} /></label>
         <label>Printer ID<input readOnly value={credential.printerId} onFocus={event => event.currentTarget.select()} /></label>
         <label>Worker credential<input readOnly value={credential.token} autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} /></label>
         <button type="button" className="secondary" onClick={() => setCredential(null)}>Hide credential</button>
@@ -196,7 +196,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
         <fieldset disabled={busy}>
           <label>Printer name<input required maxLength={80} value={draft.name} onChange={event => update('name', event.target.value)} /></label>
           <label>Connection<select value={draft.transport} disabled={!!editing} onChange={event => update('transport', event.target.value as PrinterTransport)}>
-            <option value="system">System print dialog</option><option value="epson_epos">Epson ePOS through outlet worker</option>
+            <option value="system">System print dialog</option><option value="epson_epos">Epson ePOS through the site print worker</option>
           </select></label>
           {draft.transport === 'epson_epos' ? <label>Printer IP address<input required maxLength={15} inputMode="decimal" autoComplete="off"
             disabled={!!editing} placeholder="192.168.10.20" value={draft.address} onChange={event => update('address', event.target.value)} />
@@ -206,7 +206,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
             <option value={58}>58 mm</option><option value={80}>80 mm</option>
           </select></label>
           <label>Copies<input type="number" required min={1} max={5} value={draft.copies || ''} onChange={event => update('copies', Number(event.target.value))} /></label>
-          <label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={event => update('enabled', event.target.checked)} />Use this printer at this outlet</label>
+          <label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={event => update('enabled', event.target.checked)} />Use this printer at this site</label>
           <label className="check-label"><input type="checkbox" checked={draft.isDefault && draft.enabled} disabled={!draft.enabled} onChange={event => update('isDefault', event.target.checked)} />Default printer</label>
           <label className="check-label"><input type="checkbox" checked={draft.autoPrint} onChange={event => update('autoPrint', event.target.checked)} />Offer automatic queuing for a paid walk-in receipt when the agent opts in during the sale</label>
           {draft.autoPrint && draft.transport === 'system' && <small>Open the system print dialog from the receipt after the sale.</small>}
@@ -226,16 +226,20 @@ export default function PrinterCenter({ staff, sites, preferredSiteId, verify, r
   staff: Staff; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void; nativeEnabled?: boolean;
 }) {
   const [selected, setSelected] = useState('');
-  const outlets = staff.role === 'admin' ? sites : sites.filter(site => staff.siteIds.includes(site.id));
-  const site = outlets.find(item => item.id === (selected || preferredSiteId))
-    ?? (outlets.length === 1 ? outlets[0] : undefined);
+  // Receipts print at physical sites only; the Online location has no counter.
+  const choices = (staff.role === 'admin' ? sites : sites.filter(site => staff.siteIds.includes(site.id))).filter(site => site.kind !== 'online');
+  const site = choices.find(item => item.id === (selected || preferredSiteId))
+    ?? (choices.length === 1 ? choices[0] : undefined);
   return <div className="printer-center">
-    <label>Outlet<select value={site?.id ?? ''} onChange={event => setSelected(event.target.value)}>
-      <option value="" disabled>Choose an outlet</option>
-      {outlets.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-    </select></label>
-    {site ? <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff}
-      verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />
-      : <p>{outlets.length ? 'Choose an outlet to manage its printers and see print history.' : 'No outlets are assigned.'}</p>}
+    <section className="workspace-card form-grid printer-site-picker" aria-labelledby="printer-site-heading">
+      <h3 id="printer-site-heading">Receipt printers</h3>
+      <label>Site<select value={site?.id ?? ''} onChange={event => setSelected(event.target.value)}>
+        <option value="" disabled>Choose a site</option>
+        {choices.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
+      </select></label>
+      {!site && <p>{choices.length ? 'Choose a site to manage its printers and see print history.' : 'No sites are assigned.'}</p>}
+    </section>
+    {site && <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff}
+      verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />}
   </div>;
 }
