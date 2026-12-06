@@ -51,7 +51,9 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await page.setViewportSize({ width, height: 800 });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-  expect(state.sessionReads).toBe(0);
+  // One quiet background check (204 for a signed-out visitor), so the menu opens ready.
+  await expect.poll(() => state.sessionReads).toBe(1);
+  await expect(accountButton(page)).toHaveAttribute('data-session', 'signed-out');
 
   const rejected: string[] = [];
   page.on('response', response => { const url = new URL(response.url()); if (url.pathname.startsWith('/api/') && response.status() >= 400) rejected.push(`${response.status()} ${url.pathname}`); });
@@ -85,6 +87,40 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#home' }]);
+});
+
+test('after a page load the account menu opens straight to the signed-in account', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  await page.goto('/');
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  // The background check finishes before the menu is opened.
+  await expect(button).toHaveAttribute('data-session', 'member');
+  await expect(page.locator('.pf-avatar-status')).toHaveCount(1);
+  // Hold the menu's own confirmation: the menu must not wait for it.
+  let held!: Route;
+  await page.route('**/api/session?restore=1', route => { held = route; });
+  await button.click();
+  await expect.poll(() => !!held).toBe(true);
+  await expect(menu.getByRole('status')).toHaveText('Signed in');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'My WiFi', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
+  await expect(page.getByText('Checking your account…')).toHaveCount(0);
+  await held.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ customerId: state.customerId, guest: false, email: memberEmail }) });
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(memberEmail);
+});
+
+test('a failed background check leaves the menu to check when it opens', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  state.sessionError = 503;
+  await page.goto('/');
+  await expect.poll(() => state.sessionReads).toBe(1);
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  await expect(button).toHaveAttribute('data-session', 'unknown');
+  state.sessionError = 0;
+  await button.click();
+  await expect(menu.getByRole('status')).toHaveText('Signed in');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
 });
 
 test('account menu signup preserves the current screen and opens central registration', async ({ page }) => {
