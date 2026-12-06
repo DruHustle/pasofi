@@ -1,7 +1,7 @@
 import './policies.css';
 
-export const policyVersion = '1.1';
-export const policyUpdated = '29 November 2026';
+export const policyVersion = '1.2';
+export const policyUpdated = '6 December 2026';
 export type PolicyKind = 'terms' | 'privacy';
 type PolicySection = { title: string; paragraphs: string[]; escalation?: boolean };
 
@@ -9,6 +9,10 @@ const terms: PolicySection[] = [
   { title: 'Buying, receipts and the price', paragraphs: [
     'The cash service uses PasoFi-authorized agents. Check that sales and your chosen hotspot are available before paying. Choose the published bundle, show your private pairing code and pay the exact quoted amount. The agent confirms the cash received and your private receipt provides the voucher. Redeem it in your own account, then connect at an available hotspot.',
     'Pay only the displayed cash amount; an agent must not add an undisclosed charge. The recorded price, currency, allowance, validity and start-by date apply to your purchase. A later offer or price change does not alter those recorded terms. Keep your receipt reference. Preview bundles and simulated payments are not live offers.',
+  ] },
+  { title: 'Paying by card', paragraphs: [
+    'Where card payment is offered, Stripe collects and authenticates your card, Apple Pay or Google Pay payment. PasoFi never receives your full card number or security code. You pay the displayed amount in US dollars. Your card issuer may add its own currency conversion or foreign transaction fees, which PasoFi does not receive.',
+    'Your bundle is added only after Stripe confirms the payment to PasoFi, which can take a few moments. A completed payment screen alone does not issue a bundle. If the status stays pending, reopen the same order instead of starting a new purchase, and keep the receipt reference.',
   ] },
   { title: 'Data, validity and your devices', paragraphs: [
     'Uploads and downloads both count, including background updates and backups. One GB is 1,000,000,000 bytes. Buying or redeeming a bundle queues access; neither alone confirms that you are online. Start within 30 days of purchase, by the exact deadline on your receipt.',
@@ -22,6 +26,7 @@ const terms: PolicySection[] = [
   { title: 'Refunds, failed connections and complaints', paragraphs: [
     'Ask the selling agent or support to review a full cash refund if a bundle has never started and no data has been used. A separate supervisor checks the sale, voucher, account and pending connections before deciding. Redeeming alone does not disqualify otherwise unused access. The access must be safely withdrawable; disputed usage or a pending connection needs review first. A request is not automatic approval, and this policy adds no deadline that removes your legal rights.',
     'We do not normally refund a working, activated bundle simply because you change your mind or have data left. Failed delivery, wrong charges, duplicate payment, access failure, interruptions and disputed usage are investigated on their facts, including started or expired bundles. Give the hotspot, approximate time and receipt reference. We explain the findings and any remedy due. A recorded connection is not by itself proof that every service complaint is unfounded.',
+    'Card purchases follow the same review. An approved card refund is returned through Stripe to the original card or wallet for the amount charged and withdraws the corresponding unused access. Your card issuer decides when it appears on your statement, often within 5 to 10 business days. A card dispute opened with your bank withdraws unused access from that purchase while it is open.',
     'An approved full cash refund withdraws the voucher or corresponding allowance. The agent arranges return of the original amount in the original currency and records the cash handed back. Approval is not proof of payout. Check the amount and obtain confirmation. Do not pay again merely because an earlier purchase is still being checked. Never share a recovery key to request a refund.',
     'Call support for a complaint reference, outcome or further review and keep the receipt and replies. If the matter is unresolved or the response is unsatisfactory, you can use the regulator and consumer complaint routes below.',
   ], escalation: true },
@@ -45,6 +50,7 @@ const privacy: PolicySection[] = [
   ] },
   { title: 'Who receives information and where', paragraphs: [
     'Authorized staff and agents receive information needed for their role. The service uses Vercel web hosting and global content delivery, with proxy processing in the United States; Oracle backend hosting in Frankfurt, Germany; and encrypted Backblaze B2 backups in Amsterdam, Netherlands. Information is therefore processed outside Zimbabwe. These are current service locations, not a guarantee that all provider operations are confined to them.',
+    'If you pay by card, Stripe processes your card or wallet details, payment authentication and fraud checks under its own privacy policy. PasoFi receives the payment status, amount and payment reference, not your full card number or security code.',
     'If an enabled SMS option is selected, its delivery provider receives the destination and message. Information may also be disclosed where required by law. Contact support about the providers and handling relevant to your request.',
   ] },
   { title: 'How long information is kept', paragraphs: [
@@ -62,7 +68,7 @@ function Operator() {
 }
 function PolicyBody({ kind }: { kind: PolicyKind }) {
   return <>
-    <ul className="pasofi-policy-summary">{(kind === 'terms' ? ['Check the published price, data, validity and start-by date before paying.', 'Uploads and downloads count. One active hotspot connection per customer.', 'Keep your receipt. Refunds and connection complaints receive a review.'] : ['Account, purchase and connection information provides and protects your service.', 'Some processing takes place outside Zimbabwe. Signing out is not deletion.', 'Call support to request access, correction, deletion where applicable or a privacy review.']).map(item => <li key={item}>{item}</li>)}</ul>
+    <ul className="pasofi-policy-summary">{(kind === 'terms' ? ['Check the published price, data, validity and start-by date before paying.', 'Uploads and downloads count. One active hotspot connection per customer.', 'Keep your receipt. Cash and card refunds and connection complaints receive a review.'] : ['Account, purchase and connection information provides and protects your service.', 'Some processing takes place outside Zimbabwe. Signing out is not deletion.', 'Call support to request access, correction, deletion where applicable or a privacy review.']).map(item => <li key={item}>{item}</li>)}</ul>
     <div className="pasofi-policy-sections">{(kind === 'terms' ? terms : privacy).map(section => <details key={section.title}><summary>{section.title}</summary><div>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}{section.escalation && <p className="pasofi-policy-external"><a href="https://www.potraz.gov.zw/?page_id=514" target="_blank" rel="noopener noreferrer">POTRAZ complaints procedure (opens a new tab)</a><a href="https://www.potraz.gov.zw/?page_id=987" target="_blank" rel="noopener noreferrer">Submit a POTRAZ complaint (opens a new tab)</a>{kind === 'terms' && <a href="https://cpc.org.zw/" target="_blank" rel="noopener noreferrer">Consumer Protection Commission (opens a new tab)</a>}</p>}</div></details>)}</div>
   </>;
 }
