@@ -312,3 +312,45 @@ test('a staff callback shows its own recovery page even after a customer sign-in
   await expect(page).toHaveURL(/\/onesa-callback\.html$/);
   expect(endpoint).toBe('/api/staff/onesa/complete');
 });
+
+for (const width of [320, 1280]) test(`a guest whose Onesa login already has an account can open it at ${width}px`, async ({ page, baseURL }) => {
+  const state = 'g'.repeat(43), next = 'h'.repeat(43);
+  const authorize = 'https://portal.example.invalid/authorize?state=' + next;
+  await page.addInitScript(state => {
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: false, returnTo: '/#usage', expires: Date.now() + 300000 }));
+  }, state);
+  const starts: unknown[] = [];
+  let failStart = true;
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/onesa/complete') return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+    if (path === '/api/onesa/start') {
+      starts.push(route.request().postDataJSON());
+      if (failStart) { failStart = false; return route.fulfill({ status: 503, json: { error: 'onesa_unavailable' } }); }
+      return route.fulfill({ json: { authorizationUrl: authorize, expiresIn: 900 } });
+    }
+    return route.fulfill({ status: 500, json: { error: 'unexpected_request' } });
+  });
+  await page.route(authorize, route => route.fulfill({ contentType: 'text/html', body: '<title>Provider</title>' }));
+  await page.setViewportSize({ width, height: 760 });
+  await page.goto('/onesa-callback.html?code=fixture&state=' + state);
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  await expect(page.getByText('save its recovery details first', { exact: false })).toBeVisible();
+  const back = page.getByRole('link', { name: 'Return to PasoFi', exact: true });
+  await expect(back).toHaveAttribute('href', '/#usage');
+  const open = page.getByRole('link', { name: 'Open my PasoFi account', exact: true });
+  await expect(open).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // A failed start keeps the page usable and points to the ordinary sign-in.
+  await open.click();
+  await expect(page.getByText('Your account could not be opened from here. Return to PasoFi and choose Sign in.')).toBeVisible();
+  await open.click();
+  await expect(page).toHaveURL(authorize);
+  // The ordinary sign-in never claims the guest session.
+  expect(starts).toEqual([{ returnTo: '/#usage' }, { returnTo: '/#usage' }]);
+  // The new flow is recorded for this tab, so its callback returns to the same screen.
+  await page.goto(new URL('/favicon.svg', baseURL).href);
+  const record = JSON.parse(await page.evaluate(next => sessionStorage.getItem('pasofi-onesa-flow:' + next) ?? 'null', next));
+  expect(record).toMatchObject({ staff: false, returnTo: '/#usage' });
+  expect(record.expires).toBeGreaterThan(Date.now() + 800_000);
+});

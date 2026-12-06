@@ -44,6 +44,43 @@
     if (status) status.textContent = message;
     document.body.dataset.state = 'failed';
   }
+  // A guest cannot be merged into an Onesa login that already has its own
+  // PasoFi account. Offer that account through an ordinary sign-in, which
+  // never claims the guest: its purchases stay with the guest account.
+  function offerExistingAccount() {
+    if (!back) return;
+    const open = document.createElement('a');
+    open.href = destination;
+    open.className = 'secondary';
+    open.textContent = 'Open my PasoFi account';
+    open.addEventListener('click', async event => {
+      event.preventDefault();
+      if (open.getAttribute('aria-disabled') === 'true') return;
+      open.setAttribute('aria-disabled', 'true');
+      try {
+        const result = await fetch(apiPrefix + '/onesa/start', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnTo: customerDestination })
+        });
+        const flow = await result.json();
+        const target = new URL(flow.authorizationUrl);
+        if (!result.ok || target.protocol !== 'https:' || target.username || target.password
+          || (hotspot && (target.origin !== 'https://auth.onesa.eu' || target.pathname !== '/authorize' || target.hash))) throw Error();
+        const next = target.searchParams.get('state');
+        if (!hotspot && next && /^[A-Za-z0-9_-]{43}$/.test(next)) {
+          sessionStorage.setItem('pasofi-onesa-flow:' + next, JSON.stringify({
+            staff: false, returnTo: customerDestination, expires: Date.now() + (flow.expiresIn === 900 ? 900 : 300) * 1000,
+          }));
+        }
+        if (!hotspot) sessionStorage.setItem('pasofi-onesa-customer', '1');
+        location.assign(target.href);
+      } catch {
+        open.removeAttribute('aria-disabled');
+        if (status) status.textContent = 'Your account could not be opened from here. Return to PasoFi and choose Sign in.';
+      }
+    });
+    back.after(open);
+  }
   if (storageUnavailable && !hotspot) {
     link('/', 'Return to PasoFi');
     failure('Browser could not finish sign-in', 'Allow site storage in this browser, then return to PasoFi and start a new sign-in.');
@@ -114,7 +151,8 @@
       if (data.error === 'session_already_exists') {
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
-        failure('This sign-in is already linked to a PasoFi account', 'Your guest purchases are still available. Return to PasoFi to use them or save their recovery details.');
+        failure('You already have a PasoFi account', 'This Onesa login has its own PasoFi account, so guest purchases in this browser cannot be moved into it. Open your account to use its bundles. Bought anything here as a guest? Return to PasoFi and save its recovery details first: opening your account replaces the guest session in this browser.');
+        offerExistingAccount();
       } else if (data.error === 'guest_session_changed') {
         failure('Guest session changed', 'Return to the browser with your guest purchases before trying again.');
       } else if (!customer && data.error === 'staff_sign_in_expired') {
