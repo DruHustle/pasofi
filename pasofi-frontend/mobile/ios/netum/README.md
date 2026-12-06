@@ -29,3 +29,5 @@ Use `PasoFiNetumPrinterTransport.sharedTransport()` on the main thread. The adap
 3. Wait for `.connected`. Use `submitReceiptText(_:userConsent:)` or `submitReceiptImage(_:userConsent:)` on an explicit print action. Raster input is limited to upright images up to 384 by 2400 pixels.
 4. Treat a successful call as **submitted**. Confirm that paper emerged before recording a successful print. Automatic retries could produce duplicate receipts.
 5. Call `disconnect()` when finished. The transport waits for the SDK's disconnect event before starting a new connection. If the condition persists, reopen PasoFi before choosing another printer.
+
+The Android app prints to the same printers without the vendor SDK. See [the Android NETUM route](../../android/netum/README.md).

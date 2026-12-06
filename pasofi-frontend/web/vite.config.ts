@@ -51,6 +51,18 @@ export default defineConfig(({ mode }) => {
       name: 'pasofi-native-link-associations',
       generateBundle() {
         const ios = process.env.PASOFI_ASSOCIATED_IOS_APP_ID;
+        const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
+        const androidLinks = (value: string) => {
+          const certificates = value.split(',').map(certificate => certificate.trim().toUpperCase());
+          if (certificates.length > 5 || new Set(certificates).size !== certificates.length ||
+              !certificates.every(certificate => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(certificate))) throw Error('Invalid PasoFi Android app signing fingerprints');
+          // Android verifies the whole host; the app's manifest limits which paths it opens.
+          this.emitFile({ type: 'asset', fileName: '.well-known/assetlinks.json', source: JSON.stringify([{
+            relation: ['delegate_permission/common.handle_all_urls'], target: {
+              namespace: 'android_app', package_name: 'com.onesa.pasofi', sha256_cert_fingerprints: certificates,
+            },
+          }]) });
+        };
         if (portal === '1') {
           if (ios) {
             if (!/^[A-Z0-9]{10}\.com\.onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
@@ -58,9 +70,10 @@ export default defineConfig(({ mode }) => {
               applinks: { details: [{ appIDs: [ios], components: [{ '/': '/native/receipt-print.html' }] }] },
             }) });
           }
+          // The Android app opens /native/receipt-print.html on the hotspot host for NETUM receipt printing.
+          if (android) androidLinks(android);
           return;
         }
-        const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
         const nativeEnabled = env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true';
         if (process.env.VERCEL_ENV === 'production' && nativeEnabled && (!ios || !android)) {
           throw Error('A production web build with native customer access requires PASOFI_ASSOCIATED_IOS_APP_ID and PASOFI_ANDROID_APP_LINK_CERT_SHA256');
@@ -72,16 +85,7 @@ export default defineConfig(({ mode }) => {
             webcredentials: { apps: [ios] },
           }) });
         }
-        if (android) {
-          const certificates = android.split(',').map(value => value.trim().toUpperCase());
-          if (certificates.length > 5 || new Set(certificates).size !== certificates.length ||
-              !certificates.every(value => /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value))) throw Error('Invalid PasoFi Android app signing fingerprints');
-          this.emitFile({ type: 'asset', fileName: '.well-known/assetlinks.json', source: JSON.stringify([{
-            relation: ['delegate_permission/common.handle_all_urls'], target: {
-              namespace: 'android_app', package_name: 'com.onesa.pasofi', sha256_cert_fingerprints: certificates,
-            },
-          }]) });
-        }
+        if (android) androidLinks(android);
       },
     }, {
       name: 'pasofi-hotspot-build-marker',
