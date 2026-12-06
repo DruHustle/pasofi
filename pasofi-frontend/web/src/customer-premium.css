@@ -458,3 +458,27 @@
 .customer-workspace,.pf-workspace-loading{min-height:calc(100dvh - var(--pf-header-height,72px))}
 /* History keeps its cards in the workspace flow; the wrapper only hides them while the account check runs. */
 .customer-history-body{display:contents}.customer-history-body[hidden]{display:none}
+
+/* Account page: who you are, shortcuts, a quiet sign out, then the destructive action set apart. */
+.customer-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.customer-workspace[data-screen="recovery"] .customer-profile-card,
+.customer-workspace[data-screen="recovery"] .recovery-box,
+.customer-workspace[data-screen="recovery"] .customer-account-links,
+.customer-workspace[data-screen="recovery"] .customer-danger-zone{max-width:720px}
+.customer-workspace .customer-profile-card h3{font-size:19px;line-height:1.35;overflow-wrap:anywhere}
+.customer-workspace .customer-profile-card .customer-profile-email{margin:0}
+.customer-workspace .customer-account-links{margin:18px 0}
+.customer-workspace .customer-account-links ul{list-style:none;margin:0;padding:0;border:1px solid #dae3da;border-radius:18px;background:#fff;overflow:hidden}
+.customer-workspace .customer-account-links li+li{border-top:1px solid #e6ede8}
+.customer-workspace .customer-account-links li>button,
+.customer-workspace .customer-account-links li>a{display:flex;align-items:center;gap:14px;width:100%;min-height:56px;margin:0;padding:12px 18px;border:0;border-radius:0;background:transparent;color:#103c35;font:inherit;font-size:15px;font-weight:600;text-align:left;text-decoration:none;box-shadow:none}
+.customer-workspace .customer-account-links li>button:hover,
+.customer-workspace .customer-account-links li>a:hover{background:#f3f7ff}
+.customer-workspace .customer-account-links li>*>svg:first-child{flex-shrink:0;color:#0070f2}
+.customer-workspace .customer-account-links li>*>span{flex:1}
+.customer-workspace .customer-account-links li>*>svg:last-child{flex-shrink:0;width:18px;height:18px;color:#7b8f86}
+.customer-workspace .customer-account-signout{display:flex;justify-content:center;width:100%;max-width:720px;margin:4px 0 28px}
+.customer-workspace .customer-danger-zone{margin-bottom:8px;padding:20px;border:1px solid #efd3cd;border-radius:18px;background:#fffaf9}
+.customer-workspace .customer-danger-zone h3{margin:0 0 6px;color:#8c2f22;font-size:16px}
+.customer-workspace .customer-danger-zone p{margin:0 0 12px;color:#4d5f58;font-size:13px;line-height:1.6}
+.customer-workspace .customer-danger-zone .customer-danger-link{color:#a3321f;font-size:14px;font-weight:600;text-underline-offset:3px}

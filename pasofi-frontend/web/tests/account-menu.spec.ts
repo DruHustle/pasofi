@@ -113,10 +113,18 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await menu.getByRole('menuitem', { name: 'Account & devices' }).click();
   await expect(page).toHaveURL(/#account$/);
   const profile = page.locator('.customer-profile-card');
-  await expect(profile.getByRole('heading', { name: 'Your PasoFi account' })).toBeVisible();
+  await expect(profile.getByRole('heading', { name: state.email, exact: true })).toBeVisible();
   await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
-  await expect(profile.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(page.getByText(/Onesa account|single sign-on/i)).toHaveCount(0);
   await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
+  await expect(page.getByRole('navigation', { name: 'Account sections' }).getByRole('button')).toHaveText(['Profile', 'Usage', 'Wi-Fi']);
+  await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  // Sign out comes after the shortcuts, and account deletion is set apart below it.
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  const closure = page.getByRole('region', { name: 'Delete your account' });
+  await expect(signOut).toBeVisible();
+  await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
+  expect((await signOut.boundingBox())!.y).toBeLessThan((await closure.boundingBox())!.y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(await profile.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(state.email);
@@ -162,7 +170,9 @@ test('a browser customer can cancel purchase removal or sign in and keep purchas
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Remove purchases from this browser…' }).click();
   await expect(page).toHaveURL(/#account$/);
-  await expect(page.locator('.customer-profile-card').getByText('Not signed in · purchases saved in this browser', { exact: true })).toBeVisible();
+  await expect(page.getByText('Have purchases in this browser? Keep them when you sign in.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Remove purchases from this browser' })).toBeVisible();
   await expect(page.locator('.customer-profile-email')).toHaveCount(0);
   const removePurchases = page.getByRole('button', { name: 'Remove purchases from this browser…', exact: true });
   const confirmRemoval = page.getByRole('button', { name: 'Remove from this browser', exact: true });
