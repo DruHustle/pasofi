@@ -1,5 +1,5 @@
 import { api, ApiError } from '../api';
-import { finishMutation, messageFor, mutationIntent } from '../business';
+import { finishMutation, messageFor, mutationIntent, type Capabilities } from '../business';
 import type { Receipt, Sale } from './AgentWorkspace';
 import { printThermalReceipt, systemPrintBusy } from './ThermalReceipt';
 
@@ -50,10 +50,26 @@ export const cashReceiptPaid = (sale: Sale) => sale.payment?.method === 'cash' &
   && !!sale.payment.confirmedAt;
 export const printEligible = (sale: Sale) => sale.delivery === 'paper' && cashReceiptPaid(sale);
 
+export type NativePrintPlatform = 'ios' | 'android';
+
+/** Devices with a PasoFi app that can take a receipt link and print it on a NETUM printer over Bluetooth. */
+export function nativePrintPlatform(): NativePrintPlatform | null {
+  if (/\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  const hints = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+  if (/\bAndroid\b/.test(navigator.userAgent) || hints?.platform === 'Android') return 'android';
+  return null;
+}
+
+/** The server enables each app separately, because the Android app ships and verifies its link apart from iOS. */
+export function nativeReceiptRoute(capabilities: Pick<Capabilities, 'nativeReceiptPrinting' | 'nativeReceiptPrintingAndroid'> | null | undefined) {
+  if (capabilities?.nativeReceiptPrinting !== true) return false;
+  const platform = nativePrintPlatform();
+  return platform === 'ios' || (platform === 'android' && capabilities.nativeReceiptPrintingAndroid === true);
+}
+
 export function canPrintWithPasoFi(printer: Pick<Printer, 'transport' | 'paperWidth'>) {
-  const ios = /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return ios && printer.transport === 'system' && printer.paperWidth === 58;
+  return nativePrintPlatform() !== null && printer.transport === 'system' && printer.paperWidth === 58;
 }
 
 export const printStatus = {

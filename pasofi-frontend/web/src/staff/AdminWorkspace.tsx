@@ -11,6 +11,7 @@ import HotspotConnections from './HotspotConnections';
 import SalesHistory from './SalesHistory';
 import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
+import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
 
@@ -216,7 +217,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     </div>}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
     {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
-      && <PrinterCenter staff={staff} sites={sites} verify={verify} nativeEnabled={capabilities.nativeReceiptPrinting === true} />}
+      && <PrinterCenter staff={staff} sites={sites} verify={verify} nativeEnabled={nativeReceiptRoute(capabilities)} />}
     {tab === 'network' && <><HotspotConnections key={`${staff.staffId}:${staff.version}`} /><NetworkReviews staff={staff} /></>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
     {tab === 'audit' && <section className="workspace-card"><div className="workspace-section-head"><h3>Staff access decisions</h3><button className="secondary" disabled={busy} onClick={() => audit()}>Refresh audit history</button></div>{events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{event.action.replace(/_/g, ' ')} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}{auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older audit entries</button>}</section>}

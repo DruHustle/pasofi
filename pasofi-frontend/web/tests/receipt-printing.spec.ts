@@ -33,7 +33,7 @@ const receipt: Receipt = {
 
 const nativeTicket = 't'.repeat(43);
 
-async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean; native?: boolean } = {}) {
+async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean; native?: boolean; android?: boolean } = {}) {
   const printer: Printer = {
     id: printerId, siteId: site.id, name: 'Test printer', transport: 'system', address: null,
     paperWidth: 58, copies: 1, autoPrint: false, isDefault: true, enabled: true,
@@ -79,7 +79,7 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
   await page.route('**/api/**', route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname, method = request.method();
     const send = (json: unknown, status = 200) => route.fulfill({ json, status });
-    if (path === '/api/capabilities') return send({ ...capabilities, nativeReceiptPrinting: options.native === true });
+    if (path === '/api/capabilities') return send({ ...capabilities, nativeReceiptPrinting: options.native === true, nativeReceiptPrintingAndroid: options.android === true });
     if (path === '/api/staff/session') return send(staff);
     if (path === '/api/staff/sites' || path === '/api/sites') return send({ sites: [site] });
     if (path === '/api/bundles') return send({ products: [{ id: 'flex', byte_limit: '5000000000', price_minor: 100, currency: 'USD', validity_seconds: 604800 }] });
@@ -243,6 +243,36 @@ test.describe('iOS receipt handoff', () => {
     expect(state.actions).toEqual(['sale', 'queue', 'native-handoff']);
     expect(state.outcomes).toEqual([]);
     await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue(voucherCode);
+  });
+
+  test('the separate Android gate does not change iOS', async ({ page }) => {
+    await setup(page, {}, { native: true, android: false });
+    await confirmPaperSale(page);
+    await expect(page.getByRole('button', { name: 'Print with PasoFi', exact: true })).toBeVisible();
+  });
+});
+
+test.describe('Android receipt handoff', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 15; SM-X210) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36' });
+
+  test('a paid 58 mm receipt opens the verified PasoFi App Link when the Android app is enabled', async ({ page }) => {
+    const state = await setup(page, {}, { native: true, android: true });
+    await confirmPaperSale(page);
+    expect(state.actions).toEqual(['sale']);
+    await page.getByRole('button', { name: 'Print with PasoFi', exact: true }).click();
+    const link = page.getByRole('link', { name: 'Open PasoFi to print', exact: true });
+    await expect(link).toHaveAttribute('href', `https://hotspot.pasofi.mobile.onesa.eu/native/receipt-print.html#ticket=${nativeTicket}`);
+    await expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(state.actions).toEqual(['sale', 'queue', 'native-handoff']);
+    expect(state.outcomes).toEqual([]);
+  });
+
+  test('Android keeps the browser print path until its own gate is on', async ({ page }) => {
+    const state = await setup(page, {}, { native: true, android: false });
+    await confirmPaperSale(page);
+    await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Print with PasoFi', exact: true })).toHaveCount(0);
+    expect(state.actions).toEqual(['sale']);
   });
 });
 
