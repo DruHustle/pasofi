@@ -303,13 +303,13 @@ test('administrators can reconcile recorded commission with the agent and sale r
   await mock(page, async (route, path) => {
     if (path === '/api/staff/session') { await json(route, staff('admin')); return true; }
     if (path === '/api/staff/users') { await json(route, { users: [staff('admin'), staff('agent', 'approved', agentId)], nextCursor: null }); return true; }
-    if (path === '/api/admin/bundles') { await json(route, { products: [] }); return true; }
+    if (path === '/api/admin/bundles') { await json(route, { products: [{ ...product, published: false }] }); return true; }
     if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
     if (path === '/api/staff/sales') { await json(route, { sales: [{ ...sale(), agentId, priceMinor: 50, commissionMinor: 2, commissionBps: 500, simulation: false }], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
   await openStaff(page);
-  await page.getByRole('button', { name: 'Sales and delivery', exact: true }).click();
+  await page.getByRole('button', { name: 'Sales', exact: true }).click();
   const row = page.getByRole('row').filter({ hasText: saleId });
   await expect(row).toContainText(agentId);
   await expect(row).toContainText('agent member');
@@ -317,8 +317,16 @@ test('administrators can reconcile recorded commission with the agent and sale r
   await expect(row).toContainText('0.02');
   await expect(row.getByRole('button', { name: 'View private receipt' })).toBeVisible();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Bundle catalogue', exact: true }).click();
-  await expect(page.getByLabel('Publication reason')).toHaveAccessibleDescription('Enter a reason of at least 10 characters to enable the publication buttons.');
+  await page.getByRole('button', { name: 'Bundles', exact: true }).click();
+  await expect(page.getByLabel('Publication reason')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Publish flex', exact: true }).click();
+  await expect(page.getByLabel('Publication reason')).toHaveAccessibleDescription('At least 10 characters. It is saved in the audit history.');
+  await expect(page.getByLabel('Publication reason')).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Publish bundle', exact: true })).toBeDisabled();
+  await page.getByLabel('Publication reason').fill('Ready for customers');
+  await expect(page.getByRole('button', { name: 'Publish bundle', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByLabel('Publication reason')).toHaveCount(0);
 });
 
 test('administrator can refresh, view and clear reported hotspot connections', async ({ page }) => {
@@ -333,7 +341,12 @@ test('administrator can refresh, view and clear reported hotspot connections', a
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin');
-  await page.getByRole('button', { name: 'Network reviews', exact: true }).click();
+  const menu = page.getByRole('button', { name: 'Menu · Overview', exact: true });
+  await expect(menu).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Wi-Fi sessions', exact: true })).toBeHidden();
+  await menu.click();
+  await page.getByRole('button', { name: 'Wi-Fi sessions', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Menu · Wi-Fi sessions', exact: true })).toHaveAttribute('aria-expanded', 'false');
   const connections = page.getByRole('region', { name: 'Hotspot connections' });
   await expect(connections.getByRole('list', { name: 'Open hotspot connections' })).toContainText(site.name);
   await expect(connections.getByText('Recent accounting', { exact: true })).toBeVisible();
@@ -353,10 +366,10 @@ test('administrator approval uses the reviewed version and allocation excludes u
     if (path === '/api/admin/inventory/allocations' && method === 'POST') { allocation = route.request().postDataJSON(); expect(route.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/); await json(route, { allocated: true }, 201); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
+  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
   await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible();
   expect(decision).toEqual({ expectedVersion: 1, status: 'approved', role: 'agent', siteIds: [siteId], reason: 'Verified staff application and assigned site' });
-  await page.getByRole('button', { name: 'Inventory', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
+  await page.getByRole('button', { name: 'Agent stock', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true }).locator('option')).toHaveCount(2); await expect(page.getByLabel('Reason', { exact: true })).toHaveAttribute('minlength', '10'); await page.getByLabel('Quantity').fill('3'); await page.getByLabel('Reason', { exact: true }).fill('Three bundles for the reviewed pilot'); await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
   expect(allocation).toEqual({ agentId, bundleId: 'flex', quantity: 3, reason: 'Three bundles for the reviewed pilot' });
 });
@@ -625,11 +638,11 @@ test('managed staff can be approved when unrelated commerce reads fail', async (
       decided = true; await json(route, { ...staff('agent', 'approved', agentId), mfaEnrolled: false, managedSignIn: true, version: 2 }); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Review access' }).click();
+  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click();
   await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Reviewed assigned-site agent application');
   await page.getByRole('button', { name: 'Save staff decision' }).click(); await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible(); expect(decided).toBe(true);
-  await page.getByRole('button', { name: 'Bundle catalogue', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Bundle catalogue could not be loaded.');
+  await page.getByRole('button', { name: 'Bundles', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Bundles could not be loaded.');
   await expect(page.getByRole('button', { name: 'Retry unavailable sections' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Save draft bundle' })).toHaveCount(0);
 });
@@ -649,14 +662,14 @@ test('paused commerce allows administrator onboarding and stock preparation with
     }
     return false;
   });
-  await openStaff(page);
+  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Onboard your agents' })).toBeVisible();
   await expect(page.getByLabel('Agent application link')).toHaveValue(new URL('/#staff?apply=1', page.url()).href);
-  await page.getByRole('button', { name: 'Bundle catalogue', exact: true }).click();
+  await page.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByLabel('Unique version ID').fill('review-draft'); await page.getByRole('combobox', { name: 'Currency', exact: true }).selectOption('ZWG'); await page.getByLabel('Price', { exact: true }).fill('1.50'); await page.getByLabel('Data allowance in GB').fill('3'); await page.getByLabel('Validity in days').fill('2'); await page.getByLabel('Reason', { exact: true }).fill('Prepare reviewed draft before launch');
   await page.getByRole('button', { name: 'Save draft bundle' }).click(); await expect(page.getByText('A new draft bundle version is saved.', { exact: false })).toBeVisible();
   expect(draft).toEqual({ id: 'review-draft', priceMinor: 150, currency: 'ZWG', byteLimit: '3000000000', validitySeconds: 172800, published: false, reason: 'Prepare reviewed draft before launch' });
-  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await page.getByRole('button', { name: 'Agent stock', exact: true }).click();
   await expect(page.getByText('Customer sales are paused.', { exact: false })).toBeVisible();
   await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
   await page.getByLabel('Quantity', { exact: true }).fill('5'); await page.getByLabel('Reason', { exact: true }).fill('Prepare chosen agent before launch');
@@ -786,7 +799,7 @@ test('allocation rollbacks permit correction while legacy rejection and lost res
     }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await openStaff(page); await page.getByRole('button', { name: 'Agent stock', exact: true }).click();
   await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex'); await page.getByLabel('Reason', { exact: true }).fill('Allocate reviewed stock to assigned site');
   await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('The selected agent is no longer approved', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':allocation')))).toEqual([]);
@@ -811,7 +824,7 @@ test('administrator must confirm identity verification before recovering another
     }
     return false;
   });
-  await openStaff(page);
+  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click();
   await page.getByRole('button', { name: 'Review access' }).click();
   await page.getByLabel('Decision').selectOption('recover_mfa');
   await page.getByLabel('Reason', { exact: true }).fill('Verified identity by independent process');
@@ -1039,7 +1052,7 @@ test('production staff invitations and requests can be managed from PasoFi admin
     return true;
   });
 
-  await page.goto('/admin');
+  await page.goto('/admin'); await page.getByRole('button', { name: 'Team', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Staff invitations and requests' })).toBeVisible();
   await page.getByLabel('Seller email').fill('new-agent@example.test');
   await page.getByRole('button', { name: 'Create seller invitation' }).click();
