@@ -31,16 +31,23 @@ async function setup(page:Page,{capable=true,version='1',role='admin',patch}:{ca
  });
  return state;
 }
-async function openSites(page:Page){await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await page.getByRole('button',{name:'Sites',exact:true}).click();await expect(page.getByRole('heading',{name:'Sales locations',exact:true})).toBeVisible();}
+async function openAdminPage(page:Page,name:string){await expect(page.locator('#admin-nav')).toBeAttached();const menu=page.getByRole('button',{name:/^Menu · /});if(await menu.isVisible())await menu.click();await page.getByRole('button',{name,exact:true}).click();}
+async function openSites(page:Page){await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await openAdminPage(page,'Sites');await expect(page.getByRole('heading',{name:'Sales locations',exact:true})).toBeVisible();}
 
-test('PasoFi Admin offers purchase status and sales-location controls together',async({page})=>{
+test('PasoFi Admin opens on Overview with purchase status, and Sites holds the sales-location controls',async({page})=>{
  const state=await setup(page);
  await page.setViewportSize({width:390,height:844});
  await page.goto('/admin');
- await page.getByRole('button',{name:'Purchases',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Overview',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Menu · Overview',exact:true})).toHaveAttribute('aria-expanded','false');
+ await expect(page.getByRole('button',{name:'Overview',exact:true,includeHidden:true})).toHaveAttribute('aria-current','page');
  const availability=page.getByRole('region',{name:'Purchase availability'});
  await expect(availability.getByText('Cash vouchers',{exact:true})).toBeVisible();
  await expect(availability.getByText('Paused',{exact:true})).toHaveCount(5);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+ await openAdminPage(page,'Sites');
+ await expect(page.getByRole('button',{name:'Sites',exact:true,includeHidden:true})).toHaveAttribute('aria-current','page');
+ await expect(page.getByRole('heading',{name:'Sites',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Review sales status for Reviewed sales location'})).toBeEnabled();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
  expect(state.patches).toHaveLength(0);
@@ -83,7 +90,7 @@ test('lost status response restores its exact key and refreshes a later decision
  await page.getByRole('button',{name:'Pause new sales',exact:true}).click();
  await expect(page.getByText('The saved decision remains available;', {exact:false})).toBeVisible();
  state.site={...state.site,enabled:true,version:'3'};
- await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await page.getByRole('button',{name:'Sites',exact:true}).click();
+ await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAdminPage(page,'Sites');
  await expect(page.getByText('Saved decision: pause new sales.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:`Review sales status for ${longLocationName}`})).toBeDisabled();
  await page.getByRole('button',{name:'Retry saved sales location decision'}).click();await expect(page.getByText('Saved sales location decision recovered.',{exact:false})).toBeVisible();await expect(page.getByText('New sales enabled',{exact:true})).toBeVisible();
  expect(state.patches).toHaveLength(2);expect(state.patches[0]).toEqual(state.patches[1]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
