@@ -49,7 +49,7 @@ export default function PrintHistory({ siteId, printers, refreshVersion, request
     </div>
     {feedback && <p className="feedback" role="status">{feedback}</p>}
     {loading && !jobs.length && <p role="status">Loading print history…</p>}
-    {!loading && !jobs.length && !feedback && <p>No print jobs for this outlet.</p>}
+    {!loading && !jobs.length && !feedback && <p>No print jobs for this site yet.</p>}
     {jobs.length > 0 && <div className="table-scroll"><table>
       <thead><tr><th>Receipt</th><th>Payment</th><th>Printer</th><th>Status</th><th>Requested by</th><th>Times</th></tr></thead>
       <tbody>{jobs.map(job => <tr key={job.id}>

@@ -12,7 +12,10 @@
 
 .printer-settings summary { cursor: pointer; font-weight: 700; }
 .printer-center { display: grid; gap: 12px; margin-block-start: 12px; }
-.printer-center > label { display: grid; gap: 6px; max-width: 24rem; }
+.printer-center > .printer-site-picker { gap: 10px; margin-bottom: 0; }
+.printer-site-picker h3 { margin: 0; }
+.printer-site-picker label { max-width: 24rem; }
+.printer-site-picker p { margin: 0; color: #5b746a; font-size: 14px; }
 .printer-list li { flex-wrap: wrap; }
 .printer-list li > div { min-width: 0; overflow-wrap: anywhere; }
 .receipt-print-controls { margin-top: 16px; padding-top: 12px; border-top: 1px solid #d8e6dd; }

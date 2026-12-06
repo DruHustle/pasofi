@@ -171,7 +171,7 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
   const state = await setup(page, {}, { printer: false });
   await page.setViewportSize({ width: 320, height: 800 });
   await confirmPaperSale(page);
-  await expect(page.getByText('Add a printer for this outlet', { exact: false })).toBeVisible();
+  await expect(page.getByText('Add a printer for this site', { exact: false })).toBeVisible();
   const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
   const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
   const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
@@ -266,7 +266,7 @@ test('a configured Epson printer still needs explicit opt-in for this sale', asy
 test('per-sale opt-in queues an Epson job only after payment and leaves the browser quiet', async ({ page }) => {
   const state = await setup(page, { paperWidth: 80, transport: 'epson_epos', autoPrint: true, address: '192.168.10.20' });
   await confirmPaperSale(page, true);
-  await expect(page.getByText('Queued for the outlet printer.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Queued for the site printer.', { exact: false })).toBeVisible();
   expect(state.actions).toEqual(['sale', 'queue']);
   await expect(page.locator('body')).not.toHaveAttribute('data-printed', /./);
 });
@@ -276,12 +276,12 @@ test('printer setup defaults off and a test receipt contains no voucher', async 
   await page.goto('/admin');
   await page.getByText('Printer settings', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Use this printer at this outlet' })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).not.toBeChecked();
   await expect(page.getByLabel('Paper width')).toHaveValue('58');
   await page.getByLabel('Printer name').fill('New desktop printer');
   await page.getByLabel('Paper width').selectOption('80');
   await page.getByLabel('Copies', { exact: true }).fill('2');
-  await page.getByRole('checkbox', { name: 'Use this printer at this outlet' }).check();
+  await page.getByRole('checkbox', { name: 'Use this printer at this site' }).check();
   await page.getByRole('button', { name: 'Add printer' }).click();
   await page.getByRole('button', { name: 'Print test receipt' }).click();
   await expect.poll(() => state.outcomes.length).toBe(1);
