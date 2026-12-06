@@ -65,8 +65,9 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   useEffect(() => { if (session !== 'member') { ++check.current; knownEmail.current = null; setEmail(null); setChecking(false); } }, [session]);
   // While the status is unknown (after a page load or a session change), look
   // it up once in the background when the page is idle, so the menu opens
-  // already knowing it. Only a confirmed answer is used: after a failure the
-  // menu checks when it opens, as before.
+  // already knowing it. Only a confirmed answer is used: a 401 (such as a
+  // sign-in that has run out) means signed out, as when the menu opens; after
+  // any other failure the menu checks when it opens, as before.
   useEffect(() => {
     if (session !== null) return;
     let idle: number | undefined, timer: number | undefined;
@@ -79,7 +80,10 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
           knownEmail.current = value?.guest === false && profile === profileRevision.current ? value.email ?? null : null;
           onSession(value === null ? 'signed-out' : value.guest === true ? 'guest' : 'member');
         })
-        .catch(() => { /* The menu checks again when it opens. */ });
+        .catch(reason => {
+          if (attempt !== background.current || sessionNow.current !== null) return;
+          if (reason instanceof ApiError && reason.status === 401) { knownEmail.current = null; onSession('signed-out'); }
+        });
     };
     if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(run, { timeout: 2000 });
     else timer = window.setTimeout(run, 300);
