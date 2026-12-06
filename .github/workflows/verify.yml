@@ -55,6 +55,8 @@ jobs:
             pasofi-backend/services/*/package-lock.json
             pasofi-frontend/web/package-lock.json
             pasofi-frontend/mobile/package-lock.json
+      - name: Verify qualification runner contract
+        run: node --test pasofi-backend/local-tools/qualification-runners.test.mjs
       - name: Initialize the five disposable databases
         run: docker exec -i '${{ job.services.postgres.id }}' psql -v ON_ERROR_STOP=1 -U pamofi_test_bootstrap -d postgres < pasofi-backend/infra/postgres/init.sql
       - name: Install independent locked dependencies
@@ -191,7 +193,7 @@ jobs:
 
   mac-deployment:
     name: Verify Mac deployment launcher
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-15"') }}
     timeout-minutes: 10
     steps:
       - name: Check out source
