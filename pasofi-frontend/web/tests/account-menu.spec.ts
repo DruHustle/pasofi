@@ -267,4 +267,9 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();
   expect(state.redemptions).toEqual(['ABCDEFGH2345']);
+  // The confirmation belongs to the screen it was shown on; another screen does not repeat it.
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Redeem a voucher' }).click();
+  await expect(page).toHaveURL(/#voucher$/);
+  await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toHaveCount(0);
 });
