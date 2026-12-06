@@ -6,7 +6,7 @@ import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
 import { authenticateWithAppleBrowser } from './native-api';
 
-export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void }) {
+export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean }) {
   const [available, setAvailable] = useState(false), [loading, setLoading] = useState(true);
   const [native,setNative] = useState<NativeRegistration | null>(null);
   const platform=nativePlatform();
@@ -33,7 +33,10 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     usedRegistration();
     void openBrowser(false);
   },[resumeRegistration,available,direct,loading]);
-  async function openBrowser(reauthenticate: boolean, browserMode?: 'system') {
+  // PasoFi's own login creates accounts on its own sign-in page.
+  const ownLogin = Boolean(native?.connection);
+  const [creating, setCreating] = useState(signUp);
+  async function openBrowser(reauthenticate: boolean, browserMode?: 'system', create = creating && ownLogin) {
     if (busy || !available || !mobileApiOrigin || !direct || !native || !platform || (browserMode && !canUseSystemBrowser)) return;
     setBusy(true); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
     let transaction: string | null = null;
@@ -41,7 +44,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       if (transaction && sessionStorage.getItem(flowKey) === transaction) sessionStorage.removeItem(flowKey);
     };
     try {
-      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, appSession: platform === 'ios' && browserMode !== 'system'});
+      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, signUp: create, appSession: platform === 'ios' && browserMode !== 'system'});
       transaction = sessionStorage.getItem(flowKey);
       if (platform === 'ios') {
         const result = await authenticateWithAppleBrowser(mobileApiOrigin, url, browserMode);
@@ -62,12 +65,17 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     finally { setBusy(false); }
   }
   return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
-    <div className="purchase-head"><h2 id="onesa-app-heading">Sign in</h2><button className="close-button" onClick={close} aria-label="Close sign-in">×</button></div>
+    <div className="purchase-head"><h2 id="onesa-app-heading">{creating && ownLogin ? 'Create your PasoFi account' : 'Sign in'}</h2><button className="close-button" onClick={close} aria-label={creating && ownLogin ? 'Close sign-up' : 'Close sign-in'}>×</button></div>
     {loading ? <p role="status">Preparing sign-in…</p> : !available || !direct
       ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>Retry app sign-in</button></>
-      : <><p>PasoFi will reopen this screen when you sign in.</p>
-        <button className="primary" disabled={busy} onClick={() => openBrowser(true)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button></>}
+      : creating && ownLogin
+        ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.</p>
+          <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{busy ? 'Opening sign-up…' : 'Create account'}</button>
+          <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(false); setMessage(''); }}>Sign in</button></p></>
+        : <><p>PasoFi will reopen this screen when you sign in.</p>
+          <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button>
+          {ownLogin && <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Create an account</button></p>}</>}
     {message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Open secure sign-in in browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

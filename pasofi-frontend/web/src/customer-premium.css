@@ -482,3 +482,5 @@
 .customer-workspace .customer-danger-zone h3{margin:0 0 6px;color:#8c2f22;font-size:16px}
 .customer-workspace .customer-danger-zone p{margin:0 0 12px;color:#4d5f58;font-size:13px;line-height:1.6}
 .customer-workspace .customer-danger-zone .customer-danger-link{color:#a3321f;font-size:14px;font-weight:600;text-underline-offset:3px}
+.customer-workspace .customer-danger-zone .customer-danger-button{color:#a3321f;border-color:#e6b8ae}
+.customer-workspace .customer-danger-zone .customer-danger-button:hover:not(:disabled){background:#fdeeea;border-color:#a3321f}

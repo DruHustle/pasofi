@@ -16,7 +16,7 @@ import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
-import { followOnesaLogout } from './onesa-browser-logout';
+import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import './customer-premium.css';
 import './customer-voucher.css';
 
@@ -67,7 +67,7 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onAccountDeleted, onNavigate, onBuyData }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
@@ -781,7 +781,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         {!guestSession ? <>
           <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
           {/* Shows account deletion for a signed-in login, or the recovery key for an older key-based account. */}
-          <RecoverySetup verifySession={identity} />
+          <RecoverySetup verifySession={identity} onAccountDeleted={result => {
+            invalidateAccount();
+            if (onAccountDeleted) onAccountDeleted(result); else { close(); followOnesaLogout(result); }
+          }} />
         </> : <section className="customer-danger-zone" aria-labelledby="remove-purchases-heading">
           <h3 id="remove-purchases-heading">Remove purchases from this browser</h3>
           {signout ? <><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></>

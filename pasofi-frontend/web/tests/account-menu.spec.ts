@@ -7,7 +7,8 @@ const memberEmail = 'member@example.invalid';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
-  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[] };
+  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[],
+    closure: undefined as 'in-app' | 'onesa-account' | undefined, closeRequests: [] as unknown[], closeStatus: 200 };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method();
     switch (url.pathname) {
@@ -25,7 +26,11 @@ async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
         if (state.sessionError) return json(route, { error: 'temporarily_unavailable' }, state.sessionError);
         if (state.session === 'signed-out') return url.searchParams.get('restore') === '1' ? route.fulfill({ status: 204 }) : json(route, { error: 'not_authenticated' }, 401);
         return json(route, { customerId: state.customerId, guest: state.session === 'guest', email: state.email });
-      case '/api/recovery/status': return json(route, state.session === 'member' ? { authentication: 'onesa', configured: false } : { configured: false });
+      case '/api/recovery/status': return json(route, state.session === 'member' ? { authentication: 'onesa', configured: false, ...(state.closure ? { closure: state.closure } : {}) } : { configured: false });
+      case '/api/onesa/close-account':
+        state.closeRequests.push(route.request().postDataJSON());
+        if (state.closeStatus !== 200) return json(route, { error: 'closure_unavailable' }, state.closeStatus);
+        return json(route, { closed: true, loginRemoved: true });
       case '/api/access': return json(route, { customerId: state.customerId, entitlements: [], hasMore: false, nextOffset: null });
       // Usage agrees with the session; a 401 here would sign out a valid session.
       case '/api/usage': return state.session === 'signed-out' ? json(route, { error: 'not_authenticated' }, 401)
@@ -282,4 +287,51 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   await page.getByRole('menuitem', { name: 'Redeem a voucher' }).click();
   await expect(page).toHaveURL(/#voucher$/);
   await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toHaveCount(0);
+});
+
+test('a member with a PasoFi login deletes their account in the app after confirming', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  state.closure = 'in-app';
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/');
+  await accountButton(page).click();
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account & devices' }).click();
+  const closure = page.getByRole('region', { name: 'Delete your account' });
+  await expect(closure.getByRole('link')).toHaveCount(0);
+  await expect(closure).not.toContainText('Onesa');
+  await closure.getByRole('button', { name: 'Delete account…' }).click();
+  await expect(closure.getByText('Delete your PasoFi account? This cannot be undone.')).toBeVisible();
+  await closure.getByRole('button', { name: 'Keep my account' }).click();
+  await expect(closure.getByRole('button', { name: 'Delete account…' })).toBeVisible();
+  expect(state.closeRequests).toEqual([]);
+
+  // A failed attempt changes nothing and says so.
+  state.closeStatus = 503;
+  await closure.getByRole('button', { name: 'Delete account…' }).click();
+  await closure.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(closure.getByRole('alert')).toHaveText('Your account could not be deleted right now. Nothing was changed. Check your connection and try again.');
+  expect(state.deletes).toBe(0);
+
+  state.closeStatus = 200;
+  await closure.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Your PasoFi account has been deleted and you are signed out.' })).toBeVisible();
+  await expect(page).toHaveURL(/\/(#home)?$/);
+  await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  await expect(accountButton(page)).toHaveAttribute('data-session', 'signed-out');
+  expect(state.closeRequests).toEqual([{ confirm: 'delete-account' }, { confirm: 'delete-account' }]);
+  expect(state.deletes).toBe(1);
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.accountDeleted'))).toBeNull();
+});
+
+test('an account made with the earlier shared sign-in still closes on its account page', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  state.closure = 'onesa-account';
+  await page.goto('/');
+  await accountButton(page).click();
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account & devices' }).click();
+  const closure = page.getByRole('region', { name: 'Delete your account' });
+  await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
+  await expect(closure.getByRole('button')).toHaveCount(0);
+  expect(state.closeRequests).toEqual([]);
 });

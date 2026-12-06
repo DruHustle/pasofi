@@ -38,6 +38,15 @@ issuer and live introspection. Legacy administrator access requires both existin
 global-admin and PasoFi-admin grants plus MFA. A customer grant alone cannot
 authorize a staff request.
 
+Customers may instead use PasoFi's own email-and-password login: a separate
+Auth0 database connection enabled only on the public PasoFi application. Its
+tokens carry `realm: pasofi-customer`, exactly the customer role and an ID derived
+from the provider user; they are stored under `<issuer>#pasofi-customer` and can
+never authorize staff. Staff and administrators always use the shared Onesa
+sign-in with MFA. Customer-facing text names neither Onesa sign-in nor SSO.
+In-app account deletion applies only to that login and keeps the mapping as a
+tombstone; accounts made with the shared login close where they were made.
+
 Keep the original issuer namespace and proven stable Onesa UUID when resolving
 existing PasoFi customers and site operators. Never merge identities by email.
 Managed staff require a matching local approval, product role, assigned site

@@ -24,6 +24,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const message = localMessage || service.message;
   const accountDisabled = !mobileApiOrigin || (!!service.capabilities && !service.qualified);
   const [screen, setScreen] = useState<'account' | 'recover' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
+  const [signUp, setSignUp] = useState(false);
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
   // A deliberate shared-header entry can revisit the same destination without
   // remounting the account or discarding its selected/saved checkout state.
@@ -54,7 +55,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const navigate = (destination: CustomerTab) => { service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const webAccountEntry = <div className="purchase-actions"><a className="primary" href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>;
   const authEntry = usesNativeCustomerApi
-    ? <div className="purchase-actions"><button className="primary" onClick={() => setScreen('onesa')}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>
+    ? <div className="purchase-actions"><button className="primary" onClick={() => { setSignUp(false); setScreen('onesa'); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { setSignUp(true); setScreen('onesa'); }} />.</p></div>
     : webAccountEntry;
   const pendingHeading = activeTab === 'history' ? 'Your activity' : activeTab === 'recovery' ? 'Your account' : 'My PasoFi';
   return <div className="mobile-customer">
@@ -72,7 +73,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
       : message && <div className="mobile-notice"><div><p role="status">{message}</p><button className="mobile-primary" onClick={retryService}>Retry service connection</button>{!loading && !capabilities && webAccountEntry}</div></div>}
     {capabilities && (screen === 'onesa' ? nativeReturnReady
-      ? <OnesaSignIn resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => setScreen('account')} managedReturnReady={!nativeReturnFailed} />
+      ? <OnesaSignIn key={signUp ? 'sign-up' : 'sign-in'} signUp={signUp} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing the secure sign-in return…</p>
       : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} close={close} recovered={() => setScreen('recover')} authEntry={authEntry} /> : screen === 'recover' ? <Recovery close={() => setScreen('account')} recovered={() => setScreen('account')} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />)}
     <nav className="mobile-nav" aria-label="Account navigation">

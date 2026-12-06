@@ -1,5 +1,5 @@
 import * as oidc from 'openid-client';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
 import { decryptMfa, encryptMfa, freshOpaque, isOpaque, opaqueHash } from './staff-crypto.js';
@@ -7,9 +7,23 @@ import { decryptMfa, encryptMfa, freshOpaque, isOpaque, opaqueHash } from './sta
 type Store = pg.Pool | pg.PoolClient;
 export type Configuration = {
   issuer: string; clientId: string; clientSecret: string; callback: URL;
-  managed?: { audience: string; recordIssuer: string; keys: JSONWebKeySet; renewal?: boolean; sessionDays?: number };
+  managed?: {
+    audience: string; recordIssuer: string; keys: JSONWebKeySet; renewal?: boolean; sessionDays?: number;
+    // PasoFi's own customer login: a public application whose only connection
+    // is the PasoFi customer store (see onesa-identity docs/product-sign-in.md).
+    customer?: { clientId: string; connection: string };
+  };
 };
-export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string };
+export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer' };
+// Mirrors the Onesa post-login Action: a PasoFi customer ID derived from the
+// provider's immutable user ID (RFC 9562 version 8 layout).
+export function pasofiCustomerId(providerSubject: string) {
+  const digest = createHash('sha256').update('onesa:pasofi-customer-login:v1\0' + providerSubject).digest();
+  digest[6] = (digest[6] & 0x0f) | 0x80;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = digest.subarray(0, 16).toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export class OnesaError extends Error {
@@ -109,9 +123,15 @@ export function configuredOnesaStaff(key: Buffer | null, allowed: (origin: strin
       const renewal = process.env.PASOFI_ONESA_SESSION_RENEWAL === 'true';
       const days = process.env.PASOFI_ONESA_SESSION_DAYS;
       if (days && (!renewal || !/^[1-9][0-9]?$/.test(days) || Number(days) > 30)) return null;
+      const customerClient = process.env.PASOFI_ONESA_CUSTOMER_CLIENT_ID, connection = process.env.PASOFI_ONESA_CUSTOMER_CONNECTION;
+      // Both or neither: a half-configured customer login must not start.
+      if (Boolean(customerClient) !== Boolean(connection) || customerClient && (
+        !/^[A-Za-z0-9_-]{16,128}$/.test(customerClient) || customerClient === clientId ||
+        !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,126}[A-Za-z0-9])?$/.test(connection!))) return null;
       config.managed = {
         audience, recordIssuer, keys: publicKeys(process.env.PASOFI_ONESA_PUBLIC_JWKS || ''),
         renewal, ...(days ? { sessionDays: Number(days) } : {}),
+        ...(customerClient ? { customer: { clientId: customerClient, connection: connection! } } : {}),
       };
     }
     return new OnesaStaff(config, key);
@@ -123,6 +143,12 @@ export class OnesaStaff {
   private readonly legacyClient?: oidc.Configuration;
   private readonly verificationKeys?: ReturnType<typeof createLocalJWKSet>;
   get recordIssuer() { return this.config.managed?.recordIssuer ?? this.config.issuer; }
+  // PasoFi-login customers keep their own namespace beside Onesa Identity's.
+  get realmIssuer() { return this.config.issuer + '#pasofi-customer'; }
+  protected publicCustomerClients(): (string | null)[] {
+    return [nativeCustomerClient('ios',this.config.clientId),nativeCustomerClient('android',this.config.clientId),
+      this.config.managed?.customer?.clientId ?? null].filter(Boolean);
+  }
   protected get authorizationParameters(): Record<string, string> {
     return this.config.managed
       ? { scope: 'openid email profile' + (this.config.managed.renewal ? ' offline_access' : ''), audience: this.config.managed.audience }
@@ -202,7 +228,7 @@ export class OnesaStaff {
       const confidential = await this.protocolClient();
       let provider = confidential;
       if(row.client_id!==this.config.clientId){
-        if(staff || ![nativeCustomerClient('ios',this.config.clientId),nativeCustomerClient('android',this.config.clientId)].includes(row.client_id))throw denied();
+        if(staff || !this.publicCustomerClients().includes(row.client_id))throw denied();
         provider = new oidc.Configuration(confidential.serverMetadata(),row.client_id,undefined,oidc.None());
         provider.timeout=5;
         provider[oidc.customFetch]=(url, init)=>fetch(url,{...init,redirect:'error'} as RequestInit);
@@ -300,6 +326,14 @@ export class OnesaStaff {
         authenticated: payload.iat, expires: Math.min(payload.exp,payload.iat + 300) };
       const mfa = payload[ns + 'mfa_time'];
       const freshMfa = typeof mfa === 'number' && Number.isSafeInteger(mfa) && mfa <= now && mfa + 300 > now;
+      const realm = payload[ns + 'realm'];
+      if (realm !== undefined) {
+        // A PasoFi-only customer login is never staff, carries exactly the
+        // customer role and the ID derived from its own provider user.
+        if (realm !== 'pasofi-customer' || this.staffFlow || !managed.customer || payload.azp !== managed.customer.clientId ||
+            roles.length !== 1 || roles[0] !== 'customer' || identity.subject !== pasofiCustomerId(payload.sub)) throw denied();
+        return { ...identity, realm: 'pasofi-customer' as const };
+      }
       if (!this.staffFlow) {
         // Customer access requires its own product grant. Legacy global roles
         // are outside the managed resource-token contract.

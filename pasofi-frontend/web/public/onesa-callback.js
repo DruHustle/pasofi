@@ -92,15 +92,18 @@
     return;
   }
   if (query.has('error')) {
-    // Only reasons published by Onesa's own sign-in rules are recognised. The
-    // provider text is never shown, so a crafted link cannot place words here.
+    // Only reasons published by the sign-in rules are recognised. The provider
+    // text is never shown, so a crafted link cannot place words here.
     const error = query.get('error'), reason = query.get('error_description') || '';
-    if (/^Onesa email verification (?:is required|request accepted|request is rate limited|request unavailable)\.$/.test(reason)) {
-      failure('Verify your email first', 'Open the verification email from Onesa and confirm your address. Then return to PasoFi and sign in again.');
+    if (reason === 'PasoFi email verification is required.' ||
+        /^Onesa email verification (?:is required|request accepted|request is rate limited|request unavailable)\.$/.test(reason)) {
+      failure('Verify your email first', 'Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.');
+    } else if (reason === 'PasoFi sign-in has moved. Return to PasoFi and sign in again.') {
+      failure('Sign in again', 'PasoFi sign-in has changed. Return to PasoFi and sign in again.');
     } else if (reason === 'Onesa could not verify a fresh second factor.') {
       failure('Authenticator step not finished', 'Return to PasoFi, sign in again and complete the authenticator prompt in the same tab.');
     } else if (reason === 'Onesa access is temporarily unavailable.' || error === 'temporarily_unavailable' || error === 'server_error') {
-      failure('Sign-in is temporarily unavailable', 'Onesa sign-in could not be reached. Wait a minute, then return to PasoFi and try again.');
+      failure('Sign-in is temporarily unavailable', 'Sign-in could not be reached. Wait a minute, then return to PasoFi and try again.');
     } else if (error === 'access_denied' && kind === 'staff') {
       failure('Staff sign-in needs attention', 'This Onesa account does not have approved PasoFi staff access, or verification was not completed. Ask a PasoFi administrator to check your access, then sign in again.');
     } else if (error === 'access_denied' && hotspot) {
@@ -151,8 +154,10 @@
       if (data.error === 'session_already_exists') {
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
-        failure('You already have a PasoFi account', 'This Onesa login has its own PasoFi account, so guest purchases in this browser cannot be moved into it. Open your account to use its bundles. Bought anything here as a guest? Return to PasoFi and save its recovery details first: opening your account replaces the guest session in this browser.');
+        failure('You already have a PasoFi account', 'This login already has its own PasoFi account, so guest purchases in this browser cannot be moved into it. Open your account to use its bundles. Bought anything here as a guest? Return to PasoFi and save its recovery details first: opening your account replaces the guest session in this browser.');
         offerExistingAccount();
+      } else if (customer && data.error === 'account_closed') {
+        failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');
       } else if (data.error === 'guest_session_changed') {
         failure('Guest session changed', 'Return to the browser with your guest purchases before trying again.');
       } else if (!customer && data.error === 'staff_sign_in_expired') {
