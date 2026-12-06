@@ -66,6 +66,9 @@ public class CustomerApiPolicyTest {
         assertTrue(request("POST", "/api/onesa/native-session").recovery());
         assertNull(request("GET", "/api/onesa/native-session"));
         assertNull(request("POST", "/api/onesa/native-session?token=invalid"));
+        assertNotNull(request("POST", "/api/onesa/close-account"));
+        assertFalse(request("POST", "/api/onesa/close-account").changesIdentity());
+        assertNull(request("GET", "/api/onesa/close-account"));
     }
 
     @Test public void agentOfferPreviewIsAnExactPublicPostWithoutStaffAuthority() {

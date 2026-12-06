@@ -86,7 +86,7 @@ test('customer login binds browser and persistent subject; revocation, expiry an
   assert.equal(verified.json().returnTo,'/#wifi');
   assert.equal((await request('GET','staff/users',undefined,cookie)).statusCode,401);
   assert.equal((await request('POST','recovery/setup',{},cookie)).statusCode,409);
-  assert.deepEqual((await request('GET','recovery/status',undefined,cookie)).json(),{configured:false,authentication:'onesa'});
+  assert.deepEqual((await request('GET','recovery/status',undefined,cookie)).json(),{configured:false,authentication:'onesa',closure:'onesa-account'});
   const pool = new pg.Pool({connectionString:process.env.PAMOFI_TEST_DATABASE_URL});
   t.after(()=>pool.end());
   const issue = async () => {

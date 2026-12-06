@@ -2258,3 +2258,82 @@ for (const platform of ['ios', 'android'] as const) {
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
 }
+
+test('sign-up opens PasoFi\'s own login on its create-account screen', async ({ page, configuredBaseURL }) => {
+  const issuer = 'https://id.pasofi.test/', client = 'PasoFiCustomerApp0000000000001';
+  const registrations = { issuer, audience: 'https://api.pasofi.test', ios: client, android: client, connection: 'pasofi-customers', renewal: true };
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS', 'access-control-allow-headers': '*', 'cache-control': 'no-store' };
+  await page.route(issuer + '**', async route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    expect(new URL(route.request().url()).pathname).toBe('/.well-known/openid-configuration');
+    return route.fulfill({ headers, json: { issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
+      response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] } });
+  });
+  const opened: URL[] = [];
+  await nativeBridge(page, request => {
+    if (request.path === '/api/capabilities') return reply(capabilities);
+    if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, handoff: true, native: registrations });
+    if (request.path === '/api/session') return reply({ error: 'not_authenticated' }, 401);
+    return availableCatalogueReply(request);
+  }, { platform: 'ios', authenticate: async value => { opened.push(new URL(value)); return { cancelled: true }; } });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('link', { name: 'Sign up', exact: true }).click();
+  const screen = page.locator('section[aria-labelledby="onesa-app-heading"]');
+  await expect(screen.getByRole('heading', { name: 'Create your PasoFi account', exact: true })).toBeVisible();
+  await expect(screen).not.toContainText('Onesa');
+  await screen.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(1);
+  const created = opened[0].searchParams;
+  expect(opened[0].origin + opened[0].pathname).toBe(issuer + 'authorize');
+  expect(created.get('client_id')).toBe(client);
+  expect(created.get('connection')).toBe('pasofi-customers');
+  expect(created.get('screen_hint')).toBe('signup');
+  expect(created.get('prompt')).toBe('login');
+  expect(created.get('acr_values')).toBe('urn:onesa:authentication:pasofi-customer');
+  // An existing customer switches to sign-in on the same screen.
+  await screen.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  await expect(screen.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await screen.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect.poll(() => opened.length).toBe(2);
+  expect(opened[1].searchParams.get('screen_hint')).toBeNull();
+  expect(opened[1].searchParams.get('connection')).toBe('pasofi-customers');
+});
+
+for (const platform of ['ios', 'android'] as const) test(`${platform} member with a PasoFi login deletes their account in the app`, async ({ page, configuredBaseURL }) => {
+  let established = true, closeStatus = 503;
+  const closeRequests: unknown[] = [], signOuts: string[] = [];
+  await nativeBridge(page, request => {
+    if (request.path === '/api/capabilities') return reply(capabilities);
+    if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, handoff: true });
+    if (request.path === '/api/session') {
+      if (request.method === 'DELETE') { signOuts.push(request.method); established = false; return reply(null, 204); }
+      return established ? reply({ customerId, guest: false, email: 'member@example.test' }) : reply({ error: 'not_authenticated' }, 401);
+    }
+    if (request.path === '/api/recovery/status') return established ? reply({ authentication: 'onesa', configured: false, closure: 'in-app' }) : reply({ error: 'not_authenticated' }, 401);
+    if (request.path === '/api/access' && established) return reply({ customerId, entitlements: [], hasMore: false, nextOffset: null });
+    if (request.path.startsWith('/api/usage?view=activity') && established) return reply(accountActivity(customerId));
+    if (request.path === '/api/onesa/close-account') {
+      expect(request.method).toBe('POST');
+      closeRequests.push(JSON.parse(request.data!));
+      return closeStatus === 200 ? reply({ closed: true, loginRemoved: true }) : reply({ error: 'closure_unavailable' }, closeStatus);
+    }
+    if (request.path === '/api/usage' && established) return reply(usageSnapshot('0', { customerId, allowanceBytes: '0' }));
+    return availableCatalogueReply(request);
+  }, { platform });
+  await page.goto(configuredBaseURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  const deletion = page.getByRole('region', { name: 'Delete your account' });
+  await expect(deletion).not.toContainText('Onesa');
+  await deletion.getByRole('button', { name: 'Delete account…', exact: true }).click();
+  await deletion.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(deletion.getByRole('alert')).toHaveText('Your account could not be deleted right now. Nothing was changed. Check your connection and try again.');
+  expect(signOuts).toEqual([]);
+  closeStatus = 200;
+  await deletion.getByRole('button', { name: 'Delete my account', exact: true }).click();
+  await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();
+  expect(closeRequests).toEqual([{ confirm: 'delete-account' }, { confirm: 'delete-account' }]);
+  expect(signOuts).toEqual(['DELETE']);
+  await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
+});

@@ -9,6 +9,7 @@ import type { Capabilities, Product } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import { api, hotspotPortal } from './api';
 import { onSessionChange, type CustomerSessionStatus } from './session';
+import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import Icon, { type IconName } from './Icon';
 import BundleCatalogue from './BundleCatalogue';
 import Home from './Home';
@@ -37,6 +38,13 @@ const DemoPurchase = lazy(() => import('./DemoPurchase'));
 const Recovery = lazy(() => import('./Recovery'));
 const StaffWorkspace = lazy(() => import('./StaffWorkspace'));
 const checkoutChunkReloaded = 'pasofi.checkoutChunkReloaded';
+const accountDeletedKey = 'pasofi.accountDeleted';
+const accountDeletedNotice = 'Your PasoFi account has been deleted and you are signed out. You can sign up again with the same email at any time.';
+// Read once at load, outside React's development double render.
+const accountDeletedOnLoad = (() => {
+  try { const shown = sessionStorage.getItem(accountDeletedKey) === '1'; sessionStorage.removeItem(accountDeletedKey); return shown; }
+  catch { return false; }
+})();
 const CustomerAccess = lazy(() => import('./CustomerAccess').then(module => {
   try { sessionStorage.removeItem(checkoutChunkReloaded); } catch { /* The module still loads without storage. */ }
   return module;
@@ -104,7 +112,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
   const [printedVoucher, setPrintedVoucher] = useState(initialPrintedVoucher);
   const [purchase, setPurchase] = useState<Product | 'access' | 'recovery' | null>(null);
   const [customerSession, setCustomerSession] = useState<CustomerSessionStatus | null>(null);
-  const [notice, setNotice] = useState(''), [offline, setOffline] = useState(!navigator.onLine);
+  const [notice, setNotice] = useState(accountDeletedOnLoad ? accountDeletedNotice : ''), [offline, setOffline] = useState(!navigator.onLine);
   const opener = useRef<HTMLButtonElement | null>(null), content = useRef<HTMLElement>(null);
   const recoveryTarget = useRef<'demo' | 'customer'>('demo');
   const catalogueGeneration = useRef(0), capabilityGeneration = useRef(0);
@@ -221,6 +229,12 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
     setLocation(hotspotPortal ? 'connect' : 'home'); setCustomerTab('access');
     setNotice('You have signed out of PasoFi on this device.'); focusScreen();
   }
+  function accountDeleted(logout: LogoutResponse) {
+    signedOut(); setNotice(accountDeletedNotice);
+    // Keep the confirmation across the sign-in provider's logout round trip.
+    try { sessionStorage.setItem(accountDeletedKey, '1'); } catch { /* The notice is already shown here. */ }
+    if (!followOnesaLogout(logout)) try { sessionStorage.removeItem(accountDeletedKey); } catch { /* Nothing was stored. */ }
+  }
   function openDemo(next: Product | 'access', button: HTMLButtonElement) {
     stopStorefrontReplay();
     opener.current = button; setNotice(''); setWorkspace(null); recoveryTarget.current = 'demo'; setPurchase(next); focusScreen();
@@ -270,7 +284,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>

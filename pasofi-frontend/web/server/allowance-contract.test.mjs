@@ -52,7 +52,7 @@ test('only explicit advertised v2 changes exact commercial routes', () => {
     `/api/staff/sales/${id}/receipt`, '/api/admin/inventory/allocations', '/api/admin/bundles/unlimited-day-v1']) {
     assert.equal(allowanceApiPath(path), path.replace('/api/', '/api/v2/'));
   }
-  for (const path of ['/api/session', '/api/recovery', '/api/handoff/redeem', '/api/onesa/native-session',
+  for (const path of ['/api/session', '/api/recovery', '/api/handoff/redeem', '/api/onesa/native-session', '/api/onesa/close-account',
     '/api/customer/invoices', '/api/network/sites', '/api/network/session', '/api/network/disconnect',
     '/api/staff/session', '/api/admin/routers',
     `/api/staff/sales/${id}/resend`, '/api/orders/not-a-uuid/status', '/api/v2/session', '/api/usage/anything']) {

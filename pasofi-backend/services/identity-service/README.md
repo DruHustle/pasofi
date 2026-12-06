@@ -149,4 +149,18 @@ Apply migration 014 and the reviewed runtime grants before deploying renewal. En
 
 Direct iOS and Android public clients use distinct registered client IDs and exact registered callbacks. The native session endpoint checks the signed platform client (`azp`), API audience and stable Onesa ID before storing its tokens. The application keeps the opaque member cookie long enough to recognize an expired member and ask for sign-in before checkout. Register the exact web and hotspot return origins in the confidential client's Allowed Logout URLs.
 
+### PasoFi customer login
+
+Customers sign in with an email and password that belong to PasoFi alone, like separate passwords for separate products that share one email address. The login is its own Auth0 database connection, enabled only on a dedicated public PasoFi application (Code + PKCE, no secret) that the web, hotspot and both apps use. Staff and administrators keep the shared Onesa sign-in with MFA; a PasoFi-login token can never act as staff.
+
+| Variable | Value |
+| --- | --- |
+| `PASOFI_ONESA_CUSTOMER_CLIENT_ID` | The public PasoFi application's client ID. Must differ from `PASOFI_ONESA_CLIENT_ID`. |
+| `PASOFI_ONESA_CUSTOMER_CONNECTION` | The customer database connection name, sent as `connection` on every customer sign-in. Set both or neither. |
+| `PASOFI_ONESA_MANAGEMENT_ORIGIN` | The tenant's canonical `https://<tenant>.auth0.com` origin (never the custom sign-in domain). Enables in-app account deletion through a client-credentials grant of the confidential client limited to `read:users delete:users`. |
+
+Onesa's post-login Action issues a PasoFi-login token with `realm: pasofi-customer`, the single `customer` role and a user ID derived from the provider user, without calling Onesa Identity. The service verifies that derivation and stores these accounts under the issuer namespace `<issuer>#pasofi-customer`, so they can never collide with accounts made with the shared Onesa login. Those earlier accounts keep their sessions unchanged and close where they were made.
+
+Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` first confirms the provider user belongs to the customer connection, then closes the local account in one transaction and deletes the provider user. Purchase records keep their account reference. An interrupted provider deletion is retried every 15 minutes and on start, and the closed login cannot open an account until it completes.
+
 Guests may explicitly link the active browser account on their first PasoFi sign-in with Onesa. The original customer ID keeps its purchases, and existing guest credentials for that ID expire at conversion. When both the guest and the Onesa account already have separate PasoFi records, the link leaves both balances intact and asks the customer to save their guest recovery details. Guest purchases are never reassigned by email or during ordinary sign-in.
