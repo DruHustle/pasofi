@@ -73,6 +73,9 @@ async function mock(page: Page, handler?: Handler) {
 }
 async function open(page: Page) {
   await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await expect(page.locator('#admin-nav')).toBeAttached();
+  const menu = page.getByRole('button', { name: /^Menu · / });
+  if (await menu.isVisible()) await menu.click();
   await page.getByRole('button', { name: 'Routers', exact: true }).click();
 }
 async function selectMarket(page: Page) {

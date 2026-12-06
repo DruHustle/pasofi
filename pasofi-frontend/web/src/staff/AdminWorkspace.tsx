@@ -4,7 +4,7 @@ import CashRefunds from './CashRefunds';
 import CashShifts from './CashShifts';
 import AgentOnboarding from './AgentOnboarding';
 import StaffAccessRequests from './StaffAccessRequests';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import NetworkReviews from './NetworkReviews';
 import HotspotConnections from './HotspotConnections';
@@ -18,28 +18,76 @@ type Audit = { id: string; actorStaffId: string | null; targetStaffId: string; a
 // Stock is one pool per agent: an agent sells it at whichever site they work.
 type Stock = { agentId: string; bundleId: string; quantity: number };
 type SetupSection = 'people' | 'sites' | 'catalogue' | 'inventory';
-const sectionNames: Record<SetupSection, string> = { people: 'Staff records', sites: 'Sites', catalogue: 'Bundle catalogue', inventory: 'Inventory' };
+const sectionNames: Record<SetupSection, string> = { people: 'Team', sites: 'Sites', catalogue: 'Bundles', inventory: 'Agent stock' };
 const tabLabels = {
+  overview: 'Overview',
+  sales: 'Sales',
+  cash: 'Cash and refunds',
+  inventory: 'Agent stock',
+  catalogue: 'Bundles',
   sites: 'Sites',
-  sales: 'Sales and delivery',
-  cash: 'Cash reconciliation',
-  inventory: 'Inventory',
-  catalogue: 'Bundle catalogue',
   printers: 'Printers',
+  people: 'Team',
   routers: 'Routers',
-  network: 'Network reviews',
-  people: 'Staff approvals',
-  audit: 'Audit history',
+  network: 'Wi-Fi sessions',
 } as const;
 type AdminTab = keyof typeof tabLabels;
+const tabPurpose: Record<AdminTab, string> = {
+  overview: 'What needs your attention, and what customers can buy right now.',
+  sales: 'Every sale with its receipt, voucher delivery and invoice.',
+  cash: 'Refund requests to settle and agent cash shifts to reconcile.',
+  inventory: 'Give agents voucher stock to sell and see what each agent holds.',
+  catalogue: 'Bundle prices and terms, and which bundles are on sale.',
+  sites: 'Open or pause new sales at each site, or add a site.',
+  printers: 'Receipt printers at each site and their print history.',
+  people: 'Access requests, roles and sites for your team, and their access history.',
+  routers: 'Site routers and their configuration changes.',
+  network: 'Customer Wi-Fi sessions that need a review, and live hotspot connections.',
+};
 const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
-// Sections are grouped by the job they serve so the list stays scannable.
-const tabGroups: { name: string; tabs: AdminTab[] }[] = [
-  { name: 'Sales', tabs: ['sites', 'sales', 'cash'] },
-  { name: 'Stock', tabs: ['inventory', 'catalogue'] },
-  { name: 'Equipment', tabs: ['printers', 'routers', 'network'] },
-  { name: 'Team', tabs: ['people', 'audit'] },
+// Grouped by the owner's jobs: selling every day, setting the business up, and the network.
+const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
+  { name: null, tabs: ['overview'] },
+  { name: 'Selling', tabs: ['sales', 'cash', 'inventory'] },
+  { name: 'Setup', tabs: ['catalogue', 'sites', 'printers', 'people'] },
+  { name: 'Network', tabs: ['routers', 'network'] },
 ];
+// These pages show data from this workspace's own load(); their Refresh reloads it.
+const loadedPages = new Set<AdminTab>(['overview', 'inventory', 'catalogue', 'sites', 'printers', 'people']);
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function AdminOverview({ users, morePeople, sites, products, stock, failures, capabilities, busy, open, retry }: {
+  users: Staff[]; morePeople: boolean; sites: Site[]; products: (Product & { published: boolean })[]; stock: Stock[];
+  failures: Partial<Record<SetupSection, string>>; capabilities: Capabilities | null; busy: boolean; open: (tab: AdminTab) => void; retry: () => void;
+}) {
+  const pending = users.filter(user => user.status === 'pending').length;
+  const drafts = products.filter(product => !product.published).length;
+  const paused = sites.filter(site => site.kind !== 'online' && site.enabled === false);
+  const agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
+  const withoutStock = agents.filter(agent => !stock.some(item => item.agentId === agent.staffId && item.quantity > 0)).length;
+  const items: { key: string; text: string; tab: AdminTab; action: string }[] = [];
+  if (!failures.people && pending) items.push({ key: 'team', text: `${plural(pending, 'team member')}${morePeople ? '+' : ''} waiting for approval`, tab: 'people', action: 'Review team' });
+  if (!failures.catalogue && drafts) items.push({ key: 'drafts', text: `${plural(drafts, 'draft bundle')} not on sale`, tab: 'catalogue', action: 'Open bundles' });
+  if (!failures.sites && paused.length) items.push({ key: 'paused', text: `New sales paused at ${paused.map(site => site.name).join(', ')}`, tab: 'sites', action: 'Open sites' });
+  if (!failures.people && !failures.inventory && withoutStock) items.push({ key: 'stock', text: `${plural(withoutStock, 'approved agent')} without stock`, tab: 'inventory', action: 'Give stock' });
+  const failed = Object.keys(failures) as SetupSection[];
+  return <div className="workspace-columns">
+    <section className="workspace-card" aria-labelledby="attention-heading">
+      <h3 id="attention-heading">Needs attention</h3>
+      {failed.length > 0 && <div className="notice" role="alert"><p>{failed.map(section => sectionNames[section]).join(', ')} could not be loaded.</p><button className="secondary" disabled={busy} onClick={retry}>Retry unavailable sections</button></div>}
+      {items.length === 0 ? failed.length === 0 && <p>Nothing needs your attention right now.</p>
+        : <ul className="inventory-list attention-list">{items.map(item => <li key={item.key}><strong>{item.text}</strong><button className="secondary" onClick={() => open(item.tab)}>{item.action}</button></li>)}</ul>}
+    </section>
+    <div className="admin-stack">
+      {!failures.sites && <section className="workspace-card" aria-labelledby="overview-sites-heading">
+        <h3 id="overview-sites-heading">Site sales</h3>
+        {sites.length === 0 ? <p>No sites yet.</p> : <ul className="inventory-list">{sites.map(site => <li key={site.id}><strong>{site.name}</strong>
+          <span className={`status-pill ${site.enabled === false ? 'status-pending' : site.enabled ? 'status-approved' : ''}`}>{site.enabled === false ? 'Paused' : site.enabled ? 'Selling' : 'Unknown'}</span></li>)}</ul>}
+      </section>}
+      <PurchaseAvailability capabilities={capabilities} />
+    </div>
+  </div>;
+}
 
 function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | null }) {
   const channels = [
@@ -60,7 +108,9 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
   </section>;
 }
 export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
-  const [tab, setTab] = useState<AdminTab>('sites');
+  const [tab, setTab] = useState<AdminTab>('overview'), [menuOpen, setMenuOpen] = useState(false);
+  const [publishingId, setPublishingId] = useState(''), [historyShown, setHistoryShown] = useState(false);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [users, setUsers] = useState<Staff[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<(Product & { published: boolean })[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [events, setEvents] = useState<Audit[]>([]), [auditCursor, setAuditCursor] = useState<string | null>(null);
@@ -76,6 +126,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const live = useRef(false), owner = `staff:${staff.staffId}`;
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
+  // The overview reports its own failures inside Needs attention.
   const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
   const tabAvailable = (value: AdminTab) => value !== 'printers' || !!capabilities?.receiptPrinting;
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
@@ -111,6 +162,8 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     finally { if (live.current) setBusy(false); }
   }
   useEffect(() => { live.current = true; void load(); return () => { live.current = false; }; }, [staff.staffId, staff.version]);
+  useEffect(() => { if (selectedId) reviewHeading.current?.focus(); }, [selectedId]);
+  function openTab(value: AdminTab) { setTab(value); setMenuOpen(false); setMessage(''); setPublishingId(''); setPublicationReason(''); }
   async function moreUsers() {
     if (busy || !cursor) return; setBusy(true);
     try { await verify(); const result = await api<{ users: Staff[]; nextCursor: string | null }>(`/api/staff/users?after=${encodeURIComponent(cursor)}`); if (live.current) { setUsers(previous => [...new Map([...previous, ...result.users].map(user => [user.staffId, user])).values()]); setCursor(result.nextCursor); } }
@@ -184,7 +237,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     setBusy(true); setMessage('');
     try {
       await verify(); await api(`/api/admin/bundles/${encodeURIComponent(product.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: !product.published, reason: publicationReason.trim() }) });
-      if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, published: !product.published } : item)); setPublicationReason(''); setMessage(`Bundle ${product.id} is now ${product.published ? 'unpublished' : 'published'}. Existing purchase terms are unchanged.`); }
+      if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, published: !product.published } : item)); setPublicationReason(''); setPublishingId(''); setMessage(`Bundle ${product.id} is now ${product.published ? 'unpublished' : 'published'}. Existing purchase terms are unchanged.`); }
     } catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
@@ -196,43 +249,61 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     } catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
-  return <div className="admin-workspace"><div className="workspace-section-head"><div><h3>Administration</h3><p>Manage sales, stock, equipment and team access.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh administration</button></div>
-    <div className="admin-layout">
-    <nav className="admin-nav" aria-label="Administration sections">
-      {tabGroups.map(group => {
-        const tabs = group.tabs.filter(tabAvailable), id = `admin-nav-${group.name.toLowerCase()}`;
-        return tabs.length > 0 && <div className="admin-nav-group" role="group" aria-labelledby={id} key={group.name}>
-          <span className="admin-nav-label" id={id}>{group.name}</span>
-          <div className="admin-nav-items">{tabs.map(value => <button key={value} type="button"
-            className={tab === value ? 'selected' : ''} aria-pressed={tab === value}
-            onClick={() => { setTab(value); setMessage(''); if (value === 'audit') void audit(); }}>{tabLabels[value]}</button>)}</div>
+  const groups = tabGroups.map(group => ({ ...group, tabs: group.tabs.filter(tabAvailable) })).filter(group => group.tabs.length > 0);
+  const publishingProduct = products.find(product => product.id === publishingId);
+  const staffName = (id: string) => users.find(user => user.staffId === id)?.displayName ?? id;
+  return <div className="admin-workspace"><div className="admin-layout">
+    <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="admin-nav" onClick={() => setMenuOpen(open => !open)}>
+      <span aria-hidden="true">☰</span> Menu · {tabLabels[tab]}
+    </button>
+    <nav id="admin-nav" className={`admin-nav${menuOpen ? ' open' : ''}`} aria-labelledby="admin-nav-title">
+      <h3 className="admin-nav-title" id="admin-nav-title">Administration</h3>
+      {groups.map(group => {
+        const id = group.name ? `admin-nav-${group.name.toLowerCase()}` : undefined;
+        return <div className="admin-nav-group" role={group.name ? 'group' : undefined} aria-labelledby={id} key={group.name ?? 'start'}>
+          {group.name && <span className="admin-nav-label" id={id}>{group.name}</span>}
+          <div className="admin-nav-items">{group.tabs.map(value => <button key={value} type="button"
+            className={tab === value ? 'selected' : ''} aria-current={tab === value ? 'page' : undefined}
+            onClick={() => openTab(value)}>{tabLabels[value]}</button>)}</div>
         </div>;
       })}
     </nav>
     <div className="admin-panel">
+    <header className="admin-page-head"><div><h3>{tabLabels[tab]}</h3><p>{tabPurpose[tab]}</p></div>
+      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
-    {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration sections remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
-    {tab === 'cash' && <><CashShifts staff={staff} selling={!!capabilities?.staffSales} /><CashRefunds staff={staff} /></>}
-    {loaded && tab === 'people' && !sectionErrors.people && <>{capabilities?.demo ? <AgentOnboarding demo /> : <StaffAccessRequests />}<div className="table-scroll"><table><thead><tr><th>Team member</th><th>Access</th><th>Authenticator</th><th>Review</th></tr></thead><tbody>{users.map(user => <tr key={user.staffId}><td><strong>{user.displayName}</strong><small>{user.email}</small></td><td><span className={`status-pill status-${user.status}`}>{user.status}</span> {user.role ? capitalized(user.role) : 'No role'}<small>{user.role === 'admin' ? 'All sites' : `${user.siteIds.length} assigned site${user.siteIds.length === 1 ? '' : 's'}`}</small></td><td>{user.managedSignIn ? 'Verified sign-in' : user.mfaEnrolled ? 'Configured' : 'Setup needed'}</td><td><button className="secondary" disabled={busy || user.staffId === staff.staffId} onClick={() => selectUser(user)}>{user.staffId === staff.staffId ? 'Your account' : 'Review access'}</button></td></tr>)}</tbody></table></div>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff</button>}
-      {selected && <section className="workspace-card"><h3>Review {selected.displayName}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option><option value="revoke_sessions">Revoke existing sessions only</option><option value="recover_mfa">Recover a lost authenticator</option></select></label>
-        {decision === 'approved' && <><label>Role<select value={role} onChange={event => { setRole(event.target.value as typeof role); setAdminConfirmed(false); }}><option value="agent">Agent · sells at any site</option><option value="support">Support · assigned-site help</option><option value="admin">Administrator · all sites</option></select></label>{role !== 'admin' ? <div className="site-checkboxes"><strong>Assigned sites</strong>{sectionErrors.sites ? <p className="notice">Sites could not be loaded. Refresh administration before approving a site-based role.</p> : sites.length === 0 && <p>Create a site before assigning this role.</p>}{sites.filter(site => site.kind !== 'online').map(site => <label className="check-label" key={site.id}><input type="checkbox" checked={assigned.includes(site.id)} onChange={event => setAssigned(previous => event.target.checked ? [...previous, site.id] : previous.filter(id => id !== site.id))} />{site.name}{site.enabled === false ? ' · sales location paused' : ''}</label>)}</div> : <label className="check-label"><input type="checkbox" required checked={adminConfirmed} onChange={event => setAdminConfirmed(event.target.checked)} />I intend to grant administrator access to all sites and staff controls.</label>}{!selected.mfaEnrolled && !selected.managedSignIn && <p className="notice">This person must complete authenticator setup before approval.</p>}</>}
-        {decision === 'recover_mfa' && <div className="notice"><p>Verify this person’s identity through your approved independent process first. This revokes their sessions and site access. They must sign in with their existing password, enroll a new authenticator, and receive administrator approval again. An administrator cannot recover their own authenticator.</p><label className="check-label"><input type="checkbox" checked={recoveryConfirmed} onChange={event => setRecoveryConfirmed(event.target.checked)} />I verified this person’s identity and intend to revoke access for authenticator recovery.</label></div>}
-        <label>Reason<textarea required minLength={5} maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || (decision === 'recover_mfa' && (!recoveryConfirmed || !selected.mfaEnrolled || !['pending', 'approved'].includes(selected.status))) || (decision === 'approved' && ((!selected.mfaEnrolled && !selected.managedSignIn) || (role !== 'admin' && (assigned.length === 0 || !!sectionErrors.sites)) || (role === 'admin' && !adminConfirmed)))}>Save staff decision</button><button type="button" className="secondary" disabled={busy} onClick={() => setSelectedId('')}>Cancel review</button></form></section>}
-    </>}
+    {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
+    {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
+    {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
+    {tab === 'cash' && <><CashRefunds staff={staff} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} /></>}
     {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Allocate bundle stock</h3><p>{capabilities?.demo ? 'Demo inventory is for verification only.' : 'Allocation changes what an agent is authorized to sell. It does not record payment from a customer.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can allocate stock to approved agents without collecting cash or issuing vouchers.' : 'Stock allocation is unavailable; sites, staff access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}><fieldset disabled={busy || pendingAllocation || !canAllocate}>
       <label>Agent<select required value={agentId} onChange={event => setAgentId(event.target.value)}><option value="">Choose an approved agent</option>{agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName && agent.displayName !== agent.email ? `${agent.displayName} · ${agent.email}` : agent.email}</option>)}</select></label>
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{planName(product.id)} · {money(product.price_minor, product.currency)}</option>)}</select></label>
       <label>Quantity<input type="number" required min={1} max={10000} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} /></label><label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={allocationReason} onChange={event => setAllocationReason(event.target.value)} /></label>
-    </fieldset><button className="primary" disabled={busy || !canAllocate || (!pendingAllocation && (!agentId || !bundleId))}>{pendingAllocation ? 'Retry saved allocation safely' : 'Allocate inventory'}</button></form>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff for agent selection</button>}</section><section className="workspace-card"><h3>Inventory by agent</h3><p>Agents sell their stock at any active site and record the site with each sale.</p>{stock.length === 0 ? <p>No stock allocated yet.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.agentId}:${item.bundleId}`}><div><strong>{planName(item.bundleId)}</strong><span>{users.find(user => user.staffId === item.agentId)?.displayName ?? item.agentId}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
-    {tab === 'sites' && <div className="workspace-columns">{loaded && !sectionErrors.sites && <SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} />}<div className="admin-stack"><PurchaseAvailability capabilities={capabilities} />{loaded && !sectionErrors.sites && <section className="workspace-card"><h3>Add a site</h3><p>A site record allows staff and inventory assignment. Router configuration and verified network setup are separate.</p><form className="form-grid" onSubmit={createSite}><label>Site name<input required minLength={2} maxLength={100} value={siteName} onChange={event => setSiteName(event.target.value)} /></label><button className="primary" disabled={busy}>Create site</button></form></section>}</div></div>}
-    {loaded && tab === 'catalogue' && !sectionErrors.catalogue && <><section className="workspace-card"><h3>Bundle versions</h3><p>Currencies are configured by the operator. Purchased terms are immutable; create a new version ID to change price, data, or validity.</p><label className="form-grid">Publication reason<textarea minLength={10} maxLength={500} rows={2} value={publicationReason} onChange={event => setPublicationReason(event.target.value)} placeholder="Why should this offer be published or withdrawn?" aria-describedby="publication-reason-hint" /></label><p id="publication-reason-hint">Enter a reason of at least 10 characters to enable the publication buttons.</p><div className="table-scroll"><table><thead><tr><th>Bundle</th><th>Price</th><th>Data / validity</th><th>Publication</th></tr></thead><tbody>{products.map(product => <tr key={product.id}><td><strong>{planName(product.id)}</strong><small>{product.id}</small><span className={`status-pill ${product.published ? 'status-approved' : 'status-pending'}`}>{product.published ? 'Published' : 'Draft'}</span></td><td>{money(product.price_minor, product.currency)}</td><td>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)}</td><td><button className="secondary" disabled={busy || publicationReason.trim().length < 10} aria-label={`${product.published ? 'Unpublish' : 'Publish'} ${product.id}`} onClick={() => publish(product)}>{product.published ? 'Unpublish' : 'Publish'}</button></td></tr>)}</tbody></table></div></section><section className="workspace-card"><h3>Create a draft bundle version</h3><form className="form-grid bundle-draft-form" onSubmit={createBundle}><fieldset disabled={busy}><label>Unique version ID<input required pattern="[a-z][a-z0-9-]{0,39}" maxLength={40} value={newBundleId} onChange={event => setNewBundleId(event.target.value.toLowerCase())} placeholder="week-v2" /></label><label>Currency<select required value={newCurrency} onChange={event => setNewCurrency(event.target.value)}><option value="">No configured currency</option>{cashCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}</select></label><label>Price<input required inputMode="decimal" value={newPrice} onChange={event => setNewPrice(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Allowance type<select value={newAllowanceType} onChange={event => setNewAllowanceType(event.target.value as 'metered' | 'time_only')}><option value="metered">Fixed data</option><option value="time_only">Unlimited data for a fixed time</option></select></label>}{newAllowanceType === 'metered' && <label>Data allowance in GB<input required inputMode="decimal" value={newData} onChange={event => setNewData(event.target.value)} /></label>}<label>Validity in {validityUnit}<input required type="number" min={1} step={1} value={newDays} onChange={event => setNewDays(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Validity unit<select value={validityUnit} onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>}<label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={catalogueReason} onChange={event => setCatalogueReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || !newCurrency}>Save draft bundle</button></form></section></>}
-    {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
+    </fieldset><button className="primary" disabled={busy || !canAllocate || (!pendingAllocation && (!agentId || !bundleId))}>{pendingAllocation ? 'Retry saved allocation safely' : 'Allocate inventory'}</button></form>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff for agent selection</button>}</section><section className="workspace-card"><h3>Inventory by agent</h3><p>Agents sell their stock at any active site and record the site with each sale.</p>{stock.length === 0 ? <p>No stock allocated yet.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.agentId}:${item.bundleId}`}><div><strong>{planName(item.bundleId)}</strong><span>{staffName(item.agentId)}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
+    {loaded && tab === 'catalogue' && !sectionErrors.catalogue && <><section className="workspace-card"><h3>Bundle versions</h3><p>Currencies are configured by the operator. Purchased terms are immutable; create a new version ID to change price, data, or validity.</p><div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Price</th><th>Data / validity</th><th>Publication</th></tr></thead><tbody>{products.map(product => <Fragment key={product.id}><tr><td data-label="Bundle"><strong>{planName(product.id)}</strong><small>{product.id}</small><span className={`status-pill ${product.published ? 'status-approved' : 'status-pending'}`}>{product.published ? 'Published' : 'Draft'}</span></td><td data-label="Price">{money(product.price_minor, product.currency)}</td><td data-label="Data / validity">{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)}</td><td data-label="Publication"><button className="secondary" disabled={busy || publishingId === product.id} aria-expanded={publishingId === product.id} aria-label={`${product.published ? 'Unpublish' : 'Publish'} ${product.id}`} onClick={() => { setPublishingId(product.id); setPublicationReason(''); setMessage(''); }}>{product.published ? 'Unpublish' : 'Publish'}</button></td></tr>
+      {publishingProduct?.id === product.id && <tr className="publication-row"><td colSpan={4}><form className="form-grid publication-confirm" aria-labelledby="publication-heading" onSubmit={event => { event.preventDefault(); void publish(publishingProduct); }}>
+        <h4 id="publication-heading">{publishingProduct.published ? 'Unpublish' : 'Publish'} {planName(publishingProduct.id)}</h4>
+        <p>{publishingProduct.published ? 'Customers will no longer be able to buy this version. Existing purchases keep their terms.' : 'Customers can buy this version as soon as it is published.'}</p>
+        <label>Publication reason<textarea required minLength={10} maxLength={500} rows={2} autoFocus value={publicationReason} onChange={event => setPublicationReason(event.target.value)} aria-describedby="publication-reason-hint" /></label>
+        <p id="publication-reason-hint">At least 10 characters. It is saved in the audit history.</p>
+        <div className="button-row"><button className="primary" disabled={busy || publicationReason.trim().length < 10}>{publishingProduct.published ? 'Unpublish bundle' : 'Publish bundle'}</button><button type="button" className="secondary" disabled={busy} onClick={() => { setPublishingId(''); setPublicationReason(''); }}>Cancel</button></div>
+      </form></td></tr>}</Fragment>)}</tbody></table></div></section><section className="workspace-card"><h3>Create a draft bundle version</h3><form className="form-grid bundle-draft-form" onSubmit={createBundle}><fieldset disabled={busy}><label>Unique version ID<input required pattern="[a-z][a-z0-9-]{0,39}" maxLength={40} value={newBundleId} onChange={event => setNewBundleId(event.target.value.toLowerCase())} placeholder="week-v2" /></label><label>Currency<select required value={newCurrency} onChange={event => setNewCurrency(event.target.value)}><option value="">No configured currency</option>{cashCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}</select></label><label>Price<input required inputMode="decimal" value={newPrice} onChange={event => setNewPrice(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Allowance type<select value={newAllowanceType} onChange={event => setNewAllowanceType(event.target.value as 'metered' | 'time_only')}><option value="metered">Fixed data</option><option value="time_only">Unlimited data for a fixed time</option></select></label>}{newAllowanceType === 'metered' && <label>Data allowance in GB<input required inputMode="decimal" value={newData} onChange={event => setNewData(event.target.value)} /></label>}<label>Validity in {validityUnit}<input required type="number" min={1} step={1} value={newDays} onChange={event => setNewDays(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Validity unit<select value={validityUnit} onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>}<label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={catalogueReason} onChange={event => setCatalogueReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || !newCurrency}>Save draft bundle</button></form></section></>}
+    {tab === 'sites' && loaded && !sectionErrors.sites && <div className="workspace-columns"><SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} /><section className="workspace-card"><h3>Add a site</h3><p>A site record allows staff and inventory assignment. Router configuration and verified network setup are separate.</p><form className="form-grid" onSubmit={createSite}><label>Site name<input required minLength={2} maxLength={100} value={siteName} onChange={event => setSiteName(event.target.value)} /></label><button className="primary" disabled={busy}>Create site</button></form></section></div>}
     {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
       && <PrinterCenter staff={staff} sites={sites} verify={verify} nativeEnabled={capabilities.nativeReceiptPrinting === true} />}
-    {tab === 'network' && <><HotspotConnections key={`${staff.staffId}:${staff.version}`} /><NetworkReviews staff={staff} /></>}
+    {loaded && tab === 'people' && !sectionErrors.people && <>{capabilities?.demo ? <AgentOnboarding demo /> : <StaffAccessRequests />}
+      {selected && <section className="workspace-card" aria-labelledby="staff-review-heading"><h3 id="staff-review-heading" ref={reviewHeading} tabIndex={-1}>Review {selected.displayName}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option><option value="revoke_sessions">Revoke existing sessions only</option><option value="recover_mfa">Recover a lost authenticator</option></select></label>
+        {decision === 'approved' && <><label>Role<select value={role} onChange={event => { setRole(event.target.value as typeof role); setAdminConfirmed(false); }}><option value="agent">Agent · sells at any site</option><option value="support">Support · assigned-site help</option><option value="admin">Administrator · all sites</option></select></label>{role !== 'admin' ? <div className="site-checkboxes"><strong>Assigned sites</strong>{sectionErrors.sites ? <p className="notice">Sites could not be loaded. Refresh administration before approving a site-based role.</p> : sites.length === 0 && <p>Create a site before assigning this role.</p>}{sites.filter(site => site.kind !== 'online').map(site => <label className="check-label" key={site.id}><input type="checkbox" checked={assigned.includes(site.id)} onChange={event => setAssigned(previous => event.target.checked ? [...previous, site.id] : previous.filter(id => id !== site.id))} />{site.name}{site.enabled === false ? ' · sales location paused' : ''}</label>)}</div> : <label className="check-label"><input type="checkbox" required checked={adminConfirmed} onChange={event => setAdminConfirmed(event.target.checked)} />I intend to grant administrator access to all sites and staff controls.</label>}{!selected.mfaEnrolled && !selected.managedSignIn && <p className="notice">This person must complete authenticator setup before approval.</p>}</>}
+        {decision === 'recover_mfa' && <div className="notice"><p>Verify this person’s identity through your approved independent process first. This revokes their sessions and site access. They must sign in with their existing password, enroll a new authenticator, and receive administrator approval again. An administrator cannot recover their own authenticator.</p><label className="check-label"><input type="checkbox" checked={recoveryConfirmed} onChange={event => setRecoveryConfirmed(event.target.checked)} />I verified this person’s identity and intend to revoke access for authenticator recovery.</label></div>}
+        <label>Reason<textarea required minLength={5} maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || (decision === 'recover_mfa' && (!recoveryConfirmed || !selected.mfaEnrolled || !['pending', 'approved'].includes(selected.status))) || (decision === 'approved' && ((!selected.mfaEnrolled && !selected.managedSignIn) || (role !== 'admin' && (assigned.length === 0 || !!sectionErrors.sites)) || (role === 'admin' && !adminConfirmed)))}>Save staff decision</button><button type="button" className="secondary" disabled={busy} onClick={() => setSelectedId('')}>Cancel review</button></form></section>}
+      <section className="workspace-card" aria-labelledby="team-members-heading"><h3 id="team-members-heading">Team members</h3><div className="table-scroll"><table className="stack-table"><thead><tr><th>Team member</th><th>Access</th><th>Authenticator</th><th>Review</th></tr></thead><tbody>{users.map(user => <tr key={user.staffId}><td data-label="Team member"><strong>{user.displayName}</strong><small>{user.email}</small></td><td data-label="Access"><span className={`status-pill status-${user.status}`}>{user.status}</span> {user.role ? capitalized(user.role) : 'No role'}<small>{user.role === 'admin' ? 'All sites' : plural(user.siteIds.length, 'assigned site')}</small></td><td data-label="Authenticator">{user.managedSignIn ? 'Verified sign-in' : user.mfaEnrolled ? 'Configured' : 'Setup needed'}</td><td data-label="Review"><button className="secondary" disabled={busy || user.staffId === staff.staffId} onClick={() => selectUser(user)}>{user.staffId === staff.staffId ? 'Your account' : 'Review access'}</button></td></tr>)}</tbody></table></div>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff</button>}</section>
+      <section className="workspace-card" aria-labelledby="access-history-heading"><div className="workspace-section-head"><h3 id="access-history-heading">Access history</h3><button className="secondary" disabled={busy} onClick={() => { setHistoryShown(true); void audit(); }}>{historyShown ? 'Refresh access history' : 'Show access history'}</button></div>
+        {!historyShown ? <p>Approvals, role changes and revocations, newest first.</p> : events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{capitalized(event.action.replace(/_/g, ' '))} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}
+        {historyShown && auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older entries</button>}</section>
+    </>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
-    {tab === 'audit' && <section className="workspace-card"><div className="workspace-section-head"><h3>Staff access decisions</h3><button className="secondary" disabled={busy} onClick={() => audit()}>Refresh audit history</button></div>{events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{event.action.replace(/_/g, ' ')} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}{auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older audit entries</button>}</section>}
+    {tab === 'network' && <><NetworkReviews staff={staff} /><HotspotConnections key={`${staff.staffId}:${staff.version}`} /></>}
     </div>
-    </div>
-  </div>;
+  </div></div>;
 }
