@@ -134,6 +134,39 @@ test('a new customer signs up, verifies the email, then signs in', async ({ page
   await expect(page.getByRole('menu', { name: 'Your account' }).getByText(account.email, { exact: true })).toBeVisible();
 });
 
+test('a customer who never got the verification email asks for a new one from the verify screen', async ({ page }) => {
+  await services(page);
+  const account = dummyAccount();
+  await startSignUp(page);
+  await submit(page, account);
+  await refusedForVerification(page);
+  const origin = new URL(page.url()).origin;
+  // An address with no account gets the same answer, and nothing is sent.
+  const stranger = dummyAccount().email;
+  const unknown = await page.request.post('/api/onesa/verification-email', { data: { email: stranger }, headers: { origin } });
+  expect(unknown.status()).toBe(202);
+  expect((await page.request.post('/api/onesa/verification-email', { data: { email: stranger } })).status()).toBe(403);
+
+  await page.getByLabel('Email address').fill('not an email');
+  await page.getByRole('button', { name: 'Send a new email' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Enter the email address you signed up with.' })).toBeVisible();
+  await page.getByLabel('Email address').fill(account.email);
+  await page.getByRole('button', { name: 'Send a new email' }).click();
+  await expect(page.getByText(`If ${account.email} has a PasoFi account waiting for confirmation, a new email is on its way.`)).toBeVisible();
+  // A pause stops repeated presses.
+  await expect(page.getByRole('button', { name: 'Send a new email' })).toBeDisabled();
+  await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email')).toEqual([{ type: 'verification-email', ok: true, email: account.email }]);
+
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(stranger));
+  await expect(page.getByText('No messages.')).toBeVisible();
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
+  await expect(page.getByRole('link', { name: 'Verify my email' })).toHaveCount(2);
+  await page.getByRole('link', { name: 'Verify my email' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  await signIn(page, account);
+  expect((await session(page)).status).toBe(200);
+});
+
 test('signing up with a registered email says so and signs nobody in', async ({ page }) => {
   await services(page);
   const existing = await labAccount(page);

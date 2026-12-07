@@ -250,6 +250,32 @@ paths:
         '403': {description: Origin rejected}
         '409': {description: Account was made with the shared Onesa login, or the provider user is not a PasoFi customer login}
         '503': {description: Closure not configured, or the provider is unavailable; nothing was changed}
+  /v1/onesa/verification-email:
+    post:
+      summary: Ask for a new verification email for a PasoFi-login sign-up
+      description: >-
+        Public, for the sign-in return page. Requires the configured web or hotspot Origin. The
+        answer is always 202 for a well-formed address, so it never reveals whether an account
+        exists. In the background an email is sent only when exactly one unverified user in
+        PasoFi's customer store has that address and its login was not closed; each address can
+        trigger at most one email every ten minutes, and each client ten requests every ten minutes.
+        Requires the provider credential to hold update:users (the same credential as account closure).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: {type: string, minLength: 3, maxLength: 254}
+      responses:
+        '202': {description: "accepted true; an email follows only if the address is waiting for verification"}
+        '400': {description: Malformed address or body}
+        '403': {description: Origin rejected}
+        '429': {description: Too many requests from this client}
+        '503': {description: Not configured; nothing was sent}
   /v1/onesa/native-session:
     post:
       summary: Establish a native customer session from a platform-issued PasoFi access token

@@ -295,12 +295,13 @@ export class OnesaCustomer extends OnesaStaff {
   // In-app account deletion for customers who use PasoFi's own login.
   get closureAvailable() { return Boolean(this.config.managed?.customer && managementOrigin()); }
   private managementToken?: { value: string; expires: number };
-  private async management(path: string, method: 'GET' | 'DELETE') {
+  private async management(path: string, method: 'GET' | 'DELETE' | 'POST', body?: unknown) {
     const origin = managementOrigin();
     if (!origin) throw new OnesaError(503, 'closure_unavailable');
     if (!this.managementToken || this.managementToken.expires <= Date.now() + 60000) {
-      // The confidential PasoFi application holds only read and delete user
-      // permissions for this; the token never leaves this service.
+      // The confidential PasoFi application holds only the user permissions
+      // these calls need (read, delete, and update for verification emails);
+      // the token never leaves this service.
       const response = await fetch(origin + '/oauth/token', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ grant_type: 'client_credentials', client_id: this.config.clientId, client_secret: this.config.clientSecret, audience: origin + '/api/v2/' }),
@@ -312,7 +313,39 @@ export class OnesaCustomer extends OnesaStaff {
       this.managementToken = { value: body.access_token, expires: Date.now() + (body.expires_in as number) * 1000 };
     }
     return fetch(origin + '/api/v2/' + path, { method, redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: { authorization: 'Bearer ' + this.managementToken.value, accept: 'application/json' } });
+      headers: { authorization: 'Bearer ' + this.managementToken.value, accept: 'application/json',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  }
+  // A customer who never received or lost the verification email asks for a
+  // new one by address. Only an unverified login in PasoFi's own customer store
+  // gets one, at most every ten minutes per address. Callers answer the same
+  // way whatever happens here, so the address never reveals an account.
+  get verificationResendAvailable() { return this.closureAvailable; }
+  private verificationResends = new Map<string, number>();
+  async resendVerification(db: pg.Pool, email: string) {
+    const customer = this.config.managed?.customer;
+    if (!customer || !this.verificationResendAvailable) return false;
+    const now = Date.now(), key = opaqueHash('pasofi-verification-resend:' + email).toString('hex');
+    for (const [address, until] of this.verificationResends) if (until <= now) this.verificationResends.delete(address);
+    if (this.verificationResends.has(key) || this.verificationResends.size >= 10000) return false;
+    this.verificationResends.set(key, now + 10 * 60 * 1000);
+    const found = await this.management('users-by-email?email=' + encodeURIComponent(email) +
+      '&fields=user_id%2Cemail_verified%2Cidentities&include_fields=true', 'GET');
+    const users = found.ok ? await found.json().catch(() => null) as unknown : null;
+    if (!Array.isArray(users)) return false;
+    const own = users.filter((user: { user_id?: unknown; identities?: { connection?: unknown; provider?: unknown }[] }) =>
+      typeof user?.user_id === 'string' && /^auth0\|[A-Za-z0-9_-]{1,128}$/.test(user.user_id) &&
+      Array.isArray(user.identities) && user.identities.length === 1 &&
+      user.identities[0]?.connection === customer.connection && user.identities[0]?.provider === 'auth0');
+    if (own.length !== 1 || own[0].email_verified !== false) return false;
+    const subject = own[0].user_id as string;
+    // A deleted account is never offered a new verification email.
+    if ((await db.query('SELECT 1 FROM customer_account_closures WHERE provider_subject=$1', [subject])).rowCount) return false;
+    // Naming PasoFi's own application gives the email PasoFi's look.
+    const sent = await this.management('jobs/verification-email', 'POST',
+      { user_id: subject, client_id: customer.clientId, identity: { user_id: subject.slice('auth0|'.length), provider: 'auth0' } });
+    return sent.ok;
   }
   // Only a user of PasoFi's own customer store can be deleted from here.
   // Returns false when the provider user is already gone.
@@ -459,6 +492,22 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
         requestOrigin:request.headers.origin, revokedManagedSession:true });
       return { closed:true, loginRemoved:result.loginRemoved, ...(endSessionUrl ? {endSessionUrl} : {}) };
     } catch(error) { return reply.code(error instanceof OnesaError ? error.status : 503).send({error:error instanceof OnesaError ? error.code : 'closure_unavailable'}); }
+  });
+  // "Didn't get the email?" on the verify-your-email screen. The reply is the
+  // same whether or not the address has an account, and it is sent before the
+  // provider is asked, so neither the answer nor its timing reveals one.
+  app.post<{Body:{email:string}}>('/v1/onesa/verification-email', {
+    config:{rateLimit:{max:10,timeWindow:'10 minutes'}},
+    schema:{body:{type:'object',additionalProperties:false,required:['email'],properties:{email:{type:'string',minLength:3,maxLength:254}}}},
+  }, async (request,reply)=>{
+    reply.header('Cache-Control','no-store');
+    if (!pool || !onesa?.verificationResendAvailable) return reply.code(503).send({error:'verification_resend_unavailable'});
+    if (!onesa.webCallback(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
+    const email = request.body.email.trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+\.[^\s@\u0000-\u001f\u007f]+$/.test(email))
+      return reply.code(400).send({error:'invalid_email'});
+    onesa.resendVerification(pool, email).catch(() => { /* Never reported to the requester. */ });
+    return reply.code(202).send({accepted:true});
   });
   if (pool && onesa?.closureAvailable) {
     const retry = () => { onesa.retryClosures(pool).catch(() => { /* Retried on the next run. */ }); };
