@@ -39,6 +39,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
   // tenant's Management API.
   let issue, query;
   const tokenRequests = [], refreshTokens = new Map(), users = new Map(), managementCalls = [];
+  const accounts = [], verificationJobs = [];
   let managementDown = false, deleteFails = false;
   const sign = (claims, target, subject, ttl = 300) => new SignJWT(claims).setIssuer(issuer).setAudience(target).setSubject(subject)
     .setProtectedHeader({alg:'RS256',kid:'one'}).setIssuedAt(now()).setExpirationTime(now()+ttl).sign(privateKey);
@@ -53,6 +54,17 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
         return Response.json({access_token:'synthetic-management-token',token_type:'Bearer',expires_in:86400});
       }
       assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-management-token');
+      if (target.startsWith(management + '/api/v2/users-by-email?')) {
+        const lookup = new URL(target).searchParams;
+        assert.equal(lookup.get('fields'),'user_id,email_verified,identities');
+        return Response.json(accounts.filter(account=>account.email===lookup.get('email')).map(account=>({user_id:account.user_id,
+          email_verified:account.verified,identities:[{connection:account.connection,provider:'auth0',user_id:account.user_id.slice(6)}]})));
+      }
+      if (target === management + '/api/v2/jobs/verification-email') {
+        assert.equal(init.method,'POST');
+        verificationJobs.push(JSON.parse(init.body));
+        return Response.json({id:'job_synthetic',status:'pending',type:'verification_email'},{status:201});
+      }
       const user = decodeURIComponent(new URL(target).pathname.replace('/api/v2/users/',''));
       const connection = users.get(user);
       if (init.method === 'DELETE') {
@@ -206,6 +218,32 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     const before = tokenRequests.length;
     assert.equal((await request('GET','session',undefined,customerCookie)).statusCode,200);
     assert.deepEqual(tokenRequests.slice(before),[{grant:'refresh_token',client:customerClient,secret:false}]);
+  });
+
+  await t.test('a customer waiting for verification can ask for a new email', async () => {
+    await rebuild();
+    const waiting = 'auth0|' + randomBytes(12).toString('hex');
+    accounts.push({email:'waiting@example.invalid',user_id:waiting,connection:'pasofi-customers',verified:false},
+      {email:'done@example.invalid',user_id:'auth0|'+randomBytes(12).toString('hex'),connection:'pasofi-customers',verified:true},
+      {email:'staff@example.invalid',user_id:'auth0|'+randomBytes(12).toString('hex'),connection:'Username-Password-Authentication',verified:false});
+    const ask = (email,headers) => request('POST','onesa/verification-email',{email},undefined,headers);
+    const settled = () => new Promise(resolve=>setTimeout(resolve,50));
+    // Every address gets the same answer: it never tells whether an account exists.
+    for (const email of [' Waiting@Example.invalid ','done@example.invalid','staff@example.invalid','nobody@example.invalid']) {
+      const asked = await ask(email);
+      assert.equal(asked.statusCode,202,asked.body);
+      assert.deepEqual(asked.json(),{accepted:true});
+      assert.equal(asked.headers['cache-control'],'no-store');
+    }
+    await settled();
+    assert.deepEqual(verificationJobs,[{user_id:waiting,client_id:customerClient,identity:{user_id:waiting.slice(6),provider:'auth0'}}],
+      'only the unverified PasoFi-login account gets an email, branded for PasoFi');
+    assert.equal((await ask('waiting@example.invalid')).statusCode,202);
+    await settled();
+    assert.equal(verificationJobs.length,1,'one email per address every ten minutes');
+    assert.equal((await ask('not-an-email')).statusCode,400);
+    assert.equal((await request('POST','onesa/verification-email',{email:'waiting@example.invalid',extra:true})).statusCode,400);
+    assert.equal((await ask('waiting@example.invalid',{})).statusCode,403,'only PasoFi pages can ask');
   });
 
   await t.test('account deletion is refused until it is safe', async () => {

@@ -29,6 +29,7 @@ It then runs `pasofi-frontend/web/tests/onesa-signin.lab.ts` with `playwright.on
 Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with generated passwords, held only in the fake's memory. The journeys covered:
 
 - Sign up → "Verify your email first" → verify from the lab mailbox → sign in (the password form is shown) → the account menu shows the email.
+- "Didn't get the email?" on the verify screen sends a new verification email for an unverified account (the same answer, and no email, for an unknown address; the button pauses after a send) → verify from the newest email → sign in.
 - Signing up with a registered email says "This email is already registered. Sign in instead."
 - A wrong password says "Wrong email or password."
 - A sign-in refused for an unverified email leaves a provider session, yet the next Sign in still shows the password form (`prompt=login`); a control request without it shows the session would otherwise be reused silently.
@@ -45,7 +46,7 @@ What the fake mirrors from the tenant, and must change with it:
 - the customer client's rules: only the `pasofi-customers` connection, `acr_values` containing `urn:onesa:authentication:pasofi-customer`, PKCE without a secret, passwords of at least 10 characters;
 - the post-login rule: an unverified email is refused with `access_denied` and `PasoFi email verification is required.`;
 - the claims the tenant's Action adds under `https://onesa.eu/claims/`: `user_id`, `products`, `roles`, `mfa_time` for staff, and for customers `realm: pasofi-customer` with `user_id` derived from the provider user (`pasofiCustomerId`);
-- refresh-token rotation, `/userinfo`, and the Management API user read and delete.
+- refresh-token rotation, `/userinfo`, and the Management API user read and delete, users-by-email and `jobs/verification-email`.
 
 Requirements: Docker (unless you give a database URL), OpenSSL, Node 22+, and `npm ci` in `services/identity-service` and `pasofi-frontend/web`.
 
