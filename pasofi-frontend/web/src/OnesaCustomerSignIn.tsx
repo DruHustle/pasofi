@@ -3,8 +3,9 @@ import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rem
 import { hotspotPortal } from './api';
 import { inspectBrowserSession, onSessionChange } from './session';
 
-// Sign-in uses the product client. New accounts use Onesa's approved enrollment
-// client and return through the browser's saved registration receipt.
+// Sign-in uses the product client. New accounts use PasoFi's own sign-up when the
+// service offers it; otherwise Onesa's approved enrollment client, returning
+// through the browser's saved registration receipt.
 // `reserve` is for callers that already know the visitor is not a signed-in member
 // (a guest or signed-out account screen): the entry then holds its place while
 // availability is checked. Other callers keep rendering nothing until it is known.
@@ -73,7 +74,10 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
       ? (signupAvailable && account !== 'guest'
         ? <button type="button" className="text-button" disabled={busy || pending} onClick={() => signIn(false, true)}>Sign up</button>
         : <span>Sign up</span>)
-      : <a href={registrationUrl('user')} aria-disabled={busy || pending || undefined} onClick={event => {
+      : signupAvailable
+        // PasoFi's own sign-up makes the account that Sign in accepts.
+        ? <button type="button" className="text-button" disabled={busy || pending} onClick={() => signIn(false, true)}>Sign up</button>
+        : <a href={registrationUrl('user')} aria-disabled={busy || pending || undefined} onClick={event => {
           if (busy || pending) event.preventDefault();
           else rememberRegistration();
         }}>Sign up</a>}.</p>}
