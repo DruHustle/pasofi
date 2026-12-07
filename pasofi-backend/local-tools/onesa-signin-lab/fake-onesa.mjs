@@ -13,7 +13,8 @@
 //     post-login rule that refuses an unverified email.
 //   - Refresh tokens rotate on every use (both clients) when offline_access is
 //     asked for; /userinfo returns the profile; the Management API serves the
-//     user read and delete that in-app account deletion needs.
+//     user read and delete that in-app account deletion needs, and the email
+//     lookup and verification re-send behind the return page's "Send a new email".
 // Everything is in memory and disappears with the process.
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, scryptSync, sign, timingSafeEqual, verify } from 'node:crypto';
 import { createServer } from 'node:https';
@@ -65,12 +66,13 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
     const salt = randomBytes(16), sub = 'auth0|' + randomBytes(12).toString('hex');
     const user = { sub, email, salt, hash: passwordHash(password, salt), verified };
     users.set(sub, user); byEmail.set(email, sub);
-    if (!verified) {
-      const ticket = randomBytes(24).toString('base64url');
-      tickets.set(ticket, sub);
-      mail.push({ to: email, subject: 'Verify your email', link: `/lab/verify?ticket=${ticket}`, sent: new Date().toISOString() });
-    }
+    if (!verified) sendVerification(user);
     return user;
+  }
+  function sendVerification(user) {
+    const ticket = randomBytes(24).toString('base64url');
+    tickets.set(ticket, user.sub);
+    mail.push({ to: user.email, subject: 'Verify your email', link: `/lab/verify?ticket=${ticket}`, sent: new Date().toISOString() });
   }
   function removeUser(sub) {
     const user = users.get(sub);
@@ -300,6 +302,26 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
         if (!user && !staff) return send(401, { error: 'invalid_token' }, 'application/json', { 'www-authenticate': 'Bearer error="invalid_token"' });
         return send(200, user ? { sub: user.sub, email: user.email, email_verified: user.verified, name: user.email }
           : { sub: claims.sub, email: staff.email, email_verified: true, name: staff.name });
+      }
+
+      // Management API: find users by email and re-send a verification email.
+      if ((request.method === 'GET' && url.pathname === '/api/v2/users-by-email') ||
+          (request.method === 'POST' && url.pathname === '/api/v2/jobs/verification-email')) {
+        const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? '')?.[1];
+        if (!management || !token || !managementTokens.has(token)) return send(401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' });
+        if (request.method === 'GET') {
+          const user = users.get(byEmail.get(normalEmail(url.searchParams.get('email'))));
+          events.push({ type: 'management', method: 'GET', lookup: 'email', found: Boolean(user) });
+          return send(200, user ? [{ user_id: user.sub, email_verified: user.verified,
+            identities: [{ connection: customer.connection, provider: 'auth0', user_id: user.sub.slice(6), isSocial: false }] }] : []);
+        }
+        const body = JSON.parse(await readBody(request) || '{}'), user = users.get(body.user_id);
+        const ok = Boolean(user) && body.client_id === customer.clientId && body.identity?.provider === 'auth0' &&
+          body.identity?.user_id === user.sub.slice(6) && !user.verified;
+        events.push({ type: 'verification-email', ok, ...(user ? { email: user.email } : {}) });
+        if (!ok) return send(400, { statusCode: 400, error: 'Bad Request', message: 'The verification email could not be sent.' });
+        sendVerification(user);
+        return send(201, { type: 'verification_email', status: 'pending', id: 'job_' + randomBytes(8).toString('hex') });
       }
 
       // Management API: read and delete one user.
