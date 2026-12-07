@@ -6,7 +6,7 @@ accounts. This folder gives them three safer homes.
 
 | Tool | What it does | Touches production? |
 | --- | --- | --- |
-| `run.mjs` | Runs real browser sign-in, sign-out and staff entry through the real identity service, against a local fake of the managed Onesa issuer (`fake-onesa.mjs`). | No. Everything is local and thrown away. |
+| `run.mjs` | Runs every customer and staff sign-in journey in a real browser through the real identity service, configured as production is, against a local fake of the managed Onesa issuer and its Management API (`fake-onesa.mjs`). | No. Everything is local and thrown away. |
 | `live-smoke.mjs` | Checks that the production entry points are up and point to the right places: availability, Onesa configuration, the start of customer and staff sign-in (PKCE, callback, audience), registration and the callback page. | Reads only. The two start checks leave a short-lived sign-in flow record that expires unused. Nobody is signed in. |
 | `test-accounts.mjs` | Lists possible test accounts for independent review (disposable-mail domains and test-only patterns, never Onesa domains). | Read-only. No deletion option. |
 
@@ -20,25 +20,32 @@ The run starts and later removes:
 
 - a PostgreSQL container for the identity database, or uses `PAMOFI_TEST_IDENTITY_DATABASE_URL` when `PAMOFI_TEST_CONFIRM_ISOLATED=1` is set;
 - a certificate authority trusted only by this run;
-- the fake issuer;
-- the identity service in managed mode;
+- the fake issuer, which also answers as the tenant's Management API at `lab-tenant.auth0.com` (the certificate names it, and `lab-dns.mjs`, preloaded into the identity service, resolves only that name to loopback);
+- the identity service in managed mode, set up as production: PasoFi's own customer login (`PASOFI_ONESA_CUSTOMER_CLIENT_ID`, `PASOFI_ONESA_CUSTOMER_CONNECTION=pasofi-customers`), session renewal with 30-day customer sessions, direct sign-up and in-app account deletion (`PASOFI_ONESA_MANAGEMENT_ORIGIN`);
 - the web app on Vite over HTTPS.
 
-It then runs `pasofi-frontend/web/tests/onesa-signin.lab.ts` with `playwright.onesa-lab.config.ts`. The normal web test run does not include it.
+It then runs `pasofi-frontend/web/tests/onesa-signin.lab.ts` with `playwright.onesa-lab.config.ts`, passing the issuer, the identity database URL and the identity service's `pg` module so journeys can inspect and age a session. The normal web test run does not include it.
 
-The journeys covered:
+Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with generated passwords, held only in the fake's memory. The journeys covered:
 
-- A first-time customer signs in to Account and signs out.
-- A returning customer reaches the same PasoFi account each time.
+- Sign up → "Verify your email first" → verify from the lab mailbox → sign in (the password form is shown) → the account menu shows the email.
+- Signing up with a registered email says "This email is already registered. Sign in instead."
+- A wrong password says "Wrong email or password."
+- A sign-in refused for an unverified email leaves a provider session, yet the next Sign in still shows the password form (`prompt=login`); a control request without it shows the session would otherwise be reused silently.
+- Sign out, then Sign in asks again and opens the same PasoFi account.
+- An expired access token is renewed with a rotated refresh token; the session stays signed in and ends about 30 days after sign-in.
 - A guest keeps this browser's purchases by signing in.
-- An Onesa account without PasoFi access is refused.
-- Cancelling at Onesa leaves the visitor signed out.
-- A bound administrator and a bound agent reach PasoFi Staff.
-- An agent with no PasoFi staff record gets no staff access.
+- Account & devices → Delete account signs out everywhere, deletes the login through the Management API, and the same email can sign up again.
+- A bound administrator and a bound agent reach PasoFi Staff through the shared sign-in; an agent with no PasoFi staff record gets no staff access.
 
-Add `--open` to keep everything running and sign in by hand. The fake issuer's page lists the test personas, so no password is needed.
+Add `--open` to keep everything running and try it by hand. Customer Sign in and Sign up show an email-and-password page; verification mail is at `<issuer>lab/mailbox?to=<email>`. Staff sign-in shows the test personas, so no password is needed.
 
-The fake issues the same `https://onesa.eu/claims/` claims (`user_id`, `products`, `roles`, `mfa_time`) as the tenant's Action. If that Action changes, update `fake-onesa.mjs` in the same change.
+What the fake mirrors from the tenant, and must change with it:
+
+- the customer client's rules: only the `pasofi-customers` connection, `acr_values` containing `urn:onesa:authentication:pasofi-customer`, PKCE without a secret, passwords of at least 10 characters;
+- the post-login rule: an unverified email is refused with `access_denied` and `PasoFi email verification is required.`;
+- the claims the tenant's Action adds under `https://onesa.eu/claims/`: `user_id`, `products`, `roles`, `mfa_time` for staff, and for customers `realm: pasofi-customer` with `user_id` derived from the provider user (`pasofiCustomerId`);
+- refresh-token rotation, `/userinfo`, and the Management API user read and delete.
 
 Requirements: Docker (unless you give a database URL), OpenSSL, Node 22+, and `npm ci` in `services/identity-service` and `pasofi-frontend/web`.
 
