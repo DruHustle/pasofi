@@ -299,6 +299,8 @@ service exposes direct customer registration with
 for the exact callback. Set `PASOFI_ONESA_SESSION_DAYS` only with managed
 session renewal and provider rotation enabled. The value is the absolute
 PasoFi session lifetime in whole days, at most 30.
+`PASOFI_ONESA_CUSTOMER_SESSION_DAYS` sets it for customers only, so staff keep
+eight hours.
 
 ### Deployed native connection and purchase entry checks
 

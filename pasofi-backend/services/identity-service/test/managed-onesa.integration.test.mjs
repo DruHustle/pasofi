@@ -479,4 +479,34 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal((await request('GET','session',undefined,longCookie)).json().error,'onesa_sign_in_required');
   assert.equal((await request('POST','session',undefined,longCookie)).json().error,'onesa_sign_in_required');
   delete process.env.PASOFI_ONESA_SESSION_DAYS;
+
+  // Customers can stay signed in for 30 days while staff keep eight hours.
+  await app.close();
+  process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS = '31';
+  app = buildApp();
+  assert.equal((await request('POST','onesa/start',{})).statusCode,503,'an invalid customer session length turns sign-in off');
+  await app.close();
+  process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS = '30';
+  app = buildApp();
+  rotateRefresh = true; offerRefresh = false; role = 'customer';
+  assert.equal((await login()).statusCode,503,'a 30-day customer session requires a refresh credential');
+  offerRefresh = true;
+  const customerLogin = await login();
+  assert.equal(customerLogin.statusCode,200,customerLogin.body);
+  const remaining = async (table, browserCookie) => Number((await db.query(`SELECT EXTRACT(epoch FROM (r.expires_at-now())) AS seconds
+    FROM onesa_session_renewals r JOIN ${table} s ON s.renewal_id=r.id WHERE s.token_hash=$1`,[hash(browserCookie)])).rows[0].seconds);
+  const customerSeconds = await remaining('customer_onesa_sessions', cookie(customerLogin,'demo_session'));
+  assert.ok(customerSeconds > 29 * 86400 && customerSeconds <= 30 * 86400, 'customers stay signed in for 30 days');
+  role = 'agent'; factor = now();
+  const staffLogin = await login(true);
+  assert.equal(staffLogin.statusCode,200,staffLogin.body);
+  const shortStaffCookie = cookie(staffLogin,'staff_session');
+  assert.ok(await remaining('staff_onesa_sessions', shortStaffCookie) <= 8 * 3600, 'staff keep eight hours');
+  // The customer length does not change staff renewal: a refresh that does not
+  // rotate still renews a staff session.
+  rotateRefresh = false;
+  await db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second' WHERE id=(SELECT renewal_id FROM staff_onesa_sessions WHERE token_hash=$1)",[hash(shortStaffCookie)]);
+  assert.equal((await request('GET','staff/session',undefined,shortStaffCookie)).json().staffId,operator);
+  rotateRefresh = true;
+  delete process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS;
 });
