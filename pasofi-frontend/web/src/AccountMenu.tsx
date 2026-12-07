@@ -3,7 +3,7 @@ import { ApiError } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
-import { currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
+import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
@@ -11,7 +11,8 @@ type Props = {
   session: CustomerSessionStatus | null;
   onSession: (status: CustomerSessionStatus) => void;
   current: boolean;
-  vouchers: boolean;
+  // Unknown until capabilities load: only a confirmed false reads as paused.
+  vouchers: boolean | undefined;
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
   recover: (button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
@@ -134,13 +135,17 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     if (busy) return;
     setBusy('sign-up'); setError('');
     try {
-      if (!await signInAvailable(false)) throw Error('sign_up_unavailable');
+      const entry = await accountEntryAvailability(false);
+      if (!entry.signIn) throw Error('sign_up_unavailable');
+      // PasoFi's own sign-up makes the account that Sign in accepts. The central
+      // registration is only for a service without it.
+      if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, false, true); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));
     } catch { setError('Registration is unavailable right now. Please try again.'); setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
-  const voucher: Item = { label: vouchers ? 'Redeem a voucher' : 'Vouchers paused', icon: 'ticket', run: go(button => open('voucher', button)), disabled: !vouchers };
+  const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
   const groups: Item[][] = session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'My WiFi', icon: 'wifi', run: go(button => open('wifi', button)) },

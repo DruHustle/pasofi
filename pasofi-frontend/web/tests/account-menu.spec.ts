@@ -7,7 +7,7 @@ const memberEmail = 'member@example.invalid';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
-  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[],
+  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[], signup: false,
     closure: undefined as 'in-app' | 'onesa-account' | undefined, closeRequests: [] as unknown[], closeStatus: 200 };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method();
@@ -16,7 +16,7 @@ async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
       case '/api/bundles': return json(route, { products: [], candidate: false });
       case '/api/help': return json(route, { articles: [] });
       case '/api/sites': return json(route, { sites: [] });
-      case '/api/onesa/availability': return json(route, { origin: url.origin });
+      case '/api/onesa/availability': return json(route, { origin: url.origin, ...(state.signup ? { signup: true } : {}) });
       case '/api/onesa/start':
         state.starts.push(route.request().postDataJSON());
         return json(route, { authorizationUrl: 'https://auth.example.invalid/authorize?state=' + 'm'.repeat(43) });
@@ -145,7 +145,33 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   expect(state.sessionReads).toBe(0);
 });
 
-test('account menu signup preserves the current screen and opens central registration', async ({ page }) => {
+test('the account menu says vouchers are paused only once that is confirmed', async ({ page }) => {
+  await fixture(page, 'signed-out');
+  let held: Route | undefined;
+  await page.route('**/api/capabilities', route => { held = route; });
+  await page.goto('/');
+  await expect.poll(() => !!held).toBe(true);
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  await expect(button).toHaveAttribute('data-session', 'signed-out');
+  await button.click();
+  // While availability is still loading the item keeps its name and waits.
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeDisabled();
+  await held!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...caps, vouchers: false }) });
+  await expect(menu.getByRole('menuitem', { name: 'Vouchers paused' })).toBeDisabled();
+});
+
+test('account menu Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  state.signup = true;
+  await page.goto('/#bundles');
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts).toEqual([{ returnTo: '/#bundles', signup: true }]);
+});
+
+test('without its own sign-up the account menu keeps the central registration', async ({ page }) => {
   const state = await fixture(page, 'signed-out');
   await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
     route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
