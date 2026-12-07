@@ -100,8 +100,13 @@ export class OnesaCustomer extends OnesaStaff {
       // then skip the staff authenticator detour for administrators and issue
       // a customer token; earlier Actions ignore the value.
       ...(this.config.managed ? {acr_values:'urn:onesa:authentication:pasofi-customer'} : {}),
-      ...(signup ? { screen_hint: 'signup', prompt: 'login' } : {}),
-      ...(guestToken ? {prompt:'login',max_age:'0'} : {}),
+      // Always ask for the password. A sign-in that Onesa refused (for example
+      // before the email was verified) still leaves a provider session, and on
+      // a shared phone it must never sign the next person in silently. PasoFi
+      // keeps its own session once the customer is signed in.
+      prompt: 'login',
+      ...(signup ? { screen_hint: 'signup' } : {}),
+      ...(guestToken ? {max_age:'0'} : {}),
     });
     await db.query('DELETE FROM customer_onesa_flows WHERE expires_at<=now()');
     await db.query("INSERT INTO customer_onesa_flows(state_hash,browser_hash,verifier,nonce,return_to,guest_session_hash,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+($7 * interval '1 second'))",
