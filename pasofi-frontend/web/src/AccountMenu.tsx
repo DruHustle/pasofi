@@ -11,7 +11,8 @@ type Props = {
   session: CustomerSessionStatus | null;
   onSession: (status: CustomerSessionStatus) => void;
   current: boolean;
-  vouchers: boolean;
+  // Unknown until capabilities load: only a confirmed false reads as paused.
+  vouchers: boolean | undefined;
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
   recover: (button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
@@ -144,7 +145,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     } catch { setError('Registration is unavailable right now. Please try again.'); setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
-  const voucher: Item = { label: vouchers ? 'Redeem a voucher' : 'Vouchers paused', icon: 'ticket', run: go(button => open('voucher', button)), disabled: !vouchers };
+  const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
   const groups: Item[][] = session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'My WiFi', icon: 'wifi', run: go(button => open('wifi', button)) },
