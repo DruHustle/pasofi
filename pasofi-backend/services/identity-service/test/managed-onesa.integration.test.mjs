@@ -131,6 +131,8 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     query=new URL(start.json().authorizationUrl).searchParams;
     assert.equal(query.get('audience'),audience); assert.equal(query.get('code_challenge_method'),'S256');
     assert.equal(query.get('screen_hint'),signup ? 'signup' : null);
+    // A customer sign-in never reuses a provider session silently.
+    if(!staff) assert.equal(query.get('prompt'),'login');
     assert.equal(query.get('acr_values'), staff
       ? 'http://schemas.openid.net/pape/policies/2007/06/multi-factor'
       : 'urn:onesa:authentication:pasofi-customer');
