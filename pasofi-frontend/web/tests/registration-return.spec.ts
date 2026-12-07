@@ -1,5 +1,13 @@
 import { test, expect } from '@playwright/test';
 
+test('an expired sign-in page sent back by Auth0 opens PasoFi without the issuer in the address', async ({page}) => {
+  await page.goto('/?iss=https%3A%2F%2Fauth.onesa.eu%2F');
+  await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/?iss=https%3A%2F%2Fauth.onesa.eu%2F&registration=complete');
+  await expect(page).toHaveURL(/\/#account$/);
+});
+
 test('a forged registration-complete URL cannot begin customer or administrator sign-in', async ({page}) => {
   const starts:string[]=[];
   await page.route(/\/api\/(?:staff\/)?onesa\/start$/, route => {
