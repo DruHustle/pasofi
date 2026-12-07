@@ -4,7 +4,8 @@ import { characterCount, helpChatAnswer, helpChatAvailability, helpChatHistory, 
 import './help-chat.css';
 
 type FailedQuestion = { id: number; message: string; history: HelpMessage[]; detail: string };
-type Availability = 'checking' | 'available' | 'unavailable';
+// 'off': the service answered that AI chat is not set up. 'unavailable': the check or the chat failed.
+type Availability = 'checking' | 'available' | 'off' | 'unavailable';
 const starters = ['How do I use a voucher?', 'When does my bundle time start?'];
 
 export default function HelpChat({ contact }: { contact: ReactNode }) {
@@ -12,7 +13,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
   const mounted = useRef(false), nextTurn = useRef(0), availabilityGeneration = useRef(0), answerGeneration = useRef(0);
   const availabilityRequest = useRef<AbortController | null>(null), answerRequest = useRef<AbortController | null>(null);
   const activeQuestion = useRef<{ id: number; message: string } | null>(null), followLatest = useRef(true);
-  const [availability, setAvailability] = useState<Availability>('checking');
+  const [availability, setAvailability] = useState<Availability>('checking'), [checked, setChecked] = useState(false);
   const [turns, setTurns] = useState<HelpTurn[]>([]), [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false), [failure, setFailure] = useState<FailedQuestion | null>(null);
   const [notice, setNotice] = useState(''), [retryAt, setRetryAt] = useState(0), [now, setNow] = useState(Date.now());
@@ -25,9 +26,12 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
     const current = () => mounted.current && availabilityGeneration.current === generation && !controller.signal.aborted;
     try {
       const available = helpChatAvailability(await api<unknown>('/api/help/chat/availability', { signal: controller.signal }));
-      if (current()) setAvailability(available ? 'available' : 'unavailable');
+      if (current()) setAvailability(available ? 'available' : 'off');
     } catch { if (current()) setAvailability('unavailable'); }
-    finally { if (availabilityRequest.current === controller) availabilityRequest.current = null; }
+    finally {
+      if (availabilityRequest.current === controller) availabilityRequest.current = null;
+      if (current()) setChecked(true);
+    }
   }
 
   useEffect(() => {
@@ -109,6 +113,15 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
   function clear() {
     answerGeneration.current++; answerRequest.current?.abort(); answerRequest.current = null; activeQuestion.current = null;
     setTurns([]); setDraft(''); setSending(false); setFailure(null); setNotice('Conversation cleared from this Help screen.'); focusInput();
+  }
+
+  // Without AI chat, Help shows only the contact card. It also shows while the first check runs,
+  // so the page does not jump from an AI card to the contact card.
+  if (turns.length === 0 && (availability === 'off' || (availability === 'checking' && !checked))) {
+    return <section className="pasofi-help-chat help-chat-off" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="help-chat-title">Need a hand?</h2>
+      <div className="help-chat-contact"><p>Message PasoFi on WhatsApp for help with bundles, vouchers or your account.</p>{contact}</div>
+    </section>;
   }
 
   return <section className="pasofi-help-chat" aria-labelledby={`${id}-title`}>
