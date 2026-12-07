@@ -110,7 +110,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   ]);
 });
 
-test('Sign up preserves the selected screen through central enrollment even when direct signup is advertised', async ({ page }) => {
+test('Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ page }) => {
   const starts: unknown[] = [];
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
@@ -128,15 +128,11 @@ test('Sign up preserves the selected screen through central enrollment even when
     route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
   await page.goto('/#account');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Sign up', exact: true }).click();
-  await expect(page).toHaveURL('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
-  expect(starts).toEqual([]);
-  await page.goto('/?registration=complete');
+  // The central Onesa registration would make an account that PasoFi's Sign in does not accept.
+  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sign up', exact: true }).click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize');
-  expect(starts).toEqual([{ returnTo: '/#account' }]);
-  await page.goto('/#account');
-  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.registration'))).toBeNull();
+  expect(starts).toEqual([{ returnTo: '/#account', signup: true }]);
 });
 
 test('normal sign-in and keeping guest purchases send distinct requests', async ({ page }) => {
