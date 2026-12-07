@@ -166,18 +166,19 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       { label: 'Recover earlier purchases', icon: 'shield', run: go(recover) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
-  const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : 'Not signed in';
-  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are saved in this browser' : 'Sign in to keep your bundles everywhere';
+  // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
+  const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
+  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are saved in this browser' : '';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>
       <Icon name="user"/>{session === 'member' && <span className="pf-avatar-status" aria-hidden="true"/>}
     </button>
     {expanded && <div className="pf-account-menu" id={menuId} ref={menu} role="menu" aria-label="Your account" aria-busy={checking || !!busy}>
-      <div className="pf-account-menu-head" role="presentation">
+      {status && <div className="pf-account-menu-head" role="presentation">
         <span className="pf-account-menu-avatar" aria-hidden="true"><Icon name="user"/></span>
         <span><strong role="status">{status}</strong>{detail && <small>{detail}</small>}</span>
-      </div>
+      </div>}
       {!checking && groups.map((group, index) => <div key={index} className="pf-account-menu-group" role="group">
         {group.map(item => <button key={item.label} type="button" role="menuitem" className={item.tone ? `is-${item.tone}` : undefined} disabled={item.disabled} onClick={event => item.run(event.currentTarget)}>
           <Icon name={item.icon}/><span>{item.label}</span>

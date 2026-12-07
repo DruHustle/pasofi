@@ -3,6 +3,7 @@ import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checko
 import { capturePrintedVoucher } from './printed-voucher';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { resumeRegistration, staffEntry } from './registration';
+import { clearLoginRouteIssuer } from './login-route';
 import { createRoot } from 'react-dom/client';
 import { InvoiceLink } from './InvoiceActions';
 import type { Capabilities, Product } from './business';
@@ -328,6 +329,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
   </div>;
 }
 document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
+clearLoginRouteIssuer();
 const initialPrintedVoucher = capturePrintedVoucher();
 captureAgentCheckoutLocation();
 resumeRegistration();

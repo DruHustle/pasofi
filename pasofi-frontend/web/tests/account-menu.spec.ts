@@ -62,7 +62,8 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: 'Your account' });
-  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.getByRole('status')).toHaveCount(0);
+  await expect(menu.getByText(/Not signed in|keep your bundles everywhere/)).toHaveCount(0);
   await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -137,11 +138,11 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   await expect(page.locator('.pf-avatar-status')).toHaveCount(0);
   await button.click();
   await expect.poll(() => !!held).toBe(true);
-  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
-  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.getByRole('status')).toHaveCount(0);
   expect(state.sessionReads).toBe(0);
 });
 
@@ -243,7 +244,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   expect(state.deletes).toBe(1);
 
   await button.click();
-  await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(page.getByText(state.email, { exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
