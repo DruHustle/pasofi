@@ -35,4 +35,5 @@
 .help-chat-contact{margin-top:20px;padding-top:16px;border-top:1px solid #d8e3e8}
 .help-chat-contact>p{margin:0 0 8px;font-size:13px;line-height:1.5;color:#52697a}
 .help-chat-contact .mobile-whatsapp-help{margin:0}
+.help-chat-off .help-chat-contact{margin-top:6px;padding-top:0;border-top:0}
 @media(max-width:360px){.pasofi-help-chat{padding:14px}.help-chat-message-user{margin-left:8px}.help-chat-message-assistant{margin-right:8px}}
