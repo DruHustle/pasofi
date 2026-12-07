@@ -9,6 +9,9 @@ export type Configuration = {
   issuer: string; clientId: string; clientSecret: string; callback: URL;
   managed?: {
     audience: string; recordIssuer: string; keys: JSONWebKeySet; renewal?: boolean; sessionDays?: number;
+    // Customers only: a longer absolute session than staff (whole days, at
+    // most 30). Staff keep sessionDays, or eight hours without it.
+    customerSessionDays?: number;
     // PasoFi's own customer login: a public application whose only connection
     // is the PasoFi customer store (see onesa-identity docs/product-sign-in.md).
     customer?: { clientId: string; connection: string };
@@ -121,8 +124,9 @@ export function configuredOnesaStaff(key: Buffer | null, allowed: (origin: strin
       if (legacy.protocol !== 'https:' || recordIssuer !== legacy.origin + '/api/v1/identity' ||
           resource.protocol !== 'https:' || resource.origin !== audience) return null;
       const renewal = process.env.PASOFI_ONESA_SESSION_RENEWAL === 'true';
-      const days = process.env.PASOFI_ONESA_SESSION_DAYS;
-      if (days && (!renewal || !/^[1-9][0-9]?$/.test(days) || Number(days) > 30)) return null;
+      const days = process.env.PASOFI_ONESA_SESSION_DAYS, customerDays = process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS;
+      const validDays = (value: string | undefined) => !value || renewal && /^[1-9][0-9]?$/.test(value) && Number(value) <= 30;
+      if (!validDays(days) || !validDays(customerDays)) return null;
       const customerClient = process.env.PASOFI_ONESA_CUSTOMER_CLIENT_ID, connection = process.env.PASOFI_ONESA_CUSTOMER_CONNECTION;
       // Both or neither: a half-configured customer login must not start.
       if (Boolean(customerClient) !== Boolean(connection) || customerClient && (
@@ -130,7 +134,7 @@ export function configuredOnesaStaff(key: Buffer | null, allowed: (origin: strin
         !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,126}[A-Za-z0-9])?$/.test(connection!))) return null;
       config.managed = {
         audience, recordIssuer, keys: publicKeys(process.env.PASOFI_ONESA_PUBLIC_JWKS || ''),
-        renewal, ...(days ? { sessionDays: Number(days) } : {}),
+        renewal, ...(days ? { sessionDays: Number(days) } : {}), ...(customerDays ? { customerSessionDays: Number(customerDays) } : {}),
         ...(customerClient ? { customer: { clientId: customerClient, connection: connection! } } : {}),
       };
     }
@@ -182,15 +186,23 @@ export class OnesaStaff {
     return decryptMfa(isManaged ? envelope.slice(8) : envelope, this.key, context);
   }
 
+  // The absolute session length in days, if one is configured for this kind
+  // of session. Without one a renewed session ends after eight hours.
+  protected sessionDays(staff: boolean) {
+    const managed = this.config.managed;
+    return staff ? managed?.sessionDays : managed?.customerSessionDays ?? managed?.sessionDays;
+  }
+
   protected async startRenewal(db: Store, access: string, refresh: unknown, identity: Admin) {
     const managed = this.config.managed;
     if (!managed?.renewal) return null;
+    const days = this.sessionDays(this.staffFlow);
     if (!identity.providerSubject || !identity.authorizedClient ||
         typeof refresh !== 'string' || !refresh || refresh.length > 16384) {
-      if (managed.sessionDays) throw new OnesaError(503, 'onesa_unavailable');
+      if (days) throw new OnesaError(503, 'onesa_unavailable');
       return null;
     }
-    const lifetime = managed.sessionDays ? managed.sessionDays * 86400 : 8 * 3600;
+    const lifetime = days ? days * 86400 : 8 * 3600;
     const id = randomUUID(), expires = Math.floor(Date.now() / 1000) + lifetime;
     await db.query("DELETE FROM onesa_session_renewals WHERE expires_at<now()-interval '10 minutes'");
     await db.query(`INSERT INTO onesa_session_renewals
@@ -247,7 +259,7 @@ export class OnesaStaff {
       }
       if(tokens.token_type.toLowerCase()!=='bearer'||!tokens.access_token||tokens.access_token.length>16384||
           tokens.refresh_token!==undefined&&(!tokens.refresh_token||tokens.refresh_token.length>16384))throw denied();
-      if (this.config.managed?.sessionDays && (!tokens.refresh_token || tokens.refresh_token === saved)) {
+      if (this.sessionDays(staff) && (!tokens.refresh_token || tokens.refresh_token === saved)) {
         await store.query("UPDATE onesa_session_renewals SET expires_at=now(),refresh_ciphertext='' WHERE id=$1",[id]);
         return null;
       }
