@@ -7,13 +7,14 @@ const answer = (text = 'A voucher adds the published bundle to your account.') =
   sources: [{ id: 'voucher-redemption', question: 'How do I use a voucher?' }] });
 
 async function fixture(page: Page, options: { available?: boolean; post?: (body: Posted) => ChatReply | Promise<ChatReply>; holdAvailability?: Promise<void> } = {}) {
-  const state = { available: options.available !== false, availabilityReads: 0, posts: [] as Posted[], requests: [] as { path: string; method: string; cookie?: string }[] };
+  const state = { available: options.available !== false, availabilityFails: false, availabilityReads: 0, posts: [] as Posted[], requests: [] as { path: string; method: string; cookie?: string }[] };
   const fulfill = (route: Route, body: unknown, status = 200, headers?: Record<string, string>) => route.fulfill({ status, json: body, headers });
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, headers = await request.allHeaders();
     state.requests.push({ path, method: request.method(), cookie: headers.cookie });
     if (path === '/api/help/chat/availability') {
       state.availabilityReads++; await options.holdAvailability;
+      if (state.availabilityFails) return fulfill(route, { error: 'service_unavailable' }, 503);
       return fulfill(route, { version: 1, available: state.available });
     }
     if (path === '/api/help/chat' && request.method() === 'POST') {
@@ -96,15 +97,45 @@ for (const width of [320, 1280]) test('guest AI conversation keeps plain text, b
   await expect(input).toBeFocused();
 });
 
-test('unavailable AI keeps reviewed Help and WhatsApp without generating a substitute answer', async ({ page }) => {
-  const state = await fixture(page, { available: false, post: () => ({ status: 503, body: { error: 'help_chat_unavailable' } }) });
+test('Help without AI chat shows only the WhatsApp contact card', async ({ page }) => {
+  const state = await fixture(page, { available: false });
+  await page.goto('/#help');
+  const card = page.getByRole('region', { name: 'Need a hand?', exact: true });
+  await expect(card.getByText('Message PasoFi on WhatsApp for help with bundles, vouchers or your account.', { exact: true })).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
+  await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
+  await expect(page.getByRole('region', { name: 'Ask PasoFi', exact: true })).toHaveCount(0);
+  await expect(card).not.toContainText(/\bAI\b|assistant/i);
+  await expect(card.getByRole('textbox')).toHaveCount(0);
+  await expect(card.getByRole('button')).toHaveCount(0);
+  await expect(page.getByText('Reviewed FAQ', { exact: true })).toBeVisible();
+  expect(state.posts).toHaveLength(0);
+});
+
+test('the contact card shows while the first check runs, then AI chat replaces it', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const state = await fixture(page, { holdAvailability: held });
+  await page.goto('/#help');
+  await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
+  await expect(page.getByRole('region', { name: 'Need a hand?', exact: true })).toBeVisible();
+  await expect(page.getByText('Checking AI chat availability…')).toHaveCount(0);
+  release();
+  const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
+  await expect(chat.getByRole('textbox')).toBeEnabled();
+  await expect(page.getByRole('region', { name: 'Need a hand?', exact: true })).toHaveCount(0);
+});
+
+test('a failed AI check keeps reviewed Help and WhatsApp without generating a substitute answer', async ({ page }) => {
+  const state = await fixture(page, { post: () => ({ status: 503, body: { error: 'help_chat_unavailable' } }) });
+  state.availabilityFails = true;
   await page.goto('/#help');
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
   await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
   await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.posts).toHaveLength(0);
-  state.available = true;
+  state.availabilityFails = false;
   await chat.getByRole('button', { name: 'Check AI availability', exact: true }).click();
   await chat.getByRole('textbox').fill('How can I use a voucher?');
   await chat.getByRole('button', { name: 'Send question', exact: true }).click();
