@@ -20,6 +20,7 @@
 .pf-account-menu-head strong { display: block; font-size: 14px; line-height: 1.3; }
 .pf-account-menu-head small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: #5c716a; overflow-wrap: anywhere; }
 .pf-account-menu-group { display: grid; gap: 2px; padding: 4px 0; border-top: 1px solid #eef2ee; }
+.pf-account-menu-group:first-child { padding-top: 0; border-top: 0; }
 .pf-account-menu [role="menuitem"] {
   display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 10px;
   border: 0; border-radius: 10px; background: transparent; color: inherit;
