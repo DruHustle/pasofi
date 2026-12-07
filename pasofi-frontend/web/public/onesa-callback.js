@@ -81,6 +81,73 @@
     });
     back.after(open);
   }
+  // A customer who never received the email can ask for another. The answer is
+  // the same whether or not the address has an account waiting, so the form
+  // cannot be used to find out who has signed up.
+  function offerVerificationEmail() {
+    if (!back) return;
+    const form = document.createElement('form');
+    form.className = 'resend';
+    form.noValidate = true;
+    const title = document.createElement('h2');
+    title.textContent = 'Didn’t get the email?';
+    const hint = document.createElement('p');
+    hint.textContent = 'Check your spam folder first. Or enter the email you signed up with and we’ll send a new one.';
+    const label = document.createElement('label');
+    label.htmlFor = 'resend-email';
+    label.textContent = 'Email address';
+    const input = document.createElement('input');
+    Object.assign(input, { id: 'resend-email', type: 'email', name: 'email', autocomplete: 'email', inputMode: 'email', maxLength: 254, required: true, spellcheck: false });
+    input.setAttribute('autocapitalize', 'off');
+    const send = document.createElement('button');
+    send.type = 'submit';
+    send.textContent = 'Send a new email';
+    const note = document.createElement('p');
+    note.className = 'resend-note';
+    note.setAttribute('role', 'status');
+    let waiting = false;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (waiting) return;
+      const email = input.value.trim();
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        input.setAttribute('aria-invalid', 'true');
+        note.textContent = 'Enter the email address you signed up with.';
+        input.focus();
+        return;
+      }
+      input.removeAttribute('aria-invalid');
+      waiting = true;
+      send.disabled = true;
+      send.textContent = 'Sending…';
+      note.textContent = '';
+      let pause = 0;
+      try {
+        const result = await fetch(apiPrefix + '/onesa/verification-email', {
+          method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email })
+        });
+        if (result.status === 202) {
+          note.textContent = 'If ' + email + ' has a PasoFi account waiting for confirmation, a new email is on its way. It can take a few minutes to arrive.';
+          pause = 30_000;
+        } else if (result.status === 429) {
+          note.textContent = 'Too many requests. Wait a few minutes, then try again.';
+          pause = 30_000;
+        } else if (result.status === 400) {
+          note.textContent = 'Enter the email address you signed up with.';
+        } else {
+          note.textContent = 'A new email could not be sent right now. Try again in a few minutes.';
+        }
+      } catch {
+        note.textContent = 'A new email could not be sent right now. Check your connection and try again.';
+      }
+      // A short pause stops repeated presses from sending a stream of emails.
+      send.textContent = 'Send a new email';
+      setTimeout(() => { waiting = false; send.disabled = false; }, pause);
+    });
+    form.append(title, hint, label, input, send, note);
+    back.after(form);
+  }
   if (storageUnavailable && !hotspot) {
     link('/', 'Return to PasoFi');
     failure('Browser could not finish sign-in', 'Allow site storage in this browser, then return to PasoFi and start a new sign-in.');
@@ -98,6 +165,8 @@
     if (reason === 'PasoFi email verification is required.' ||
         /^Onesa email verification (?:is required|request accepted|request is rate limited|request unavailable)\.$/.test(reason)) {
       failure('Verify your email first', 'Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.');
+      // Only PasoFi customer accounts can ask for a new email here.
+      if (reason === 'PasoFi email verification is required.' && kind !== 'staff') offerVerificationEmail();
     } else if (reason === 'PasoFi sign-in has moved. Return to PasoFi and sign in again.') {
       failure('Sign in again', 'PasoFi sign-in has changed. Return to PasoFi and sign in again.');
     } else if (reason === 'Onesa could not verify a fresh second factor.') {

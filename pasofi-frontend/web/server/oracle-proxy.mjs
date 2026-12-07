@@ -43,7 +43,7 @@ const rules = [
   [/^\/api\/(recovery(?:\/(setup|rotate))?|handoff(?:\/redeem)?)$/, ['POST']],
   [/^\/api\/onesa\/availability$/, ['GET']],
   [/^\/api\/onesa\/(native-session|close-account)$/, ['POST']],
-  [/^\/api\/onesa\/(start|complete)$/, ['POST']],
+  [/^\/api\/onesa\/(start|complete|verification-email)$/, ['POST']],
   [/^\/api\/staff\/onesa\/availability$/, ['GET']],
   [/^\/api\/staff\/administration$/, ['GET', 'POST']],
   [/^\/api\/staff\/onesa\/(start|complete)$/, ['POST']],
