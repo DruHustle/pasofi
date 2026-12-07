@@ -145,6 +145,22 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   expect(state.sessionReads).toBe(0);
 });
 
+test('the account menu says vouchers are paused only once that is confirmed', async ({ page }) => {
+  await fixture(page, 'signed-out');
+  let held: Route | undefined;
+  await page.route('**/api/capabilities', route => { held = route; });
+  await page.goto('/');
+  await expect.poll(() => !!held).toBe(true);
+  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
+  await expect(button).toHaveAttribute('data-session', 'signed-out');
+  await button.click();
+  // While availability is still loading the item keeps its name and waits.
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeDisabled();
+  await held!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...caps, vouchers: false }) });
+  await expect(menu.getByRole('menuitem', { name: 'Vouchers paused' })).toBeDisabled();
+});
+
 test('account menu signup preserves the current screen and opens central registration', async ({ page }) => {
   const state = await fixture(page, 'signed-out');
   await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
