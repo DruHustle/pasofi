@@ -3,7 +3,7 @@ import { ApiError } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
-import { currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
+import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
@@ -134,7 +134,11 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     if (busy) return;
     setBusy('sign-up'); setError('');
     try {
-      if (!await signInAvailable(false)) throw Error('sign_up_unavailable');
+      const entry = await accountEntryAvailability(false);
+      if (!entry.signIn) throw Error('sign_up_unavailable');
+      // PasoFi's own sign-up makes the account that Sign in accepts. The central
+      // registration is only for a service without it.
+      if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, false, true); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));
     } catch { setError('Registration is unavailable right now. Please try again.'); setBusy(''); }
