@@ -1,9 +1,13 @@
-// Real Onesa sign-in journeys, run by pasofi-backend/local-tools/onesa-signin-lab/run.mjs.
-// Identity routes reach the real identity service, which signs people in
-// against a local fake of the managed Onesa issuer. Everything else the
-// screens read (bundles, usage, orders…) is answered here, so no other
-// service, payment provider or router is involved.
+// Real sign-in journeys, run by pasofi-backend/local-tools/onesa-signin-lab/run.mjs.
+// Identity routes reach the real identity service, configured as production is:
+// customers use PasoFi's own email-and-password login (direct sign-up, email
+// verification, 30-day renewed sessions, in-app account deletion) and staff
+// use the shared Onesa sign-in. Both run against a local fake of the managed
+// issuer. Everything else the screens read (bundles, usage, orders…) is
+// answered here, so no other service, payment provider or router is involved.
+// Accounts are dummy addresses at lab.pasofi.test with generated passwords.
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot } from './usage-fixture';
@@ -12,8 +16,13 @@ const issuer = process.env.PAMOFI_ONESA_LAB_ISSUER!;
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const identityRoute = /^\/api\/(?:session|onesa\/|recovery|handoff|staff\/)/;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+type Account = { email: string; password: string };
+type LabEvent = { type: string; ok?: boolean; client?: string; prompt?: string; screenHint?: string; connection?: string; sso?: boolean; rotated?: boolean; email?: string; method?: string };
 
 test.beforeAll(() => { if (!issuer) throw Error('Run through pasofi-backend/local-tools/onesa-signin-lab/run.mjs'); });
+// The app keeps checking the session in the background; let a check still in
+// flight when a journey ends finish without failing it.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 async function services(page: Page) {
   const seen = { customerId: '' };
@@ -21,7 +30,7 @@ async function services(page: Page) {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/api/session') {
       const response = await route.fetch();
-      if (route.request().method() === 'GET' && response.ok()) seen.customerId = (await response.json()).customerId ?? seen.customerId;
+      if (route.request().method() === 'GET' && response.status() === 200) seen.customerId = (await response.json()).customerId ?? seen.customerId;
       return route.fulfill({ response });
     }
     if (identityRoute.test(path)) return route.fallback();
@@ -42,19 +51,45 @@ async function services(page: Page) {
 }
 const session = async (page: Page) => {
   const response = await page.request.get('/api/session');
-  return { status: response.status(), customerId: response.ok() ? (await response.json()).customerId as string : null };
+  return { status: response.status(), customerId: response.status() === 200 ? (await response.json()).customerId as string : null };
 };
-async function chooseAtOnesa(page: Page, persona: string) {
-  await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));
-  await expect(page.getByRole('heading', { name: 'Fake Onesa sign-in' })).toBeVisible();
-  await page.getByRole('button', { name: persona, exact: true }).click();
+const labEvents = async (page: Page): Promise<LabEvent[]> => (await page.request.get(issuer + 'lab/events')).json();
+const labUser = async (page: Page, email: string) => (await page.request.get(issuer + 'lab/account?email=' + encodeURIComponent(email))).json();
+const dummyAccount = (): Account => ({ email: `qa+${randomBytes(6).toString('hex')}@lab.pasofi.test`, password: 'Lab-' + randomBytes(12).toString('base64url') });
+// An existing account in PasoFi's customer store, made directly at the fake.
+async function labAccount(page: Page, verified = true) {
+  const account = dummyAccount();
+  const created = await page.request.post(issuer + 'lab/accounts', { data: { ...account, verified } });
+  expect(created.status(), await created.text()).toBe(201);
+  return account;
 }
-async function signIn(page: Page, persona: string) {
+async function database<T>(work: (query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>) => Promise<T>) {
+  const { default: pg } = await import(pathToFileURL(process.env.PAMOFI_ONESA_LAB_PG!).href);
+  const pool = new pg.Pool({ connectionString: process.env.PAMOFI_ONESA_LAB_DATABASE_URL, max: 1 });
+  try { return await work((text, values) => pool.query(text, values)); } finally { await pool.end(); }
+}
+
+// The sign-in screen PasoFi's login shows: 'Log in' or 'Sign up'.
+async function atLogin(page: Page, screen: 'Log in' | 'Sign up') {
+  await page.waitForURL(url => url.href.startsWith(issuer));
+  await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
+  await expect(page.getByLabel('Password')).toBeVisible();
+}
+async function submit(page: Page, account: Account) {
+  await page.getByLabel('Email address').fill(account.email);
+  await page.getByLabel('Password').fill(account.password);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+async function signedInToAccount(page: Page) {
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.hash === '#account');
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+}
+async function signIn(page: Page, account: Account) {
   await page.goto('/#account');
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
-  await chooseAtOnesa(page, persona);
-  await page.waitForURL(url => url.hash === '#account');
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
 }
 async function signOut(page: Page) {
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -63,30 +98,127 @@ async function signOut(page: Page) {
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   expect((await session(page)).status).toBe(401);
 }
+async function refusedForVerification(page: Page) {
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
+  await expect(page.getByRole('heading', { name: 'Verify your email first' })).toBeVisible();
+  expect((await session(page)).status).toBe(401);
+}
+async function startSignUp(page: Page) {
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign up', exact: true }).click();
+  await atLogin(page, 'Sign up');
+}
 
-test('a first-time Onesa customer signs in to Account and signs out', async ({ page }) => {
+test('a new customer signs up, verifies the email, then signs in', async ({ page }) => {
   await services(page);
+  const account = dummyAccount();
   await page.goto('/#account');
   expect((await session(page)).status).toBe(401);
-  await signIn(page, 'New customer (first sign-in)');
+  await startSignUp(page);
+  const start = (await labEvents(page)).filter(e => e.type === 'authorize').at(-1)!;
+  expect(start).toMatchObject({ client: 'customer', ok: true, screenHint: 'signup', prompt: 'login', connection: 'pasofi-customers' });
+  await submit(page, account);
+  // The account exists but cannot be used until the email is verified.
+  await refusedForVerification(page);
+  expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
+
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
+  await page.getByRole('link', { name: 'Verify my email' }).click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+
+  await signIn(page, account);
   const signedIn = await session(page);
   expect(signedIn.status).toBe(200);
   expect(signedIn.customerId).toMatch(/^[0-9a-f-]{36}$/);
-  await signOut(page);
+  await page.getByRole('button', { name: 'Your account' }).click();
+  await expect(page.getByRole('menu', { name: 'Your account' }).getByText(account.email, { exact: true })).toBeVisible();
 });
 
-test('a returning customer reaches the same PasoFi account each time', async ({ page }) => {
+test('signing up with a registered email says so and signs nobody in', async ({ page }) => {
   await services(page);
-  await signIn(page, 'Returning customer');
+  const existing = await labAccount(page);
+  await startSignUp(page);
+  await submit(page, { email: existing.email, password: dummyAccount().password });
+  await expect(page.getByRole('alert')).toHaveText('This email is already registered. Sign in instead.');
+  expect((await session(page)).status).toBe(401);
+});
+
+test('a wrong password is refused', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page);
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, { email: account.email, password: account.password + 'x' });
+  await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
+  expect((await session(page)).status).toBe(401);
+});
+
+test('a refused sign-in leaves a provider session, yet the next Sign in still asks for the password', async ({ page, context }) => {
+  await services(page);
+  const account = await labAccount(page, false);
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await refusedForVerification(page);
+  // The provider kept its session even though PasoFi was refused.
+  expect((await context.cookies(issuer)).some(cookie => cookie.name === 'onesa_lab_sso')).toBe(true);
+
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atLogin(page, 'Log in');
+  expect((await labEvents(page)).filter(e => e.type === 'authorize').at(-1)).toMatchObject({ client: 'customer', sso: true, prompt: 'login' });
+  // Control: without prompt=login the same request would reuse that session
+  // silently, which is why PasoFi always asks for the password.
+  const silent = new URL(page.url());
+  silent.searchParams.delete('prompt');
+  await page.goto(silent.href);
+  await refusedForVerification(page);
+  expect((await labEvents(page)).some(e => e.type === 'silent' && e.email === account.email)).toBe(true);
+});
+
+test('signing out ends the session and the next sign-in asks again for the same account', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
   const first = (await session(page)).customerId;
   await signOut(page);
-  await signIn(page, 'Returning customer');
+  await signIn(page, account);
   expect((await session(page)).customerId).toBe(first);
   await signOut(page);
 });
 
+test('an expired access token is renewed with a rotated refresh token for 30 days', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const { customerId } = await session(page);
+  const renewal = () => database(async query => (await query(`SELECT r.id, extract(epoch FROM r.expires_at - now()) AS remaining,
+      extract(epoch FROM r.access_expires_at - now()) AS access_remaining
+    FROM onesa_session_renewals r JOIN customer_onesa_sessions s ON s.renewal_id = r.id
+    WHERE s.customer_id = $1 AND s.revoked_at IS NULL`, [customerId])).rows);
+  const [before] = await renewal();
+  // A 30-day customer session, not the eight hours staff get.
+  expect(Number(before.remaining)).toBeGreaterThan(30 * 86400 - 600);
+  expect(Number(before.remaining)).toBeLessThanOrEqual(30 * 86400);
+
+  const refreshes = (await labEvents(page)).filter(e => e.type === 'refresh').length;
+  await database(query => query('UPDATE onesa_session_renewals SET access_expires_at = now() WHERE id = $1', [before.id]));
+  const renewed = await session(page);
+  expect(renewed).toEqual({ status: 200, customerId });
+  const refresh = (await labEvents(page)).filter(e => e.type === 'refresh').slice(refreshes);
+  expect(refresh).toEqual([expect.objectContaining({ ok: true, client: 'customer', rotated: true, email: account.email })]);
+  const [after] = await renewal();
+  expect(after.id).toBe(before.id);
+  expect(Number(after.access_remaining)).toBeGreaterThan(200);
+  // Renewal never extends the absolute session.
+  expect(Number(after.remaining)).toBeLessThanOrEqual(Number(before.remaining));
+});
+
 test('a guest keeps this browser\'s purchases by signing in', async ({ page }) => {
   await services(page);
+  const account = await labAccount(page);
   await page.goto('/#account');
   // The same guest session the app makes before a guest purchase.
   const created = await page.request.post('/api/session', { headers: { origin: new URL(page.url()).origin, 'Idempotency-Key': randomBytes(32).toString('base64url') } });
@@ -94,29 +226,31 @@ test('a guest keeps this browser\'s purchases by signing in', async ({ page }) =
   const guest = (await session(page)).customerId;
   await page.reload();
   await page.getByRole('button', { name: 'Keep these purchases', exact: true }).click();
-  await chooseAtOnesa(page, 'New customer (first sign-in)');
-  await page.waitForURL(url => url.hash === '#account');
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
   expect((await session(page)).customerId).toBe(guest);
   await signOut(page);
 });
 
-test('an Onesa account without PasoFi access is not signed in', async ({ page }) => {
+test('Account & devices deletes the account and its login, and the email can sign up again', async ({ page }) => {
   await services(page);
-  await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
-  await chooseAtOnesa(page, 'Onesa account without PasoFi access');
-  await expect(page.locator('body[data-state="failed"]')).toBeAttached();
+  const account = await labAccount(page);
+  await signIn(page, account);
+  await page.getByRole('button', { name: 'Your account' }).click();
+  await page.getByRole('menuitem', { name: 'Account & devices' }).click();
+  await page.getByRole('button', { name: 'Delete account…' }).click();
+  await page.getByRole('button', { name: 'Delete my account' }).click();
+  await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();
   expect((await session(page)).status).toBe(401);
-});
+  expect(await labUser(page, account.email)).toEqual({ exists: false, verified: false });
+  expect((await labEvents(page)).filter(e => e.type === 'management' && e.email === account.email).map(e => e.method)).toEqual(['GET', 'GET', 'DELETE']);
 
-test('cancelling at Onesa returns without signing in', async ({ page }) => {
-  await services(page);
-  await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
-  await chooseAtOnesa(page, 'Cancel sign-in');
-  await expect(page.locator('body[data-state="failed"]')).toBeAttached();
-  expect((await session(page)).status).toBe(401);
+  // The same email starts a new account.
+  await startSignUp(page);
+  await submit(page, account);
+  await refusedForVerification(page);
+  expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
 });
 
 for (const [persona, role] of [['PasoFi administrator', 'admin'], ['PasoFi agent', 'agent']] as const) {
@@ -124,7 +258,8 @@ for (const [persona, role] of [['PasoFi administrator', 'admin'], ['PasoFi agent
     await services(page);
     await page.goto('/admin');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await chooseAtOnesa(page, persona);
+    await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));
+    await page.getByRole('button', { name: persona, exact: true }).click();
     await page.waitForURL(url => url.pathname === '/admin');
     const staff = await page.request.get('/api/staff/session');
     expect(staff.status(), await staff.text()).toBe(200);
@@ -136,7 +271,8 @@ test('an agent without a PasoFi staff record does not get staff access', async (
   await services(page);
   await page.goto('/admin');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await chooseAtOnesa(page, 'Agent without a PasoFi staff record');
+  await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));
+  await page.getByRole('button', { name: 'Agent without a PasoFi staff record', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/admin' || url.pathname === '/onesa-callback.html');
   const staff = await page.request.get('/api/staff/session');
   const body = staff.ok() ? JSON.stringify(await staff.json()) : '';
