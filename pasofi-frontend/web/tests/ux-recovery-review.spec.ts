@@ -58,11 +58,11 @@ test('cash workflow retries the catalogue and never depends on location reads', 
     });
     await page.goto('/#receipt?bundle=flex');
     await expect(page.getByRole('button', { name: 'Retry purchase options', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: false })).toBeDisabled();
     recover = true; await page.getByRole('button', { name: 'Retry purchase options', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: false })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: false })).toBeEnabled();
     await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
     expect(mutations).toEqual([]);
 });

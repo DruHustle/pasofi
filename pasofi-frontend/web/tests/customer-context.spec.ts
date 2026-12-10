@@ -139,7 +139,7 @@ test('an older cash service preserves an existing reference and creates no defau
   });
   await page.goto('/#receipt?bundle=flex');
   await expect(page.getByText('Private cash pairing is temporarily unavailable.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create private pairing code' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   const storage = `pamofi.operation:customer:${customerId}:receipt-pairing`;
   await page.evaluate(({ storage, key, legacy }) => sessionStorage.setItem(storage, JSON.stringify({ key, payload: JSON.stringify(legacy) })), { storage, key, legacy });
@@ -164,7 +164,7 @@ test('a pending cash code does not supply or block the route for direct checkout
     return false;
   });
   await page.goto('/#receipt?bundle=flex');
-  await page.getByRole('button', { name: 'Create private pairing code' }).click();
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(requests.some(request => request.path === '/api/sites')).toBe(false);
   await page.evaluate(() => { location.hash = 'checkout?bundle=flex'; });

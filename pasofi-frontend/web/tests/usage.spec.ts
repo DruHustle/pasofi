@@ -62,7 +62,7 @@ test('remaining data updates automatically from the whole-account ledger and syn
   await open(page); await expect(page.getByTestId('usage-remaining')).toHaveText('599.000 GB'); await expect(page.getByTestId('usage-queued')).toHaveText('595.000 GB');
   const initialReads = historyReads; used = '2000000000'; await page.clock.runFor(5_000);
   await expect(page.getByTestId('usage-remaining')).toHaveText('598.000 GB'); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB'); await expect(page.getByTestId('usage-active')).toHaveText('3.000 GB');
-  await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toContainText('2.000 GB accounted'); expect(historyReads).toBe(initialReads); expect(networkReads).toBe(0); expect(requestedIds.some(ids => ids.includes(entitlementId))).toBe(true);
+  await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toContainText('2.000 GB used'); expect(historyReads).toBe(initialReads); expect(networkReads).toBe(0); expect(requestedIds.some(ids => ids.includes(entitlementId))).toBe(true);
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveAttribute('aria-valuetext', /2\.000 GB used of 600\.000 GB/);
   await expect(page.getByTestId('live-usage')).not.toHaveAttribute('aria-live');
   for (const width of [320, 360, 1280]) {
@@ -126,7 +126,7 @@ test('a slow history response cannot roll back newer verified usage counters', a
     if (path === '/api/access') { await gate; await json(route, { customerId, entitlements: [entitlement()], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
-  await open(page); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB'); release(); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toContainText('2.000 GB accounted');
+  await open(page); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB'); release(); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toContainText('2.000 GB used');
 });
 
 test('credentials arriving after a failed usage check stay hidden until a new verified preparation', async ({ page }) => {

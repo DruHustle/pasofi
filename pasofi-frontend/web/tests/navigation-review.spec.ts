@@ -36,7 +36,7 @@ for (const [route, title] of [['checkout', 'Checkout'], ['receipt', 'Private rec
       await expect(page.getByText('Cash purchases are currently paused.', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'View purchase history' })).toBeEnabled();
       await expect(page.getByText(/pay the exact cash amount|ask the agent for this published bundle/i)).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Create private pairing code' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toHaveCount(0);
     }
     await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
     await expect(page).toHaveURL(/#bundles$/);
@@ -50,11 +50,11 @@ test('a selected agent bundle survives reload and uses the published price', asy
   await page.goto('/#bundles');
   await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
   await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
-  await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
+  await expect(page.locator('.customer-order-summary')).toContainText(/8\s*GB\s*7 days/);
   await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
-  await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
+  await expect(page.locator('.customer-order-summary')).toContainText(/8\s*GB\s*7 days/);
   await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
   expect(mutations).toEqual([]);
 });
@@ -93,7 +93,7 @@ for (const failure of ['transient', 'persistent', 'storage unavailable'] as cons
     await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
     if (failure === 'transient') {
       await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
-      await expect(page.locator('.customer-order-summary')).toContainText('WEEKLY');
+      await expect(page.locator('.customer-order-summary')).toContainText(/8\s*GB\s*7 days/);
       await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
       expect(await page.evaluate(() => sessionStorage.getItem('pasofi.checkoutChunkReloaded'))).toBeNull();
     } else {
