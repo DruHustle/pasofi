@@ -3,9 +3,13 @@ import type { Capabilities } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import Icon from './Icon';
 import { HotspotMapFallback } from './HotspotDetails';
+import HomeBalance from './HomeBalance';
+import type { CustomerSessionStatus } from './session';
 
 type Props = {
   capabilities: Capabilities | null; children: ReactNode;
+  /** With a customer or guest session, Home shows what is left right under the hero. */
+  session?: CustomerSessionStatus | null;
   browse: (button?: HTMLButtonElement) => void;
   account: (tab: CustomerTab, button: HTMLButtonElement) => void;
   help: (button?: HTMLButtonElement) => void;
@@ -17,7 +21,7 @@ class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }
   render() { return this.state.failed ? <HotspotMapFallback/> : this.props.children; }
 }
 
-export default function Home({ capabilities, children, browse, account, help }: Props) {
+export default function Home({ capabilities, children, browse, account, help, session = null }: Props) {
   const [locationsOpen, setLocationsOpen] = useState(false);
   const locationsDialog = useRef<HTMLDialogElement>(null);
   const locationsButton = useRef<HTMLButtonElement>(null);
@@ -39,6 +43,7 @@ export default function Home({ capabilities, children, browse, account, help }: 
         <button className="pf-button" onClick={event => browse(event.currentTarget)}>Browse bundles <Icon name="arrow"/></button></div>
       <div className="pasofi-home-hero-photo"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width={1536} height={1024} fetchPriority="high" decoding="async"/><span className="pasofi-home-photo-note"><Icon name="wifi"/> Your world. A little closer.</span></div>
     </section>
+    {(session === 'member' || session === 'guest') && capabilities && <HomeBalance key={session} vouchers={!!capabilities.vouchers} buy={browse} account={account} help={help}/>}
     <section className="pf-quick-actions pasofi-home-actions" aria-label="Quick actions">
       <button disabled={!capabilities} onClick={event => account('voucher', event.currentTarget)}><span><Icon name="ticket"/></span><strong>Redeem voucher</strong></button>
       <button aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}><span><Icon name="location"/></span><strong>Hotspot locations</strong></button>
