@@ -223,7 +223,7 @@ test('native cancel, Clear and leaving Help cancel the bridge and ignore late an
     } else if (index === 1) {
       await chat.getByRole('button', { name: 'Clear chat', exact: true }).click();
       await expect(chat.getByRole('log')).toHaveCount(0);
-    } else await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+    } else await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
     await expect.poll(() => state.cancelled.includes(pending[index].request.requestId)).toBe(true);
     await finish(index);
   }
@@ -251,7 +251,7 @@ test('native chat uses 30 seconds while availability keeps the existing 10 secon
     await expect(chat.getByRole('alert')).toContainText('took too long');
     await expect.poll(() => state.cancelled.includes(pending[0].request.requestId)).toBe(true);
     holdAvailability = true;
-    await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
     await page.getByRole('button', { name: 'Get help', exact: true }).click();
     await expect.poll(() => pending.some(item => item.request.path === '/api/help/chat/availability')).toBe(true);
     await page.clock.fastForward(10_100);

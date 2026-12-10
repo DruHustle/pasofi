@@ -1,0 +1,19 @@
+/* Onesa product lockup: [mark] onesa pasofi. One size variable drives every part. */
+.pf-lockup { --lockup-size: 24px; --lockup-ink: #ffffff; --lockup-product: #d6f5c6; --lockup-mark-bg: #0070f2; --lockup-mark-ink: #ffffff;
+  display: inline-flex; align-items: center; gap: calc(var(--lockup-size) * .35); min-width: 0; line-height: 1; white-space: nowrap;
+  font-family: var(--pf-font, 'Plus Jakarta Sans', sans-serif); }
+/* On light surfaces: dark ink, and a deep lime-green that keeps 4.5:1 on white. */
+.pf-lockup--light { --lockup-ink: #0a1628; --lockup-product: #2e6512; }
+.pf-lockup-mark { flex: none; display: grid; place-items: center; width: calc(var(--lockup-size) * 1.25); height: calc(var(--lockup-size) * 1.25);
+  border-radius: calc(var(--lockup-size) * .34); background: var(--lockup-mark-bg); color: var(--lockup-mark-ink); }
+.pf-lockup-mark .pf-icon { width: 64%; height: 64%; }
+.pf-lockup-words { display: inline-flex; align-items: baseline; gap: .3em; min-width: 0; font-size: var(--lockup-size); }
+.pf-lockup-word { font-weight: 800; letter-spacing: -.03em; color: var(--lockup-ink); }
+.pf-lockup-product { font-size: .42em; font-weight: 400; letter-spacing: .02em; color: var(--lockup-product); }
+
+/* Header: the link only holds the lockup. */
+.pf-app .pf-header .pf-brand { gap: 0; font-size: inherit; letter-spacing: 0; line-height: 1; min-height: 44px; color: inherit; }
+.pf-app .pf-header .pf-lockup { --lockup-size: 22px; }
+@media (min-width: 600px) { .pf-app .pf-header .pf-lockup { --lockup-size: 24px; } }
+@media (max-width: 359px) { .pf-app .pf-header .pf-lockup { --lockup-size: 20px; } }
+.pf-app .pf-footer .pf-lockup { --lockup-size: 17px; }

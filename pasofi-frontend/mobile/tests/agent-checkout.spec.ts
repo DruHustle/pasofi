@@ -299,7 +299,7 @@ test('a retry cannot accept another order even with the same agent attribution',
 
 test('leaving an agent link does not override the next ordinary account destination', async ({ page, checkoutBaseURL }) => {
   await fixture(page, checkoutBaseURL); await openOffer(page, checkoutBaseURL);
-  await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.locator('.mobile-header').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toHaveCount(0);

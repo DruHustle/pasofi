@@ -213,7 +213,7 @@ test('cancel, clear and leaving Help ignore late answers from a non-cooperative 
   await chat.getByRole('button', { name: 'Clear chat', exact: true }).click();
   await expect(chat.getByRole('log')).toHaveCount(0); await finish();
   await input.fill('Third question'); await chat.getByRole('button', { name: 'Send question', exact: true }).click();
-  await page.getByRole('link', { name: 'PasoFi home', exact: true }).click(); await finish();
+  await page.getByRole('link', { name: 'Onesa PasoFi', exact: true }).click(); await finish();
   await page.getByRole('button', { name: 'Help', exact: true }).click();
   await expect(chat.getByRole('textbox')).toHaveValue(''); await expect(chat.getByRole('log')).toHaveCount(0);
 });

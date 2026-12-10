@@ -512,7 +512,7 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
     await page.goto(configuredBaseURL); await afterLaunchReads(requests, requestPath); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
     await expect(page.getByRole('banner')).toBeVisible();
-    await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true })).toBeVisible();
     await expect(page.getByRole('banner').getByRole('button', { name: 'Help', exact: true })).toBeVisible();
     await expect(page.getByRole('link',{name:'Continue to PasoFi account on the web',exact:true})).toHaveAttribute('href','https://pasofi.mobile.onesa.eu/#account');
     await expect(page.getByRole('link',{name:'Sign up',exact:true})).toHaveAttribute('href','https://account.onesa.eu/register?audience=user&product=pasofi&platform=ios');
@@ -640,7 +640,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
       expect(box!.height).toBeCloseTo(baseline!.height, 0);
       const buttons = await header.getByRole('button').all();
       expect(buttons).toHaveLength(3);
-      for (const label of ['PasoFi home', 'Help', 'My PasoFi']) {
+      for (const label of ['Onesa PasoFi', 'Help', 'My PasoFi']) {
         const button = header.getByRole('button', { name: label, exact: true });
         await expect(button).toBeVisible();
         const frame = (await button.boundingBox())!;
@@ -687,7 +687,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await header.getByRole('button', { name: 'Help', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
     await stableHeader();
-    await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+    await header.getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
     for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['My WiFi', 'My WiFi']]) {
       if (action === 'My WiFi') {
@@ -696,7 +696,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
       } else await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await stableHeader();
-      await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+      await header.getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
     }
     const story = page.getByRole('region', { name: 'More from every connection.', exact: true });
@@ -1011,7 +1011,7 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], 
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Lawfield Farm', exact: true })).toBeVisible();
   await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
-  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
   expect(new Set(requests.map(request => request.path))).toEqual(new Set(['/api/bundles', '/api/capabilities', '/api/help/chat/availability']));
   expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -1222,7 +1222,7 @@ test('delayed native copy, WhatsApp and directions failures cannot replace anoth
   await map.getByRole('button', { name: 'Copy Address for Lawfield Farm (map link)', exact: true }).click();
   await expect.poll(() => calls.filter(call => call.method === 'writeClipboard').length).toBe(2);
   await expect.poll(() => calls.filter(call => call.method === 'openDirections').length).toBe(2);
-  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   rejectCopy!(Error('Delayed native clipboard failure after leaving'));
   rejectDirections!(Error('Delayed native directions failure after leaving'));
   await expect(page.locator('body')).toHaveAttribute('data-location-actions-settled', '4');
@@ -1275,7 +1275,7 @@ test('guest Help opens the shared WhatsApp chat and handles native failures with
   await chat.press('Enter');
   await expect.poll(() => opened.length).toBe(3);
   await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
-  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   rejectChat!(Error('Delayed native browser failure after leaving Help'));
   await expect(page.locator('body')).toHaveAttribute('data-help-chat-settled', '3');
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
@@ -1989,7 +1989,7 @@ for (const platform of ['ios', 'android'] as const) {
       await expect(page.getByRole('status').filter({ hasText: 'This feature is currently unavailable in the app.' })).toBeVisible();
       await expect(page.getByRole('link', { name: action, exact: true })).toHaveAttribute('href', `https://pasofi.mobile.onesa.eu/${path}`);
       await expect(page.getByRole('button', { name: 'Retry service connection' })).toHaveCount(0);
-      await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+      await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
       await expect.poll(() => calls.filter(call => call.method === 'request' && call.options.path === '/api/bundles').length).toBe(['Redeem voucher', 'Check usage'].indexOf(title) + 1);
     }
 
@@ -2012,11 +2012,11 @@ test('unresponsive native capabilities request returns to offline preview withou
   await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible({ timeout: 16000 });
   await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
-  await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
   expect(calls.filter(call => callPath(call) === '/api/capabilities')).toHaveLength(serviceReads);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
-  await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
 });
 for (const platform of ['ios', 'android'] as const) {
@@ -2182,7 +2182,7 @@ test('Android cold-start return survives a missed notification and is acknowledg
   await page.goto(configuredBaseURL);
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code' })).toBeVisible({ timeout: 5000 });
   await expect.poll(() => page.evaluate(() => (window as any).__pendingHandoffReturn())).toBeNull();
-  await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.locator('.mobile-header').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
   await page.evaluate(() => (window as any).__returnToHandoff());
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code' })).toBeVisible();
@@ -2198,7 +2198,7 @@ test('unavailable native capabilities keep the read-only fallback and do not imp
   await expect(page.getByText('A request may still have completed', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Start a new customer account' })).toHaveCount(0);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && call.options.path === '/api/capabilities')).toBe(true);
-  await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.locator('.mobile-header').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
 });
 
