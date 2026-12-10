@@ -10,6 +10,7 @@ import MobileLocations from './MobileLocations';
 import WhatsAppHelp from './WhatsAppHelp';
 import HelpChat from './HelpChat';
 import Icon, { type IconName } from './Icon';
+import BrandLockup from './BrandLockup';
 import type { CustomerTab } from './CustomerAccess';
 import RegistrationLink, {AccountClosureLink, watchRegistrationReturn} from './RegistrationLink';
 import MobileCustomer, { type CustomerShortcut } from './MobileCustomer';
@@ -20,6 +21,7 @@ import { useMobileService } from './mobile-service';
 import '@fontsource-variable/plus-jakarta-sans';
 import './mobile.css';
 import './mobile-web.css';
+import './brand-lockup.css';
 
 type Tab = 'home' | 'bundles' | 'history' | 'account' | 'help' | 'locations';
 type MainTab = Exclude<Tab, 'help' | 'locations'>;
@@ -147,7 +149,7 @@ export default function MobileApp() {
   return <div className={accountOpen ? 'mobile-app mobile-live-shell' : `mobile-app${tab === 'locations' ? ' mobile-locations-shell' : ''}`}>
     <a className="mobile-skip" href="#mobile-content">Skip to content</a>
     <header className="mobile-header">
-      <button className="mobile-brand" aria-label="PasoFi home" aria-describedby="pasofi-product-family" onClick={() => accountOpen ? leaveAccount('home') : choose('home')}><span className="mobile-brandmark"><Icon name="wifi" /></span><span>PasoFi<small id="pasofi-product-family">An Onesa Mobile product</small></span></button>
+      <button className="mobile-brand" aria-label="Onesa PasoFi" onClick={() => accountOpen ? leaveAccount('home') : choose('home')}><BrandLockup/></button>
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount() : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer service={service} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></main> : <>

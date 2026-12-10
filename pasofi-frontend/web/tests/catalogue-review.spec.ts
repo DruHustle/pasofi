@@ -427,7 +427,7 @@ test('visible desktop header and navigation labels meet normal-text contrast on 
   await expect(page.locator('.pf-nav-title')).toBeHidden();
   const readings: { label: string; ratio: number; foreground: number[]; background: number[] }[] = [];
   const targets = [
-    { label: 'Product family', text: page.locator('.pf-header .pf-brand small') },
+    { label: 'Product name', text: page.locator('.pf-header .pf-lockup-product') },
     { label: 'Help', text: page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).getByText('Help', { exact: true }) },
     ...['Home', 'Bundles', 'History', 'Account'].map(label => ({ label,
       text: navigation.getByRole('button', { name: label, exact: true }).getByText(label, { exact: true }) })),
