@@ -4,6 +4,8 @@ The [19 November G0 readback](K0_G0_MERCUSYS_PLAN.md) showed a live link to CPE1
 
 ## Current K0/G0 design intake
 
+The [11 December readback](READBACK_2026-12-11.md) records the K0 RADIUS re-bind fix, the Netwatch check that keeps it working after reboots, and what still blocks G0.
+
 The [K0/G0 port plan](K0_G0_MERCUSYS_PLAN.md) identifies K2 as Cambium `XV2-2T0-30029C`. Bench readback puts K2 on K0 ether5 and K1 on ether2, both carrying VLAN 20. Verify paid guest forwarding before accepting either path. Validate the design with `node pasofi-backend/pasofi-routeros/commissioning/topology.mjs` and use the serial-pinned router baseline for any commissioning changes. Use G0 as the Goromonzi NAS and verify its customer path independently of K0.
 
 
