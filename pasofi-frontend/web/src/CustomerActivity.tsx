@@ -83,8 +83,9 @@ export default function CustomerActivity({ owner, verify, invalid, children, onU
   }, [owner]);
   const visible = activity?.customerId === owner ? activity : null;
   const sessions = visible?.scope === 'account' ? visible.sessions : visible?.session ? [visible.session] : [];
+  // Signed out there is no activity to show; the page offers sign-in instead of an empty card.
   return <>
-    <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
+    {owner && <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
       <div className="customer-activity-heading"><h3 id="activity-heading">{visible?.scope === 'account' ? 'Account usage and connections' : 'Current session usage'}</h3>
         {owner && <button className="text-button" type="button" disabled={loading || upgradeRequired} onClick={() => void load()}>Refresh activity</button>}
       </div>
@@ -101,7 +102,7 @@ export default function CustomerActivity({ owner, verify, invalid, children, onU
         <small className="customer-activity-checked">Checked {localDate(visible.asOf)}</small>
         {visible.scope === 'account' && visible.hasMore && <button type="button" className="secondary" onClick={() => void load(visible.nextOffset!)}>Show earlier connections</button>}
       </>}
-    </section>
+    </section>}
     {visible?.scope === 'account' && children}
   </>;
 }

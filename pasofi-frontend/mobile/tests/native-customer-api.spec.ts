@@ -707,11 +707,11 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await stableHeader();
-    const pairing = page.getByRole('button', { name: 'Create private pairing code', exact: true });
+    const pairing = page.getByRole('button', { name: 'Get a code for the agent', exact: true });
     const cashBundle = page.getByRole('combobox', { name: 'Cash bundle', exact: true });
     expect((await cashBundle.locator('option').allTextContents()).map(text => text.replace(/\s/g, ' '))).toEqual([
-      'Choose a bundle', 'MINI · $0.50', 'FLEX · $1.00', 'WEEK · $3.00',
-      'FORTNIGHT · $5.00', 'THREE WEEK · $8.00', 'MONTH · $10.00',
+      'Choose a bundle', '2 GB · 3 days · $0.50', '5 GB · 7 days · $1.00', '20 GB · 7 days · $3.00',
+      '35 GB · 14 days · $5.00', '60 GB · 21 days · $8.00', '75 GB · 30 days · $10.00',
     ]);
     await page.evaluate(() => document.fonts.ready);
     const optionFit = await cashBundle.evaluate((select: HTMLSelectElement) => {
@@ -1396,7 +1396,7 @@ test('native cash pairing ignores routing and digital checkout requires a verifi
   });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Cash location', exact: true })).toHaveCount(0);
   expect(requests.some(request => request.path === '/api/network/session' || request.path === '/api/sites')).toBe(false);
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
@@ -1419,7 +1419,7 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
     });
     await page.goto(configuredBaseURL);
     await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
@@ -1444,7 +1444,7 @@ test('native late online routing is discarded after switching through cash check
   await expect(page.getByText('Checking checkout availability…', { exact: true })).toBeVisible();
   await expect.poll(() => requests.filter(request => request.path === '/api/network/session').length).toBe(1);
   await page.getByRole('button', { name: 'Cash with an agent', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Create private pairing code', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
   fresh = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
   held.resolve(reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Old online route' }]) }));
@@ -1582,7 +1582,7 @@ for (const platform of ['ios', 'android'] as const) {
     await live.getByRole('button', { name: 'Buy 30 mins unlimited bundle', exact: true }).click();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await expect(bundle).toHaveValue(unlimited.id);
-    await expect(bundle.locator('option:checked')).toHaveText('UNLIMITED 30M · $1.25');
+    await expect(bundle.locator('option:checked')).toHaveText('Unlimited data · 30 minutes · $1.25');
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
     await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · One active connection');

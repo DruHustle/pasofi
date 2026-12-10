@@ -298,7 +298,7 @@ test('mobile private receipts lead to history when cash purchases are paused', a
   await open(page, configuredBaseURL);
   // With cash paused there is no route into a cash pairing, from the account or from Bundles.
   await expect(page.getByRole('navigation', { name: 'Payment options' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create private pairing code' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toHaveCount(0);
   await expect(page.getByText(/pay the exact cash amount|ask the agent for this published bundle/i)).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);

@@ -104,7 +104,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
   const fixedBundles = error || bundles === null ? null : <>
     {bundles.length === 0 ? <div className="pf-empty"><CardHeading>More connection is on the way.</CardHeading><p role="status">No bundles are published yet.</p><button className="mobile-secondary" onClick={retry}>Refresh availability</button></div>
       : visible.length === 0 ? noMatches
-      : <div className="pf-bundle-grid">{visible.map(bundle => {
+      : <div className="pf-bundle-grid" role="group" aria-label="Data bundles" tabIndex={0}>{visible.map(bundle => {
         const data = bundleData(bundle.byte_limit), perGb = perGbLabel(bundle);
         const duration = durationQuantity(bundle.validity_seconds);
         const name = `${data.amount} ${data.unit} for ${duration.amount} ${duration.unit}`;

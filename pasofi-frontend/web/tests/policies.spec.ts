@@ -64,7 +64,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
     return json(route, { error: 'unexpected_request' }, 500);
   });
   await page.goto('/#receipt?bundle=flex');
-  await page.getByRole('button', { name: 'Create private pairing code', exact: false }).click();
+  await page.getByRole('button', { name: 'Get a code for the agent', exact: false }).click();
   await expect(page.getByText('Your cash reference request is saved.', { exact: false })).toBeVisible();
   const saved = await page.evaluate(() => JSON.stringify(sessionStorage));
   const notice = page.locator('.pasofi-policy-notice');
