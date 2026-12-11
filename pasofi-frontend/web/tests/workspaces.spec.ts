@@ -1047,7 +1047,7 @@ test('production staff invitations and requests can be managed from PasoFi admin
       const body = route.request().postDataJSON();
       writes.push(body);
       if (body.action === 'invite') await json(route, { invitationUrl }, 201);
-      else { staffRequest = { ...staffRequest, revision: 2, status: 'active' }; await json(route, { saved: true }); }
+      else { staffRequest = { ...staffRequest, revision: staffRequest.revision + 1, status: body.status }; await json(route, { saved: true }); }
     }
     return true;
   });
@@ -1060,8 +1060,17 @@ test('production staff invitations and requests can be managed from PasoFi admin
   await page.getByRole('button', { name: 'Approve staff access', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Revoke staff access' })).toBeVisible();
   await expect(page).toHaveURL(/\/admin$/);
+  // Removed access stays listed and comes back in one step.
+  await page.getByRole('button', { name: 'Revoke staff access' }).click();
+  await expect(page.getByText('Staff access removed. They can no longer sign in to PasoFi Staff.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Staff access removed', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Restore staff access' }).click();
+  await expect(page.getByText('Staff access restored. They can sign in to PasoFi Staff again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Revoke staff access' })).toBeVisible();
   expect(writes).toEqual([
     { action: 'invite', email: 'new-agent@example.test' },
     { action: 'review', kind: 'staff', id: agentId, revision: 1, status: 'active' },
+    { action: 'review', kind: 'staff', id: agentId, revision: 2, status: 'revoked' },
+    { action: 'review', kind: 'staff', id: agentId, revision: 3, status: 'active' },
   ]);
 });
