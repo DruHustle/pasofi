@@ -335,7 +335,7 @@ html{scroll-padding-top:calc(var(--pf-header-height) + 8px);scroll-padding-botto
 .pf-main .admin-nav-items button.selected, .admin-nav-items button.selected { background: var(--pf-forest, #174f46); color: #fff; }
 .admin-panel, .admin-stack { min-width: 0; }
 .admin-page-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #e2ebe4; }
-.workspace .admin-page-head h3 { margin: 0 0 4px; font: 400 26px Georgia, serif; letter-spacing: -.4px; }
+.workspace .admin-page-head h3 { margin: 0 0 4px; font: 700 24px/1.25 var(--pf-font); letter-spacing: -.5px; }
 .workspace .admin-page-head p { margin: 0; }
 .admin-page-head button { flex-shrink: 0; }
 .admin-panel .attention-list li { align-items: center; }

@@ -484,3 +484,6 @@
 .customer-workspace .customer-danger-zone .customer-danger-link{color:#a3321f;font-size:14px;font-weight:600;text-underline-offset:3px}
 .customer-workspace .customer-danger-zone .customer-danger-button{color:#a3321f;border-color:#e6b8ae}
 .customer-workspace .customer-danger-zone .customer-danger-button:hover:not(:disabled){background:#fdeeea;border-color:#a3321f}
+/* A note under a balance figure is its own <dd>, so the list stays valid; it keeps the note's place and look. */
+.customer-workspace .premium-usage .usage-validity>div dd.usage-note,.customer-workspace .premium-usage .usage-breakdown>div dd.usage-note{grid-column:1;grid-row:auto;margin:0;padding:0;font-size:inherit;font-weight:400;letter-spacing:0;line-height:1.5;text-align:left;color:inherit}
+.customer-workspace .premium-usage .usage-validity>div dd.usage-note{margin-top:4px}

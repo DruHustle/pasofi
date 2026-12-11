@@ -1,0 +1,20 @@
+/* Standalone page: the site's CSP blocks inline styles and scripts. */
+:root{--nf-navy:#0a1628;--nf-blue:#0070f2;--nf-ink:#102b29;--nf-muted:#4d5f5a;--nf-line:#dae3da;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:#f5f8f7;color:var(--nf-ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;-webkit-font-smoothing:antialiased}
+.nf-header{background:var(--nf-navy);padding:14px 20px;display:flex;align-items:center;min-height:64px}
+.nf-brand{display:inline-flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-weight:750;font-size:22px;letter-spacing:-.5px;min-height:44px}
+.nf-brand img{border-radius:11px;display:block}
+.nf-main{max-width:560px;margin:0 auto;padding:48px 20px 64px}
+.nf-code{margin:0 0 8px;color:var(--nf-blue);font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+h1{margin:0 0 12px;font-size:clamp(28px,7vw,38px);line-height:1.15;letter-spacing:-.8px}
+.nf-lead{margin:0 0 24px;color:var(--nf-muted)}
+.nf-links{list-style:none;margin:0 0 24px;padding:0;display:grid;gap:10px}
+.nf-links a{display:flex;align-items:center;justify-content:space-between;min-height:52px;padding:12px 18px;border:1px solid var(--nf-line);border-radius:14px;background:#fff;color:var(--nf-ink);font-weight:650;text-decoration:none}
+.nf-links a::after{content:'→';color:var(--nf-blue);font-weight:700}
+.nf-links a.nf-primary{background:var(--nf-blue);border-color:var(--nf-blue);color:#fff}
+.nf-links a.nf-primary::after{color:#fff}
+.nf-links a:hover{border-color:var(--nf-blue)}
+.nf-home a{color:var(--nf-blue);font-weight:650}
+a:focus-visible{outline:3px solid #ffb547;outline-offset:2px}
+@media (prefers-reduced-motion:no-preference){.nf-links a{transition:border-color .15s}}
