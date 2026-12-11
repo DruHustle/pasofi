@@ -75,6 +75,8 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
     }
     if (method !== 'GET') return route.fulfill({ status: 405, json: { error: 'unexpected_mutation' } });
     if (path === '/api/session') return route.fulfill({ status: 401, json: { error: signedOut ? 'not_authenticated' : 'onesa_sign_in_required' } });
+    // Leaving also checks for a staff sign-in in this browser; there is none.
+    if (path === '/api/staff/session') return route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
     if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: url.origin } });
     if (path === '/api/capabilities') return route.fulfill({ json: { ...paused, staffSales: true, receiptPairing: true, paymentCheckout: true, vouchers: true } });
     if (path === '/api/bundles') return route.fulfill({ json: { products: [bundle], candidate: false } });

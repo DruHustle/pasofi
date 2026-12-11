@@ -112,5 +112,5 @@ test('storage denied before a status request sends no mutation and does not clai
 });
 
 test('an approved agent does not receive sales location administration controls',async({page})=>{
- const state=await setup(page,{role:'agent'});await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await expect(page.getByRole('button',{name:'Sign out of staff'})).toBeVisible();await expect(page.getByRole('button',{name:'Sites',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Sales locations',exact:true})).toHaveCount(0);expect(state.patches).toHaveLength(0);
+ const state=await setup(page,{role:'agent'});await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Sites',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Sales locations',exact:true})).toHaveCount(0);expect(state.patches).toHaveLength(0);
 });

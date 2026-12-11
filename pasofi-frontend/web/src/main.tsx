@@ -291,7 +291,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
   </section> : <div className="pf-workspace-loading" role="status"><span/><span/><span/>Loading your workspace…</div>;
   // Keep the capability placeholder outside Suspense so only one loading panel is mounted.
   const workspaceContent = workspace === 'staff'
-    ? <StaffWorkspace close={closeWorkspace} capabilities={capabilities}/>
+    ? <StaffWorkspace close={closeWorkspace} capabilities={capabilities} onCustomerSignedOut={() => setCustomerSession('signed-out')}/>
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
