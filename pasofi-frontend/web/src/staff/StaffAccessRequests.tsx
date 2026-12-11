@@ -8,7 +8,8 @@ type AccessRequest = {
   email: string;
   revision: number;
   kind: 'staff' | 'administrator';
-  status: 'pending' | 'active';
+  // Removed staff stay listed so their access can be restored in one step.
+  status: 'pending' | 'active' | 'revoked';
 };
 
 export default function StaffAccessRequests() {
@@ -46,7 +47,7 @@ export default function StaffAccessRequests() {
       setEmail('');
     } catch (error) {
       setNotice(error instanceof ApiError && error.code === 'staff_invitation_unavailable'
-        ? 'This email already has an account. Ask them to request staff access from PasoFi Staff.'
+        ? 'This email already has an Onesa account. If their staff access was removed, use Restore staff access below. Otherwise ask them to request staff access from PasoFi Staff or their Onesa account.'
         : messageFor(error, 'The invitation could not be created.'));
     } finally { setBusy(false); }
   }
@@ -59,7 +60,9 @@ export default function StaffAccessRequests() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'review', id: request.id, revision: request.revision, kind: request.kind, status }),
       });
-      setNotice(status === 'active' && request.kind === 'staff' ? 'Staff access approved. Once this person signs in, assign their sites below.' : 'Access decision saved.');
+      setNotice(status === 'revoked' ? 'Staff access removed. They can no longer sign in to PasoFi Staff. Use Restore staff access to give it back.'
+        : status === 'active' && request.status === 'revoked' ? 'Staff access restored. They can sign in to PasoFi Staff again.'
+        : status === 'active' && request.kind === 'staff' ? 'Staff access approved. Once this person signs in, assign their sites below.' : 'Access decision saved.');
       await load();
     } catch (error) { setNotice(messageFor(error, 'The decision could not be saved. Refresh the access requests and try again.')); }
     finally { setBusy(false); }
@@ -85,11 +88,13 @@ export default function StaffAccessRequests() {
     {requests?.length === 0 && <p>No access requests.</p>}
     {requests && requests.length > 0 && <ul className="inventory-list">
       {requests.map(request => <li key={request.id + request.kind}>
-        <div><strong>{request.email}</strong><small>{request.kind === 'administrator' ? 'Administrator request' : request.status === 'active' ? 'Staff access approved' : 'Staff request'}</small></div>
+        <div><strong>{request.email}</strong><small>{request.kind === 'administrator' ? 'Administrator request' : request.status === 'active' ? 'Staff access approved' : request.status === 'revoked' ? 'Staff access removed' : 'Staff request'}</small></div>
         {request.status === 'pending' ? <div className="purchase-actions">
           <button className="secondary" disabled={busy} onClick={() => review(request, 'active')}>Approve {request.kind} access</button>
           <button className="secondary" disabled={busy} onClick={() => review(request, 'rejected')}>Decline</button>
-        </div> : <button className="secondary" disabled={busy} onClick={() => review(request, 'revoked')}>Revoke staff access</button>}
+        </div> : request.status === 'revoked'
+          ? <button className="secondary" disabled={busy} onClick={() => review(request, 'active')}>Restore staff access</button>
+          : <button className="secondary" disabled={busy} onClick={() => review(request, 'revoked')}>Revoke staff access</button>}
       </li>)}
     </ul>}
     <button className="text-button" disabled={busy} onClick={() => void load()}>Refresh access requests</button>
