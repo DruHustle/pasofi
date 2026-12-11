@@ -17,7 +17,7 @@ def snapshot(bounds, *, enabled=True, navigation="Main navigation"):
         return ET.Element("node", {"text": text, "bounds": frame, **attributes})
     return [
         node("", "[0,24][320,616]", **{"class": "android.webkit.WebView"}),
-        node("PasoFi home", "[16,37][197,80]"),
+        node("Onesa PasoFi", "[16,37][197,80]"),
         node("Help", "[211,36][255,81]"),
         node("My PasoFi", "[260,36][304,81]"),
         node(navigation, "[0,536][320,616]"),

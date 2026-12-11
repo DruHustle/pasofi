@@ -165,7 +165,7 @@ def report_browser_observation(nodes):
 
 def content_viewport(nodes, navigation_labels=("Main navigation", "Account navigation")):
     web = next((node_bounds(node) for node in nodes if node.get("class") == "android.webkit.WebView" and node_bounds(node)), None)
-    header = [labelled_node(label, nodes) for label in ("PasoFi home", "Help", "My PasoFi")]
+    header = [labelled_node(label, nodes) for label in ("Onesa PasoFi", "Help", "My PasoFi")]
     navigation = next((node for label in navigation_labels
                        if (node := labelled_node(label, nodes)) is not None), None)
     if web is None or any(node is None for node in header) or navigation is None:
@@ -554,7 +554,7 @@ if __name__ == "__main__":
             "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
             "-d", "com.onesa.pasofi://account/handoff")
         account_return_state()
-        tap("PasoFi home", exact=True)
+        tap("Onesa PasoFi", exact=True)
         visible("Browse bundles", exact=True)
         print("The system return opened the installed account surface; the shared header returned to the Home-specific bundle entry.", flush=True)
         adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
