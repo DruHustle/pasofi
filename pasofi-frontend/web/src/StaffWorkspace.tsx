@@ -4,13 +4,14 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from './api';
 import { followOnesaLogout, onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 import { type Capabilities, type Staff, discardStaffDrafts, announceStaffSession, onStaffSessionChange, messageFor } from './business';
+import { signOutCustomerAccount } from './session';
 import AgentWorkspace from './staff/AgentWorkspace';
 import AdminWorkspace from './staff/AdminWorkspace';
 import SalesHistory from './staff/SalesHistory';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
 const roleNames = { admin: 'Administrator', agent: 'Agent', support: 'Support' } as const;
-export default function StaffWorkspace({ close, capabilities }: { close: () => void; capabilities: Capabilities | null }) {
+export default function StaffWorkspace({ close, capabilities, onCustomerSignedOut }: { close: () => void; capabilities: Capabilities | null; onCustomerSignedOut?: () => void }) {
   const [step, setStep] = useState<Step>('loading'), [staff, setStaff] = useState<Staff | null>(null);
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [displayName, setDisplayName] = useState('');
   const [code, setCode] = useState(''), [secret, setSecret] = useState(''), [expiresAt, setExpiresAt] = useState(0);
@@ -147,13 +148,20 @@ export default function StaffWorkspace({ close, capabilities }: { close: () => v
   }
   async function logout() {
     if (busy) return; const requestGeneration = ++generation.current; setSecret(''); setEnrollmentUri(''); setCode(''); setBusy(true); setMessage('');
+    // Signing out ends every PasoFi sign-in in this browser, so a customer
+    // account signed in here does not stay behind. Cancelling a staff sign-in
+    // only abandons that sign-in.
+    const signingOut = step === 'workspace' && !!staff;
     try {
+      const customer = signingOut ? await signOutCustomerAccount() : { signedOut: false };
+      if (customer.signedOut) onCustomerSignedOut?.();
       const result = await api<LogoutResponse>('/api/staff/session', { method: 'DELETE',
-        headers: onesaLogoutHeaders(step === 'workspace' && !!staff), redirect: 'error' });
+        headers: onesaLogoutHeaders(signingOut), redirect: 'error' });
       if (isCurrent(requestGeneration)) {
         generation.current++; setBusy(false); setExpiresAt(0); discardStaffDrafts(); announceStaffSession('signed_out');
         challengeOwner.current = null; setStaff(null); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword('');
-        setStep('login'); setMessage('Signed out of the staff workspace.'); followOnesaLogout(result);
+        setStep('login'); setMessage(signingOut ? 'Signed out. No PasoFi account is signed in on this browser.' : 'Staff sign-in cancelled.');
+        if (!followOnesaLogout(result) && customer.signedOut) followOnesaLogout(customer.logout);
       }
     } catch (error) { if (isCurrent(requestGeneration)) setMessage(messageFor(error, 'Sign out could not be completed. Please try again.')); }
     finally { if (isCurrent(requestGeneration)) setBusy(false); }
@@ -193,7 +201,7 @@ export default function StaffWorkspace({ close, capabilities }: { close: () => v
         if (onesaOrigin) void startOnesa(true);
         else { setReauthenticate(false); setStep('login'); }
       }}>Verify staff sign-in</button></div>}
-      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'} · <span>{staff.email}</span></p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions"><button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button><button className="text-button" disabled={busy} onClick={logout}>Sign out of staff</button></div></div>
+      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'} · <span>{staff.email}</span></p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions"><button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button><button className="text-button" disabled={busy} onClick={logout}>Sign out</button></div></div>
       {staff.status === 'pending' && <div className="empty"><h3>{staff.role==='admin'?'Administrator account signed in':'Waiting for administrator approval'}</h3><p>Your authenticator is ready. An administrator must review your application and assign a role and sites before you can work with customer sales.</p></div>}
       {(staff.status === 'disabled' || staff.status === 'rejected') && <div className="empty"><h3>Staff access is {staff.status}</h3><p>This account cannot perform staff actions. Contact your PasoFi administrator to resolve access.</p></div>}
       {staff.status === 'approved' && staff.role === 'agent' && <AgentWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}
