@@ -69,7 +69,7 @@ final class ConfiguredAccessTests: XCTestCase {
     @MainActor private func header(_ app: XCUIApplication, screen: String,
                                    baseline: [String: CGRect]? = nil) -> [String: CGRect]? {
         var frames: [String: CGRect] = [:]
-        for label in ["PasoFi home", "Help", "My PasoFi"] {
+        for label in ["Onesa PasoFi", "Help", "My PasoFi"] {
             let control = button(app, label)
             guard control.waitForExistence(timeout: 3), visible(control, in: app), control.isEnabled else {
                 capture(app, "Missing or clipped header - " + screen)
@@ -89,7 +89,7 @@ final class ConfiguredAccessTests: XCTestCase {
                 }
             }
         }
-        guard let brand = frames["PasoFi home"], let help = frames["Help"], let account = frames["My PasoFi"],
+        guard let brand = frames["Onesa PasoFi"], let help = frames["Help"], let account = frames["My PasoFi"],
               brand.maxX <= help.minX + 1, help.maxX <= account.minX + 1,
               brand.minY < app.frame.minY + app.frame.height / 3 else {
             capture(app, "Overlapping header - " + screen)
@@ -102,7 +102,7 @@ final class ConfiguredAccessTests: XCTestCase {
     }
 
     @MainActor private func returnHome(_ app: XCUIApplication) -> Bool {
-        let brand = button(app, "PasoFi home")
+        let brand = button(app, "Onesa PasoFi")
         guard show(brand, in: app, towardTop: true) else { XCTFail("The shared header cannot return to Home"); return false }
         brand.tap()
         guard button(app, "Browse bundles").waitForExistence(timeout: 10) else {
@@ -192,7 +192,7 @@ final class ConfiguredAccessTests: XCTestCase {
             // screenshot showed that a status-bar corner tap does not dismiss it.
             // Use only the observed empty gap within the app's shared header,
             // outside the complete visible option list and all header controls.
-            let brand = button(app, "PasoFi home"), help = button(app, "Help")
+            let brand = button(app, "Onesa PasoFi"), help = button(app, "Help")
             let prefixes = ["Choose a bundle", "MINI", "FLEX", "WEEK", "FORTNIGHT", "THREE", "MONTH"]
             let menu = app.buttons.matching(NSCompoundPredicate(orPredicateWithSubpredicates:
                 prefixes.map { NSPredicate(format: "label BEGINSWITH[c] %@", $0) }))
@@ -315,7 +315,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     checkedPurchaseHeader = true
                 }
                 if !inspectedCash && button(app, "Create private pairing code").exists {
-                    guard observeCashLayout(app), show(button(app, "PasoFi home"), in: app, towardTop: true) else { return }
+                    guard observeCashLayout(app), show(button(app, "Onesa PasoFi"), in: app, towardTop: true) else { return }
                     app.swipeDown() // A visible non-sticky header may still be partly scrolled.
                     Thread.sleep(forTimeInterval: 0.25)
                     guard header(app, screen: "flex-cash", baseline: baseline) != nil else { return }
