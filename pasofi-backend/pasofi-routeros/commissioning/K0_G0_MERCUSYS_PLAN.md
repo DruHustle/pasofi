@@ -1,5 +1,7 @@
 # PasoFi router commissioning — current and target kept separate
 
+**Latest readback (11 December 2026):** K0's RADIUS client was stuck after a power cut and is fixed with a Netwatch re-bind; G0 is still on the bench and not commissioned (its site-link address clashes with K0). See [READBACK_2026-12-11](READBACK_2026-12-11.md).
+
 **G0 live RouterOS readback and owner follow-up on 19 November 2026:** WAN `ether1` obtained `192.168.0.219/24` from upstream main router `192.168.0.1`, with working Internet/DNS. This is the current upstream during setup. After setup and testing are complete, G0 is intended to connect upstream to the Starlink router; that change has not been performed or verified. G0 LAN bridge is `192.168.88.5/24`; the operator corrected its DHCP gateway/DNS to `.5`. `ether2` (LAN1) has a 100 Mbps link to **CPE1**; the owner now confirms the **CPE1-CPE2 wireless bridge has Internet**. This confirms bridge connectivity only; G2/G3 client admission, captive-portal enforcement, isolation, RADIUS accounting, and any paid HotSpot session remain unverified. `ether4` has a live link to an **unidentified** device. Kuwadzana entries remain owner-reported and require independent readback.
 
 ## Earlier site port plan
