@@ -6,8 +6,20 @@ The product display name is **Pasofi**. Its canonical repository is
 
 Current web and mobile screens, launch names, page metadata, captive portal
 templates, help, receipts, invoice presentation and transactional message text use
-this spelling. The storefront, account and hotspot welcome screens identify
-Pasofi as an Onesa Mobile product. They use Learning Hub blue with Pasofi green.
+this spelling. They use Learning Hub blue with Pasofi green.
+
+## Onesa lockup (owner standard, 2026-12-11)
+
+Every header, footer and in-app header shows the Onesa product lockup: PasoFi's
+own mark, then **onesa** (lowercase, weight 800, tracking −0.03em), then a
+small **pasofi** (lowercase, regular, 0.42 of the wordmark, same baseline). On
+navy the product name is a soft lime (`#d6f5c6`); on light surfaces it is a deep
+lime-green (`#2e6512`); both pass WCAG AA. Nothing else sits inside the lockup.
+Screen readers hear one name, "Onesa PasoFi". Web and mobile each have one
+`BrandLockup` component with `brand-lockup.css`; use it wherever the brand shows.
+Favicons and store icons keep the mark only. The Auth0 Universal Login header
+stays as it is. Router captive templates and transactional emails follow in
+their own reviewed releases.
 
 ## Infrastructure labels
 
