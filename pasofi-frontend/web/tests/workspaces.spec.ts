@@ -482,7 +482,7 @@ for (const phase of ['initial session', 'MFA confirmation'] as const) {
     await expect(page.getByText('The staff account changed in another tab.', { exact: false })).toBeVisible();
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/staff/session' && result.status() === 200); release(); await (await response).finished();
     await page.getByLabel('Email', { exact: true }).fill('still-signed-out@staff.invalid');
-    await expect(page.getByRole('button', { name: 'Continue to verification' })).toBeEnabled(); await expect(page.getByRole('button', { name: 'Sign out of staff' })).toHaveCount(0); await expect(page.getByRole('heading', { name: 'Waiting for administrator approval' })).toHaveCount(0); await expect(page.getByTestId('mfa-setup-key')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Continue to verification' })).toBeEnabled(); await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0); await expect(page.getByRole('heading', { name: 'Waiting for administrator approval' })).toHaveCount(0); await expect(page.getByTestId('mfa-setup-key')).toHaveCount(0);
   });
 }
 
@@ -1064,4 +1064,76 @@ test('production staff invitations and requests can be managed from PasoFi admin
     { action: 'invite', email: 'new-agent@example.test' },
     { action: 'review', kind: 'staff', id: agentId, revision: 1, status: 'active' },
   ]);
+});
+
+// One sign-out ends every PasoFi sign-in in this browser. A guest's purchases
+// belong to no account, so they stay.
+async function signInStates(page: Page, customer: 'member' | 'guest' | 'lapsed' | 'none') {
+  const state = { staff: true, customer, staffDeletes: 0, customerDeletes: 0 };
+  await mock(page, async (route, path, method) => {
+    const url = new URL(route.request().url());
+    if (path === '/api/staff/session') {
+      if (method === 'DELETE') { state.staffDeletes++; state.staff = false; await route.fulfill({ status: 204 }); return true; }
+      await json(route, state.staff ? staff() : { error: 'not_authenticated' }, state.staff ? 200 : 401); return true;
+    }
+    if (path === '/api/session') {
+      if (method === 'DELETE') { state.customerDeletes++; state.customer = 'none'; await route.fulfill({ status: 204 }); return true; }
+      if (state.customer === 'none') { if (url.searchParams.get('restore') === '1') await route.fulfill({ status: 204 }); else await json(route, { error: 'not_authenticated' }, 401); return true; }
+      if (state.customer === 'lapsed') { await json(route, { error: 'onesa_sign_in_required' }, 401); return true; }
+      await json(route, { customerId, guest: state.customer === 'guest', ...(state.customer === 'member' ? { email: 'member@example.invalid' } : {}) }); return true;
+    }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [] }); return true; }
+    if (path === '/api/staff/sales' && method === 'GET') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
+    return false;
+  });
+  return state;
+}
+const accountButton = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true });
+
+for (const customer of ['member', 'lapsed'] as const) test(`signing out of staff also signs out a ${customer === 'member' ? 'signed-in' : 'lapsed'} customer account`, async ({ page }) => {
+  const state = await signInStates(page, customer);
+  await openStaff(page);
+  if (customer === 'member') await expect(accountButton(page)).toHaveAttribute('data-session', 'member');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByText('Signed out. No PasoFi account is signed in on this browser.')).toBeVisible();
+  expect(state).toMatchObject({ staffDeletes: 1, customerDeletes: 1 });
+  await expect(accountButton(page)).toHaveAttribute('data-session', 'signed-out');
+  await accountButton(page).click();
+  await expect(page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
+});
+
+test('signing out of staff keeps a guest’s purchases in this browser', async ({ page }) => {
+  const state = await signInStates(page, 'guest');
+  await openStaff(page);
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByText('Signed out. No PasoFi account is signed in on this browser.')).toBeVisible();
+  expect(state).toMatchObject({ staffDeletes: 1, customerDeletes: 0 });
+});
+
+test('a customer’s sign-out also ends the staff sign-in in this browser', async ({ page }) => {
+  const state = await signInStates(page, 'member');
+  await openStaff(page);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await accountButton(page).click();
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page.getByText('You have signed out of PasoFi on this device.')).toBeVisible();
+  expect(state).toMatchObject({ staffDeletes: 1, customerDeletes: 1 });
+  await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Administration', exact: true })).toHaveCount(0);
+});
+
+test('cancelling a staff sign-in leaves a customer account signed in', async ({ page }) => {
+  const state = { customerDeletes: 0, staffDeletes: 0 };
+  await mock(page, async (route, path, method) => {
+    if (path === '/api/staff/session') { if (method === 'DELETE') { state.staffDeletes++; await route.fulfill({ status: 204 }); } else await json(route, { error: 'not_authenticated' }, 401); return true; }
+    if (path === '/api/staff/login') { await json(route, { next: 'mfa_verify', expiresIn: 300, staffId }); return true; }
+    if (path === '/api/session') { if (method === 'DELETE') { state.customerDeletes++; await route.fulfill({ status: 204 }); } else await json(route, { customerId, guest: false, email: 'member@example.invalid' }); return true; }
+    return false;
+  });
+  await openStaff(page); await page.getByLabel('Email', { exact: true }).fill('agent@staff.invalid'); await page.getByLabel('Password', { exact: true }).fill('long unique password here'); await page.getByRole('button', { name: 'Continue to verification' }).click();
+  await page.getByRole('button', { name: 'Cancel sign-in' }).click();
+  await expect(page.getByText('Staff sign-in cancelled.')).toBeVisible();
+  expect(state).toEqual({ customerDeletes: 0, staffDeletes: 1 });
+  await expect(accountButton(page)).toHaveAttribute('data-session', 'member');
 });
