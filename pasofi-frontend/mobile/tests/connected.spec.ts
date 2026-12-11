@@ -261,7 +261,7 @@ test('a configured HTTPS gateway still fails closed until native cookie access i
   const requested: string[] = [];
   await mock(page, async (_route, path, _method, reply) => { requested.push(path); if (path === '/api/capabilities') { await reply({ ...capabilities, mobileCookies: false }); return true; } return false; });
   await open(page, configuredBaseURL); await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
-  expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
+  expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.locator('.mobile-header').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
 });
 
 test('qualified mobile API session and voucher redemption use credentialed HTTPS and remain disconnected', async ({ page, configuredBaseURL }, testInfo) => {
@@ -383,7 +383,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
 }
 
 test('gateway failure preserves the useful offline preview and offers retry', async ({ page, configuredBaseURL }) => {
-  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible(); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
+  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible(); await page.locator('.mobile-header').getByRole('button', { name: 'Onesa PasoFi', exact: true }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
   // A configured build never substitutes example prices for an unreachable live catalogue.
   await expect(page.getByRole('button', { name: 'Retry bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: 'View Flex example bundle' })).toHaveCount(0);
 });

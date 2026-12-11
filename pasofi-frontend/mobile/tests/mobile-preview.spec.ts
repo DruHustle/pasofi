@@ -128,7 +128,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     expect(photo.width / photo.height).toBeCloseTo(1.5, 2);
     await story.getByRole('button', { name: 'Compare bundles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+    await page.getByRole('button', { name: 'Onesa PasoFi', exact: true }).click();
     await expect(page.locator('.pf-catalogue--preview .pf-bundle-card')).toHaveCount(5);
     await expectTimedBundles(page);
     await page.context().setOffline(true);
