@@ -17,6 +17,7 @@ import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type P
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
+import { signOutStaffIfSignedIn } from './staff-sign-out';
 import './customer-premium.css';
 import './customer-voucher.css';
 
@@ -590,8 +591,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function logout() {
     if (busy) return; const revision = generation.current; ++profileRequest.current; setMemberEmail(null); setBusy(true); setLeaving(true);
     try {
+      // Ending this browser's customer session also ends a staff sign-in here.
+      const staff = await signOutStaffIfSignedIn();
       const result = await signOutCustomer();
-      if (isCurrent(revision)) { invalidateAccount(); close(); followOnesaLogout(result); }
+      if (isCurrent(revision)) { invalidateAccount(); close(); if (!followOnesaLogout(result)) followOnesaLogout(staff); }
     } catch (error) { if (isCurrent(revision)) setMessage(customerMessage(error)); }
     finally { if (isCurrent(revision)) { setBusy(false); setLeaving(false); } }
   }
