@@ -3,6 +3,7 @@ import { ApiError } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
+import { signOutStaffIfSignedIn } from './staff-sign-out';
 import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
@@ -126,8 +127,10 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     if (busy) return;
     ++check.current; setEmail(null); setChecking(false); setBusy('sign-out'); setError('');
     try {
+      // Staff first: a failure leaves both sign-ins in place for a clean retry.
+      const staff = await signOutStaffIfSignedIn();
       const result = await signOutCustomer();
-      onSession('signed-out'); close(false); signedOut(); followOnesaLogout(result);
+      onSession('signed-out'); close(false); signedOut(); if (!followOnesaLogout(result)) followOnesaLogout(staff);
     } catch { setError('Sign-out could not be confirmed. Check your connection and try again.'); }
     finally { setBusy(''); }
   }

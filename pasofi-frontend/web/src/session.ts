@@ -122,6 +122,19 @@ export async function signOutCustomer(): Promise<LogoutResponse> {
   announceSessionChange('signed_out');
   return result;
 }
+// The staff workspace's sign-out also ends a signed-in customer account in this
+// browser, including one whose sign-in has lapsed. A guest's purchases belong to
+// no account, so they stay until the guest removes them.
+export async function signOutCustomerAccount(): Promise<{ signedOut: boolean; logout?: LogoutResponse }> {
+  try {
+    const session = await peekCustomerSession();
+    if (!session || session.guest === true) return { signedOut: false };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    if (error.code !== 'onesa_sign_in_required') return { signedOut: false };
+  }
+  return { signedOut: true, logout: await signOutCustomer() };
+}
 export function onSessionChange(listener: (change: SessionChange) => void): () => void {
   const receive = (event: MessageEvent) => {
     if (event.data === 'signed_out' || event.data === 'recovered') { clearSessionSecrets(); listener(event.data); }
