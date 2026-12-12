@@ -1288,6 +1288,7 @@ test('guest Help opens the shared WhatsApp chat and handles native failures with
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
 
+// Use an eligible $3 bundle to exercise an empty provider response. Mini is cash-only.
 test('native payment-method read failure offers an explicit retry and distinguishes an empty bundle offer', async ({ page, configuredBaseURL }) => {
   const requests: NativeRequest[] = [], retry = delayedCatalogueReply();
   let phase: 'failed' | 'retrying' | 'ready' = 'failed';
@@ -1296,6 +1297,9 @@ test('native payment-method read failure offers an explicit retry and distinguis
     if (request.path.startsWith('/api/payments/methods?')) {
       if (phase === 'failed') return reply({ error: 'temporarily_unavailable' }, 503);
       if (phase === 'retrying') return retry.promise;
+    }
+    if (request.path.startsWith('/api/payments/methods?') && new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'week') {
+      return reply({ enabled: true, methods: [] });
     }
     return headerJourneyReply(request);
   });
@@ -1317,7 +1321,7 @@ test('native payment-method read failure offers an explicit retry and distinguis
   await expect(method).toBeEnabled(); await expect(method).toHaveValue('STRIPE_CARD');
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
-  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
+  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('week');
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
@@ -1345,6 +1349,9 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await nativeBridge(page, request => {
     requests.push(request);
     if (request.path.startsWith('/api/payments/methods?') && new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'flex') return oldMethods.promise;
+    if (request.path.startsWith('/api/payments/methods?') && new URL(request.path, apiOrigin).searchParams.get('bundleId') === 'week') {
+      return reply({ enabled: true, methods: [] });
+    }
     return headerJourneyReply(request);
   });
   await page.goto(configuredBaseURL);
@@ -1352,7 +1359,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
   const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
   await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
-  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('mini');
+  await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('week');
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   oldMethods.resolve(reply({ enabled: true, methods: [offeredCard] }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -1468,6 +1475,7 @@ test('native empty card offer explains the authoritative minimum without creatin
   const onlineBundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
   await expect(onlineBundle.locator('option[value="mini"]')).toHaveAttribute('disabled', '');
   await expect(onlineBundle).toHaveValue('');
+  await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
@@ -2337,3 +2345,30 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} member wit
   expect(signOuts).toEqual(['DELETE']);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
 });
+
+for (const platform of ['ios', 'android'] as const) {
+  test(platform + ' clears the reviewed price when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      return headerJourneyReply(request);
+    }, { platform });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
+    await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+    const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+    const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
+    const submit = page.getByRole('button', { name: 'Prepare checkout' });
+    await expect(method).toHaveValue('STRIPE_CARD');
+    await review.check();
+    await expect(submit).toBeEnabled();
+    const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
+    await bundle.selectOption('week');
+    await expect(bundle).toHaveValue('week');
+    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(review).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}
