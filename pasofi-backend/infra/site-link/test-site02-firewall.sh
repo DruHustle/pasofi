@@ -64,6 +64,37 @@ bash "$guard_script" start
 nft list table inet pfi_site02 >/dev/null
 iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard accepted a duplicate start.' >&2; exit 1; fi
+
+# Reconcile after the shared chain is rebuilt: restore only this rule, first,
+# once, and only while the interface and the guard table both exist.
+site_rule=(-i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT)
+iptables -F ONESA_WORKER_INPUT
+iptables -A ONESA_WORKER_INPUT -j DROP
+bash "$guard_script" reconcile >/dev/null
+if iptables -C ONESA_WORKER_INPUT "${site_rule[@]}" 2>/dev/null; then
+  echo 'Reconcile opened the transport without the interface.' >&2; exit 1
+fi
+ip link add pfi-site02 type dummy
+bash "$guard_script" reconcile >/dev/null
+if [[ $(iptables -S ONESA_WORKER_INPUT | sed -n 2p) != *pamofi-site02-wireguard* ]]; then
+  echo 'Reconcile did not restore the transport rule ahead of the drop.' >&2; exit 1
+fi
+bash "$guard_script" reconcile >/dev/null
+if [[ $(iptables -S ONESA_WORKER_INPUT | grep -c pamofi-site02-wireguard) != 1 ]]; then
+  echo 'Reconcile duplicated the transport rule.' >&2; exit 1
+fi
+iptables -D ONESA_WORKER_INPUT "${site_rule[@]}"
+nft delete table inet pfi_site02
+if bash "$guard_script" reconcile >/dev/null 2>&1; then
+  echo 'Reconcile accepted a missing guard table.' >&2; exit 1
+fi
+if iptables -C ONESA_WORKER_INPUT "${site_rule[@]}" 2>/dev/null; then
+  echo 'Reconcile opened the transport without its guard table.' >&2; exit 1
+fi
+nft -f "$PAMOFI_SITE02_NFT_FILE"
+iptables -I ONESA_WORKER_INPUT 1 "${site_rule[@]}"
+ip link delete pfi-site02
+
 iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT
 if bash "$guard_script" stop >/dev/null 2>&1; then
   echo 'Guard accepted an unexpected missing transport rule.' >&2; exit 1
