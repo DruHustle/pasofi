@@ -61,10 +61,26 @@ Run everything under `sudo flock /var/lib/onesa/portfolio-deploy.lock`.
    the installed image and mount pins. Then:
    - update `OWNER_SHA` in `retain-radius-endpoint-on-boot.py`, which imports
      the ensure script as a pinned module;
+   - in the same retain script, let the boot recovery path accept the site-02
+     pair. Its old check refused to start site 01 if *anything* listened on
+     1812/1813, so a VM reboot with site 02 up would have left K0 without
+     RADIUS. The new check allows only `PASOFI_RADIUS_SITE02_TUNNEL_IP` on the
+     two RADIUS ports, rejects that address if it equals the site-01 bind or is
+     not private, and rejects duplicate listeners. The retain script is not in
+     this repo; its original is under `/var/lib/onesa-migration-20261110/`;
    - add `Environment=PASOFI_RADIUS_SITE02_TUNNEL_IP=10.77.254.4` to
-     `pamofi-radius-ensure.service`;
+     `pamofi-radius-ensure.service`
+     (`infra/radius-production/85-pasofi-site02-listener.conf`);
    - run `pamofi-radius-ensure.service` and its pre-start. Both must pass
      before site 02 starts.
+4a. **Transport rule after chain rebuilds.** `onesa-worker-firewall` flushes and
+   rebuilds `ONESA_WORKER_INPUT` whenever Docker or its own unit starts, which
+   would silently drop the site-02 UDP 51823 accept. Install
+   `infra/site-link/zz-pasofi-site02-transport.conf` as a drop-in for both
+   `docker.service` and `onesa-worker-firewall.service`. It runs
+   `site02-firewall.sh reconcile`, which re-adds only the tagged site-02 rule,
+   and only while `pfi-site02` and the `pfi_site02` guard table both exist.
+   If the table is missing it fails and leaves the transport closed.
 5. **Site-02 project.** Set up `/etc/pamofi/site02/project`:
    - the repo `site02.compose.yaml`;
    - `start-authority.mjs`, `entrypoint.sh`, `default.conf` and `rest.conf`
@@ -76,6 +92,10 @@ Run everything under `sudo flock /var/lib/onesa/portfolio-deploy.lock`.
      - networks `pamofi-production_services` and `pamofi-production_database`;
      - `QUALIFIED=true`, `CUSTOMER_NETWORK_ENABLED=false`,
        `TIME_ONLY_ENABLED=false`.
+
+   The VM's default Docker address pools are exhausted, so the compose file
+   gives the two site-02 networks fixed ranges: `10.245.246.0/28` and
+   `10.245.246.16/28`.
 
    Run `docker compose … --profile radius-qualified up -d`. Then install the
    site-02 ensure script and enable its timer.
@@ -114,15 +134,14 @@ Back up first. Each change is reviewed with the owner before it is applied.
 
    The owner hub (`10.78.254.2`) is not touched.
 2. **RADIUS.**
-   - The owner uploads `pfi-radius-site02.secret` (copied from
-     `/etc/pamofi/site02/radius/nas-site02.secret`) to G0's Files. This file is
-     never typed or printed in a session.
-   - A script reads the file and checks its SHA-512 hash
-     (`router-plan.mjs` pattern). It then sets the existing entry to:
-     `address=10.77.254.4`, `src-address=10.77.254.5`, `timeout=3s`,
-     `require-message-auth=yes-for-request-resp`, the site-02 secret, and the
-     comment `PasoFi G0 site02 RADIUS`.
-   - The uploaded file is then removed.
+   - Set the existing entry to `address=10.77.254.4`,
+     `src-address=10.77.254.5`, `timeout=3s`,
+     `require-message-auth=yes-for-request-resp`, and the comment
+     `PasoFi G0 site02 RADIUS`.
+   - The owner enters the site-02 secret. They copy it straight from
+     `/etc/pamofi/site02/radius/nas-site02.secret` to their own clipboard
+     (`ssh … 'sudo head -c 64 …' | pbcopy`) and paste it into the entry's
+     Secret field in WebFig. It is never typed, printed or seen in a session.
 3. **Re-bind on link-up.** Add the same Netwatch check as K0
    ([readback](READBACK_2026-12-11.md)): host `10.77.254.4`, source
    `10.77.254.5`, `thr-avg=2000ms`, `thr-max=3000ms`.
@@ -130,7 +149,7 @@ Back up first. Each change is reviewed with the owner before it is applied.
    - copy each v7 folder to a v8 folder;
    - fix "Pasofi" → "PasoFi" in the copy only, one file per command, then
      read it back;
-   - switch `pfi-g0-lan` and `pfi-pilot-hotspot` to the v8 folders.
+   - switch `pfi-g0-lan` and `pfi-pilot-https` to the v8 folders.
 
    v7 stays on the router for rollback.
 
@@ -158,3 +177,63 @@ Back up first. Each change is reviewed with the owner before it is applied.
    - Follow [TWO_SITE_HOTSPOT_ACCEPTANCE](../../docs/TWO_SITE_HOTSPOT_ACCEPTANCE.md).
 3. **Site.** Install G0 at Goromonzi with its CPE path, then repeat step 2
    there.
+
+## Applied on 12 December 2026
+
+### VM: live
+
+Applied under the deploy lock. Backup:
+`/home/ubuntu/pamofi/production/backups/site02-activate-20261212T131804Z`
+(file tarball, `iptables-save`, `nft` ruleset, the original ensure and retain
+scripts, and the listener list before the change).
+
+- Installed ensure script SHA-256 `36e66993…7923ffb55`; retain script
+  `8045859f…914c3043d`. The retain pre-start returned
+  `RADIUS_PRESTART_VERIFY_PASS`.
+- Listeners are exactly `10.77.254.1:1812/1813` and `10.77.254.4:1812/1813`.
+- The site-01 containers were not restarted. The two site-02 containers are
+  healthy, and FreeRADIUS reports it is ready.
+- The guard, `wg-quick@pfi-site02` and the site-02 ensure timer are active.
+  The `pamofi-site02-wireguard` accept for UDP 51823 is first in
+  `ONESA_WORKER_INPUT`.
+- Customer gates stay off: `CUSTOMER_NETWORK_ENABLED=false`,
+  `TIME_ONLY_ENABLED=false`, and the `site02` NAS stays disabled.
+
+### G0: applied through WebFig forms
+
+On G0 a text `/export` hung, as it did on 3 December (a stale
+`.rsc.in_progress` file is still there). Afterwards the console stopped
+answering and later crashed. The binary backup
+`pfi-g0-before-site02-20261212.backup` (125.2 KiB) is the rollback. Every change
+below was made in the WebFig forms and read back from the router:
+
+- The `pasofi-service` peer now points at `92.5.170.138:51823` with key
+  `JoE78oNd…VCc=`, allowed `10.77.254.4/32`, keepalive 25 s.
+- The interface address is `10.77.254.5/32`.
+- The service route goes to `10.77.254.4/32`.
+- The guard filter rules (62–65 input, 86–89 output) use `.4` ↔ `.5`. G0
+  still has 92 rules.
+- RADIUS is `PasoFi G0 site02 RADIUS` → `10.77.254.4`, source
+  `10.77.254.5`, timeout 3 s, Message-Authenticator required. The secret is
+  still the old value until the owner enters the site-02 one.
+- The Netwatch check is `10.77.254.4`, source `.5`, ICMP every 30 s,
+  thresholds 2 s average / 3 s max. Its up-script re-binds the RADIUS entry.
+- **Not changed:** `www-ssl` stays limited to `10.77.254.1/32`, so it can't be
+  reached now. WebFig would not save it because the service references a
+  certificate that no longer loads (`pfi-k1-rest-https-20261107`). Re-issue a
+  G0 certificate for `10.77.254.5` before any VM REST management.
+- **Not done:** the v8 pages need a working console. Do them after a G0
+  reboot.
+
+The owner hub tunnel (`pasofi-owner-g0`, `10.78.254.2`) was not touched and
+stayed up throughout.
+
+### Still open
+
+1. **OCI ingress for UDP 51823.** G0 sends handshakes, but `tcpdump` on the VM
+   sees no packets on 51823 and the host rule counter stays at 0. Port 51821
+   was opened on 3 November as rule `DF3087` in the PamoFi NSG. Site 02 needs
+   the matching rule: public IPv4, UDP, destination port 51823.
+2. **The site-02 secret** in G0's RADIUS entry (owner).
+3. **The acceptance steps above.** Expect a handshake, Netwatch `up`, then
+   Access-Reject from the disabled NAS.

@@ -12,8 +12,8 @@ readonly wan=enp0s6
 readonly port=51823
 readonly nft_sha256=9b0e5c29e6f8f83449be0aac7818a7a97d45c207b5e974ab23a307faa2bafec9
 
-if [[ $EUID -ne 0 || $# -ne 1 || ( $1 != start && $1 != stop ) ]]; then
-  echo 'Run as root with exactly one argument: start or stop.' >&2
+if [[ $EUID -ne 0 || $# -ne 1 || ( $1 != start && $1 != stop && $1 != reconcile ) ]]; then
+  echo 'Run as root with exactly one argument: start, stop or reconcile.' >&2
   exit 2
 fi
 
@@ -63,6 +63,25 @@ if [[ $1 == start ]]; then
     exit 1
   fi
   echo 'PamoFi site-02 guard installed.'
+elif [[ $1 == reconcile ]]; then
+  # onesa-worker-firewall flushes and rebuilds the shared chain whenever Docker
+  # or its own unit starts. Put back only this site's transport rule, and only
+  # while the interface and its guard table are both in place.
+  if [[ $interface_present != true ]]; then
+    echo 'Site-02 interface is absent; nothing to reconcile.'
+    exit 0
+  fi
+  if ! nft list table inet "$table" >/dev/null 2>&1; then
+    echo 'Site-02 guard table is missing; the transport stays closed. Inspect before restarting the guard.' >&2
+    exit 1
+  fi
+  iptables -S "$chain" >/dev/null
+  if iptables -C "$chain" "${rule[@]}" 2>/dev/null; then
+    echo 'Site-02 transport rule is present.'
+    exit 0
+  fi
+  iptables -I "$chain" 1 "${rule[@]}"
+  echo 'Site-02 transport rule restored.'
 else
   if [[ $interface_present == true ]]; then
     echo 'Stop the PamoFi WireGuard interface before removing its guard.' >&2
