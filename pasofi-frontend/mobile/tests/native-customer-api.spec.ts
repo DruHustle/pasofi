@@ -2337,3 +2337,30 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} member wit
   expect(signOuts).toEqual(['DELETE']);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
 });
+
+for (const platform of ['ios', 'android'] as const) {
+  test(platform + ' clears the reviewed price when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      return headerJourneyReply(request);
+    }, { platform });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
+    await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+    const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+    const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
+    const submit = page.getByRole('button', { name: 'Prepare checkout' });
+    await expect(method).toHaveValue('STRIPE_CARD');
+    await review.check();
+    await expect(submit).toBeEnabled();
+    const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
+    await bundle.selectOption('week');
+    await expect(bundle).toHaveValue('week');
+    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(review).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}

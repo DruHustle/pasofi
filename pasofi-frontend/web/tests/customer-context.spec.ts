@@ -111,6 +111,8 @@ test('web payment-method failure has a deliberate retry and the provider minimum
   await expect(method.locator('option:checked')).toHaveText('Choose method');
   ready = true; await page.getByRole('button', { name: 'Retry payment methods', exact: true }).click();
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry payment methods' })).toHaveCount(0);
+  await expect(page.getByText(/Choose another bundle/)).toHaveCount(1);
   await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -170,4 +172,52 @@ test('a pending cash code does not supply or block the route for direct checkout
   await page.evaluate(() => { location.hash = 'checkout?bundle=flex'; });
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
   expect(requests.some(request => request.path === `/api/payments/methods?siteId=${site.id}&bundleId=flex`)).toBe(true);
+});
+
+test('changing the price or switching back to an earlier bundle requires a fresh review', async ({ page }) => {
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/bundles') return false;
+    await json(route, { products: [
+      { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 },
+      { id: 'week', price_minor: 300, currency: 'USD', byte_limit: '20000000000', validity_seconds: 604800 },
+    ], candidate: false });
+    return true;
+  });
+  await page.goto('/#checkout?bundle=flex');
+  const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
+  const submit = page.getByRole('button', { name: 'Prepare checkout' });
+  const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
+  const method = page.getByRole('combobox', { name: 'Payment method' });
+  await expect(bundle).toHaveValue('flex');
+  await expect(method).toHaveValue('STRIPE_CARD');
+  await review.check();
+  await expect(submit).toBeEnabled();
+  for (const id of ['week', 'flex']) {
+    await bundle.selectOption(id);
+    await expect(bundle).toHaveValue(id);
+    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(review).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+  }
+  await review.check();
+  await expect(submit).toBeEnabled();
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('delayed public checkout shows a pending check until the site responds', async ({ page }) => {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const requests = await fixture(page, async (route, path) => {
+    if (path === '/api/session') { await json(route, { error: 'not_authenticated' }, 401); return true; }
+    if (path === '/api/sites') await wait;
+    return false;
+  });
+  try {
+    await page.goto('/#checkout?bundle=flex');
+    await expect.poll(() => requests.some(r => r.path === '/api/sites')).toBe(true);
+    await expect(page.getByText('Checking checkout availability…')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.getByRole('combobox', { name: 'Payment method' })).toHaveValue('STRIPE_CARD');
+  expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
