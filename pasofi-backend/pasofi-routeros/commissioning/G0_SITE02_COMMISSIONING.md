@@ -311,7 +311,10 @@ Rollback:
    G0's hotspot, which means the bench radio path.
 2. **Optional: shorter re-bind after boot.** Lowering Netwatch
    `startup-delay` from 5m to about 30s would shorten the wait after a power
-   cut. This is a new router change and needs the owner's OK.
-3. **Leftover file.** `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from
-   the 3 December export that hung) can be removed with the owner's OK.
-4. **Bench purchase** and the site steps under Acceptance.
+   cut. K0's check uses the same default. This is a new router change and
+   needs the owner's OK.
+3. **Bench purchase** and the site steps under Acceptance.
+
+The leftover `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from the
+3 December export that hung) was removed with the owner's OK on 12 December.
+No `.in_progress` files remain.
