@@ -1,6 +1,6 @@
-# Pasofi welcome connection
+# PasoFi welcome connection
 
-These small RouterOS templates use the vivid blue Pasofi theme, a local
+These small RouterOS templates use the vivid blue PasoFi theme, a local
 stylesheet and inline Wi-Fi artwork. They require no Internet assets before
 sign-in. When RouterOS reports an eligible trial, `login.html` automatically
 POSTs the standard trial identity to the exact HTTPS hotspot origin. A button

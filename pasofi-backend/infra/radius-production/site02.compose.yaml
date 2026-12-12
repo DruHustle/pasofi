@@ -108,10 +108,15 @@ services:
       radius-api-site02: {condition: service_healthy}
 
 networks:
+  # Docker's default address pools are exhausted on the production VM, so both
+  # project networks take fixed, unused /28s next to the first site's
+  # pamofi-production networks (10.245.240.0/24-10.245.245.0/28).
   radius_transport:
     labels:
       eu.onesa.product: pasofi
     internal: true
+    ipam:
+      config: [{subnet: 10.245.246.0/28}]
   radius_ingress:
     labels:
       eu.onesa.product: pasofi
@@ -119,6 +124,8 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: nat
       com.docker.network.bridge.enable_ip_masquerade: 'true'
+    ipam:
+      config: [{subnet: 10.245.246.16/28}]
   services:
     external: true
     name: ${PASOFI_RADIUS_SITE02_SERVICES_NETWORK:?Set the existing private service network name}
