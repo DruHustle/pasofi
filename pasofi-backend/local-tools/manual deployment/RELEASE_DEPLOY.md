@@ -94,6 +94,32 @@ Both automatic backup helpers pin the approved repository bucket by SHA-256. The
 
 Keep all three baseline files, the original referenced files and the private release record through acceptance and rollback. The record includes the original service provenance. A changed file, credential, image, container or runtime configuration invalidates the captured baseline. Do not edit its hashes to retry an uncertain release: inspect the retained operation record and actual running state. The existing Mac launcher is unchanged; this explicit mode is for an operator already connected to the Docker host.
 
+## Native receipt links on the dedicated hotspot
+
+For a release with native receipt links, give the Mac package builder
+`--hotspot-links /path/to/reviewed-public-ids.json`. The file is a JSON object
+containing only `ios_app_id` (the distributed app's ten-character team prefix
+followed by `.com.onesa.pasofi`) and `android_sha256` (an array of one to five
+distinct uppercase, colon-separated SHA-256 fingerprints of the distributed
+app signing certificates). Include the Play app signing fingerprint for Play
+installs. Keep private keys, upload keys, debug identities and credentials out
+of this file. Verify the public values against the signed binaries before
+packaging. For manual releases, use the same object under `hotspot_links` in
+the reviewed manifest. Keep the package and manifest together.
+
+The coordinator passes those values only to the dedicated portal build. It
+checks the existing mount for associations that could be lost and verifies
+both generated files before any migration. Retain the complete set on later
+releases. A release with no configured or existing associations still works.
+An unexpected app, missing signer, broader Apple link or missing output stops
+the rollout. A certificate retirement or app ID change needs separate review.
+
+After an approved deployment, verify both hosts serve the intended JSON at
+`/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
+with HTTP 200 and no redirect or login. Verify normal installed-app resolution,
+sign-in and one-use receipt handoff on signed devices. The build leaves all
+print capability flags unchanged. Test the NT-1809 and NT-1809DD separately.
+
 ## What apply does
 
 1. Repeats preflight and creates a private release/rollback record on the server.

@@ -377,6 +377,30 @@ for (const width of [320, 1280]) {
   });
 }
 
+for (const width of [320, 360, 390]) {
+  test(`all six duration filters fit without swiping at ${width}px`, async ({ page }) => {
+    await fixture(page);
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto('/#bundles');
+    const row = filters(page);
+    const chips = row.getByRole('button');
+    await expect(chips).toHaveCount(6);
+    await page.evaluate(() => document.fonts.ready);
+    for (const type of ['Fixed Bundles', 'Unlimited Bundles']) {
+      await page.getByRole('tab', { name: type, exact: true }).click();
+      expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await chips.evaluateAll(items => items.every(item => {
+        const { width, height, left, right } = item.getBoundingClientRect();
+        return width >= 44 && height >= 44 && left >= 0 && right <= innerWidth && item.scrollWidth <= item.clientWidth;
+      }))).toBe(true);
+      const monthly = row.getByRole('button', { name: 'Monthly', exact: true });
+      await monthly.click();
+      await expect(monthly).toHaveAttribute('aria-pressed', 'true');
+      await row.getByRole('button', { name: 'All bundles', exact: true }).click();
+    }
+  });
+}
+
 for (const width of [320, 390, 700, 1280]) {
   test(`catalogue comparison controls and supporting text remain usable at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
