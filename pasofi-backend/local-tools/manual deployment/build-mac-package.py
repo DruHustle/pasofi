@@ -71,7 +71,7 @@ def read_ci(path, commit, tree):
     return {'status': 'passed_for_pinned_commit', 'source_commit': commit, 'source_tree': tree, 'checks': checks}
 
 
-def build(output, ci_path=None):
+def build(output, ci_path=None, hotspot_links=None):
     require(sys.version_info >= (3, 9), 'The package checks and shipped launcher require Python 3.9 or newer.')
     require(not git('status', '--porcelain'), 'Commit the reviewed candidate before building its pinned package.')
     commit, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
@@ -101,11 +101,18 @@ def build(output, ci_path=None):
         manifest = {'schema': 1, 'commit': commit, 'archive_sha256': digest(archive),
                     'services': ['identity', 'prepaid-access', 'network', 'notification', 'assistant', 'web'],
                     'migrations': ['identity', 'prepaid-access', 'network', 'notification', 'assistant']}
+        if hotspot_links is not None:
+            require(hotspot_links.is_file() and hotspot_links.stat().st_size <= 4096,
+                    'Supply a bounded JSON file with reviewed public app identifiers.')
+            manifest['hotspot_links'] = json.loads(hotspot_links.read_text(encoding='utf-8'))
         (stage / 'release.json').write_text(json.dumps(manifest, indent=2) + '\n')
         spec = importlib.util.spec_from_file_location('packaging_release_engine', REPO / MANUAL / 'release-deploy.py')
         engine = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(engine)
-        require(engine.load_manifest(stage / 'release.json', archive) == manifest, 'Manifest integrity check failed.')
+        try:
+            require(engine.load_manifest(stage / 'release.json', archive) == manifest, 'Manifest integrity check failed.')
+        except engine.Refusal as error:
+            raise ValueError(str(error)) from None
         extracted = engine.extract_source(archive, work / 'extracted', commit)
         for destination, relative in SOURCE_FILES.items():
             source = extracted / relative
@@ -165,9 +172,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True, type=Path, help='New output directory outside the checkout')
     parser.add_argument('--ci-evidence', type=Path, help='Optional recorded successful checks for this exact source tree')
+    parser.add_argument('--hotspot-links', type=Path, help='Reviewed public iOS app ID and Android signing fingerprints')
     args = parser.parse_args()
     try:
-        print(json.dumps(build(args.output, args.ci_evidence), indent=2))
+        print(json.dumps(build(args.output, args.ci_evidence, args.hotspot_links), indent=2))
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('Package not completed: ' + str(error), file=sys.stderr)
