@@ -79,8 +79,9 @@ def run(argv, *, cwd=None, log=None):
 
 def load_manifest(path, archive):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    require(set(data) == {"schema", "commit", "archive_sha256", "services", "migrations"},
-            "Manifest keys must be schema, commit, archive_sha256, services, migrations.")
+    keys = {"schema", "commit", "archive_sha256", "services", "migrations"}
+    require(isinstance(data, dict) and set(data) in (keys, keys | {"hotspot_links"}),
+            "Unexpected or missing release manifest keys.")
     require(data["schema"] == 1 and re.fullmatch(r"[0-9a-f]{40}", data["commit"] or ""),
             "Manifest requires schema 1 and a full lowercase Git commit SHA.")
     require(re.fullmatch(r"[0-9a-f]{64}", data["archive_sha256"] or ""),
@@ -95,6 +96,9 @@ def load_manifest(path, archive):
     require(set(data["services"]) & set(APPS) == set(data["migrations"]),
             "Each updated application must run its owned migration service.")
     rollout_phases(data["services"])
+    if "hotspot_links" in data:
+        require("web" in data["services"], "Hotspot links require a web release.")
+        validate_hotspot_links(data["hotspot_links"])
     digest = hashlib.sha256()
     with open(archive, "rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
@@ -1023,7 +1027,67 @@ def apply_lock(directory, project):
         os.close(descriptor)
 
 
-def build_release(source, selected, commit, hotspot, log):
+def validate_hotspot_links(links):
+    require(type(links) is dict and set(links) == {"ios_app_id", "android_sha256"},
+            "Supply both reviewed hotspot app identifiers and no extra settings.")
+    ios, fingerprints = links["ios_app_id"], links["android_sha256"]
+    require(type(ios) is str and re.fullmatch(r"[A-Z0-9]{10}\.com\.onesa\.pasofi", ios),
+            "Invalid PasoFi iOS app identifier.")
+    require(type(fingerprints) is list and 1 <= len(fingerprints) <= 5 and
+            all(type(item) is str and re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", item)
+                for item in fingerprints) and len(set(fingerprints)) == len(fingerprints),
+            "Supply one to five distinct uppercase Android signing fingerprints.")
+
+
+def hotspot_documents(links):
+    validate_hotspot_links(links)
+    return {
+        "apple-app-site-association": {"applinks": {"details": [{
+            "appIDs": [links["ios_app_id"]], "components": [{"/": "/native/receipt-print.html"}],
+        }]}},
+        "assetlinks.json": [{"relation": ["delegate_permission/common.handle_all_urls"], "target": {
+            "namespace": "android_app", "package_name": "com.onesa.pasofi",
+            "sha256_cert_fingerprints": links["android_sha256"],
+        }}],
+    }
+
+
+def verify_hotspot_links(root, links, *, existing=False):
+    # Only a reviewed manifest may introduce associations. Never guess a signing
+    # identity, silently drop an existing app, or widen the iOS handoff scope.
+    expected = hotspot_documents(links) if links is not None else {}
+    folder = Path(root) / ".well-known"
+    require(Path(root).is_dir() and not folder.is_symlink(), "Cannot inspect the hotspot asset directory.")
+    for name in ("apple-app-site-association", "assetlinks.json"):
+        path = folder / name
+        require(not path.is_symlink(), "Hotspot associations must be regular files.")
+        if not path.exists() and (existing or not expected):
+            continue
+        require(expected and path.is_file() and path.stat().st_size <= 16384,
+                "Missing or unreviewed hotspot links. Check the release manifest and existing associations.")
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            if existing and name == "assetlinks.json":
+                prior = document[0]["target"]["sha256_cert_fingerprints"]
+                previous = {**links, "android_sha256": prior}
+                require(document == hotspot_documents(previous)[name] and set(prior) <= set(links["android_sha256"]),
+                        "An existing Android association would be lost.")
+            else:
+                require(document == expected[name], "Hotspot association does not match the approved release.")
+        except (ValueError, KeyError, TypeError, IndexError, OSError):
+            raise Refusal("Malformed or unreadable hotspot association.") from None
+
+
+def check_portal_mount(model, hotspot, links):
+    require(hotspot or links is None, "Hotspot links require an existing dedicated portal mount.")
+    if hotspot:
+        mounted = [v["source"] for v in model["services"]["gateway"]["volumes"]
+                   if v["target"] == "/opt/pasofi/hotspot-web"]
+        require(len(mounted) == 1, "An unambiguous dedicated portal mount is required.")
+        verify_hotspot_links(mounted[0], links, existing=True)
+
+
+def build_release(source, selected, commit, hotspot, log, links=None):
     images = {}
     for name in selected:
         directory = source / ("pasofi-frontend/web" if name == "web" else
@@ -1040,10 +1104,16 @@ def build_release(source, selected, commit, hotspot, log):
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id), "A built image has no valid immutable ID.")
         images[name] = image_id
         if name == "web" and hotspot:
+            link_args = []
+            if links is not None:
+                validate_hotspot_links(links)
+                link_args = ["-e", "PASOFI_ASSOCIATED_IOS_APP_ID=" + links["ios_app_id"],
+                             "-e", "PASOFI_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"])]
             run(["docker", "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                  "--user", str(os.getuid()) + ":" + str(os.getgid()), "-e", "npm_config_cache=/tmp/npm-cache",
-                 "-e", "VITE_PASOFI_HOTSPOT_PORTAL=1", "--mount", "type=bind,src=" + str(directory) + ",dst=/work",
+                 "-e", "VITE_PASOFI_HOTSPOT_PORTAL=1", *link_args, "--mount", "type=bind,src=" + str(directory) + ",dst=/work",
                  "-w", "/work", NODE_IMAGE, "npm", "run", "build"], log=log)
+            verify_hotspot_links(directory / "dist", links)
             shutil.copytree(directory / "dist", source.parent / "hotspot-dist")
     return images
 
@@ -1194,6 +1264,7 @@ def deploy(args):
         source = extract_source(args.archive, temporary, manifest["commit"])
         overlay, hotspot = plan_overlay(model, source, manifest["services"], manifest["commit"], containers,
                                         enable_hotspot_onesa=enable_hotspot_onesa)
+        check_portal_mount(model, hotspot, manifest.get("hotspot_links"))
         overlay_path = Path(temporary) / "upgrade.compose.json"
         write_compose(overlay_path, overlay)
         planned = resolved_compose(base + ["-f", str(overlay_path)])
@@ -1203,6 +1274,8 @@ def deploy(args):
     print("Existing service provenance, ordered configuration, protected secrets and external database volume verified.", flush=True)
     print("Update: " + ", ".join(manifest["services"]) + "; gateways; owned migrations: "
           + ", ".join(manifest["migrations"]) + ("; existing captive portal assets." if hotspot else "."), flush=True)
+    if "hotspot_links" in manifest:
+        print("Dedicated portal will verify both reviewed native receipt links before migration.", flush=True)
     print("Runtime order: " + " -> ".join(", ".join(phase) for phase in rollout_phases(manifest["services"])) + ".", flush=True)
     print("Postgres and RADIUS containers are excluded; all current delivery and launch gates are retained.", flush=True)
     if enable_hotspot_onesa:
@@ -1234,6 +1307,8 @@ def apply_release(args, manifest, project, containers, directory, files, env_fil
     source = extract_source(args.archive, release, manifest["commit"])
     overlay, hotspot = plan_overlay(model, source, manifest["services"], manifest["commit"], containers,
                                     enable_hotspot_onesa=getattr(args, "enable_hotspot_onesa", False))
+    links = manifest.get("hotspot_links")
+    check_portal_mount(model, hotspot, links)
     overlay_path = release / "upgrade.compose.json"
     write_compose(overlay_path, overlay)
     upgrade = base + ["-f", str(overlay_path)]
@@ -1257,7 +1332,10 @@ def apply_release(args, manifest, project, containers, directory, files, env_fil
     if getattr(args, "discover_existing", False) or getattr(args, "baseline", None):
         prepare_automatic_backup(containers["postgres"], args.expected_database_id, source, release)
     print("Building pinned application images and existing captive assets; private build log is in the record directory.", flush=True)
-    built_images = build_release(source, manifest["services"], manifest["commit"], hotspot, log)
+    built_images = build_release(source, manifest["services"], manifest["commit"], hotspot, log, links)
+    check_portal_mount(model, hotspot, links)
+    if hotspot:
+        verify_hotspot_links(release / "hotspot-dist", links)
     expected_images = {**built_images, **{name: containers[name]["Image"] for name in ("gateway", "internal-gateway")}}
     require(set(expected_images) == set(targets), "Pinned builds must cover exactly the selected runtime targets.")
     # Recheck immediately before the first database/runtime mutation.
