@@ -1,0 +1,11 @@
+[Unit]
+Description=Ensure guarded pasofi site-02 (Goromonzi) RADIUS transport
+Requires=docker.service wg-quick@pfi-site02.service pamofi-site02-guard.service
+After=docker.service wg-quick@pfi-site02.service pamofi-site02-guard.service
+OnFailure=pamofi-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pasofi-radius-site02-ensure ensure
+TimeoutStartSec=2m
+NoNewPrivileges=yes
