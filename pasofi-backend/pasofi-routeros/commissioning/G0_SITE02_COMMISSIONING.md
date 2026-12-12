@@ -309,11 +309,17 @@ Rollback:
 1. **First request with the new secret.** A hotspot login attempt on G0 should
    now get Access-Reject while `site02` is disabled. This needs a device on
    G0's hotspot, which means the bench radio path.
-2. **Optional: shorter re-bind after boot.** Lowering Netwatch
-   `startup-delay` from 5m to about 30s would shorten the wait after a power
-   cut. K0's check uses the same default. This is a new router change and
-   needs the owner's OK.
-3. **Bench purchase** and the site steps under Acceptance.
+2. **Bench purchase** and the site steps under Acceptance.
+
+With the owner's OK on 12 December, Netwatch `startup-delay` was set to `30s`
+on G0 and K0 (it had been unset, so the 5m default applied). After a power
+cut, the re-bind now happens about a minute after boot instead of after five.
+Each router has exactly one Netwatch entry. Each set was read back as
+`00:00:30`, and each router immediately logged a fresh "RADIUS re-bound" with
+the RADIUS entry enabled again: G0 at 17:06:02 and K0 at 17:06:30, router
+time. Neither router had any active hotspot sessions. To undo:
+`/tool netwatch unset [find comment~"re-bind G0 RADIUS"] startup-delay`
+(on K0, use `re-bind K0 RADIUS`).
 
 The leftover `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from the
 3 December export that hung) was removed with the owner's OK on 12 December.
