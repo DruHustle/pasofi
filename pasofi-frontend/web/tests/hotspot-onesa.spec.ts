@@ -88,7 +88,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
-  await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/New to PasoFi/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
   await expect(page.getByText('You appear to be offline.', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -146,6 +146,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
+  await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Sign up', exact: true }).click();
   await expect(page).toHaveURL(authorize);
   expect(signupRequests.at(-1)).toBe(true);
