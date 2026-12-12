@@ -265,14 +265,53 @@ stayed up throughout.
   7 MiB free while idle, 5.6 MiB of flash free.
 - **Owner-approved reboot at 14:19:25 UTC.** On the VM, pings to `.5` failed
   from 14:19:27 and came back at 14:20:25 with a fresh handshake. They stayed
-  up for the rest of the 6-minute recording. G0's own record of the re-bind
-  after boot needs a WebFig sign-in, because the reboot ended the session.
+  up for the rest of the 6-minute recording.
+- **Re-bind after boot, from G0's log.** After the reboot, Netwatch went `up`
+  at 16:24:22 G0 time (14:24 UTC), the up-script logged "PasoFi: G0 RADIUS
+  re-bound (VM link up)", and the entry was enabled again at 16:24:32. That is
+  about 5 minutes after boot, because Netwatch's default `startup-delay` is 5m.
+  So after a power cut, G0 can take up to about 5 minutes to accept hotspot
+  sign-ins.
+
+### v8 pages (12 December, after the reboot)
+
+Done in the owner's WebFig terminal session, using the K0 method from 28
+November. There were 0 active hotspot sessions.
+
+- **Before:** `pfi-g0-lan` used `pasofi-lan-expiry-v7` (29 entries,
+  44,342 bytes, "Pasofi" in 4 files). `pfi-pilot-https` used
+  `pasofi-radio-expiry-v7` (26 entries, 40,049 bytes, 3 files).
+- **Copies:** each `/file copy` ran on its own. Every entry was then checked
+  for a matching name and size: 29/29 and 26/26 with no problems.
+- **Edits:** each file was edited with its own command. The source was the
+  untouched v7 file, the length was unchanged, and an exact read-back
+  confirmed the write.
+  - LAN: `alogin.html` (2), `logout.html` (2), `login.html` (4),
+    `flogin.html` (4).
+  - Radio: `alogin.html` (2), `logout.html` (2), `login.html` (4).
+- **Check:** the v8 folders match v7 in entry count and total bytes, with no
+  "Pasofi" left. v7 is unchanged for rollback.
+- **After:** `pfi-g0-lan` → `pasofi-lan-expiry-v8` and `pfi-pilot-https` →
+  `pasofi-radio-expiry-v8`. Each switch first checked that the profile still
+  pointed at v7. Both HTTPS hotspot servers are enabled, and there were no new
+  error, critical or warning log entries. The pages served to a client still
+  need to be seen on a device on G0's hotspot.
+
+Rollback:
+
+```
+/ip hotspot profile set [find name=pfi-g0-lan] html-directory=pasofi-lan-expiry-v7
+/ip hotspot profile set [find name=pfi-pilot-https] html-directory=pasofi-radio-expiry-v7
+```
 
 ### Still open
 
 1. **First request with the new secret.** A hotspot login attempt on G0 should
    now get Access-Reject while `site02` is disabled. This needs a device on
    G0's hotspot, which means the bench radio path.
-2. **G0 log after the reboot.** Confirm Netwatch `up` and the "re-bound" line,
-   then do the v8 pages now that the console is fresh.
+2. **Optional: shorter re-bind after boot.** Lowering Netwatch
+   `startup-delay` from 5m to about 30s would shorten the wait after a power
+   cut. This is a new router change and needs the owner's OK.
+4. **Leftover file.** `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from
+   the 3 December export that hung) can be removed with the owner's OK.
 3. **Bench purchase** and the site steps under Acceptance.
