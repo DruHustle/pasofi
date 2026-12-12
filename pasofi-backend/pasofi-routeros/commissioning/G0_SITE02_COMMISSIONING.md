@@ -249,11 +249,30 @@ stayed up throughout.
   `.4` from `.5`. Read back from G0, the secret matches the VM. Neither the
   secret nor the password was displayed.
 
+### Netwatch fix and reboot test
+
+- **Netwatch thresholds.** WebFig stores Netwatch thresholds in milliseconds,
+  so the values typed as `3.000`/`2.000` became 3 ms and 2 ms. Every ping was
+  answered in about 191 ms with 0% loss, yet all 57 tests counted as failed and
+  the re-bind could never fire. They were corrected to `3000.000`/`2000.000`
+  ms. Netwatch went `up` at 16:18:06 (G0 time), and the log shows the up-script
+  disabling the RADIUS entry, logging "PasoFi: G0 RADIUS re-bound (VM link
+  up)", and enabling it again.
+- **Earlier crash.** G0 had rebooted itself at about 13:45 UTC with "out of
+  memory condition was detected" and "kernel failure in previous boot". This
+  followed the hung `/export`, and RouterOS wrote an automatic `supout.rif`. All
+  site-02 settings survived. The board is a hAP lite: 32 MiB RAM, about
+  7 MiB free while idle, 5.6 MiB of flash free.
+- **Owner-approved reboot at 14:19:25 UTC.** On the VM, pings to `.5` failed
+  from 14:19:27 and came back at 14:20:25 with a fresh handshake. They stayed
+  up for the rest of the 6-minute recording. G0's own record of the re-bind
+  after boot needs a WebFig sign-in, because the reboot ended the session.
+
 ### Still open
 
 1. **First request with the new secret.** A hotspot login attempt on G0 should
    now get Access-Reject while `site02` is disabled. This needs a device on
    G0's hotspot, which means the bench radio path.
-2. **G0 reboot test.** Check that Netwatch re-binds RADIUS after a cold start.
-   The reboot also clears the hung console so the v8 pages can be done.
+2. **G0 log after the reboot.** Confirm Netwatch `up` and the "re-bound" line,
+   then do the v8 pages now that the console is fresh.
 3. **Bench purchase** and the site steps under Acceptance.
