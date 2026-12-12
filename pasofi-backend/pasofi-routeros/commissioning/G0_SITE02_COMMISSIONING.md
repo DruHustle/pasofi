@@ -312,6 +312,6 @@ Rollback:
 2. **Optional: shorter re-bind after boot.** Lowering Netwatch
    `startup-delay` from 5m to about 30s would shorten the wait after a power
    cut. This is a new router change and needs the owner's OK.
-4. **Leftover file.** `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from
+3. **Leftover file.** `pasofi-g0-site02-before.rsc.in_progress` (36 KiB, from
    the 3 December export that hung) can be removed with the owner's OK.
-3. **Bench purchase** and the site steps under Acceptance.
+4. **Bench purchase** and the site steps under Acceptance.
