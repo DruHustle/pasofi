@@ -26,7 +26,8 @@ class ReleaseSafetyTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="pasofi release test ")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        # Docker reports canonical bind sources, including /private/var on macOS.
+        self.root = Path(self.temporary.name).resolve()
         self.compose_file = self.root / "compose.yaml"
         self.compose_file.write_text("services: {}\n")
         self.env_file = self.root / "protected.env"
@@ -171,6 +172,75 @@ class ReleaseSafetyTests(unittest.TestCase):
             self.build_mock = build_mock
             self.backup_mock = backup_mock
             DEPLOY.deploy(self.args)
+
+    def reviewed_links(self):
+        return {"ios_app_id": "A1B2C3D4E5.com.onesa.pasofi",
+                "android_sha256": [":".join([pair] * 32) for pair in ("AA", "BB")]}
+
+    def test_hotspot_links_require_exact_public_inputs_and_web(self):
+        links = self.reviewed_links()
+        def read(value):
+            self.manifest_file.write_text(json.dumps({**self.manifest, "hotspot_links": value}))
+            return DEPLOY.load_manifest(self.manifest_file, self.archive)
+        self.assertEqual(read(links)["hotspot_links"], links)
+        for value in [None, {}, {**links, "other": "unapproved"}, {**links, "ios_app_id": "A1B2C3D4E5.com.other"},
+                      {**links, "android_sha256": []}, {**links, "android_sha256": ["AA:BB"]},
+                      {**links, "android_sha256": links["android_sha256"] * 2},
+                      {**links, "android_sha256": [":".join([pair] * 32) for pair in ("AA","BB","CC","DD","EE","FF")]}]:
+            with self.subTest(value=value), self.assertRaises(DEPLOY.Refusal):
+                read(value)
+        self.manifest["services"].remove("web")
+        with self.assertRaisesRegex(DEPLOY.Refusal, "web release"):
+            read(links)
+
+    def test_hotspot_links_cannot_silently_disappear_or_lose_an_existing_signer(self):
+        links = self.reviewed_links()
+        with self.assertRaisesRegex(DEPLOY.Refusal, "existing dedicated portal"):
+            DEPLOY.check_portal_mount(self.model, False, links)
+        self.model["services"]["gateway"]["volumes"] = [
+            {"source": str(self.root), "target": "/opt/pasofi/hotspot-web"}]
+        DEPLOY.check_portal_mount(self.model, True, None)
+        folder = self.root / ".well-known"
+        folder.mkdir()
+        for name, doc in DEPLOY.hotspot_documents(links).items():
+            (folder / name).write_text(json.dumps(doc))
+        DEPLOY.check_portal_mount(self.model, True, links)
+        with self.assertRaises(DEPLOY.Refusal):
+            DEPLOY.check_portal_mount(self.model, True, None)
+        with self.assertRaises(DEPLOY.Refusal):
+            DEPLOY.check_portal_mount(self.model, True, {**links, "android_sha256": links["android_sha256"][:1]})
+        with self.assertRaises(DEPLOY.Refusal):
+            DEPLOY.check_portal_mount(self.model, True, {**links, "ios_app_id": "A1B2C3D4E6.com.onesa.pasofi"})
+        rotated = {**links, "android_sha256": [*links["android_sha256"], ":".join(["CC"] * 32)]}
+        DEPLOY.check_portal_mount(self.model, True, rotated)
+        with self.assertRaises(DEPLOY.Refusal):
+            DEPLOY.verify_hotspot_links(self.root, rotated)
+        (folder / "assetlinks.json").write_text("not JSON")
+        with self.assertRaises(DEPLOY.Refusal):
+            DEPLOY.check_portal_mount(self.model, True, links)
+
+    def test_only_dedicated_web_build_gets_the_reviewed_values_and_checks_both_outputs(self):
+        source = self.root / "new-source"
+        directory = source / "pasofi-frontend/web"
+        folder = directory / "dist/.well-known"
+        folder.mkdir(parents=True)
+        (directory / "package-lock.json").write_text("{}")
+        links = self.reviewed_links()
+        with patch.object(DEPLOY, "run", return_value=NEW_IMAGE) as commands:
+            with self.assertRaises(DEPLOY.Refusal):
+                DEPLOY.build_release(source, ["web"], COMMIT, True, None, links)
+            self.assertFalse((self.root / "hotspot-dist").exists())
+            for name, doc in DEPLOY.hotspot_documents(links).items():
+                (folder / name).write_text(json.dumps(doc))
+            commands.reset_mock()
+            DEPLOY.build_release(source, ["web"], COMMIT, True, None, links)
+            args = [call.args[0] for call in commands.call_args_list]
+            self.assertFalse(any("PASOFI_ASSOCIATED_IOS_APP_ID" in str(row)
+                                 or "PASOFI_ANDROID_APP_LINK_CERT_SHA256" in str(row) for row in args[:-1]))
+            self.assertIn("VITE_PASOFI_HOTSPOT_PORTAL=1", args[-1])
+            self.assertIn("PASOFI_ASSOCIATED_IOS_APP_ID=" + links["ios_app_id"], args[-1])
+            self.assertIn("PASOFI_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"]), args[-1])
+            DEPLOY.verify_hotspot_links(self.root / "hotspot-dist", links)
 
     def test_manifest_rejects_hash_mismatch_and_unowned_migration(self):
         self.assertEqual(DEPLOY.load_manifest(self.manifest_file, self.archive)["commit"], COMMIT)

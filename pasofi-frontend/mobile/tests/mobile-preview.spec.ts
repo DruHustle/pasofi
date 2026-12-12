@@ -144,6 +144,12 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
     const filters = page.getByRole('group', { name: 'Bundle duration' });
     expect(await filters.evaluate(row => new Set([...row.children].map(chip => Math.round(chip.getBoundingClientRect().top))).size === 1), 'filters stay on one scrollable line').toBe(true);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await filters.evaluate(row => row.scrollWidth <= row.clientWidth), 'no hidden duration filter').toBe(true);
+    expect(await filters.getByRole('button').evaluateAll(items => items.every(item => {
+      const { width, height, left, right } = item.getBoundingClientRect();
+      return width >= 44 && height >= 44 && left >= 0 && right <= innerWidth && item.scrollWidth <= item.clientWidth;
+    })), 'visible controls keep their full touch targets').toBe(true);
     // One brand colour across all bundles, as on the website.
     expect(new Set(await cards.evaluateAll(items => items.map(item => getComputedStyle(item).backgroundColor))).size).toBe(1);
     await filters.getByRole('button', { name: 'Weekly', exact: true }).click();
