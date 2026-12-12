@@ -424,12 +424,30 @@ Mac's internet moved to a cable, which left its Wi-Fi free.
     enabled, and there are no schedulers and no active sessions.
   - The Mac's Wi-Fi, network order and cable settings are restored.
 
+### Re-test on the real "PasoFi" name (12 December, 17:53–17:56 UTC)
+
+No router changes. The owner powered off K0, K1 and K2, so a scan showed
+only G0's "PasoFi" (2.4 GHz). The Mac joined it as a customer would.
+
+- The Mac got `10.77.10.11`, with router and DNS `10.77.10.1`. The login
+  name resolved to `10.77.10.1` and the certificate verified.
+- macOS opened the login page itself, and the five-minute welcome started.
+  The status, logout and login pages show Goromonzi and `Paso<b>Fi</b>`.
+  After sign-out, web traffic was redirected to `/login` again.
+- A made-up code was refused in 2.6 s ("We couldn't connect you. Try again
+  or ask a PasoFi agent for help."), and the Mac stayed blocked. The VM's
+  nft DNAT counter for `10.77.254.4` udp 1812 went from 1 to 2. Udp 1813
+  stayed at 8, and FreeRADIUS logged no errors.
+- The Mac is back on its home Wi-Fi, with Wi-Fi first and the cable on its
+  fixed address. It no longer has "PasoFi" saved, so it can't auto-join a
+  hotspot.
+
 ### Still open
 
 1. **Real purchase (owner).** Only a paid sign-in remains to be proved.
-   - Join "PasoFi" near G0 and check that the phone has a `10.77.10.x`
-     address. Any other address means it joined K0: forget the network and
-     retry nearer G0.
+   - On the bench, power off K0, K1 and K2 first, as in the re-test above,
+     so the phone can only join G0. Check that the phone has a `10.77.10.x`
+     address. On site, G0 is the only "PasoFi" in range.
    - Buy a bundle and connect.
    - To verify:
      - G0's `/radius monitor 0 once` shows `accepts` up by 1.
