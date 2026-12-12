@@ -121,8 +121,8 @@ test('an expired customer session clears the mobile EcoCash checkout form', asyn
   expect(checkoutRequests).toBe(1);
 });
 
-for (const outcome of ['definite', 'unknown', 'mixed'] as const) {
-  test(`mobile card minimum rejection ${outcome} keeps payment assurance tied to verified attempts`, async ({ page, configuredBaseURL }) => {
+for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
+  test(`mobile card rejection ${outcome} keeps payment assurance tied to verified attempts`, async ({ page, configuredBaseURL }) => {
     const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
     const order = { id: orderId, bundle_id: 'flex', price_minor: 100, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 900000).toISOString() };
     let checkoutRequests = 0;
@@ -133,11 +133,11 @@ for (const outcome of ['definite', 'unknown', 'mixed'] as const) {
       if (path === '/api/orders' && method === 'POST') { await reply({ order }); return true; }
       if (path === `/api/orders/${orderId}/checkout`) {
         checkoutRequests++;
-        await reply({ attemptId: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: 'amount_too_small', simulation: false, redirectUrl: null, stripe: null });
+        await reply({ attemptId: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: outcome === 'declined' ? 'card_declined' : 'amount_too_small', simulation: false, redirectUrl: null, stripe: null });
         return true;
       }
       if (path === `/api/orders/${orderId}/status`) {
-        const attempts = [{ id: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: 'amount_too_small' }];
+        const attempts = [{ id: orderId, state: outcome === 'unknown' ? 'unknown' : 'failed', failureCode: outcome === 'declined' ? 'card_declined' : 'amount_too_small' }];
         if (outcome === 'mixed') attempts.push({ id: entitlementId, state: 'unknown', failureCode: 'amount_too_small' });
         await reply({ order, attempts, entitlementId: null, entitlementRevokedAt: null, fulfillmentState: 'unconfirmed', simulation: false });
         return true;
@@ -147,13 +147,19 @@ for (const outcome of ['definite', 'unknown', 'mixed'] as const) {
     await openCheckout(page, configuredBaseURL);
     await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
     await page.getByRole('button', { name: 'Prepare checkout' }).click();
-    if (outcome === 'unknown') await page.getByRole('button', { name: 'Check verified payment status' }).click();
+    if (outcome === 'unknown' || outcome === 'declined') await page.getByRole('button', { name: 'Check verified payment status' }).click();
     const assurance = page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.', { exact: true });
     const retry = page.getByRole('button', { name: 'Retry this checkout safely' });
-    if (outcome === 'definite') {
-      await expect(assurance).toBeVisible();
+    if (outcome === 'definite' || outcome === 'declined') {
+      await expect(page.getByText(outcome === 'definite' ? 'Payment not started' : 'Payment failed', { exact: true })).toBeVisible();
+      if (outcome === 'definite') await expect(assurance).toBeVisible();
+      else await expect(assurance).toHaveCount(0);
       await expect(retry).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0);
+      await retry.evaluate(button => button.closest('form')!.requestSubmit());
       await page.getByRole('button', { name: 'Review another bundle' }).click();
+      await expect(page.getByRole('checkbox', { name: /reviewed the price/ })).not.toBeChecked();
+      await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeDisabled();
       await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeEnabled();
     } else {
       await expect(page.getByText('Payment not confirmed.', { exact: false })).toBeVisible();
@@ -271,12 +277,24 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   await mock(page, async (route, path, method, reply) => {
     if (path.startsWith('/api/network/')) networkRequests.push(`${method} ${path}`);
     if (path === '/api/session') { if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toMatch(/^[A-Za-z0-9_-]{43}$/); hasSession = true; } await reply(hasSession ? { customerId } : { error: 'not_authenticated' }, hasSession ? 200 : 401); return true; }
-    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: 'DEMOVOUCHER234567' }); redeemed = true; await reply({ entitlementId, replayed: false }); return true; }
+    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: 'ABCDEFGH23456789' }); redeemed = true; await reply({ entitlementId, replayed: false }); return true; }
     if (path === '/api/usage') { await reply(usageSnapshot('0', { allowanceBytes: redeemed ? '5000000000' : '0', queuedBytes: redeemed ? '5000000000' : '0', entitlementId })); return true; }
     if (path === '/api/access') { await reply({ entitlements: redeemed ? [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400000).toISOString() }] : [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
-  await page.setViewportSize({ width: 360, height: 850 }); await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click(); await page.getByLabel('Voucher code', { exact: true }).fill('DEMO-VOUCHER-234567'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 850 }); await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  const voucher = page.getByLabel('Voucher code', { exact: true });
+  for (const invalid of ['  ----  ', 'ABCD-EFGH 2345', 'ABCD-EFGH-2345-6780']) {
+    await voucher.fill(invalid);
+    await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+    await expect(voucher).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText('Enter the 16 characters on your voucher.', { exact: false })).toBeVisible();
+    expect(hasSession).toBe(false);
+    expect(redeemed).toBe(false);
+  }
+  await voucher.fill('abcd-efgh 2345-6789');
+  await expect(voucher).toHaveAttribute('aria-invalid', 'false');
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
   await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toContainText('Ask your PasoFi agent when service is available.');
   await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
@@ -284,7 +302,7 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   await expect(page.getByLabel(/^Hotspot (username|password)$/)).toHaveCount(0);
   expect(networkRequests).toEqual([]);
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
-  const transports = await page.evaluate(() => (window as any).apiTransport); expect(transports.length).toBeGreaterThan(4); expect(transports.every((request: { credentials: string; mode: string; redirect: string }) => request.credentials === 'include' && request.mode === 'cors' && request.redirect === 'error')).toBe(true); expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('DEMOVOUCHER'); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath('mobile-api-queued-360.png'), fullPage: true });
+  const transports = await page.evaluate(() => (window as any).apiTransport); expect(transports.length).toBeGreaterThan(4); expect(transports.every((request: { credentials: string; mode: string; redirect: string }) => request.credentials === 'include' && request.mode === 'cors' && request.redirect === 'error')).toBe(true); expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('ABCDEFGH23456789'); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath('mobile-api-queued-360.png'), fullPage: true });
 });
 
 test('mobile private receipts lead to history when cash purchases are paused', async ({ page, configuredBaseURL }) => {
@@ -324,7 +342,7 @@ test('mobile keeps a replayed redemption confirmed while bundle history recovers
   });
   await open(page, configuredBaseURL);
   await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
-  await page.getByLabel('Voucher code', { exact: true }).fill('DEMOVOUCHER234567');
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
   await expect(page.getByText('This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
@@ -342,7 +360,7 @@ test('a gateway that cannot retain the mobile cookie never redeems a voucher', a
     if (path === '/api/vouchers/redeem') { redemptions++; await reply({ entitlementId, replayed: false }); return true; }
     return false;
   });
-  await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click(); await page.getByLabel('Voucher code', { exact: true }).fill('DEMOVOUCHER234567'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Queued · not connected', { exact: true })).toHaveCount(0);
+  await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click(); await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Queued · not connected', { exact: true })).toHaveCount(0);
 });
 
 for (const initial of ['hidden details', 'lost response'] as const) {
