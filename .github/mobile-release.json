@@ -13,6 +13,8 @@
     "Verify Mac deployment launcher",
     "Android debug APK (API unconfigured)",
     "iOS unsigned Release simulator app (API unconfigured)",
-    "preview"
+    "preview",
+    "Verify Android release packaging",
+    "verify-configured-ios / installed-ios-account"
   ]
 }
