@@ -337,6 +337,20 @@ The owner asked for Goromonzi and Lawfield sales to be turned on.
   `pfi-pilot-wifi`, is disabled. The only hotspot hosts are 4 devices on the
   network plugged into G0's LAN ports. A Goromonzi customer gets internet
   only once G0 is installed there with a working radio path.
+- **Correction, the same day: G0's paid Wi-Fi is already on.** `wlan1`
+  itself broadcasts the open SSID "PasoFi" (profile `pfi-pilot-open`) into
+  `pfi-pilot-br`. `/interface wireless monitor wlan1` reports `running-ap` on
+  2412 MHz with 0 clients. A legacy AP shows the R flag only once a client has
+  registered, so `running=no` here meant no clients, not radio off. The
+  disabled `pfi-pilot-wifi` is a duplicate virtual AP with the same SSID on the
+  same radio. It was left disabled, and no router change was made.
+  - The paid path is ready for a phone: gateway `10.77.10.1/24`, DHCP
+    `pfi-pilot-dhcp` enabled, and hotspot profile `pfi-pilot-https` (dns-name
+    `login.pasofi.mobile.onesa.eu`, `login-by=https,trial`, `use-radius=yes`,
+    interim 1m). The certificate is valid until 2027-02-23. The walled garden
+    has 7 host entries and 8 IP entries.
+  - A phone on G0 gets a `10.77.10.x` address. That tells it apart from K0's
+    "PasoFi" on the same bench.
 
 Rollback: follow `ROLLBACK.txt` in the backup folder. It restores the env,
 recreates only `radius-api-site02`, and sets `site02` back to
@@ -344,8 +358,8 @@ recreates only `radius-api-site02`, and sets `site02` back to
 
 ### Still open
 
-1. **Bench purchase (owner).** Turn on G0's paid radio (`pfi-pilot-wifi`,
-   disabled) or cable a phone or laptop to it. Check the pages read
+1. **Bench purchase (owner).** Join "PasoFi" near G0 and confirm the phone
+   has a `10.77.10.x` address, which means G0 rather than K0. Check the pages read
    "PasoFi", then make a real purchase. Expect Access-Accept plus Start,
    interim and Stop accounting from `10.77.254.5` in the site-02 FreeRADIUS
    log. With the NAS now enabled, an unknown login is rejected and a paid
