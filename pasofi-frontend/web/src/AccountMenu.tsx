@@ -17,13 +17,11 @@ type Props = {
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
   recover: (button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
-  // Opens PasoFi Staff, the separate sign-in for agents and administrators.
-  staff: (button: HTMLButtonElement) => void;
   signedOut: () => void;
 };
 type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) => void; tone?: 'primary' | 'danger'; disabled?: boolean };
 
-export default function AccountMenu({ session, onSession, current, vouchers, open, recover, help, staff, signedOut }: Props) {
+export default function AccountMenu({ session, onSession, current, vouchers, open, recover, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
@@ -166,14 +164,12 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       { label: 'Remove purchases from this browser…', icon: 'logout', run: go(button => open('recovery', button)), tone: 'danger' }],
   ] : [
     [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(false), tone: 'primary', disabled: !!busy },
-      { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy },
-      // Staff accounts are separate from customer accounts, so staff need their own way in.
-      { label: 'Staff sign-in', icon: 'briefcase', run: go(staff), disabled: !!busy }],
+      { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
     [voucher, { label: 'Check usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'Recover earlier purchases', icon: 'shield', run: go(recover) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
-  // Signed-out visitors see Sign in, Sign up and Staff sign-in straight away, with no status line above them.
+  // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
   const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are saved in this browser' : '';
 
