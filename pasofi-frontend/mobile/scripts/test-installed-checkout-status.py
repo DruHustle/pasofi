@@ -26,6 +26,17 @@ def snapshot(bounds, *, enabled=True, navigation="Main navigation"):
 
 
 class InstalledTapTests(unittest.TestCase):
+    def test_bundles_tab_ignores_the_webview_title_and_marketing_links(self):
+        nodes = [
+            ET.Element("node", {"text": "PasoFi Wi-Fi | Hotspot Bundles and Vouchers",
+                                "bounds": "[0,24][320,616]"}),
+            ET.Element("node", {"text": "Explore Bundles", "bounds": "[40,200][260,250]"}),
+            ET.Element("node", {"content-desc": "Bundles", "bounds": "[80,540][160,600]"}),
+        ]
+        with patch.object(observer, "screen", return_value=nodes), patch.object(observer, "adb") as adb:
+            observer.open_bundles()
+            adb.assert_called_once_with("shell", "input", "tap", "120", "570")
+
     def run_tap(self, frames):
         calls = []
         with patch.object(observer, "screen", side_effect=frames), \

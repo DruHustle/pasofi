@@ -414,6 +414,11 @@ def tap(label, allow_scroll=False, exact=False):
     adb("shell", "input", "tap", str(x), str(y))
 
 
+def open_bundles():
+    # The WebView title can also contain "Bundles". Only tap the named tab.
+    tap("Bundles", exact=True)
+
+
 def verify_onesa_sign_in_launch():
     tap_content("Sign in")
     end = time.monotonic() + 40
@@ -593,7 +598,7 @@ if __name__ == "__main__":
             checking_sign_in = False
         # Bundles returns to the app's live catalogue, as on the website. A paused
         # catalogue ends here; otherwise Buy opens checkout for that bundle.
-        tap("Bundles")
+        open_bundles()
         end = time.monotonic() + 55
         opened_checkout = False
         selected_online = False
