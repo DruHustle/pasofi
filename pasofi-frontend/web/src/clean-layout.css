@@ -137,7 +137,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pf-catalogue--hotspot .pf-bundle-card>.pf-button{min-width:44px;min-height:44px}
 
 /* Bundle filters: one row on phones. Short visible labels keep their full
-   accessible names; a sixth filter scrolls sideways instead of wrapping. */
+   accessible names; larger text can still scroll without truncation. */
 .pf-app .pf-filter-short{display:none}
 @media (max-width:599px){
   .pf-app .pf-filter-row{flex-wrap:nowrap;gap:4px;overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:none;margin-right:-2px;padding-right:2px}
@@ -147,6 +147,15 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
   .pf-app .pf-filter-short{display:inline}
 }
 @media (max-width:359px){.pf-app .pf-filter-row{gap:3px}.pf-app .pf-filter-row button{padding:8px 6px;font-size:12px}}
+/* Keep all six durations visible even on 320px phones. Retain the 44px
+   target, with horizontal scrolling available for enlarged system text. */
+@media (max-width:419px){
+  .pf-app .pf-filter-row:has(> :nth-child(6)){gap:clamp(2px,calc(10vw - 30px),6px);margin-inline:0;padding-inline:0}
+  .pf-app .pf-filter-row:has(> :nth-child(6)) button{flex:1 0 auto;padding-inline:1px}
+}
+@media (max-width:359px){
+  .pf-app .pf-filter-row:has(> :nth-child(6)){margin-inline:-4px}
+}
 @media (max-width:359px){.pf-app .pf-sort{flex:0 0 190px}}
 
 /* UI/UX review fixes. */
