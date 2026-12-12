@@ -304,12 +304,53 @@ Rollback:
 /ip hotspot profile set [find name=pfi-pilot-https] html-directory=pasofi-radio-expiry-v7
 ```
 
+### Goromonzi customer network: on (12 December, 15:20 UTC)
+
+The owner asked for Goromonzi and Lawfield sales to be turned on.
+
+- **Sales were already on.** `sales_locations` for Lawfield Farm was enabled
+  through the Admin site switch on 11 December at 09:03 UTC (audit reason:
+  "Owner requested enabling sales at all locations and live verification").
+  Card (`STRIPE_QUALIFIED_SITE_IDS_JSON`) and cash
+  (`PAMOFI_CASH_APPROVED_SITE_IDS_JSON`) already include Lawfield. So do the
+  Unlimited site lists of prepaid-access and the site-01 authority.
+- **Applied under the deploy lock.** Backup:
+  `/home/ubuntu/pamofi/production/backups/site02-gates-on-20261212T152019Z`
+  (the env, the `radius_nas` rows, listeners, container start times and
+  `ROLLBACK.txt`).
+  - In `site02.env`, `PASOFI_RADIUS_SITE02_CUSTOMER_NETWORK_ENABLED=true`,
+    `PASOFI_RADIUS_SITE02_TIME_ONLY_ENABLED=true` and
+    `PASOFI_RADIUS_SITE02_TIME_ONLY_SITE_IDS_JSON=["ed57e3cd-01af-4715-88c3-3a0dc2c45f13"]`.
+    No other line changed.
+  - Only `radius-api-site02` was recreated (`--no-deps`). It is healthy, its
+    environment shows the three gates, and FreeRADIUS resolves `radius-api`
+    to its new transport address. The site-02 ensure check passes.
+  - In `radius_nas`, `site02` (Lawfield Farm) changed from `enabled=false` to
+    `true` (one row).
+  - The listeners are still exactly `10.77.254.1` and `10.77.254.4` on
+    1812/1813. No Kuwadzana container or site-02 FreeRADIUS was restarted.
+- **Customer view.** `/api/sites` lists Kuwadzana and Lawfield Farm. For both,
+  `/api/payments/methods` offers card in production mode. The 0.50 `mini`
+  bundle is below the card minimum at both sites.
+- **G0 still can't serve customers.** G0 is on the bench with K0 (both
+  tunnels come from the same public address). The paid hotspot's radio,
+  `pfi-pilot-wifi`, is disabled. The only hotspot hosts are 4 devices on the
+  network plugged into G0's LAN ports. A Goromonzi customer gets internet
+  only once G0 is installed there with a working radio path.
+
+Rollback: follow `ROLLBACK.txt` in the backup folder. It restores the env,
+recreates only `radius-api-site02`, and sets `site02` back to
+`enabled=false`.
+
 ### Still open
 
-1. **First request with the new secret.** A hotspot login attempt on G0 should
-   now get Access-Reject while `site02` is disabled. This needs a device on
-   G0's hotspot, which means the bench radio path.
-2. **Bench purchase** and the site steps under Acceptance.
+1. **Bench purchase (owner).** Turn on G0's paid radio (`pfi-pilot-wifi`,
+   disabled) or cable a phone or laptop to it. Check the pages read
+   "PasoFi", then make a real purchase. Expect Access-Accept plus Start,
+   interim and Stop accounting from `10.77.254.5` in the site-02 FreeRADIUS
+   log. With the NAS now enabled, an unknown login is rejected and a paid
+   login is accepted.
+2. **Install G0 at Goromonzi** with its CPE path, then repeat step 1 there.
 
 With the owner's OK on 12 December, Netwatch `startup-delay` was set to `30s`
 on G0 and K0 (it had been unset, so the 5m default applied). After a power
