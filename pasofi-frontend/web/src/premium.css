@@ -322,17 +322,21 @@ html{scroll-padding-top:calc(var(--pf-header-height) + 8px);scroll-padding-botto
   .pf-captive .pf-quick-actions > .pf-captive-voucher-quick-action { display: none; }
 }
 
-/* Administration: one menu grouped by job, one page at a time. */
+/* Administration: one menu grouped by job, one page at a time.
+   Onesa blue is the admin accent (group headers, hover, the marker on the open page);
+   lime stays PasoFi's brand accent and customer pages don't use this token. */
+:root { --pf-blue: #0057d9; }
 .admin-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
 .admin-menu-toggle { display: none; }
 .admin-nav { display: grid; gap: 16px; position: sticky; top: 24px; }
-.workspace .admin-nav-title { margin: 0; padding: 0 12px; font-size: 15px; }
+.workspace .admin-nav-title { margin: 0; padding: 0 12px; color: var(--pf-ink, #0a1628); font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
 .admin-nav-group { display: grid; gap: 4px; }
-.admin-nav-label { padding: 0 12px 2px; color: #6a8378; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.admin-nav-label { padding: 0 12px 2px; color: var(--pf-blue); font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .admin-nav-items { display: grid; gap: 2px; }
 .pf-main .admin-nav-items button, .admin-nav-items button { min-height: 40px; padding: 9px 12px; border: 0; border-radius: 10px; background: transparent; color: #36564a; font-size: 14px; font-weight: 600; text-align: left; }
-.admin-nav-items button:hover { background: #f0f5f0; }
-.pf-main .admin-nav-items button.selected, .admin-nav-items button.selected { background: var(--pf-forest, #174f46); color: #fff; }
+.admin-nav-items button:hover { background: #edf3fd; color: var(--pf-blue); }
+.pf-main .admin-nav-items button.selected, .admin-nav-items button.selected { position: relative; background: var(--pf-forest, #174f46); color: #fff; }
+.admin-nav-items button.selected::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 4px; border-radius: 0 4px 4px 0; background: #6aa6ff; }
 .admin-panel, .admin-stack { min-width: 0; }
 .admin-page-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #e2ebe4; }
 .workspace .admin-page-head h3 { margin: 0 0 4px; font: 700 24px/1.25 var(--pf-font); letter-spacing: -.5px; }
