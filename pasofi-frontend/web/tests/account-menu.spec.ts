@@ -64,7 +64,7 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(menu.getByText(/Not signed in|keep your bundles everywhere/)).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Staff sign-in', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
@@ -139,7 +139,7 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   await button.click();
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Staff sign-in', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
   await expect(menu.getByRole('status')).toHaveCount(0);
@@ -156,7 +156,7 @@ test('the account menu says vouchers are paused only once that is confirmed', as
   await expect(button).toHaveAttribute('data-session', 'signed-out');
   await button.click();
   // While availability is still loading the item keeps its name and waits.
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Staff sign-in', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
   await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeDisabled();
   await held!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...caps, vouchers: false }) });
   await expect(menu.getByRole('menuitem', { name: 'Vouchers paused' })).toBeDisabled();
@@ -184,6 +184,21 @@ test('without its own sign-up the account menu keeps the central registration', 
   await page.goto('/?registration=complete');
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#bundles' }]);
+});
+
+test('a signed-out visitor reaches PasoFi Staff from the account menu', async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  await page.goto('/#bundles');
+  const button = accountButton(page);
+  await button.click();
+  await page.getByRole('menuitem', { name: 'Staff sign-in', exact: true }).click();
+  await expect(page.getByRole('menu', { name: 'Your account' })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Staff workspace', exact: true })).toBeVisible();
+  // Staff sign in on their own screen: the customer sign-in is not started.
+  expect(state.starts).toEqual([]);
+  await page.getByRole('button', { name: 'Close staff workspace' }).click();
+  await expect(button).toBeFocused();
 });
 
 test('a signed-in customer reaches account tools from the menu and signs out', async ({ page }) => {
