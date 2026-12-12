@@ -1,0 +1,11 @@
+[Unit]
+Description=pasofi site-02 WireGuard firewall guard
+Requires=netfilter-persistent.service
+After=netfilter-persistent.service
+Before=wg-quick@pfi-site02.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /usr/local/lib/pamofi/site02-firewall.sh start
+ExecStop=/usr/bin/bash /usr/local/lib/pamofi/site02-firewall.sh stop
