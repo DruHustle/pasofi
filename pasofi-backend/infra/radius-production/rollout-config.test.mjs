@@ -82,6 +82,8 @@ test('standalone Site02 requires explicit transport qualification and keeps cust
  assert.deepEqual(authority.networks.radius_transport.aliases,['radius-api']);
  assert.equal(closed.networks.radius_transport.internal,true);
  assert.notEqual(closed.networks.radius_ingress.internal,true);
+ assert.deepEqual(closed.networks.radius_transport.ipam.config.map(item=>item.subnet),['10.245.246.0/28']);
+ assert.deepEqual(closed.networks.radius_ingress.ipam.config.map(item=>item.subnet),['10.245.246.16/28']);
  for(const key of ['services','database']){
   assert.equal(closed.networks[key].external,true);
   assert.equal(closed.networks[key].name,`fixture-${key}`);
