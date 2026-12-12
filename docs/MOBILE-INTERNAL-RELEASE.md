@@ -6,6 +6,23 @@ source and release-contract checks. Publication is an explicit `workflow_dispatc
 on **current main**, with the exact reviewed `source_sha`, a deliberately chosen
 unused positive `build_number`, and `android`, `ios`, or `both`.
 
+### Validate both platforms without signing
+
+In Actions, select Internal mobile store release on main. Supply the current main
+commit and proposed build number, keep the default `platform=validate` and leave
+the optional switches off. This checks the reviewed source, all seven required
+product checks, the app and release tests, and the Apple upload tools. It has
+no access to the protected signing environment. Validation reserves no build
+number. A new dispatch is required to distribute a build.
+
+Each main update now runs the Android packaging check and the installed iPhone
+simulator journey even when only a service changed. Their check names are in
+`.github/mobile-release.json`. Confirm both are green for the same revision.
+The Android build disables template signing before the build configuration
+locks. The signing step independently verifies the unsigned input.
+
+### Publish to internal testers
+
 For automated Play publication (`android` or `both` with `android_artifact_only=false`),
 an authorized operator must inspect this app's Google
 Play Console Publishing overview immediately before dispatch. Confirm there are

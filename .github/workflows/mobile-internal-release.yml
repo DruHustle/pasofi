@@ -24,10 +24,10 @@ on:
         type: string
         required: true
       platform:
-        description: Internal destination
+        description: Validate without signing, or choose an internal distribution platform
         type: choice
-        options: [both, android, ios]
-        default: both
+        options: [validate, both, android, ios]
+        default: validate
         required: true
       play_console_reviewed:
         description: Play Console checked for this dispatch; no unrelated ready-for-review changes or concurrent writers
@@ -70,8 +70,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Reject publishing options during validation
+        if: github.event_name == 'workflow_dispatch' && inputs.platform == 'validate' && (inputs.android_artifact_only || inputs.apply_approved_play_listing || inputs.netum_receipt_printers || inputs.play_console_reviewed)
+        run: |
+          echo 'Choose a distribution platform to use signing or publishing options.' >&2
+          exit 1
       - name: Reject a Play listing change without Android upload
-        if: github.event_name == 'workflow_dispatch' && inputs.apply_approved_play_listing && (inputs.android_artifact_only || inputs.platform == 'ios')
+        if: github.event_name == 'workflow_dispatch' && inputs.platform != 'validate' && inputs.apply_approved_play_listing && (inputs.android_artifact_only || inputs.platform == 'ios')
         run: |
           echo 'The approved Play listing requires an Android Internal testing upload.' >&2
           exit 1
@@ -100,6 +105,23 @@ jobs:
         run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" --build-number "$RELEASE_BUILD_NUMBER"
       - name: Test native source and credential-free release failures
         run: bash scripts/mobile_release/build.sh quality
+
+  validation:
+    name: Report mobile validation
+    needs: [qualify, ios-toolchain]
+    if: github.event_name == 'workflow_dispatch' && inputs.platform == 'validate'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Record the reviewed revision
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          {
+            echo '### PasoFi mobile validation passed'
+            printf 'Revision `%s` • proposed build `%s`\n\n' "$GITHUB_SHA" "$BUILD_NUMBER"
+            echo 'Product checks, release contracts and Apple tools passed. This run did not sign or upload a build.'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   android:
     name: Sign Google Play internal bundle
@@ -213,7 +235,7 @@ jobs:
 
   ios-toolchain:
     name: Verify Apple upload tool capabilities
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'both' || inputs.platform == 'ios'
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
     permissions:
       contents: read
     runs-on: xcode-27
