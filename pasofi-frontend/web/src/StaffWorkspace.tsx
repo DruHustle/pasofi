@@ -17,6 +17,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const [code, setCode] = useState(''), [secret, setSecret] = useState(''), [expiresAt, setExpiresAt] = useState(0);
   const [enrollmentUri, setEnrollmentUri] = useState(''), [passwordStrong, setPasswordStrong] = useState(false);
   const [onesaOrigin, setOnesaOrigin] = useState<string | null>();
+  const [signInCheck, setSignInCheck] = useState(0);
   const [reauthenticate, setReauthenticate] = useState(false);
   const [resetAvailable, setResetAvailable] = useState(false), [resetCode, setResetCode] = useState(''), [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
@@ -41,14 +42,21 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   useEffect(() => {
     live.current = true; heading.current?.focus(); void load();
     void api<{ enabled: boolean }>('/api/staff/password-reset/availability').then(result => { if (live.current) setResetAvailable(result.enabled === true); }).catch(() => { if (live.current) setResetAvailable(false); });
-    void api<{ origin: string | null }>('/api/staff/onesa/availability').then(({ origin }) => {
-      if (live.current) setOnesaOrigin(origin && new URL(origin).protocol === 'https:' ? origin : null);
-    }).catch(() => { if (live.current) setOnesaOrigin(null); });
     const requireMfa = () => setReauthenticate(true);
     window.addEventListener('pasofi:staff-mfa-required', requireMfa);
     const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
     return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); unsubscribe(); };
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void api<{ origin: string | null }>('/api/staff/onesa/availability', { signal }).then(({ origin }) => {
+      if (signal.aborted) return;
+      const target = origin && new URL(origin);
+      setOnesaOrigin(target && target.protocol === 'https:' && target.origin === origin ? origin : null);
+    }).catch(() => { if (!signal.aborted) setOnesaOrigin(null); });
+    return () => controller.abort();
+  }, [signInCheck]);
   useEffect(() => {
     if ((step !== 'mfa_setup' && step !== 'mfa_verify') || !expiresAt) return;
     setNow(Date.now());
@@ -176,7 +184,13 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     {!capabilities?.demo && (step === 'login' || step === 'register' || step === 'unavailable') && <div className="workspace-auth">
       <p>Request access to work with PasoFi sales or manage PasoFi.</p>
       {onesaOrigin === undefined && <p role="status">Checking staff sign-in…</p>}
-      {onesaOrigin === null && <p>Staff sign-in is temporarily unavailable.</p>}
+      {onesaOrigin === null && <>
+        <p role="status">Staff sign-in is temporarily unavailable.</p>
+        <button type="button" className="secondary" disabled={busy} onClick={() => {
+          setOnesaOrigin(undefined);
+          setSignInCheck(attempt => attempt + 1);
+        }}>Retry staff sign-in check</button>
+      </>}
       <div className="purchase-actions">
         <a href={requestAccessUrl('agent')}>Request staff access</a>
         <a href={requestAccessUrl('administrator')}>Request administrator access</a>
