@@ -356,14 +356,88 @@ Rollback: follow `ROLLBACK.txt` in the backup folder. It restores the env,
 recreates only `radius-api-site02`, and sets `site02` back to
 `enabled=false`.
 
+### PC bench test on G0 (12 December, 16:17–16:39 UTC)
+
+The owner asked for the bench test to be run from the Mac. For the test, the
+Mac's internet moved to a cable, which left its Wi-Fi free.
+
+- **Two networks with one name.** Both routers broadcast an open "PasoFi".
+  macOS always roamed to K0's stronger 5 GHz network: 36 forced joins to G0's
+  channel 1 did not hold. A customer at Goromonzi sees only G0, so this only
+  affects the shared bench.
+- **Temporary test network.** First, a binary backup was saved:
+  `pfi-g0-before-test-ssid-20261212.backup`. Then `pfi-pilot-wifi` was renamed
+  `PasoFi-G0-Test` and enabled, at 18:17:51 router time. It is the disabled
+  virtual AP on `wlan1`, and it is already a port of `pfi-pilot-br` with
+  `pfi-pilot-open`. At about 18:37 it was set back to `ssid="PasoFi"
+  disabled=yes`.
+  - An auto-undo scheduler was refused: `failure: not allowed by
+    device-mode`.
+  - Each enable or disable restarts the radio for a few seconds. `wlan1`'s
+    automatic channel moved from 1 to 3, and later back to 1.
+- **Results.** The Mac had `10.77.10.10`, with gateway and DNS `10.77.10.1`.
+  - **DNS and certificate.** G0's DNS answers `login.pasofi.mobile.onesa.eu`
+    with `10.77.10.1`. The certificate is the Let's Encrypt one for that
+    name, valid until 22 February 2027, and it verifies.
+  - **Pages.** The login page is labelled Goromonzi. It offers the free
+    5 minutes and the connection-code form. It started the welcome trial on
+    its own, as designed: user `T-<mac>`, profile `pasofi-welcome`, 1M/3M.
+    The status page counts down the welcome time that remains. Both pages
+    read "PasoFi", and neither contains "Pasofi".
+  - **Refused sign-in.** A made-up code (`qa-invalid-g0-20261212`) was
+    refused within 2 seconds with "We couldn't connect you. Try again or
+    ask a PasoFi agent for help."
+    - G0 logged `login failed: invalid username or password`.
+    - `/radius monitor` counted 1 reject, with a 1.2 s round trip.
+    - A reply from site 02 proves the transport and the shared secret end
+      to end. With a wrong secret, the request is dropped and shows as a
+      timeout.
+  - **Welcome sessions send no RADIUS traffic.** A 67-second session that
+    crossed an interim interval left the counters unchanged. A capture on the
+    VM of G0's 1812/1813 traffic saw 0 packets.
+  - **G0's 11 earlier RADIUS timeouts are explained.** They were accounting
+    messages sent before 15:20 UTC, while `site02` was still disabled in
+    `radius_nas`.
+    - The authority answers an unregistered NAS with `rejected`.
+      FreeRADIUS then sends no reply, and G0 counts a timeout.
+    - The site-02 FreeRADIUS log has 4 such rest errors, from 14:23 to
+      14:53 UTC, and none since.
+- **Logo fix.** The welcome `login.html` and `logout.html` wrote the logo as
+  `Paso<b>fi</b>`, so it showed a lowercase "fi". `status.html` and every
+  other page use `Paso<b>Fi</b>`.
+  - Fixed in the repo, with a test.
+  - Fixed on the live pages with the same in-place swap. The file lengths
+    are unchanged.
+    - G0: `login.html` and `logout.html` in `pasofi-radio-expiry-v8/` and
+      `pasofi-lan-expiry-v8/`.
+    - K0: `login.html` and `logout.html` in
+      `flash/pasofi-guest20-expiry-v8/`, plus `login.html`, `logout.html`
+      and `flogin.html` in `flash/pasofi-lan-expiry-v8/`.
+  - Each page was read back: no lowercase logo and no "Pasofi". To undo,
+    swap it back.
+- **Working on G0.** G0 has about 8 MB of free memory. A loop that read every
+  page file crashed the WebFig console twice, so work one file per command.
+  The router itself did not reboot: uptime was 2h20m at the end.
+- **End state.**
+  - G0: `pfi-pilot-wifi` is named `PasoFi` and disabled, and `wlan1`
+    "PasoFi" is on. The profile is on `pasofi-radio-expiry-v8`, RADIUS is
+    enabled, and there are no schedulers and no active sessions.
+  - The Mac's Wi-Fi, network order and cable settings are restored.
+
 ### Still open
 
-1. **Bench purchase (owner).** Join "PasoFi" near G0 and confirm the phone
-   has a `10.77.10.x` address, which means G0 rather than K0. Check the pages read
-   "PasoFi", then make a real purchase. Expect Access-Accept plus Start,
-   interim and Stop accounting from `10.77.254.5` in the site-02 FreeRADIUS
-   log. With the NAS now enabled, an unknown login is rejected and a paid
-   login is accepted.
+1. **Real purchase (owner).** Only a paid sign-in remains to be proved.
+   - Join "PasoFi" near G0 and check that the phone has a `10.77.10.x`
+     address. Any other address means it joined K0: forget the network and
+     retry nearer G0.
+   - Buy a bundle and connect.
+   - To verify:
+     - G0's `/radius monitor 0 once` shows `accepts` up by 1.
+     - The VM's nft DNAT counter for `10.77.254.4` udp 1813 rises: Start,
+       then an interim every minute, then Stop.
+     - The session's grant in prepaid-access `access_grants` is updated.
+   - The site-02 FreeRADIUS log records only errors, so silence there is
+     normal.
 2. **Install G0 at Goromonzi** with its CPE path, then repeat step 1 there.
 
 With the owner's OK on 12 December, Netwatch `startup-delay` was set to `30s`

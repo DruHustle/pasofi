@@ -144,6 +144,12 @@ test('default welcome output preserves the existing templates byte for byte', as
   for (const [name, content] of Object.entries(pages)) assert.equal(content, await read(fallback[name] ?? name), name);
 });
 
+test('every page spells the PasoFi brand with a capital F', async () => {
+  const pages = await buildPages();
+  for (const [name, content] of Object.entries(pages)) assert.doesNotMatch(content, /Pasofi|Paso<b>fi<\/b>/, name);
+  for (const name of ['login.html', 'status.html', 'logout.html']) assert.match(pages[name], /Paso<b>Fi<\/b>/, name);
+});
+
 test('site-specific pages keep every login, countdown and app link on its selected origin', async () => {
   const site = { siteLabel: 'Lawfield Farm', hotspotOrigin: 'https://hotspot-lawfield.example.com', appOrigin: 'https://portal.example.com/' };
   const pages = await buildPages(site);
