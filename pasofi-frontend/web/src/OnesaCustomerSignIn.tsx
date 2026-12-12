@@ -64,17 +64,14 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     {error && <p role="alert">{error}</p>}
   </div>;
   const primary = prominent || hotspotPortal;
+  const showSignup = primary && (!hotspotPortal || (signupAvailable && account !== 'guest'));
   return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={busy || pending}>
     <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={busy || pending} onClick={() => signIn()}>
       {busy ? 'Opening sign-in…' : retryAccount ? 'Sign in with a different account' : 'Sign in'}
     </button>
     {/* Captive registration must stay within the product's permitted Auth0
         flow. Only advertise a separate action when the service enables it. */}
-    {primary && <p className="pf-onesa-sign-in-hint">New to PasoFi? {hotspotPortal
-      ? (signupAvailable && account !== 'guest'
-        ? <button type="button" className="text-button" disabled={busy || pending} onClick={() => signIn(false, true)}>Sign up</button>
-        : <span>Sign up</span>)
-      : signupAvailable
+    {showSignup && <p className="pf-onesa-sign-in-hint">New to PasoFi? {signupAvailable
         // PasoFi's own sign-up makes the account that Sign in accepts.
         ? <button type="button" className="text-button" disabled={busy || pending} onClick={() => signIn(false, true)}>Sign up</button>
         : <a href={registrationUrl('user')} aria-disabled={busy || pending || undefined} onClick={event => {
