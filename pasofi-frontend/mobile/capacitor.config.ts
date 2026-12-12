@@ -16,7 +16,7 @@ if (issuer.protocol !== 'https:' || issuer.href !== issuer.origin + '/') throw E
 
 const config: CapacitorConfig = {
   appId: 'com.onesa.pasofi',
-  appName: 'PasoFi',
+  appName: 'Onesa PasoFi',
   webDir: 'dist',
   // Capacitor debug logs otherwise include native call arguments, including a
   // payment's client secret. Keep bridge argument logging disabled in all builds.

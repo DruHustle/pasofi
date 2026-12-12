@@ -69,6 +69,34 @@ class ApprovedListingTests(unittest.TestCase):
         return upload.upload_google(self.record, self.bundle, "synthetic", call=self.call,
                                     approved_listing=self.approved)
 
+    def test_native_names_and_play_listing_preserve_the_registered_app(self):
+        import plistlib
+        import xml.etree.ElementTree as ET
+        mobile = Path(__file__).resolve().parents[2] / "pasofi-frontend/mobile"
+        ios = plistlib.loads((mobile / "ios/App/App/Info.plist").read_bytes())
+        android = ET.parse(mobile / "android/app/src/main/res/values/strings.xml")
+        title = self.approved[0]["title"]
+        self.assertEqual(title, "Onesa PasoFi")
+        self.assertEqual(ios["CFBundleDisplayName"], title)
+        for name in ("app_name", "title_activity_main"):
+            self.assertEqual(android.findtext(f"string[@name='{name}']"), title)
+        self.assertIn("appName: 'Onesa PasoFi'", (mobile / "capacitor.config.ts").read_text())
+        self.assertEqual(play_listing.PACKAGE, "com.onesa.pasofi")
+
+    def test_both_known_name_only_drafts_can_be_completed(self):
+        for title in ("PasoFi", "Onesa PasoFi"):
+            with self.subTest(title=title):
+                self.current = {"language": "en-US", "title": title}
+                self.images = {kind: [] for kind in self.approved[1]}
+                self.publish()
+                self.assertEqual(self.current["title"], "Onesa PasoFi")
+
+    def test_unrelated_draft_title_cannot_be_renamed(self):
+        self.current = {"language": "en-US", "title": "Other title"}
+        with self.assertRaisesRegex(ValueError, "listing differs"):
+            self.publish()
+        self.assertFalse(any(m == "PUT" for m, _, _ in self.calls))
+
     def test_exact_listing_and_four_assets_share_the_guarded_internal_commit(self):
         result = self.publish()
         self.assertEqual(result["approvedListing"]["copySha256"], play_listing.COPY_DIGEST)
