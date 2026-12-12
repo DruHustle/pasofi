@@ -56,6 +56,26 @@ test('explicit Staff entry refreshes a prior service failure once without starti
   expect(state.mutations).toEqual([]);
 });
 
+test('staff can recover a failed sign-in check without starting authentication or leaving the page', async ({ page }) => {
+  const { state } = await fixture(page);
+  state.mode = 'available';
+  let recovered = false;
+  await page.route('**/api/staff/onesa/availability', route => recovered
+    ? route.fallback()
+    : route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
+  const staff = page.getByRole('region', { name: 'Staff workspace' });
+  const retry = staff.getByRole('button', { name: 'Retry staff sign-in check' });
+  await expect(retry).toBeEnabled();
+  await expect(staff.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(staff.locator('input[type="password"]')).toHaveCount(0);
+  recovered = true;
+  await retry.click();
+  await expectStaffSignIn(page);
+  await expect(retry).toHaveCount(0);
+  expect(state.mutations).toEqual([]);
+});
+
 test('continued service failure remains visible while Staff sign-in is checked separately', async ({ page }) => {
   const { state } = await fixture(page);
   const previousReads = state.capabilityReads;
