@@ -228,12 +228,32 @@ below was made in the WebFig forms and read back from the router:
 The owner hub tunnel (`pasofi-owner-g0`, `10.78.254.2`) was not touched and
 stayed up throughout.
 
+### Transport and secret: done
+
+- **OCI ingress.** Rule `3A3D67` was added to the `pasofi-onesa-https` NSG:
+  ingress, stateful, `0.0.0.0/0`, UDP destination port 51823, description
+  "PasoFi Goromonzi site-02 WireGuard transport only". It sits beside
+  `DF3087` (51821) and `695D2E` (51822). Before the change, `tcpdump` on the
+  VM saw nothing on 51823 and the host rule counter stayed at 0. To undo it,
+  remove only rule `3A3D67`.
+- **Tunnel.** G0 completed a `pfi-site02` handshake within a minute. The VM
+  pings `10.77.254.5` from `10.77.254.4` with no loss, the host rule counts
+  packets, and both `pfi-site01` peers kept handshaking.
+- **RADIUS path.** The site-02 FreeRADIUS received a packet from client
+  `site02` (`10.77.254.5`) and dropped it because the shared secret was wrong.
+  That proves the path while G0 still had the old secret.
+- **Secret.** The owner typed G0's admin password at a prompt. A script streamed
+  the secret from `/etc/pamofi/site02/radius/nas-site02.secret` through G0's
+  REST API into the `PasoFi G0 site02 RADIUS` entry. It first checked the
+  SHA-512, that exactly one entry matched, and that the entry pointed at
+  `.4` from `.5`. Read back from G0, the secret matches the VM. Neither the
+  secret nor the password was displayed.
+
 ### Still open
 
-1. **OCI ingress for UDP 51823.** G0 sends handshakes, but `tcpdump` on the VM
-   sees no packets on 51823 and the host rule counter stays at 0. Port 51821
-   was opened on 3 November as rule `DF3087` in the PamoFi NSG. Site 02 needs
-   the matching rule: public IPv4, UDP, destination port 51823.
-2. **The site-02 secret** in G0's RADIUS entry (owner).
-3. **The acceptance steps above.** Expect a handshake, Netwatch `up`, then
-   Access-Reject from the disabled NAS.
+1. **First request with the new secret.** A hotspot login attempt on G0 should
+   now get Access-Reject while `site02` is disabled. This needs a device on
+   G0's hotspot, which means the bench radio path.
+2. **G0 reboot test.** Check that Netwatch re-binds RADIUS after a cold start.
+   The reboot also clears the hung console so the v8 pages can be done.
+3. **Bench purchase** and the site steps under Acceptance.
