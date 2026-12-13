@@ -67,7 +67,7 @@ const navArea: Partial<Record<View, View>> = { usage: 'account', wifi: 'account'
 const statusViews: View[] = ['bundles', 'voucher', 'checkout', 'receipt', 'connect', 'staff'];
 // Each screen names itself in the browser tab and history, so customers (and
 // screen readers) can tell screens apart. Home keeps the site's own title.
-const siteTitle = 'PasoFi Wi-Fi Hotspot';
+const siteTitle = document.title;
 const viewTitles: Record<View, string> = {
   home: siteTitle, usage: 'Your data', bundles: 'Bundles', help: 'Help', history: 'History', account: 'Your account', wifi: 'My WiFi',
   voucher: 'Redeem a voucher', connect: 'Connect', checkout: 'Checkout', receipt: 'Buy with an agent', staff: 'Staff', handoff: 'Sign-in code',
