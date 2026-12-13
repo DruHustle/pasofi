@@ -32,7 +32,7 @@ try {
         document.getElementById('background').remove();
         const mark = document.getElementById('pasofi-mark');
         // Keep the complete mark within Android's 66/108 adaptive safe region.
-        mark.setAttribute('transform', 'translate(512 512) scale(.62) translate(-512 -512)');
+        mark.setAttribute('transform', 'translate(512 512) scale(.9) translate(-512 -536)');
       }
       const image = new Image();
       image.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(document));

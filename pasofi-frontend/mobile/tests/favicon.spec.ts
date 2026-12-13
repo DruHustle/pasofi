@@ -11,7 +11,12 @@ for (const entry of ['/']) {
     await expect(page.getByRole('button', { name: 'PasoFi home' }).getByText('An Onesa Mobile product')).toBeVisible();
     const svg = await page.request.get('/favicon.svg');
     expect(svg.status()).toBe(200); expect(svg.headers()['content-type']).toMatch(/^image\/svg\+xml/);
-    expect(await svg.text()).toContain('viewBox="0 0 64 64"');
+    const svgText = await svg.text();
+    expect(svgText).toContain('viewBox="0 0 1024 1024"');
+    expect(svgText).toContain('id="pasofi-blue"');
+    expect(svgText).toContain('stop-color="#0070F2"');
+    expect(svgText).toContain('stop-color="#003A99"');
+    expect(svgText).toContain('fill="#C7F5B5"');
     const ico = await page.request.get('/favicon.ico');
     expect(ico.status()).toBe(200); expect(ico.headers()['content-type']).toMatch(/^image\/(?:x-icon|vnd\.microsoft\.icon)/);
     const bytes = await ico.body();
