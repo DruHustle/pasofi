@@ -384,7 +384,7 @@ test('the same refusal reason on a staff sign-in keeps the staff guidance', asyn
   await expect(page).toHaveURL(/\/onesa-callback\.html$/);
 });
 
-test('signed-out visitors find Staff sign-in in the account menu', async ({ page }) => {
+test('the footer Staff entry opens PasoFi Staff and the account menu stays customer-only', async ({ page }) => {
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const body = url.pathname === '/api/onesa/availability' ? { origin: url.origin }
@@ -394,8 +394,9 @@ test('signed-out visitors find Staff sign-in in the account menu', async ({ page
   });
   await page.goto('/#home');
   await page.getByRole('button', { name: 'Your account' }).click();
-  const staff = page.getByRole('menuitem', { name: 'Staff sign-in' });
-  await expect(staff).toBeVisible();
-  await staff.click();
+  await expect(page.getByRole('menuitem', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /staff/i })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Staff', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
 });

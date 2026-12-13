@@ -314,9 +314,9 @@ test('an agent without a PasoFi staff record does not get staff access', async (
 
 // The owner's report: a staff member signs in on the normal (customer) sign-in.
 // That login only knows customer accounts, so the provider refuses the staff
-// email on its own page, before PasoFi sees anything. PasoFi's answer is a
-// Staff sign-in entry in the account menu that leads to PasoFi Staff.
-test('a staff email at the customer sign-in is refused there, and Staff sign-in leads to PasoFi Staff', async ({ page }) => {
+// email on its own page, before PasoFi sees anything. Staff go in through the
+// footer's Staff entry, which leads to PasoFi Staff.
+test('a staff email at the customer sign-in is refused there, and the footer Staff entry leads to PasoFi Staff', async ({ page }) => {
   await services(page);
   await page.goto('/#account');
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -325,8 +325,7 @@ test('a staff email at the customer sign-in is refused there, and Staff sign-in 
   await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
   expect((await session(page)).status).toBe(401);
   await page.goto('/#home');
-  await page.getByRole('button', { name: 'Your account' }).click();
-  await page.getByRole('menuitem', { name: 'Staff sign-in' }).click();
+  await page.getByRole('button', { name: 'Staff', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/admin');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));
