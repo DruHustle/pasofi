@@ -212,6 +212,32 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal(staffToken.statusCode,401,staffToken.body);
   });
 
+  await t.test('a staff account on PasoFi\'s own login is sent to the staff sign-in', async () => {
+    const count = await mappings();
+    const sessions = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_sessions')).rows[0].count);
+    const before = await sessions();
+    const staffSubject = 'auth0|' + randomUUID();
+    const staff = (roles,extra={}) => ({sub:staffSubject,claims:{azp:customerClient,[ns+'user_id']:randomUUID(),[ns+'products']:['pasofi'],
+      [ns+'roles']:roles,...extra}});
+    for (const provider of [staff(['admin'],{[ns+'mfa_time']:now()}),staff(['administrator']),staff(['agent']),staff(['support'])]) {
+      const sent = await signIn(provider);
+      assert.equal(sent.statusCode,403,JSON.stringify(provider.claims)+' '+sent.body);
+      assert.deepEqual(sent.json(),{error:'staff_sign_in_required'});
+      assert.equal(sent.cookies.some(cookie=>cookie.name.endsWith('demo_session')),false,'no customer session is set');
+    }
+    const native = await request('POST','onesa/native-session',{platform:'android',accessToken:await sign(staff(['agent']).claims,audience,staffSubject)});
+    assert.equal(native.statusCode,403,native.body);
+    assert.deepEqual(native.json(),{error:'staff_sign_in_required'});
+    assert.equal(await mappings(),count,'no customer account is created');
+    assert.equal(await sessions(),before,'no customer session is stored');
+    // Anything else that is not a PasoFi customer stays an ordinary refusal.
+    for (const provider of [staff(['agent'],{azp:sharedClient}),staff([]),staff(['customer'])]) {
+      const refused = await signIn(provider);
+      assert.equal(refused.statusCode,401,JSON.stringify(provider.claims)+' '+refused.body);
+      assert.deepEqual(refused.json(),{error:'onesa_sign_in_rejected'});
+    }
+  });
+
   await t.test('renewal uses PasoFi\'s public client without a secret', async () => {
     await db.query(`UPDATE onesa_session_renewals SET access_expires_at=now() WHERE id=
       (SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1)`,[createHash('sha256').update(customerCookie.split('=')[1]).digest()]);

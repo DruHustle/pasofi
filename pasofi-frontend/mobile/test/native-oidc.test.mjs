@@ -118,3 +118,15 @@ for (const [platform, redirect] of [['ios',callback],['android',callback],['ios'
     await assert.rejects(finishNativeSignIn(registration, platform, deep, storage, () => assert.fail(), fetch));
     assert.equal(exchanges, 1);
   });
+
+test('a staff account at the customer sign-in is recognised and sent to PasoFi Staff on the web', async () => {
+  const { staffSignInRequired, staffSignInUrl } = await import('../src/native-oidc.ts');
+  assert.equal(staffSignInRequired({ status: 403, code: 'staff_sign_in_required' }), true);
+  assert.equal(staffSignInRequired({ error: 'access_denied', error_description: 'Onesa access is unavailable for this application.' }), true);
+  for (const other of [null, undefined, 'staff_sign_in_required', { code: 'onesa_sign_in_rejected' },
+    { error: 'access_denied', error_description: 'PasoFi email verification is required.' }, { error: 'access_denied' }])
+    assert.equal(staffSignInRequired(other), false, JSON.stringify(other));
+  assert.equal(staffSignInUrl('https://pasofi.mobile.onesa.eu'), 'https://pasofi.mobile.onesa.eu/admin');
+  for (const origin of [null, 'http://pasofi.mobile.onesa.eu', 'https://pasofi.mobile.onesa.eu/x', 'not a url'])
+    assert.equal(staffSignInUrl(origin), null, String(origin));
+});

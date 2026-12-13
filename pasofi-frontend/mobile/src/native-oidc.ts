@@ -135,6 +135,23 @@ export function pendingNativeDestination(storage: Storage): CustomerTab | null {
   }
   return null;
 }
+// A PasoFi staff account that used the customer sign-in: the service answers
+// staff_sign_in_required, or the sign-in page refuses every account that is not
+// a PasoFi customer account with this reason. Staff sign in on PasoFi Staff on
+// the web, with its own verification; the app never signs them in.
+export function staffSignInRequired(error: unknown) {
+  const value = error as { code?: unknown; error?: unknown; error_description?: unknown } | null;
+  return typeof value === 'object' && value !== null && (value.code === 'staff_sign_in_required' ||
+    (value.error === 'access_denied' && value.error_description === 'Onesa access is unavailable for this application.'));
+}
+export function staffSignInUrl(origin: string | null) {
+  if (!origin) return null;
+  try {
+    const url = new URL('/admin', origin);
+    return url.protocol === 'https:' && url.origin === origin ? url.href : null;
+  } catch { return null; }
+}
+
 export async function finishNativeSignIn(
   registration: NativeRegistration,
   platform: Platform,

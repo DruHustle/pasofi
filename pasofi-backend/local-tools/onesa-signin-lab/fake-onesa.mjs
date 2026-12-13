@@ -58,6 +58,12 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
   const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'lab', alg: 'RS256', use: 'sig' }] };
   const codes = new Map(), refreshTokens = new Map(), retiredRefresh = new Set(), managementTokens = new Set();
   const users = new Map(), byEmail = new Map(), sso = new Map(), tickets = new Map(), staffProfiles = new Map();
+  // Lab only: makes the next customer sign-in with a staff persona's email
+  // return that staff account, as the tenant would if a staff login were ever
+  // reachable from PasoFi's customer login. 'deny' answers as the tenant's
+  // post-login rule does for any account that is not a PasoFi customer;
+  // 'token' issues a staff token for the customer client.
+  let staffOnCustomerLogin = null;
   const mail = [], events = [];
   let issuer = '', managementOrigin = '';
 
@@ -134,9 +140,10 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
     } else {
       const persona = personas[grant.persona], sub = 'auth0|lab' + grant.userId.replaceAll('-', '');
       staffProfiles.set(sub, { email: `${grant.persona}@lab.pasofi.test`, name: persona.label });
-      access = { sub, azp: clientId, [ns + 'user_id']: grant.userId, [ns + 'products']: ['pasofi'], [ns + 'roles']: persona.roles,
+      const azp = grant.kind === 'customer-staff' ? customer.clientId : clientId;
+      access = { sub, azp, [ns + 'user_id']: grant.userId, [ns + 'products']: ['pasofi'], [ns + 'roles']: persona.roles,
         [ns + 'mfa_time']: grant.mfaTime };
-      idClaims = { sub, aud: clientId, email: `${grant.persona}@lab.pasofi.test`, email_verified: true, name: persona.label };
+      idClaims = { sub, aud: azp, email: `${grant.persona}@lab.pasofi.test`, email_verified: true, name: persona.label };
     }
     const body = {
       token_type: 'Bearer', expires_in: accessLifetime, scope: grant.scope,
@@ -242,6 +249,13 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
           return finishCustomer(response, q, user.sub, now);
         }
         const user = users.get(byEmail.get(email));
+        const armed = staffOnCustomerLogin;
+        if (!user && armed && email === `${armed.persona}@lab.pasofi.test`) {
+          staffOnCustomerLogin = null;
+          events.push({ type: 'staff-on-customer-login', persona: armed.persona, mode: armed.mode });
+          if (armed.mode === 'deny') return redirectTo(response, q, { error: 'access_denied', error_description: 'Onesa access is unavailable for this application.' });
+          return issueCode(response, q, { kind: 'customer-staff', persona: armed.persona, userId: personas[armed.persona].userId, authTime: now, mfaTime: now });
+        }
         if (!user || !timingSafeEqual(user.hash, passwordHash(password, user.salt))) {
           events.push({ type: 'login', ok: false });
           return credentialsPage(response, q, 'login', 'Wrong email or password.', email);
@@ -361,6 +375,12 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
         return send(200, { exists: Boolean(user), verified: user?.verified ?? false });
       }
       if (request.method === 'GET' && url.pathname === '/lab/events') return send(200, events);
+      if (request.method === 'POST' && url.pathname === '/lab/staff-on-customer-login') {
+        const body = JSON.parse(await readBody(request) || '{}');
+        if (!personas[body.persona] || personas[body.persona].fresh || !['deny', 'token'].includes(body.mode)) return send(400, { error: 'invalid_request' });
+        staffOnCustomerLogin = { persona: body.persona, mode: body.mode };
+        return send(201, { armed: true });
+      }
       send(404, { error: 'not_found' });
     } catch (error) { send(500, { error: String(error?.message || error) }); }
   });
