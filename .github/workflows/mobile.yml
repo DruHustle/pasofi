@@ -286,9 +286,11 @@ jobs:
           xcrun vtool -arch arm64 -show-build "$app/$executable" | grep -Eq 'platform[[:space:]]+IOS$'
           test ! -e "$app/embedded.mobileprovision"
           /usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:ApplicationPath' "$archive/Info.plist"
-          xcrun lipo -archs "$app/$executable" >> "$GITHUB_STEP_SUMMARY"
-          shasum -a 256 "$app/$executable" >> "$GITHUB_STEP_SUMMARY"
-          echo 'onesa.pasofi, generic physical iOS, Release, no distribution signature' >> "$GITHUB_STEP_SUMMARY"
+          {
+            xcrun lipo -archs "$app/$executable"
+            shasum -a 256 "$app/$executable"
+            echo 'onesa.pasofi, generic physical iOS, Release, no distribution signature'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Package the verified iPhoneOS archive for owner inspection
         if: steps.device_archive.outputs.required == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
         run: |
