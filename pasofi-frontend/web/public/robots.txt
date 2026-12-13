@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /api/
+Disallow: /admin
+Disallow: /connect
+Disallow: /handoff
+Disallow: /native/
+Disallow: /onesa-callback
+Sitemap: https://pasofi.mobile.onesa.eu/sitemap.xml
