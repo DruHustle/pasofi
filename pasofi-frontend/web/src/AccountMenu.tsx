@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError } from './api';
+import { ApiError, hotspotPortal } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
-import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
+import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, staffEntry, startProductSignIn } from './registration';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
@@ -167,7 +167,9 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
     [voucher, { label: 'Check usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'Recover earlier purchases', icon: 'shield', run: go(recover) }],
-    [{ label: 'Help', icon: 'help', run: go(help) }],
+    // Staff sign in on PasoFi Staff; the customer sign-in only knows customer accounts.
+    [{ label: 'Help', icon: 'help', run: go(help) },
+      ...(hotspotPortal ? [] : [{ label: 'Staff sign-in', icon: 'grid' as const, run: go(() => location.assign(staffEntry)) }])],
   ];
   // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
