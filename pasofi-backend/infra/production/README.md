@@ -89,14 +89,19 @@ For an upgrade, set `PAMOFI_INSTALL_MODE=upgrade` and `PAMOFI_EXPECTED_SYSTEM_ID
 
 Validate configuration, start the private database, apply every owned migration/grant policy, and only then start runtime services:
 
+Run the entire block together. If configuration, database readiness or any migration fails, stop and investigate before starting the new runtime. Earlier migrations may already have committed. Follow the [rollback procedure](../operations/README.md) before reverting images or restoring data.
+
 ```bash
-cd pasofi-backend/infra/production
-docker compose config --quiet
-docker compose up -d --wait postgres
-for service in identity prepaid-access network notification assistant; do
-  docker compose --profile migrate run --rm "$service-migrate"
-done
-docker compose up -d --wait --wait-timeout 120
+(
+  set -e
+  cd pasofi-backend/infra/production
+  docker compose config --quiet
+  docker compose up -d --wait postgres
+  for service in identity prepaid-access network notification assistant; do
+    docker compose --profile migrate run --rm "$service-migrate"
+  done
+  docker compose up -d --wait --wait-timeout 120
+)
 ```
 
 The base publishes only the public gateway's `80` redirect and `443` TLS listener. PostgreSQL and all APIs have no host ports. The `database` and `services` networks are internal; the private gateway has no published port. Frontend assets and the reviewed API allowlist are served by the private `web` image. This base deliberately has no provider/router egress path; enabling those capabilities requires a reviewed overlay with qualified credentials, network routes and explicit feature gates. The backup overlay under `../backup-production` provides its own separate repository egress, PGDATA convention and independent credentials.

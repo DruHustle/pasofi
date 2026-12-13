@@ -12,6 +12,21 @@ test('monitor accepts current JSON Lines and older arrays, and fails missing, un
  assert.throws(()=>parseRecords('{malformed'));
 });
 
+test('Oracle gateway health must pass even when the container is running',()=>{
+ const rows=healthy(),gateway=rows.find(row=>row.Service==='gateway');
+ for(const state of ['starting','unhealthy']){
+  gateway.Health=state;
+  assert.deepEqual(checkContainers(rows).problems,['gateway:not_ready']);
+ }
+ for(const absent of ['',null,undefined]){
+  gateway.Health=absent;
+  assert.deepEqual(checkContainers(rows).problems,[]); // Base nginx has no healthcheck.
+  assert.deepEqual(checkContainers(rows,{split:true}).problems,['gateway:not_ready']);
+ }
+ gateway.Health='healthy';
+ assert.deepEqual(checkContainers(rows,{split:true}).problems,[]);
+});
+
 test('backup diagnostic rejects missing, failed, stale and future evidence',()=>{
  const now=1800000000,stanza=stop=>[{name:'pamofi',status:{code:0},backup:[{timestamp:{stop}}]}];
  assert.equal(checkBackup(stanza(now-3600),{now}).ok,true);

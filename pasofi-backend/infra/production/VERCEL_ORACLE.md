@@ -48,16 +48,21 @@ The preflight checks separate canonical origins, private directory/credential ow
 
 Apply the overlay on **every** production Compose invocation for this deployment. For example, after setting all required base inputs:
 
+Run the entire block together. If configuration, database readiness or any migration fails, stop and investigate before starting the new runtime. Earlier migrations may already have committed. Follow the [rollback procedure](../operations/README.md) before reverting images or restoring data.
+
 ```bash
-cd pasofi-backend/infra/production
-docker compose -f compose.yaml -f vercel.compose.yaml config --quiet
-docker compose -f compose.yaml -f vercel.compose.yaml up -d --wait postgres
-for service in identity prepaid-access network notification assistant; do
+(
+  set -e
+  cd pasofi-backend/infra/production
+  docker compose -f compose.yaml -f vercel.compose.yaml config --quiet
+  docker compose -f compose.yaml -f vercel.compose.yaml up -d --wait postgres
+  for service in identity prepaid-access network notification assistant; do
+    docker compose -f compose.yaml -f vercel.compose.yaml \
+      --profile migrate run --rm "$service-migrate"
+  done
   docker compose -f compose.yaml -f vercel.compose.yaml \
-    --profile migrate run --rm "$service-migrate"
-done
-docker compose -f compose.yaml -f vercel.compose.yaml \
-  up -d --wait --wait-timeout 120
+    up -d --wait --wait-timeout 120
+)
 ```
 
 For the one-time administrator operation, include `-f bootstrap-staff.compose.yaml` together with those two files and follow the base bootstrap instructions. Backup, private site-link and RADIUS overlays remain separate, explicit choices with their own credentials and qualification.

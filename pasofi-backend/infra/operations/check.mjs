@@ -13,14 +13,15 @@ export function parseRecords(raw){
  const result=text.startsWith('[')?JSON.parse(text):text.split('\n').filter(Boolean).map(line=>JSON.parse(line));
  if(!Array.isArray(result)||result.some(row=>!row||typeof row!=='object'))throw Error('invalid_diagnostic_data');return result;
 }
-export function checkContainers(rows,{radiusBind}={}){
+export function checkContainers(rows,{radiusBind,split=false}={}){
  if(radiusBind!==undefined&&(isIP(radiusBind)!==4||!(/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(radiusBind))))throw Error('RADIUS monitoring requires the exact private IPv4 tunnel bind');
  const problems=[],services=[];
  for(const service of [...expected,...(radiusBind?['radius','radius-api']:[])]){
   const matches=rows.filter(row=>row.Service===service);
   if(matches.length!==1){problems.push(`${service}:missing_or_duplicate`);continue;}
   const row=matches[0];services.push({service,state:row.State,health:row.Health||null});
-  if(row.State!=='running'||((healthRequired.has(service)||service==='radius-api')&&row.Health!=='healthy'))problems.push(`${service}:not_ready`);
+  const needsHealth=healthRequired.has(service)||service==='radius-api'||(service==='gateway'&&(split||row.Health));
+  if(row.State!=='running'||(needsHealth&&row.Health!=='healthy'))problems.push(`${service}:not_ready`);
  }
  for(const row of rows){
   const published=(row.Publishers||[]).filter(port=>Number(port.PublishedPort)>0);
@@ -153,8 +154,10 @@ async function main(){
   const result=spawnSync('docker',[...compose,...command],{cwd,encoding:'utf8',timeout,maxBuffer:1024*1024});
   if(result.error||result.status!==0)throw Error('docker_diagnostic_unavailable');return result.stdout;
  }
- const report={checkedAt:new Date().toISOString(),...checkContainers(parseRecords(docker(['ps','--all','--format','json'])),{radiusBind:process.env.PAMOFI_OPERATIONS_RADIUS_BIND||undefined}),publicHttps:false,queues:queues?{}:'not_checked',backup:backup?{}:'not_checked'};
+ const checkedAt=new Date().toISOString();
+ const rows=parseRecords(docker(['ps','--all','--format','json']));
  const https=await checkHttpsOrigins({gatewayOrigin:process.env.PAMOFI_MONITOR_ORIGIN||`https://${process.env.PAMOFI_PUBLIC_HOST||''}`,frontendOrigin:process.env.PAMOFI_MONITOR_FRONTEND_ORIGIN});
+ const report={checkedAt,...checkContainers(rows,{split:https.split,radiusBind:process.env.PAMOFI_OPERATIONS_RADIUS_BIND||undefined}),publicHttps:false,queues:queues?{}:'not_checked',backup:backup?{}:'not_checked'};
  report.publicHttps=https.ok;report.splitFrontend=https.split;if(!https.ok)report.problems.push(https.problem);
  try{
   const program="process.stdout.write(JSON.stringify({mode:process.env.PASOFI_ONESA_MODE,issuer:process.env.PASOFI_ONESA_ISSUER,pinned:process.env.PASOFI_ONESA_PUBLIC_JWKS}))";
