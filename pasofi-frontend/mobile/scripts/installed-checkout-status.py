@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
-PACKAGE = "com.onesa.pasofi"
+PACKAGE = "onesa.pasofi"
 CHROME = "com.android.chrome"
 ONESA_HOST = "auth.onesa.eu"
 REQUIRE_CONNECTION = os.environ.get("PASOFI_REQUIRE_NATIVE_CONNECTION") == "true"

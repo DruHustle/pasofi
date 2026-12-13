@@ -230,7 +230,7 @@ acceptance records.
 
 ## Native provisioning and acceptance
 
-The app identifier remains `com.onesa.pasofi`. See
+The replacement app identifier is `onesa.pasofi`. See
 `pasofi-frontend/mobile/NATIVE_BUILDS.md` for the exact SDK pins, return URL,
 entitlement/build setting and native signing requirements added with this change.
 The apps also require the separately qualified [native customer connection](NATIVE_CUSTOMER_CONNECTION.md)

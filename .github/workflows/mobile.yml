@@ -277,7 +277,7 @@ jobs:
           archive="$RUNNER_TEMP/Pasofi.xcarchive"
           app="$archive/Products/Applications/App.app"
           info="$app/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = 'com.onesa.pasofi'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = 'onesa.pasofi'
           test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$info")" = iphoneos
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$info")" = iPhoneOS
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
@@ -288,7 +288,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:ApplicationPath' "$archive/Info.plist"
           xcrun lipo -archs "$app/$executable" >> "$GITHUB_STEP_SUMMARY"
           shasum -a 256 "$app/$executable" >> "$GITHUB_STEP_SUMMARY"
-          echo 'com.onesa.pasofi, generic physical iOS, Release, no distribution signature' >> "$GITHUB_STEP_SUMMARY"
+          echo 'onesa.pasofi, generic physical iOS, Release, no distribution signature' >> "$GITHUB_STEP_SUMMARY"
       - name: Package the verified iPhoneOS archive for owner inspection
         if: steps.device_archive.outputs.required == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
         run: |
@@ -307,7 +307,7 @@ jobs:
             \( -iname '*.mobileprovision' -o -iname '*.provisionprofile' -o -iname '*.p12' -o -iname '*.pfx' \
             -o -iname '*.p8' -o -iname '*.key' -o -iname '*.keychain*' \) -print -quit)
           test -z "$forbidden"
-          node -e 'const config = require(process.argv[1]); if (config.appId !== "com.onesa.pasofi" || config.plugins?.PasoFiCustomerApi?.origin !== "https://pasofi.mobile.onesa.eu") process.exit(1)' "$app/capacitor.config.json"
+          node -e 'const config = require(process.argv[1]); if (config.appId !== "onesa.pasofi" || config.plugins?.PasoFiCustomerApi?.origin !== "https://pasofi.mobile.onesa.eu") process.exit(1)' "$app/capacitor.config.json"
           git rev-parse HEAD > "$output/SOURCE_COMMIT.txt"
           xcodebuild -version > "$output/XCODE_VERSION.txt"
           printf '%s\n' 'Generic iPhoneOS Release, arm64, no distribution signature. For operator inspection.' > "$output/BUILD_CONFIGURATION.txt"
@@ -372,7 +372,7 @@ jobs:
           # Reject a build that merely carries an after-the-fact signature.
           xcrun otool -arch arm64 -l "$app/App" | grep -E 'sectname __entitlements' > "$RUNNER_TEMP/pasofi-entitlement-section.txt"
           codesign --verify --strict "$app"
-          node -e 'const c=require("./"+process.argv[1]+"/capacitor.config.json"); if(c.appId!=="com.onesa.pasofi" || c.plugins?.PasoFiCustomerApi?.origin!=="https://pasofi.mobile.onesa.eu")process.exit(1)' "$app"
+          node -e 'const c=require("./"+process.argv[1]+"/capacitor.config.json"); if(c.appId!=="onesa.pasofi" || c.plugins?.PasoFiCustomerApi?.origin!=="https://pasofi.mobile.onesa.eu")process.exit(1)' "$app"
           grep -Fql 'https://pasofi.mobile.onesa.eu' "$app"/public/assets/*.js
           mkdir -p "$RUNNER_TEMP/pasofi-configured"
           tar -czf "$RUNNER_TEMP/pasofi-configured/PasoFi-configured-simulator.tar.gz" -C "$(dirname "$app")" App.app

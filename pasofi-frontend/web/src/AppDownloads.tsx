@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { downloadStatus, publicDownloadUrl } from './downloadLinks';
 
 const platforms = [
-  { id: 'ios', name: 'iOS', icon: 'apple', configured: import.meta.env.VITE_IOS_DOWNLOAD_URL },
-  { id: 'android', name: 'Android', icon: 'android', configured: import.meta.env.VITE_ANDROID_DOWNLOAD_URL },
+  { id: 'ios', name: 'iOS', icon: 'apple', configured: import.meta.env.VITE_ONESA_PASOFI_IOS_DOWNLOAD_URL },
+  { id: 'android', name: 'Android', icon: 'android', configured: import.meta.env.VITE_ONESA_PASOFI_ANDROID_DOWNLOAD_URL },
 ] as const;
 
 const statusLabels = {
@@ -43,7 +43,7 @@ export default function AppDownloads() {
       <h2 id="mobile-apps-title" className="pf-app-downloads-title">Mobile apps</h2>
       <ul className="pf-platform-list">
         {platforms.map(({ id, name, icon, configured }) => {
-          const href = publicDownloadUrl(id, configured, import.meta.env.VITE_ANDROID_APK_SHA256);
+          const href = publicDownloadUrl(id, configured, import.meta.env.VITE_ONESA_PASOFI_ANDROID_APK_SHA256);
           const label = <>
             <img className="pf-platform-icon" src={`/platforms/${icon}.svg`} width="20" height="20" alt="" />
             <span><strong>{name}</strong><small className="pf-platform-status">{statusLabels[downloadStatus(href)]}</small></span>

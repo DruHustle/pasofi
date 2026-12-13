@@ -27,7 +27,7 @@ class EmulatorLauncherAnrTests(unittest.TestCase):
                 self.assertFalse(dismiss(self.dialog()))
             with patch.dict("os.environ", {"GITHUB_ACTIONS": "true"}):
                 self.assertFalse(dismiss(self.dialog("PasoFi isn't responding")))
-                self.assertFalse(dismiss(self.dialog(package="com.onesa.pasofi")))
+                self.assertFalse(dismiss(self.dialog(package="onesa.pasofi")))
                 nodes = self.dialog()
                 nodes[1].set("resource-id", "android:id/aerr_wait")
                 self.assertFalse(dismiss(nodes))
@@ -46,7 +46,7 @@ class EmulatorLauncherAnrTests(unittest.TestCase):
         clock = Mock()
         clock.monotonic.side_effect = [0, 1, 2, 60]
         with patch.dict(observe.__globals__, {"time": clock, "dismiss_emulator_launcher_anr": recovery,
-                        "adb": Mock(return_value="topResumedActivity=com.onesa.pasofi/.MainActivity"),
+                        "adb": Mock(return_value="topResumedActivity=onesa.pasofi/.MainActivity"),
                         "screen": Mock(return_value=self.dialog())}):
             with self.assertRaisesRegex(RuntimeError, "did not expose the account handoff"):
                 observe()
@@ -57,7 +57,7 @@ class EmulatorLauncherAnrTests(unittest.TestCase):
         recovery = Mock(side_effect=[True])
         handoff = [ET.Element("node", {"text": "Enter a sign-in code", "bounds": "[1,1][30,10]"})]
         with patch.dict(observe.__globals__, {"dismiss_emulator_launcher_anr": recovery,
-                        "adb": Mock(return_value="topResumedActivity=com.onesa.pasofi/.MainActivity"),
+                        "adb": Mock(return_value="topResumedActivity=onesa.pasofi/.MainActivity"),
                         "screen": Mock(side_effect=[self.dialog(), handoff])}):
             observe()
         recovery.assert_called_once()
@@ -97,7 +97,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes[1].set("enabled", "false")
         self.assertFalse(ready(nodes))
         nodes[1].set("enabled", "true")
-        nodes[0].set("package", "com.onesa.pasofi")
+        nodes[0].set("package", "onesa.pasofi")
         self.assertFalse(ready(nodes))
 
     def test_native_issuer_rejects_an_address_with_a_different_origin(self):
@@ -129,7 +129,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
     def test_installed_sign_in_web_fallback_fails_without_following_it(self):
         verify = HELPER["verify_onesa_sign_in_launch"]
         tap_content = Mock()
-        fallback = ET.Element("node", {"package": "com.onesa.pasofi", "text": "Open PasoFi on the web",
+        fallback = ET.Element("node", {"package": "onesa.pasofi", "text": "Open PasoFi on the web",
                                        "bounds": "[1,1][130,30]"})
         with patch.dict(verify.__globals__, {"screen": Mock(return_value=[fallback]), "tap_content": tap_content}):
             with self.assertRaisesRegex(RuntimeError, "web sign-in fallback"):
@@ -215,7 +215,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
     def collapsed_catalogue_nodes(self):
         chrome = self.chrome_nodes()
         next(node for node in chrome if node.get("text") == "Account navigation").set("text", "Main navigation")
-        web = ET.Element("node", {"class": "android.webkit.WebView", "package": "com.onesa.pasofi",
+        web = ET.Element("node", {"class": "android.webkit.WebView", "package": "onesa.pasofi",
                                   "bounds": "[0,25][320,616]", "scrollable": "true"})
         # The failed emulator rendered Flex visually but the positively bounded
         # Fixed Bundles panel had no accessibility children. Its off-screen
@@ -223,7 +223,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         ET.SubElement(web, "node", {"text": "Showing 6 of 6 bundles", "bounds": "[0,0][0,0]"})
         ET.SubElement(web, "node", {"text": "Service terms, refunds & privacy", "bounds": "[0,0][0,0]"})
         panel = ET.SubElement(web, "node", {"text": "Fixed Bundles", "class": "android.view.View",
-                                            "package": "com.onesa.pasofi", "clickable": "false",
+                                            "package": "onesa.pasofi", "clickable": "false",
                                             "bounds": "[16,24][304,616]"})
         return chrome + list(web.iter("node")), panel
 
@@ -257,10 +257,10 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         return self.chrome_nodes() + nodes
 
     def native_options(self, label="Card"):
-        view = ET.Element("node", {"class": "android.widget.ListView", "package": "com.onesa.pasofi",
+        view = ET.Element("node", {"class": "android.widget.ListView", "package": "onesa.pasofi",
                                    "bounds": "[20,230][300,390]"})
         ET.SubElement(view, "node", {"text": label, "class": "android.widget.CheckedTextView",
-                                    "package": "com.onesa.pasofi", "enabled": "true", "checked": "true",
+                                    "package": "onesa.pasofi", "enabled": "true", "checked": "true",
                                     "bounds": "[30,280][290,340]"})
         return list(view.iter("node"))
 

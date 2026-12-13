@@ -20,7 +20,7 @@ for bin in aapt apksigner zipalign; do
 done
 badging=$("$tools/aapt" dump badging "$input")
 package=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" <<< "$badging")
-[[ "$package" == 'com.onesa.pasofi' ]] || fail "APK package does not match com.onesa.pasofi"
+[[ "$package" == 'onesa.pasofi' ]] || fail "APK package does not match onesa.pasofi"
 if grep -q '^application-debuggable' <<< "$badging"; then fail "Refusing a debuggable APK"; fi
 grep -q '^launchable-activity:' <<< "$badging" || fail "APK has no launcher activity"
 

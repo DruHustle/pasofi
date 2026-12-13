@@ -41,10 +41,10 @@ Connecting requires `BLUETOOTH_CONNECT` on Android 12 and later. Without scan or
 
 Follow this order. The flags stay off in production until the owner completes it.
 
-1. Build the hotspot assets with `PASOFI_ANDROID_APP_LINK_CERT_SHA256` set to the release signing certificate fingerprint, plus the Play App Signing fingerprint if Google Play re-signs the app. The hotspot build now emits `/.well-known/assetlinks.json` alongside the iOS association. The gateway's `hotspot-portal.conf` serves it to hotspot requests.
+1. Build the hotspot assets with `PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256` set to the release signing certificate fingerprint, plus the Play App Signing fingerprint if Google Play re-signs the app. The hotspot build now emits `/.well-known/assetlinks.json` alongside the iOS association. The gateway's `hotspot-portal.conf` serves it to hotspot requests.
 2. Deploy, then check that `https://hotspot.pasofi.mobile.onesa.eu/.well-known/assetlinks.json` returns this JSON with status 200 and no redirect.
 3. Distribute the Android build only after step 2. On Android 11 and earlier, Android verifies every `autoVerify` host of the app together. Until the hotspot host serves `assetlinks.json`, the existing Onesa sign-in link on `pasofi.mobile.onesa.eu` stops opening the app on those versions.
-4. On the device, run `adb shell pm get-app-links com.onesa.pasofi` and confirm both hosts show `verified`. To retry verification, run `adb shell pm verify-app-links --re-verify com.onesa.pasofi`.
+4. On the device, run `adb shell pm get-app-links onesa.pasofi` and confirm both hosts show `verified`. To retry verification, run `adb shell pm verify-app-links --re-verify onesa.pasofi`.
 5. Before a Play release, update the Play Console permission and data-safety answers. This build adds Bluetooth permissions and, on Android 11 and earlier only, location for printer discovery. The app does not collect or share location.
 6. Set `PASOFI_NETUM_PRINT_ENABLED=true`, which also enables iOS, and `PASOFI_NETUM_ANDROID_PRINT_ENABLED=true` for prepaid-access. The Android flag has no effect without the shared flag. While it is off, Android shows only the browser print path.
 
@@ -68,10 +68,10 @@ Use a QA agent account, a test outlet and a sanitized receipt reference. Record 
 
 ## Tests
 
-- `app/src/test/java/com/onesa/pasofi/netum/` holds the JVM tests run in CI by `:app:testDebugUnitTest`. They cover:
+- `app/src/test/java/onesa/pasofi/netum/` holds the JVM tests run in CI by `:app:testDebugUnitTest`. They cover:
   - the transport state machine: consent, permissions, scan limits, connect deadline, no retry, drop handling, chunked writes and drain;
   - ESC/POS encoding, link parsing, permission sets and claim validation;
   - the HTTP client: no ambient credentials, redirects or retries.
-- `app/src/androidTest/java/com/onesa/pasofi/netum/` holds the device tests, run on an emulator with `:app:connectedDebugAndroidTest`. They cover:
+- `app/src/androidTest/java/onesa/pasofi/netum/` holds the device tests, run on an emulator with `:app:connectedDebugAndroidTest`. They cover:
   - rendering with device fonts, including a QR decode of the raster;
   - the print screen's link handling and its layout clear of the system bars.
