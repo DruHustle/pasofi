@@ -5,6 +5,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 const source = new URL('../public/favicon.svg', import.meta.url);
 const svg = await readFile(source, 'utf8');
+const launcherSvg = await readFile(new URL('../../mobile/assets/app-icon.svg', import.meta.url), 'utf8');
+if (svg !== launcherSvg) throw new Error('Browser and native PasoFi icon sources must match');
 const browser = await chromium.launch({ executablePath: process.env.PAMOFI_CHROME_PATH });
 try {
   const page = await browser.newPage();
@@ -14,7 +16,7 @@ try {
     await image.decode();
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
     const context = canvas.getContext('2d');
-    if (opaque) { context.fillStyle = '#075cf5'; context.fillRect(0, 0, size, size); }
+    if (opaque) { context.fillStyle = '#0070F2'; context.fillRect(0, 0, size, size); }
     context.drawImage(image, 0, 0, size, size);
     return canvas.toDataURL('image/png').split(',')[1];
   }, { svg, size, opaque }), 'base64');
