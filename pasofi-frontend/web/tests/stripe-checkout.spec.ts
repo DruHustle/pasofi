@@ -71,7 +71,7 @@ async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
  await page.goto('/#checkout?bundle='+bundleId);
  await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
  if(!minimumRejection)await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
- return {checkoutKeys,retire:()=>{retired=true;},verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
+ return {order,checkoutKeys,retire:()=>{retired=true;},verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
 }
 
 test('Stripe completion cannot grant access until the server verifies the saved order',async({page})=>{
@@ -149,3 +149,31 @@ test('checkout can recover its original Stripe attempt after the offer is retire
  await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(2);expect(new Set(f.checkoutKeys).size).toBe(1);
 });
+
+for (const outcome of ['failed', 'reversed', 'pending_review'] as const) {
+ test(`verified ${outcome} blocks resubmission of the displayed checkout`, async ({ page }) => {
+  const f = await fixture(page);
+  await page.route(`**/api/orders/${orderId}/status`, route => route.fulfill({ json: {
+   order: f.order, attempts: [{ id: attemptId, state: outcome === 'pending_review' ? 'review' : outcome }],
+   entitlementId: null, entitlementRevokedAt: null, simulation: true,
+   fulfillmentState: outcome === 'pending_review' ? 'pending_review' : 'unconfirmed',
+  }}));
+  await page.getByRole('button', { name: 'Check verified payment status' }).click();
+  await expect(page.getByText(outcome === 'pending_review' ? 'Review in progress' : 'Payment failed', { exact: true })).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Retry this checkout safely' });
+  await expect(retry).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0);
+  await retry.evaluate(button => button.closest('form')!.requestSubmit());
+  const review = page.getByRole('button', { name: 'Review another bundle' });
+  if (outcome === 'pending_review') {
+   await expect(review).toHaveCount(0);
+   expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':purchase-details')))).toBe(true);
+  } else {
+   await review.click();
+   await expect(page.getByRole('checkbox', { name: /reviewed the price/ })).not.toBeChecked();
+   await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeDisabled();
+   expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':purchase-details')))).toBe(false);
+  }
+  expect(f.checkoutKeys).toHaveLength(1);
+ });
+}

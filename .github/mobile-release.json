@@ -3,7 +3,7 @@
   "repository": "DruHustle/pasofi",
   "mobilePath": "pasofi-frontend/mobile",
   "framework": "capacitor",
-  "appId": "com.onesa.pasofi",
+  "appId": "onesa.pasofi",
   "scheme": "App",
   "xcodeKind": "project",
   "xcodeContainer": "ios/App/App.xcodeproj",
@@ -13,6 +13,8 @@
     "Verify Mac deployment launcher",
     "Android debug APK (API unconfigured)",
     "iOS unsigned Release simulator app (API unconfigured)",
-    "preview"
+    "preview",
+    "Verify Android release packaging",
+    "verify-configured-ios / installed-ios-account"
   ]
 }

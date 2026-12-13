@@ -11,7 +11,7 @@ export function publicDownloadUrl(platform: AppPlatform, configured: string | un
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return;
   if (platform === 'android') {
     if (url.origin === 'https://play.google.com' && url.pathname === '/store/apps/details'
-        && url.search === '?id=com.onesa.pasofi') return url.href;
+        && url.search === '?id=onesa.pasofi') return url.href;
     if (url.search || !apkSha256 || !/^[a-f0-9]{64}$/i.test(apkSha256)) return;
     // Each release file is immutable and its digest comes from the verified signed APK.
     const fileName = url.pathname.split('/').pop() || '';
@@ -23,8 +23,11 @@ export function publicDownloadUrl(platform: AppPlatform, configured: string | un
     return;
   }
   if (url.search) return;
-  if (url.origin === 'https://apps.apple.com'
-      && /^\/(?:[a-z]{2}\/)?app\/(?:[^/]+\/)?id[0-9]+\/?$/.test(url.pathname)) return url.href;
+  if (url.origin === 'https://apps.apple.com') {
+    const id = /^\/(?:[a-z]{2}\/)?app\/(?:[^/]+\/)?id([1-9][0-9]*)\/?$/.exec(url.pathname)?.[1];
+    // The prior App Store listing belongs to a different bundle.
+    if (id && id !== '6840019764') return url.href;
+  }
   if (url.origin === 'https://testflight.apple.com'
       && /^\/join\/[A-Za-z0-9]{8}\/?$/.test(url.pathname)) return url.href;
 }
