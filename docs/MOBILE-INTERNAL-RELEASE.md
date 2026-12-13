@@ -282,7 +282,7 @@ responses are never added to artifacts.
 The iOS job reads the nonsecret protected environment variable
 `PASOFI_APPLE_PAY_MERCHANT_ID`. Leave it unset or empty for the existing card-only
 build with `App/PasoFiAssociatedDomains.entitlements`. To prepare an Apple Pay
-build, the only reviewed value is `merchant.com.onesa.pasofi`, under Apple team
+build, the only reviewed value is `merchant.onesa.pasofi`, under Apple team
 `YSD6XK5CLU`. The helper then selects the already committed
 `App/PasoFiStripe.entitlements` for the app target. Do not supply an external
 `PASOFI_APPLE_PAY_ENTITLEMENTS` path. Both source files retain the existing

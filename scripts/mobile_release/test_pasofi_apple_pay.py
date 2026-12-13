@@ -19,7 +19,7 @@ class PasoFiApplePayTests(unittest.TestCase):
         self.config = {"repository": "DruHustle/pasofi", "appId": "onesa.pasofi",
                        "framework": "capacitor", "mobilePath": "pasofi-frontend/mobile", "scheme": "App"}
         self.env = {"APPLE_TEAM_ID": "YSD6XK5CLU", "GITHUB_SHA": "a" * 40,
-                    "PASOFI_APPLE_PAY_MERCHANT_ID": "merchant.com.onesa.pasofi"}
+                    "PASOFI_APPLE_PAY_MERCHANT_ID": "merchant.onesa.pasofi"}
         self.selected = release.pasofi_apple_pay_selection(self.config, self.env)
         self.disabled = release.pasofi_apple_pay_selection(self.config, {})
         self.record = {"schema": 1, "repository": self.config["repository"], "appId": self.config["appId"],
@@ -34,11 +34,11 @@ class PasoFiApplePayTests(unittest.TestCase):
                 "DeveloperCertificates": [self.cert], "Entitlements": {
                     "application-identifier": "OLDPREFIX.onesa.pasofi",
                     "com.apple.developer.team-identifier": "YSD6XK5CLU", "get-task-allow": False,
-                    "com.apple.developer.in-app-payments": ["merchant.com.onesa.pasofi"]}}
+                    "com.apple.developer.in-app-payments": ["merchant.onesa.pasofi"]}}
 
     def test_blank_default_derives_card_only_path_and_selection_is_product_scoped(self):
         self.assertEqual(self.disabled, {"merchantId": "", "entitlements": "App/PasoFiAssociatedDomains.entitlements"})
-        self.assertEqual(self.selected, {"merchantId": "merchant.com.onesa.pasofi",
+        self.assertEqual(self.selected, {"merchantId": "merchant.onesa.pasofi",
                                          "entitlements": "App/PasoFiStripe.entitlements"})
         self.assertIsNone(release.pasofi_apple_pay_selection({"repository": "DruHustle/fixture"}, {}))
         for config in ({**self.config, "appId": "com.onesa.other"},
@@ -50,7 +50,7 @@ class PasoFiApplePayTests(unittest.TestCase):
 
     def test_unreviewed_merchant_wrong_team_and_external_entitlement_path_fail(self):
         changes = [{"PASOFI_APPLE_PAY_MERCHANT_ID": value} for value in
-                   ("merchant.other", "merchant.com.onesa.pasofi ", "merchant.*", "$(id)", "\n")]
+                   ("merchant.com.onesa.pasofi", "merchant.other", "merchant.onesa.pasofi ", "merchant.*", "$(id)", "\n")]
         changes += [{"APPLE_TEAM_ID": "OTHERTEAM1"}, {"APPLE_TEAM_ID": ""},
                     {"PASOFI_APPLE_PAY_ENTITLEMENTS": "App/PasoFiStripe.entitlements"},
                     {"PASOFI_APPLE_PAY_ENTITLEMENTS": "../../other.entitlements"}]
@@ -73,7 +73,7 @@ class PasoFiApplePayTests(unittest.TestCase):
                 work = Path(directory)
                 record = release.write_context(self.config, work, "17")
                 self.assertEqual(release.read_context(self.config, work), record)
-                opposite = "" if record["pasofiApplePay"]["merchantId"] else "merchant.com.onesa.pasofi"
+                opposite = "" if record["pasofiApplePay"]["merchantId"] else "merchant.onesa.pasofi"
                 with patch.dict(os.environ, {"PASOFI_APPLE_PAY_MERCHANT_ID": opposite}), \
                         self.assertRaisesRegex(ValueError, "selection changed"):
                     release.read_context(self.config, work)
@@ -87,8 +87,8 @@ class PasoFiApplePayTests(unittest.TestCase):
         profile["Entitlements"]["com.apple.developer.in-app-payments"].append("merchant.other.authorized")
         self.assertEqual(release.validate_profile(profile, self.config, "YSD6XK5CLU", self.pin, apple_pay=self.selected),
                          "OLDPREFIX.onesa.pasofi")
-        for merchants in (None, [], ["merchant.other"], ["merchant.*"], "merchant.com.onesa.pasofi",
-                          ["merchant.com.onesa.pasofi", "*"]):
+        for merchants in (None, [], ["merchant.other"], ["merchant.*"], "merchant.onesa.pasofi",
+                          ["merchant.onesa.pasofi", "*"]):
             profile = self.profile()
             profile["Entitlements"]["com.apple.developer.in-app-payments"] = merchants
             with self.subTest(merchants=merchants), self.assertRaisesRegex(ValueError, "authorize"):
@@ -183,7 +183,7 @@ class PasoFiApplePayTests(unittest.TestCase):
             entitlements = {"com.apple.developer.associated-domains": list(release.PASOFI_ASSOCIATED_DOMAINS),
                             "com.apple.developer.in-app-payments": expected}
             release.validate_pasofi_signed_entitlements(entitlements, selection)
-            for merchants in (["merchant.other"], [*expected, "merchant.other"], "merchant.com.onesa.pasofi", None):
+            for merchants in (["merchant.other"], [*expected, "merchant.other"], "merchant.onesa.pasofi", None):
                 with self.subTest(selection=selection, merchants=merchants), self.assertRaises(ValueError):
                     release.validate_pasofi_signed_entitlements({**entitlements, "com.apple.developer.in-app-payments": merchants}, selection)
             for domains in ([], ["applinks:pasofi.mobile.onesa.eu"], [*release.PASOFI_ASSOCIATED_DOMAINS, "applinks:other"], None):
