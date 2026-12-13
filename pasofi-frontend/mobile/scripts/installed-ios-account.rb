@@ -2,7 +2,8 @@
 # separately installed PasoFi Release app that the operator will receive.
 require 'xcodeproj'
 require 'fileutils'
-work, test_file = ARGV
+work, *sources = ARGV
+abort "Missing simulator test sources" if sources.empty?
 FileUtils.mkdir_p(work)
 Dir.chdir(work) do
   project = Xcodeproj::Project.new('InstalledClient.xcodeproj')
@@ -19,8 +20,11 @@ Dir.chdir(work) do
   OBJC
   host.source_build_phase.add_file_reference(project.main_group.new_file('main.m'))
   tests = project.new_target(:ui_test_bundle, 'InstalledClientTests', :ios, '17.0')
-  FileUtils.cp(test_file, 'ConfiguredAccessTests.swift')
-  tests.source_build_phase.add_file_reference(project.main_group.new_file('ConfiguredAccessTests.swift'))
+  sources.each do |source|
+    name = File.basename(source)
+    FileUtils.cp(source, name)
+    tests.source_build_phase.add_file_reference(project.main_group.new_file(name))
+  end
   tests.add_dependency(host)
   [host, tests].each do |target|
     target.build_configurations.each do |config|
