@@ -313,6 +313,10 @@ jobs:
           python3 pasofi-frontend/mobile/ios/netum/prepare-sdk.py --archive "$sdk_dir/sdk.zip" --output "$sdk_dir/prepared"
           rm "$sdk_dir/sdk.zip"
           printf 'PASOFI_NETUM_SDK_BUILD_DIR=%s\n' "$sdk_dir/prepared" >> "$GITHUB_ENV"
+      - name: Recheck reviewed main and prepared source before iOS signing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" --build-number "$RELEASE_BUILD_NUMBER" --work "$RUNNER_TEMP/onesa-mobile-release"
       - name: Archive, export and verify the existing distribution identity
         env:
           APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
