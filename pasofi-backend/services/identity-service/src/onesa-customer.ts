@@ -2,11 +2,14 @@ import * as oidc from 'openid-client';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type pg from 'pg';
 import type { FastifyInstance } from 'fastify';
-import { OnesaStaff, OnesaError, customerAssertion, configuredOnesaStaff, nativeCustomerClient, type Admin } from './onesa-staff.js';
+import { OnesaStaff, OnesaError, StaffOnCustomerEntry, customerAssertion, configuredOnesaStaff, nativeCustomerClient, type Admin } from './onesa-staff.js';
 import { freshOpaque, isOpaque, mfaKey, opaqueHash } from './staff-crypto.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 
 const denied = () => new OnesaError(401, 'onesa_sign_in_rejected');
+// A staff member who signed in through PasoFi's customer login. Clients open
+// PasoFi Staff, where the staff sign-in with its own verification runs.
+export const staffSignInRequired = () => new OnesaError(403, 'staff_sign_in_required');
 const managedIssuer = 'https://auth.onesa.eu/';
 // Long enough to create an account and confirm its email on the provider's
 // pages within one sign-in. The flow stays single-use and browser-bound.
@@ -69,7 +72,21 @@ export class OnesaCustomer extends OnesaStaff {
   // New sign-ins through PasoFi's own application must come from its login.
   private assertSignIn(identity: Admin, client: string) {
     const customer = this.config.managed?.customer;
-    if (identity.authorizedClient !== client || customer && client === customer.clientId && identity.realm !== 'pasofi-customer') throw denied();
+    if (identity.authorizedClient !== client) throw denied();
+    if (customer && client === customer.clientId && identity.realm !== 'pasofi-customer') throw identity.staffRole ? staffSignInRequired() : denied();
+  }
+  // PasoFi's own login only issues customer accounts. A verified staff token
+  // for its client is sent to the staff sign-in: no customer account or session
+  // is created for it. The shared Onesa login keeps its existing rules.
+  private async signedInIdentity(access: string, client: string | undefined, providerSubject?: unknown) {
+    try {
+      return await this.inspect(access);
+    } catch (error) {
+      const customer = this.config.managed?.customer;
+      if (error instanceof StaffOnCustomerEntry && customer && client === customer.clientId && error.authorizedClient === client &&
+          (providerSubject === undefined || providerSubject === error.providerSubject)) throw staffSignInRequired();
+      throw error;
+    }
   }
   issuerFor(identity: Admin) { return identity.realm ? this.realmIssuer : this.recordIssuer; }
   private knownIssuer(issuer: unknown) { return issuer === this.recordIssuer || issuer === this.realmIssuer; }
@@ -127,8 +144,9 @@ export class OnesaCustomer extends OnesaStaff {
       ...(guestHash ? {maxAge:300} : {}),
     }).catch(() => { throw denied(); });
     if (tokens.token_type.toLowerCase() !== 'bearer' || !tokens.access_token || tokens.access_token.length > (this.config.managed ? 16384 : 2048)) throw denied();
-    const identity = await this.inspect(tokens.access_token);
-    if (tokens.claims()?.sub !== (identity.providerSubject ?? identity.subject)) throw denied();
+    const subject = tokens.claims()?.sub;
+    const identity = await this.signedInIdentity(tokens.access_token, this.config.managed?.customer?.clientId, subject ?? null);
+    if (subject !== (identity.providerSubject ?? identity.subject)) throw denied();
     if (this.config.managed?.customer) this.assertSignIn(identity, this.config.managed.customer.clientId);
     else if (this.config.managed && identity.authorizedClient && identity.authorizedClient !== this.config.clientId) throw denied();
     return {
@@ -139,7 +157,7 @@ export class OnesaCustomer extends OnesaStaff {
   async nativeSession(db: pg.Pool, access: string, platform: 'ios' | 'android', existingToken?: string, refresh?: string) {
     const id = this.nativeClient(platform);
     if (!this.config.managed || !id) throw new OnesaError(503,'onesa_unavailable');
-    const identity = await this.inspect(access);
+    const identity = await this.signedInIdentity(access, id);
     this.assertSignIn(identity, id);
     return this.saveCustomer(db, access, identity, existingToken, refresh);
   }

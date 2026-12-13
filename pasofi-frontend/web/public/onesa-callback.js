@@ -148,6 +148,27 @@
     form.append(title, hint, label, input, send, note);
     back.after(form);
   }
+  // A PasoFi staff member used the customer sign-in. Nothing was signed in
+  // here: staff sign in on PasoFi Staff, which has its own verification. The
+  // web opens it straight away; the Wi-Fi login page offers it as a link.
+  async function openStaff() {
+    failure('Use staff sign-in', 'This is a PasoFi staff account. Staff sign in on PasoFi Staff.');
+    let target = hotspot ? null : '/admin';
+    if (hotspot) {
+      try {
+        const result = await fetch(apiPrefix + '/onesa/availability', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+        const origin = result.ok ? (await result.json())?.origin : null;
+        const main = new URL(origin);
+        if (main.protocol === 'https:' && main.origin === origin) target = main.origin + '/admin';
+      } catch { /* The Wi-Fi page keeps its own return link. */ }
+    }
+    if (!target) return;
+    link(target, 'Open PasoFi Staff');
+    if (!hotspot) {
+      if (status) status.textContent = 'This is a PasoFi staff account. Opening PasoFi Staff…';
+      location.replace(target);
+    }
+  }
   if (storageUnavailable && !hotspot) {
     link('/', 'Return to PasoFi');
     failure('Browser could not finish sign-in', 'Allow site storage in this browser, then return to PasoFi and start a new sign-in.');
@@ -173,6 +194,10 @@
       failure('Authenticator step not finished', 'Return to PasoFi, sign in again and complete the authenticator prompt in the same tab.');
     } else if (reason === 'Onesa access is temporarily unavailable.' || error === 'temporarily_unavailable' || error === 'server_error') {
       failure('Sign-in is temporarily unavailable', 'Sign-in could not be reached. Wait a minute, then return to PasoFi and try again.');
+    } else if (error === 'access_denied' && kind === 'customer' && reason === 'Onesa access is unavailable for this application.') {
+      // PasoFi's customer login refuses every account that is not a PasoFi
+      // customer account with this reason, such as a staff account.
+      await openStaff();
     } else if (error === 'access_denied' && kind === 'staff') {
       failure('Staff sign-in needs attention', 'This Onesa account does not have approved PasoFi staff access, or verification was not completed. Ask a PasoFi administrator to check your access, then sign in again.');
     } else if (error === 'access_denied' && hotspot) {
@@ -220,7 +245,9 @@
     const { customer, result, data } = attempt;
     if (!customer) link('/admin', 'Return to PasoFi Staff');
     if (!result.ok || data.authenticated !== true) {
-      if (data.error === 'session_already_exists') {
+      if (customer && data.error === 'staff_sign_in_required') {
+        await openStaff();
+      } else if (data.error === 'session_already_exists') {
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
         failure('You already have a PasoFi account', 'This login already has its own PasoFi account, so guest purchases in this browser cannot be moved into it. Open your account to use its bundles. Bought anything here as a guest? Return to PasoFi and save its recovery details first: opening your account replaces the guest session in this browser.');

@@ -311,3 +311,48 @@ test('an agent without a PasoFi staff record does not get staff access', async (
   const body = staff.ok() ? JSON.stringify(await staff.json()) : '';
   expect(body).not.toMatch(/"status":"approved"/);
 });
+
+// The owner's report: a staff member signs in on the normal (customer) sign-in.
+// That login only knows customer accounts, so the provider refuses the staff
+// email on its own page, before PasoFi sees anything. PasoFi's answer is a
+// Staff sign-in entry in the account menu that leads to PasoFi Staff.
+test('a staff email at the customer sign-in is refused there, and Staff sign-in leads to PasoFi Staff', async ({ page }) => {
+  await services(page);
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, { email: 'admin@lab.pasofi.test', password: 'Lab-staff-password-1' });
+  await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
+  expect((await session(page)).status).toBe(401);
+  await page.goto('/#home');
+  await page.getByRole('button', { name: 'Your account' }).click();
+  await page.getByRole('menuitem', { name: 'Staff sign-in' }).click();
+  await page.waitForURL(url => url.pathname === '/admin');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));
+  await page.getByRole('button', { name: 'PasoFi administrator', exact: true }).click();
+  await page.waitForURL(url => url.pathname === '/admin');
+  const staff = await page.request.get('/api/staff/session');
+  expect(staff.status(), await staff.text()).toBe(200);
+  expect(JSON.stringify(await staff.json())).toContain('"admin"');
+});
+
+// If the customer login ever returned a staff account, PasoFi opens PasoFi Staff
+// instead of an error, and creates no customer account or session for it.
+for (const mode of ['deny', 'token'] as const) test(`a staff account returned by the customer login opens PasoFi Staff (${mode})`, async ({ page }) => {
+  await services(page);
+  const armed = await page.request.post(issuer + 'lab/staff-on-customer-login', { data: { persona: 'agent', mode } });
+  expect(armed.status(), await armed.text()).toBe(201);
+  const accounts = () => database(async query => Number((await query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count));
+  const before = await accounts();
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, { email: 'agent@lab.pasofi.test', password: 'Lab-staff-password-1' });
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/admin');
+  expect((await session(page)).status).toBe(401);
+  expect(await accounts()).toBe(before);
+  const events = await labEvents(page);
+  expect(events.some(event => event.type === 'staff-on-customer-login')).toBe(true);
+  if (mode === 'token') expect(events.some(event => event.type === 'token' && event.client === 'customer-staff')).toBe(true);
+});

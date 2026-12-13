@@ -35,7 +35,9 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     let mounted=true;
     const listener=watchNativeReturn(destination=>{
       if(mounted){setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
-    },()=>{if(mounted)setMessage('Sign-in could not finish. Please try again.');})
+    },reason=>{if(mounted)setMessage(reason==='staff'
+      ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
+      : 'Sign-in could not finish. Please try again.');})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
