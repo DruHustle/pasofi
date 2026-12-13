@@ -181,8 +181,7 @@ jobs:
         run: bash scripts/mobile_release/build.sh prepare android "$RUNNER_TEMP/onesa-mobile-release"
       - name: Compile unsigned release bundle
         run: bash scripts/mobile_release/build.sh android android "$RUNNER_TEMP/onesa-mobile-release"
-      - name: Recheck current reviewed main before signing the manual artifact
-        if: inputs.android_artifact_only
+      - name: Recheck reviewed main and prepared source before Android signing
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" --build-number "$RELEASE_BUILD_NUMBER" --work "$RUNNER_TEMP/onesa-mobile-release"
