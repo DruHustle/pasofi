@@ -50,7 +50,7 @@ async function fixture(page: Page, options: { guest?: boolean; queued?: boolean;
     }
     if (path === `/api/receipt-pairings/${pairingId}`) return json(route, { status: 'pending' });
     if (path === '/api/vouchers/redeem') {
-      expect(request.postDataJSON()).toEqual({ code: 'TESTVOUCHER234567' });
+      expect(request.postDataJSON()).toEqual({ code: 'TESTACDE23456789' });
       state.queued = true; state.redemptions++;
       return json(route, { entitlementId, replayed: false });
     }
@@ -259,7 +259,17 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   expect(state.sessionCreates).toBe(0); await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('captive-390.png'), fullPage: true });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await page.getByLabel('Voucher code', { exact: true }).fill('TESTVOUCHER234567');
+  const voucher = page.getByLabel('Voucher code', { exact: true });
+  for (const invalid of ['  ----  ', 'ABCD-EFGH 2345', 'ABCD-EFGH-2345-678O']) {
+    await voucher.fill(invalid);
+    await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+    await expect(voucher).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText('Enter the 16 characters on your voucher.', { exact: false })).toBeVisible();
+    expect(state.sessionCreates).toBe(0);
+    expect(state.redemptions).toBe(0);
+  }
+  await voucher.fill('test-acde 2345-6789');
+  await expect(voucher).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();
   await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
@@ -329,7 +339,7 @@ test('confirmed voucher redemption survives a failed bundle read and a read-only
     return route.fallback();
   });
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('TESTVOUCHER234567');
+  await page.getByLabel('Voucher code', { exact: true }).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
   await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();

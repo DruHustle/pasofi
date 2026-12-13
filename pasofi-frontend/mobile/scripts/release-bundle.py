@@ -27,7 +27,7 @@ def inspect(bundle, unsigned):
     sdk = manifest.find("uses-sdk")
     version = manifest.get(namespace + "versionName")
     build = manifest.get(namespace + "versionCode", "")
-    if package != "com.onesa.pasofi" or not version or not build.isdecimal() or int(build) < 1:
+    if package != "onesa.pasofi" or not version or not build.isdecimal() or int(build) < 1:
         raise ValueError("Unexpected PasoFi package or missing release version")
     if sdk is None or int(sdk.get(namespace + "targetSdkVersion", "0")) < 36:
         raise ValueError("Unexpected release target SDK")

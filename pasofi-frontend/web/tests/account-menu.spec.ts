@@ -360,13 +360,13 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`voucher-${width}.png`) });
 
-  await field.fill('abcd-efgh 2345');
-  await expect(field).toHaveValue('ABCD-EFGH 2345');
+  await field.fill('abcd-efgh 2345-6789');
+  await expect(field).toHaveValue('ABCD-EFGH 2345-6789');
   // Answer as the guest session the browser would hold, so no session is created here.
   state.session = 'guest';
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();
-  expect(state.redemptions).toEqual(['ABCDEFGH2345']);
+  expect(state.redemptions).toEqual(['ABCDEFGH23456789']);
   // The confirmation belongs to the screen it was shown on; another screen does not repeat it.
   await accountButton(page).click();
   await page.getByRole('menuitem', { name: 'Redeem a voucher' }).click();

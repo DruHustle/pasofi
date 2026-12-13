@@ -477,16 +477,21 @@ test('Home stays visible for signed-in customers and usage has its own route', a
   await page.goto('/');
   const hero = page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true });
   await expect(hero).toBeVisible();
+  const homeTitle = 'PasoFi Wi-Fi | Hotspot Bundles and Vouchers';
+  await expect(page).toHaveTitle(homeTitle);
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page).toHaveURL(/#usage$/);
+  await expect(page).toHaveTitle('Your data · PasoFi');
   await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
   await expect.poll(() => sessionReads).toBeGreaterThan(0);
   await page.goBack();
   await expect(hero).toBeVisible();
+  await expect(page).toHaveTitle(homeTitle);
   await page.goForward();
   await expect(page).toHaveURL(/#usage$/);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
   await expect(hero).toBeVisible();
+  await expect(page).toHaveTitle(homeTitle);
   expect(state.mutations).toEqual([]);
 });
 

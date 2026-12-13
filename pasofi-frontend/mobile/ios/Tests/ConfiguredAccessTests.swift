@@ -373,7 +373,7 @@ final class ConfiguredAccessTests: XCTestCase {
     }
 
     @MainActor func testConfiguredAccountEntry() throws {
-        let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
+        let app = XCUIApplication(bundleIdentifier: "onesa.pasofi")
         // Start from a known navigation state, as the independent installed
         // navigation and sign-in tests do. A foreground WebView may still be
         // on a previous route even when the shared header is visible.
@@ -443,7 +443,7 @@ final class ConfiguredAccessTests: XCTestCase {
     }
 
     @MainActor func testInstalledOnesaSignInLaunch() throws {
-        let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
+        let app = XCUIApplication(bundleIdentifier: "onesa.pasofi")
         app.launch()
         guard returnHome(app) else { return }
         let account = button(app, "My PasoFi")
@@ -554,7 +554,7 @@ final class ConfiguredAccessTests: XCTestCase {
     }
 
     @MainActor func testHomeAndAccountNavigationLayout() throws {
-        let app = XCUIApplication(bundleIdentifier: "com.onesa.pasofi")
+        let app = XCUIApplication(bundleIdentifier: "onesa.pasofi")
         app.launch()
         guard returnHome(app), let baseline = header(app, screen: "navigation-home") else { return }
         let destinations = [
