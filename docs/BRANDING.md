@@ -1,13 +1,13 @@
 # PasoFi naming and compatibility
 
 The app name in the App Store, Google Play and both device launchers is
-**Onesa PasoFi**. Existing builds and updates use `com.onesa.pasofi` on both
+**PasoFi**. Existing builds and updates use `com.onesa.pasofi` on both
 platforms. Keep the registered identifier, callbacks and signing identities
 when editing a display name. The canonical repository is
 `DruHustle/pasofi`, and its production website is
 `https://pasofi.mobile.onesa.eu/`.
 
-Use the short name **PasoFi** inside the product, on captive portals and on
+Use **PasoFi** inside the product, on captive portals and on
 receipts. The storefront, account and hotspot welcome screens identify
 PasoFi as an Onesa Mobile product. They use Learning Hub blue with PasoFi green.
 
