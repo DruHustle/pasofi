@@ -40,7 +40,7 @@ class ReleaseApkTest(unittest.TestCase):
         self.env["ANDROID_RELEASE_ALIAS"] = alias
         self.env["ANDROID_RELEASE_CERT_SHA256"] = hashlib.sha256(cert).hexdigest()
 
-    def unsigned(self, filename, package="com.onesa.pasofi", debug=False):
+    def unsigned(self, filename, package="onesa.pasofi", debug=False):
         manifest = self.folder / "AndroidManifest.xml"
         manifest.write_text(f'''<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}"
             android:versionCode="1" android:versionName="1.0"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36"/>

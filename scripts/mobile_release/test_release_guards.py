@@ -15,6 +15,19 @@ import source_guard
 import upload
 
 
+class PasoFiIdentityTests(unittest.TestCase):
+    def test_only_the_new_pasofi_package_is_eligible(self):
+        config = release.load_config()
+        self.assertEqual(config["appId"], "onesa.pasofi")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".github").mkdir()
+            for app_id in ("com.onesa.pasofi", "eu.onesa.pasofi", "onesa.mobile", "onesa", "onesa.pasofi.debug"):
+                (root / ".github/mobile-release.json").write_text(json.dumps({**config, "appId": app_id}))
+                with self.subTest(app_id=app_id), self.assertRaisesRegex(ValueError, "PasoFi release identity"):
+                    release.load_config(root)
+
+
 class SourceGuardTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -114,8 +127,8 @@ class SourceGuardTests(unittest.TestCase):
 
 class PackagedPayloadTests(unittest.TestCase):
     def setUp(self):
-        self.config = {"framework": "capacitor", "appId": "com.onesa.pasofi"}
-        self.embedded = {"appId": "com.onesa.pasofi", "plugins": {"PasoFiCustomerApi": {"origin": "https://pasofi.mobile.onesa.eu"}}}
+        self.config = {"framework": "capacitor", "appId": "onesa.pasofi"}
+        self.embedded = {"appId": "onesa.pasofi", "plugins": {"PasoFiCustomerApi": {"origin": "https://pasofi.mobile.onesa.eu"}}}
         self.payload = {"capacitor.config.json": json.dumps(self.embedded).encode(),
                         "public/index.html": b'<script type="module" src="/assets/app.js"></script>',
                         "public/assets/app.js": b"console.log('synthetic application');"}
@@ -181,6 +194,34 @@ class ExactProductCITests(unittest.TestCase):
         self.config = {"repository": "DruHustle/fixture", "requiredChecks": ["verify", "native"]}
         self.env = {"GITHUB_TOKEN": "synthetic-read-only-token", "GITHUB_RUN_ID": "99"}
         self.checks = [self.check("verify", 1), self.check("native", 2)]
+        self.ref = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": self.sha}}
+        reader = patch("ci_gate.read_repository", return_value=self.ref)
+        self.read_main = reader.start()
+        self.addCleanup(reader.stop)
+
+    def test_main_requires_exact_ref_and_commit_after_independent_ci(self):
+        for result in (
+            None,
+            {},
+            {**self.ref, "ref": "refs/heads/staging"},
+            {**self.ref, "object": None},
+            {**self.ref, "object": {"type": "tag", "sha": self.sha}},
+            {**self.ref, "object": {"type": "commit", "sha": "b" * 40}},
+        ):
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, "current main"):
+                self.read_main.return_value = result
+                ci_gate.verify(self.config, self.sha, self.env, call=self.call)
+
+    def test_no_anonymous_fallback_if_private_github_access_is_missing(self):
+        with self.assertRaisesRegex(ValueError, "Read-only GitHub"):
+            ci_gate.verify(self.config, self.sha, {**self.env, "GITHUB_TOKEN": ""}, call=self.call)
+        self.read_main.assert_not_called()
+        self.read_main.side_effect = ValueError("Access denied")
+        with self.assertRaisesRegex(ValueError, "Access denied"):
+            ci_gate.verify(self.config, self.sha, self.env, call=self.call)
+        self.read_main.assert_called_once_with(
+            self.config["repository"], "git/ref/heads/main", self.env["GITHUB_TOKEN"]
+        )
 
     def check(self, name, identifier):
         return {"name": name, "id": identifier, "head_sha": self.sha, "app": {"id": 15368, "slug": "github-actions"},
@@ -267,7 +308,7 @@ class UnknownAppleOutcomeTests(unittest.TestCase):
         self.assertNotIn("no upload completed", str(caught.exception))
 
     def test_altool_nonzero_timeout_and_interrupt_are_unknown_without_retry(self):
-        record = {"appId": "com.onesa.pasofi", "version": "1.2.3", "buildNumber": "17"}
+        record = {"appId": "onesa.pasofi", "version": "1.2.3", "buildNumber": "17"}
         env = {"APP_STORE_CONNECT_KEY_ID": "SYNTHETIC1", "APP_STORE_CONNECT_ISSUER_ID": "synthetic",
                "APP_STORE_CONNECT_APP_ID": "123"}
         for error in (ValueError("xcrun failed (exit 1)"), subprocess.TimeoutExpired("synthetic-secret", 1), KeyboardInterrupt()):

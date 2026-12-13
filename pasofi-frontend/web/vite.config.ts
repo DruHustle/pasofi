@@ -51,7 +51,17 @@ export default defineConfig(({ mode }) => {
       name: 'pasofi-native-link-associations',
       generateBundle() {
         const ios = process.env.PASOFI_ASSOCIATED_IOS_APP_ID;
-        const android = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
+        // The old certificate variable belongs only to the previously installed package.
+        // Switching the package requires a separately verified Play signing certificate.
+        const currentCerts = process.env.PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256;
+        const legacyCerts = process.env.PASOFI_ANDROID_APP_LINK_CERT_SHA256;
+        if (ios && !/^[A-Z0-9]{10}\.(?:com\.)?onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
+        const legacyIos = ios?.endsWith('.com.onesa.pasofi');
+        if ((currentCerts && legacyCerts) || (ios && (legacyIos ? currentCerts : legacyCerts))) {
+          throw Error('Mixed PasoFi app identities. Replace both association inputs together.');
+        }
+        const android = currentCerts || legacyCerts;
+        const packageName = currentCerts ? 'onesa.pasofi' : 'com.onesa.pasofi';
         const androidLinks = (value: string) => {
           const certificates = value.split(',').map(certificate => certificate.trim().toUpperCase());
           if (certificates.length > 5 || new Set(certificates).size !== certificates.length ||
@@ -59,13 +69,12 @@ export default defineConfig(({ mode }) => {
           // Android verifies the whole host; the app's manifest limits which paths it opens.
           this.emitFile({ type: 'asset', fileName: '.well-known/assetlinks.json', source: JSON.stringify([{
             relation: ['delegate_permission/common.handle_all_urls'], target: {
-              namespace: 'android_app', package_name: 'com.onesa.pasofi', sha256_cert_fingerprints: certificates,
+              namespace: 'android_app', package_name: packageName, sha256_cert_fingerprints: certificates,
             },
           }]) });
         };
         if (portal === '1') {
           if (ios) {
-            if (!/^[A-Z0-9]{10}\.com\.onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
             this.emitFile({ type: 'asset', fileName: '.well-known/apple-app-site-association', source: JSON.stringify({
               applinks: { details: [{ appIDs: [ios], components: [{ '/': '/native/receipt-print.html' }] }] },
             }) });
@@ -76,10 +85,9 @@ export default defineConfig(({ mode }) => {
         }
         const nativeEnabled = env.PAMOFI_NATIVE_CUSTOMER_ENABLED === 'true' && env.PAMOFI_NATIVE_CUSTOMER_QUALIFIED === 'true';
         if (process.env.VERCEL_ENV === 'production' && nativeEnabled && (!ios || !android)) {
-          throw Error('A production web build with native customer access requires PASOFI_ASSOCIATED_IOS_APP_ID and PASOFI_ANDROID_APP_LINK_CERT_SHA256');
+          throw Error('A production web build with native customer access requires PASOFI_ASSOCIATED_IOS_APP_ID and PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256');
         }
         if (ios) {
-          if (!/^[A-Z0-9]{10}\.com\.onesa\.pasofi$/.test(ios)) throw Error('Invalid PasoFi iOS app identifier');
           this.emitFile({ type: 'asset', fileName: '.well-known/apple-app-site-association', source: JSON.stringify({
             applinks: { details: [{ appIDs: [ios], components: [{ '/': '/native/onesa-callback.html' }] }] },
             webcredentials: { apps: [ios] },

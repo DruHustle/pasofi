@@ -99,7 +99,7 @@ Keep all three baseline files, the original referenced files and the private rel
 For a release with native receipt links, give the Mac package builder
 `--hotspot-links /path/to/reviewed-public-ids.json`. The file is a JSON object
 containing only `ios_app_id` (the distributed app's ten-character team prefix
-followed by `.com.onesa.pasofi`) and `android_sha256` (an array of one to five
+followed by `.onesa.pasofi`) and `android_sha256` (an array of one to five
 distinct uppercase, colon-separated SHA-256 fingerprints of the distributed
 app signing certificates). Include the Play app signing fingerprint for Play
 installs. Keep private keys, upload keys, debug identities and credentials out

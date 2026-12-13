@@ -1031,7 +1031,7 @@ def validate_hotspot_links(links):
     require(type(links) is dict and set(links) == {"ios_app_id", "android_sha256"},
             "Supply both reviewed hotspot app identifiers and no extra settings.")
     ios, fingerprints = links["ios_app_id"], links["android_sha256"]
-    require(type(ios) is str and re.fullmatch(r"[A-Z0-9]{10}\.com\.onesa\.pasofi", ios),
+    require(type(ios) is str and re.fullmatch(r"[A-Z0-9]{10}\.onesa\.pasofi", ios),
             "Invalid PasoFi iOS app identifier.")
     require(type(fingerprints) is list and 1 <= len(fingerprints) <= 5 and
             all(type(item) is str and re.fullmatch(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", item)
@@ -1046,7 +1046,7 @@ def hotspot_documents(links):
             "appIDs": [links["ios_app_id"]], "components": [{"/": "/native/receipt-print.html"}],
         }]}},
         "assetlinks.json": [{"relation": ["delegate_permission/common.handle_all_urls"], "target": {
-            "namespace": "android_app", "package_name": "com.onesa.pasofi",
+            "namespace": "android_app", "package_name": "onesa.pasofi",
             "sha256_cert_fingerprints": links["android_sha256"],
         }}],
     }
@@ -1108,7 +1108,7 @@ def build_release(source, selected, commit, hotspot, log, links=None):
             if links is not None:
                 validate_hotspot_links(links)
                 link_args = ["-e", "PASOFI_ASSOCIATED_IOS_APP_ID=" + links["ios_app_id"],
-                             "-e", "PASOFI_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"])]
+                             "-e", "PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"])]
             run(["docker", "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                  "--user", str(os.getuid()) + ":" + str(os.getgid()), "-e", "npm_config_cache=/tmp/npm-cache",
                  "-e", "VITE_PASOFI_HOTSPOT_PORTAL=1", *link_args, "--mount", "type=bind,src=" + str(directory) + ",dst=/work",

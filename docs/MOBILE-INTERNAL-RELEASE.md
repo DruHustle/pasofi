@@ -6,6 +6,38 @@ source and release-contract checks. Publication is an explicit `workflow_dispatc
 on **current main**, with the exact reviewed `source_sha`, a deliberately chosen
 unused positive `build_number`, and `android`, `ios`, or `both`.
 
+### Replacement distribution
+
+Use `onesa.pasofi` and the display name **PasoFi** on both platforms.
+Treat the old internal build 14 as a separate installation. Remove it from
+test devices before exercising the shared login and payment return schemes.
+Do not copy the previous store IDs, tester assignments or signing metadata.
+
+Create a Google Play record, verify its upload key and app signing certificate,
+and use the signed `android_artifact_only` path for the initial console upload.
+Grant the publisher access only to the intended record. Confirm the registered
+Apple organization team, explicit App ID, associated domains and distribution
+profile before TestFlight. Verify both domains against the new public signing
+identities, recheck installed login and signed checkout, and record fresh
+acceptance evidence. The old app's test results do not qualify this package.
+
+### Validate both platforms without signing
+
+In Actions, select Internal mobile store release on main. Supply the current main
+commit and proposed build number, keep the default `platform=validate` and leave
+the optional switches off. This checks the reviewed source, all seven required
+product checks, the app and release tests, and the Apple upload tools. It has
+no access to the protected signing environment. Validation reserves no build
+number. A new dispatch is required to distribute a build.
+
+Each main update now runs the Android packaging check and the installed iPhone
+simulator journey even when only a service changed. Their check names are in
+`.github/mobile-release.json`. Confirm both are green for the same revision.
+The Android build disables template signing before the build configuration
+locks. The signing step independently verifies the unsigned input.
+
+### Publish to internal testers
+
 For automated Play publication (`android` or `both` with `android_artifact_only=false`),
 an authorized operator must inspect this app's Google
 Play Console Publishing overview immediately before dispatch. Confirm there are
@@ -76,6 +108,11 @@ Record that counter with the source SHA; the pipeline does not guess a new versi
 or change the checked-in product version. Existing release, staged acceptance and
 hardware gates still apply before dispatch. Internal beta distribution does not
 establish public launch or physical-device acceptance.
+
+The source check reads the current `main` reference and check runs with the
+workflow's read-only GitHub token on public and private repositories. It leaves
+checkout credentials disabled and stops if the reference cannot be confirmed
+or has moved since dispatch.
 
 The `requiredChecks` list in `.github/mobile-release.json` names the product CI
 checks that must have completed successfully on that exact main SHA. The workflow
@@ -267,8 +304,7 @@ selecting it for a release, supply the matching profile and complete the Apple/S
 merchant configuration through the existing owner process. A signed entitlement
 is not evidence of device wallet acceptance: qualify PaymentSheet on an eligible
 signed iPhone, including cancellation, return and server-confirmed order recovery.
-The checked-in native defaults and the existing qualified application package
-remain unchanged by this optional release configuration.
+Selecting Apple Pay leaves the checked-in native defaults unchanged.
 
 Apple references: [merchant entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.in-app-payments),
 [App ID capability and profile updates](https://developer.apple.com/help/account/identifiers/enable-app-capabilities),

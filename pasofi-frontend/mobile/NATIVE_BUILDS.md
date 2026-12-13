@@ -56,7 +56,7 @@ subsequent live revocation require the separate device/paired-service acceptance
 
 # Pasofi native build previews
 
-The mobile source is `pasofi-frontend/mobile`. The checked-in native projects are `android` and `ios`; the Capacitor application ID is `com.onesa.pasofi`. There is no separate `pamofi-mobile` source folder.
+The mobile source is `pasofi-frontend/mobile`. The checked-in native projects are `android` and `ios`; the Capacitor application ID is `onesa.pasofi`. There is no separate `pamofi-mobile` source folder.
 
 The `Build PasoFi native previews` workflow compiles fresh web assets, runs the pinned Capacitor 8.6.0 synchronization, then independently builds Android and iOS. Each successful build checks the output on its runner and records its checksum in the job summary. Relevant main-branch pushes and manual runs also upload the binaries, source commit, toolchain version and archive checksums for three days. Run the workflow manually on a review branch when an installable preview is needed. A workflow definition or successful web build alone does not mean a native binary has been built: inspect the native job result and its artifact.
 
@@ -155,7 +155,7 @@ iOS uses `com.onesa.pasofi://stripe-return`. Both normal scene callbacks and col
 
 The Android manifest enables the Google Pay API. The backend explicitly controls whether Google Pay is offered and supplies the merchant's country. The bridge selects Google's test or production environment from the validated key mode. Google Pay production access requires the operator's real application and signing configuration; use the [Google Pay publication guide](https://developers.google.com/pay/api/android/guides/test-and-deploy/publish-your-integration). Test on a supported physical Android device with Google Wallet; an emulator compile does not verify wallet payment behavior. See [Stripe's Google Pay integration](https://docs.stripe.com/payments/accept-a-payment?payment-ui=mobile&platform=android#enable-google-pay).
 
-Android PaymentSheet owns its SCA return activity and manifest filter, `stripesdk://payment_return_url/com.onesa.pasofi`. It does not expose the iOS `returnURL` configuration. The app retains the [SDK's supported return route](https://github.com/stripe/stripe-android/blob/v23.25.2/payments-core/AndroidManifest.xml), without a competing app filter.
+Android PaymentSheet owns its SCA return activity and manifest filter, `stripesdk://payment_return_url/onesa.pasofi`. It does not expose the iOS `returnURL` configuration. The app retains the [SDK's supported return route](https://github.com/stripe/stripe-android/blob/v23.25.2/payments-core/AndroidManifest.xml), without a competing app filter.
 
 ### Acceptance still required for a connected release
 
@@ -277,7 +277,7 @@ counter and requires processed-build/internal-group readback in App Store Connec
 The signed apps support `https://pasofi.mobile.onesa.eu/native/onesa-callback.html`.
 Set `PASOFI_ASSOCIATED_IOS_APP_ID` to the production app's verified
 application identifier, including its Apple app ID prefix. Set
-`PASOFI_ANDROID_APP_LINK_CERT_SHA256` to the Android app-signing certificate
+`PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256` to the Android app-signing certificate
 fingerprints for the distributed builds, in colon-delimited SHA-256 notation.
 Use the Play app-signing certificate for Play distribution. Supply a comma
 separated list if more than one distribution signing certificate is approved.
