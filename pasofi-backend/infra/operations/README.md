@@ -14,7 +14,7 @@ node pasofi-backend/infra/operations/check.mjs --queues --with-backups
 
 It requires Docker Compose and Node, uses the declared production project, and checks:
 
-- All nine expected services exist exactly once and run; the database, five APIs and web container are healthy.
+- All nine expected services exist exactly once and run; the database, five APIs and web container are healthy. The split Oracle gateway must also report healthy. The base gateway may omit its health check, but a reported starting or unhealthy state fails the diagnostic.
 - Only the gateway publishes TCP ports for HTTP/HTTPS. A published database or private API is an error.
 - The public HTTPS gateway has a trusted certificate, returns liveness, rejects anonymous customer-session reads without creating a session, and refuses internal paths. Redirects are not followed. It uses `https://${PAMOFI_PUBLIC_HOST}`, or an explicit `PAMOFI_MONITOR_ORIGIN` HTTPS origin for a qualified alternate port.
 - For managed Onesa Identity, compare the signing keys mounted in the running identity service with the issuer's live public JWKS. A changed key or key set raises `onesa:signing_key_drift`. The check reports counts and never prints keys.
