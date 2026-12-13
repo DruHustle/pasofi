@@ -130,3 +130,20 @@ test('a staff account at the customer sign-in is recognised and sent to PasoFi S
   for (const origin of [null, 'http://pasofi.mobile.onesa.eu', 'https://pasofi.mobile.onesa.eu/x', 'not a url'])
     assert.equal(staffSignInUrl(origin), null, String(origin));
 });
+
+test('staff browser handoff reports failure and allows a manual retry', async () => {
+  const { openStaffSignIn } = await import('../src/native-oidc.ts');
+  const origin = 'https://pasofi.mobile.onesa.eu';
+  const calls = [];
+  const open = async url => {
+    calls.push(url);
+    if (calls.length === 1) throw new Error('Browser unavailable');
+  };
+  for (const bad of [null, 'http://pasofi.mobile.onesa.eu', origin + '/unexpected']) {
+    assert.equal(await openStaffSignIn(bad, open), false);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(await openStaffSignIn(origin, open), false);
+  assert.equal(await openStaffSignIn(origin, open), true);
+  assert.deepEqual(calls, [origin + '/admin', origin + '/admin']);
+});

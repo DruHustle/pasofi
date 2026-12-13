@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Browser } from '@capacitor/browser';
-import { flowKey, staffSignInUrl, startNativeSignIn, verifiedCallback, type NativeRegistration } from './native-oidc';
+import { flowKey, openStaffSignIn, staffSignInUrl, startNativeSignIn, verifiedCallback, type NativeRegistration } from './native-oidc';
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
@@ -77,8 +77,11 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
         : <><p>PasoFi will reopen this screen when you sign in.</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button>
           {ownLogin && <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Create an account</button></p>}
-          {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}
-          {staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}</>}
+        </>}
+    {!loading && staffUrl && !(creating && ownLogin) && <p>PasoFi staff? <button type="button" className="text-button" disabled={busy} onClick={() => { setMessage('');
+      void openStaffSignIn(mobileApiOrigin, url => Browser.open({ url })).then(opened => {
+        if (!opened) setMessage(`PasoFi Staff could not open. Visit ${staffUrl} in your browser.`);
+      }); }}>Open staff sign-in</button></p>}
     {message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Open secure sign-in in browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

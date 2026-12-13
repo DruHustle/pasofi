@@ -152,6 +152,17 @@ export function staffSignInUrl(origin: string | null) {
   } catch { return null; }
 }
 
+export async function openStaffSignIn(origin: string | null, open: (url: string) => Promise<void>) {
+  const url = staffSignInUrl(origin);
+  if (!url) return false;
+  try {
+    await open(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function finishNativeSignIn(
   registration: NativeRegistration,
   platform: Platform,
