@@ -1,6 +1,6 @@
-# Pasofi
+# PasoFi
 
-Pasofi is Onesa's prepaid Wi-Fi platform for customer accounts, vouchers, cash
+PasoFi is Onesa's prepaid Wi-Fi platform for customer accounts, vouchers, cash
 sales, usage, staff operations and hotspot access. The production website is
 [pasofi.mobile.onesa.eu](https://pasofi.mobile.onesa.eu/).
 

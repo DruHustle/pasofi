@@ -107,6 +107,7 @@ test('58 mm cash receipt prints actual paid terms, private QR and prominent vouc
   const claim = cashClaim();
   const elements = renderPrintElements(claim.job, claim.receipt, config);
   assert.ok(elements);
+  assert.match(elements, />PasoFi&#10;<\/text>/);
   const image = /<image align="center" width="48" height="48">([^<]+)<\/image>/.exec(elements);
   assert.equal(Buffer.from(image[1], 'base64').length, 48 * 48 / 8);
   assert.match(elements, /Example &amp; Co &lt;Bench&gt;/);

@@ -126,7 +126,7 @@ function dateLabel(value, timeZone) {
 function heading(tagline, columns) {
   const center = { align: 'center' };
   return '<image align="center" width="48" height="48">' + logoRaster + '</image>'
-    + text('Pasofi', { ...center, width: 2, height: 2, bold: true })
+    + text('PasoFi', { ...center, width: 2, height: 2, bold: true })
     + fold(tagline, columns).map(line => text(line, center)).join('') + separator;
 }
 
