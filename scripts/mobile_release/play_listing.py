@@ -6,11 +6,11 @@ from urllib.parse import urlsplit
 
 from release import require
 
-PACKAGE = "com.onesa.pasofi"
+PACKAGE = "onesa.pasofi"
 REPOSITORY = "DruHustle/pasofi"
 LANGUAGE = "en-US"
 SOURCE = Path(__file__).with_name("play-listing") / LANGUAGE
-COPY_DIGEST = "7771e997c8ce212fe87b85ac0f6f872a48c73e207f3ae4450ad2a76231cfa3d3"
+COPY_DIGEST = "f4175fc0c624c3231eefcdeaa9b00a1fa9dd64ae636987cc75c96c1b644f0fd2"
 ASSETS = {
     "icon": (
         ("01-PasoFi-app-icon.png", "03f1708c984e5cda935259d22031a2938e11f80beedb883abb881e59dca259e8"),

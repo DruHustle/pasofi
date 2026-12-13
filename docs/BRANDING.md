@@ -1,9 +1,9 @@
 # PasoFi naming and compatibility
 
 The app name in the App Store, Google Play and both device launchers is
-**PasoFi**. Existing builds and updates use `com.onesa.pasofi` on both
-platforms. Keep the registered identifier, callbacks and signing identities
-when editing a display name. The canonical repository is
+**PasoFi**. New Android and iOS distributions use `onesa.pasofi`.
+Build 14 used `com.onesa.pasofi`. The replacement is a separate installation.
+Retire the old app on test devices before verifying sign-in and payment returns. The canonical repository is
 `DruHustle/pasofi`, and its production website is
 `https://pasofi.mobile.onesa.eu/`.
 
@@ -35,7 +35,8 @@ alternative product brands and must not be renamed as a text-only cleanup:
 
 | Identifier | Reason |
 | --- | --- |
-| `com.onesa.pasofi` | Installed Android/iOS application identity and signing |
+| `com.onesa.pasofi` and `com.onesa.pasofi.identity` URI schemes | Account handoff, OIDC registration and sign-in, and Stripe return callbacks |
+| `merchant.com.onesa.pasofi` | Separately provisioned Apple Pay merchant, subject to signed profile checks |
 | `PasoFiCustomerApi`, `PasoFiStripe`, matching native classes and Info.plist keys | Existing JavaScript/native bridge and signed entitlement contract |
 | `X-PasoFi-Native-Customer`, existing `X-PamoFi-*` / `X-Pamofi-*` headers | Deployed transport contract |
 | Existing `pamofi.*` storage keys, `__Host-pamofi_*` cookies and `PAMOFI_*` settings | Existing sessions, queued retries, configuration and recovery |

@@ -16,7 +16,7 @@ import upload
 
 class PasoFiApplePayTests(unittest.TestCase):
     def setUp(self):
-        self.config = {"repository": "DruHustle/pasofi", "appId": "com.onesa.pasofi",
+        self.config = {"repository": "DruHustle/pasofi", "appId": "onesa.pasofi",
                        "framework": "capacitor", "mobilePath": "pasofi-frontend/mobile", "scheme": "App"}
         self.env = {"APPLE_TEAM_ID": "YSD6XK5CLU", "GITHUB_SHA": "a" * 40,
                     "PASOFI_APPLE_PAY_MERCHANT_ID": "merchant.com.onesa.pasofi"}
@@ -32,7 +32,7 @@ class PasoFiApplePayTests(unittest.TestCase):
         return {"UUID": "00000000-0000-4000-8000-000000000000", "TeamIdentifier": ["YSD6XK5CLU"],
                 "ExpirationDate": dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1),
                 "DeveloperCertificates": [self.cert], "Entitlements": {
-                    "application-identifier": "OLDPREFIX.com.onesa.pasofi",
+                    "application-identifier": "OLDPREFIX.onesa.pasofi",
                     "com.apple.developer.team-identifier": "YSD6XK5CLU", "get-task-allow": False,
                     "com.apple.developer.in-app-payments": ["merchant.com.onesa.pasofi"]}}
 
@@ -86,7 +86,7 @@ class PasoFiApplePayTests(unittest.TestCase):
         profile = self.profile()
         profile["Entitlements"]["com.apple.developer.in-app-payments"].append("merchant.other.authorized")
         self.assertEqual(release.validate_profile(profile, self.config, "YSD6XK5CLU", self.pin, apple_pay=self.selected),
-                         "OLDPREFIX.com.onesa.pasofi")
+                         "OLDPREFIX.onesa.pasofi")
         for merchants in (None, [], ["merchant.other"], ["merchant.*"], "merchant.com.onesa.pasofi",
                           ["merchant.com.onesa.pasofi", "*"]):
             profile = self.profile()

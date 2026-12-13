@@ -52,7 +52,7 @@ class ApprovedListingTests(unittest.TestCase):
             if method == "GET":
                 return {"images": self.images[image_type]}
             self.assertEqual((method, url.query, content_type), ("POST", "uploadType=media", "image/png"))
-            self.assertTrue(path.startswith("/upload/androidpublisher/v3/applications/com.onesa.pasofi/edits/"))
+            self.assertTrue(path.startswith("/upload/androidpublisher/v3/applications/onesa.pasofi/edits/"))
             digest = hashlib.sha256(body).hexdigest()
             image = {"id": "provider-image", "sha256": digest}
             self.images[image_type].append(image)
@@ -81,13 +81,13 @@ class ApprovedListingTests(unittest.TestCase):
         for name in ("app_name", "title_activity_main"):
             self.assertEqual(android.findtext(f"string[@name='{name}']"), title)
         self.assertIn("appName: 'PasoFi'", (mobile / "capacitor.config.ts").read_text())
-        self.assertEqual(play_listing.PACKAGE, "com.onesa.pasofi")
+        self.assertEqual(play_listing.PACKAGE, "onesa.pasofi")
 
     def test_payment_sheets_match_the_approved_display_name(self):
         mobile = Path(__file__).resolve().parents[2] / "pasofi-frontend/mobile"
         title = self.approved[0]["title"]
         swift = mobile / "ios/App/App/PasoFiStripePlugin.swift"
-        java = mobile / "android/app/src/main/java/com/onesa/pasofi/PasoFiStripePlugin.java"
+        java = mobile / "android/app/src/main/java/onesa/pasofi/PasoFiStripePlugin.java"
         self.assertIn(f'configuration.merchantDisplayName = "{title}"', swift.read_text())
         self.assertIn(f'new PaymentSheet.Configuration.Builder("{title}")', java.read_text())
 
@@ -112,10 +112,10 @@ class ApprovedListingTests(unittest.TestCase):
         self.assertEqual(len([call for call in self.calls if call[1].startswith("/upload/")]), 5)
         self.assertEqual(self.calls[-2][1].rsplit("/", 1)[-1], "owned-edit:validate")
         self.assertEqual(self.calls[-1], ("POST",
-                         "/androidpublisher/v3/applications/com.onesa.pasofi/edits/owned-edit:commit",
+                         "/androidpublisher/v3/applications/onesa.pasofi/edits/owned-edit:commit",
                          "changesInReviewBehavior=ERROR_IF_IN_REVIEW"))
         listing_read = next(i for i, call in enumerate(self.calls)
-                            if call[:2] == ("GET", "/androidpublisher/v3/applications/com.onesa.pasofi/edits/owned-edit/listings/en-US"))
+                            if call[:2] == ("GET", "/androidpublisher/v3/applications/onesa.pasofi/edits/owned-edit/listings/en-US"))
         bundle_upload = next(i for i, call in enumerate(self.calls) if call[1].endswith("/bundles"))
         self.assertLess(listing_read, bundle_upload)
 

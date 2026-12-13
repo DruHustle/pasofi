@@ -4,12 +4,16 @@ import { downloadStatus, publicDownloadUrl } from '../src/downloadLinks';
 test('only public release destinations for the selected platform become download links', () => {
   expect(publicDownloadUrl('ios', undefined)).toBeUndefined();
   expect(publicDownloadUrl('android', '')).toBeUndefined();
-  const android = 'https://play.google.com/store/apps/details?id=com.onesa.pasofi';
+  const android = 'https://play.google.com/store/apps/details?id=onesa.pasofi';
   const apple = 'https://apps.apple.com/zw/app/example/id123456789';
   const beta = 'https://testflight.apple.com/join/Ab12Cd34';
   expect(publicDownloadUrl('android', android)).toBe(android);
   expect(publicDownloadUrl('ios', apple)).toBe(apple);
   expect(publicDownloadUrl('ios', beta)).toBe(beta);
+  expect(publicDownloadUrl('android', 'https://play.google.com/store/apps/details?id=com.onesa.pasofi')).toBeUndefined();
+  for (const path of ['/app/id6840019764', '/zw/app/pasofi/id6840019764/', '/app/pasofi/id06840019764']) {
+    expect(publicDownloadUrl('ios', 'https://apps.apple.com' + path)).toBeUndefined();
+  }
   for (const url of [apple.replace('apps.apple.com', 'example.com'), 'javascript:alert(1)',
     'https://example.com/app.apk', apple.replace('https:', 'http:'), apple + '?redirect=example.com',
     apple.replace('apps.apple.com', 'name:pass@apps.apple.com'), beta + '/extra']) {

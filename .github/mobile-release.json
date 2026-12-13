@@ -3,7 +3,7 @@
   "repository": "DruHustle/pasofi",
   "mobilePath": "pasofi-frontend/mobile",
   "framework": "capacitor",
-  "appId": "com.onesa.pasofi",
+  "appId": "onesa.pasofi",
   "scheme": "App",
   "xcodeKind": "project",
   "xcodeContainer": "ios/App/App.xcodeproj",

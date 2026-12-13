@@ -174,7 +174,7 @@ class ReleaseSafetyTests(unittest.TestCase):
             DEPLOY.deploy(self.args)
 
     def reviewed_links(self):
-        return {"ios_app_id": "A1B2C3D4E5.com.onesa.pasofi",
+        return {"ios_app_id": "A1B2C3D4E5.onesa.pasofi",
                 "android_sha256": [":".join([pair] * 32) for pair in ("AA", "BB")]}
 
     def test_hotspot_links_require_exact_public_inputs_and_web(self):
@@ -183,6 +183,10 @@ class ReleaseSafetyTests(unittest.TestCase):
             self.manifest_file.write_text(json.dumps({**self.manifest, "hotspot_links": value}))
             return DEPLOY.load_manifest(self.manifest_file, self.archive)
         self.assertEqual(read(links)["hotspot_links"], links)
+        documents = DEPLOY.hotspot_documents(links)
+        self.assertEqual(documents["assetlinks.json"][0]["target"]["package_name"], "onesa.pasofi")
+        with self.assertRaises(DEPLOY.Refusal):
+            read({**links, "ios_app_id": "A1B2C3D4E5.com.onesa.pasofi"})
         for value in [None, {}, {**links, "other": "unapproved"}, {**links, "ios_app_id": "A1B2C3D4E5.com.other"},
                       {**links, "android_sha256": []}, {**links, "android_sha256": ["AA:BB"]},
                       {**links, "android_sha256": links["android_sha256"] * 2},
@@ -210,7 +214,7 @@ class ReleaseSafetyTests(unittest.TestCase):
         with self.assertRaises(DEPLOY.Refusal):
             DEPLOY.check_portal_mount(self.model, True, {**links, "android_sha256": links["android_sha256"][:1]})
         with self.assertRaises(DEPLOY.Refusal):
-            DEPLOY.check_portal_mount(self.model, True, {**links, "ios_app_id": "A1B2C3D4E6.com.onesa.pasofi"})
+            DEPLOY.check_portal_mount(self.model, True, {**links, "ios_app_id": "A1B2C3D4E6.onesa.pasofi"})
         rotated = {**links, "android_sha256": [*links["android_sha256"], ":".join(["CC"] * 32)]}
         DEPLOY.check_portal_mount(self.model, True, rotated)
         with self.assertRaises(DEPLOY.Refusal):
@@ -236,10 +240,10 @@ class ReleaseSafetyTests(unittest.TestCase):
             DEPLOY.build_release(source, ["web"], COMMIT, True, None, links)
             args = [call.args[0] for call in commands.call_args_list]
             self.assertFalse(any("PASOFI_ASSOCIATED_IOS_APP_ID" in str(row)
-                                 or "PASOFI_ANDROID_APP_LINK_CERT_SHA256" in str(row) for row in args[:-1]))
+                                 or "PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256" in str(row) for row in args[:-1]))
             self.assertIn("VITE_PASOFI_HOTSPOT_PORTAL=1", args[-1])
             self.assertIn("PASOFI_ASSOCIATED_IOS_APP_ID=" + links["ios_app_id"], args[-1])
-            self.assertIn("PASOFI_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"]), args[-1])
+            self.assertIn("PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256=" + ",".join(links["android_sha256"]), args[-1])
             DEPLOY.verify_hotspot_links(self.root / "hotspot-dist", links)
 
     def test_manifest_rejects_hash_mismatch_and_unowned_migration(self):

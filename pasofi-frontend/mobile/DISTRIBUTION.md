@@ -1,8 +1,8 @@
-# Distributing Pasofi on phones
+# Distributing PasoFi on phones
 
 ## Android
 
-Build from the release commit in this mobile directory with the supported Node and Java versions and the Android SDK. Confirm the native version code increases for an update. The Android manifest must identify `com.onesa.pasofi`.
+Build from the release commit in this mobile directory with the supported Node and Java versions and the Android SDK. Confirm the native version code increases for an update. The Android manifest must identify `onesa.pasofi`.
 
 ```sh
 npm ci
@@ -22,9 +22,9 @@ scripts/sign-release-apk.sh sign "$release_dir/app-release-unsigned.apk" "pasofi
 scripts/sign-release-apk.sh verify "pasofi-1.0.0.apk"
 ```
 
-Choose the filename for the actual version. The helper checks the package, launcher, release manifest, page alignment, APK signatures and owner certificate, then prints the file SHA-256. QA signing identities and debug builds must stay out of customer distribution. A smoke test on a supported Android phone can confirm installation and behavior on that device. Pasofi’s live customer sessions, payments, vouchers and hotspot connections each keep their existing service qualification and capability settings. An owner-signed preview can be published with those capabilities disabled. Use its public release notes to identify the offline or service-limited experience.
+Choose the filename for the actual version. The helper checks the package, launcher, release manifest, page alignment, APK signatures and owner certificate, then prints the file SHA-256. QA signing identities and debug builds must stay out of customer distribution. A smoke test on a supported Android phone can confirm installation and behavior on that device. PasoFi’s live customer sessions, payments, vouchers and hotspot connections each keep their existing service qualification and capability settings. An owner-signed preview can be published with those capabilities disabled. Use its public release notes to identify the offline or service-limited experience.
 
-Upload the verified APK to `https://pasofi.mobile.onesa.eu/downloads/` or to a versioned GitHub Release asset in the product’s repository. Fetch it while signed out and compare the published bytes to the verified local file, then set the website’s `VITE_ANDROID_DOWNLOAD_URL` and `VITE_ANDROID_APK_SHA256` to the verified URL and digest. The direct button downloads the APK. Android handles the install confirmation and permission for this source.
+Upload the verified APK to `https://pasofi.mobile.onesa.eu/downloads/` or to a versioned GitHub Release asset in the product’s repository. Fetch it while signed out and compare the published bytes to the verified local file, then set the website’s `VITE_ONESA_PASOFI_ANDROID_DOWNLOAD_URL` and `VITE_ONESA_PASOFI_ANDROID_APK_SHA256` to the verified URL and digest. The direct button downloads the APK. Android handles the install confirmation and permission for this source.
 
 ```sh
 curl --fail --location --proto '=https' --proto-redir '=https' "$PUBLIC_APK_URL" -o downloaded-release.apk
@@ -50,7 +50,7 @@ Verification requires only the bundle, bundletool and the independently recorded
 
 ## iOS
 
-Register `com.onesa.pasofi` with the owner’s Apple Developer team and create the matching App Store Connect record. Select that team in Xcode and configure the app’s release signing and distribution profile. Apple Pay entitlements default to empty. The public gateway governs customer, checkout and hotspot capabilities independently of signing. CI simulator apps cannot be installed through TestFlight or the App Store.
+Register `onesa.pasofi` with the owner’s Apple Developer team and create the matching App Store Connect record. Select that team in Xcode and configure the app’s release signing and distribution profile. Apple Pay entitlements default to empty. The public gateway governs customer, checkout and hotspot capabilities independently of signing. CI simulator apps cannot be installed through TestFlight or the App Store.
 
 For operator inspection, run **Build PasoFi native previews** manually on `main`. Its three-day `pasofi-ios-unsigned-iphoneos-verification-<commit>` artifact contains the checked generic arm64 device archive, the exact source commit, Xcode version and SHA-256. Extract the downloaded ZIP, check `SOURCE_COMMIT.txt`, run `shasum -a 256 --check SHA256SUMS.txt`, then `tar -xzf PasoFi-unsigned-iphoneos.xcarchive.tar.gz`. Open `Pasofi.xcarchive` in Xcode Organizer to inspect its product and build metadata. The retained artifact has no distribution signature or provisioning profile. Continue with the owner signing procedure for App Store Connect.
 
@@ -67,4 +67,4 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App \
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic archive
 ```
 
-In Xcode Organizer, validate the archive and distribute to App Store Connect with the owner’s distribution signing. For public beta installs, complete external TestFlight review and enable a public invitation. For general availability, complete App Review and release the listing. Open the actual link from a signed-out iPhone and verify it identifies Pasofi before setting the website’s `VITE_IOS_DOWNLOAD_URL` to its public TestFlight or App Store URL. The current native projects use the same product identifier for preview and release.
+In Xcode Organizer, validate the archive and distribute to App Store Connect with the owner’s distribution signing. For public beta installs, complete external TestFlight review and enable a public invitation. For general availability, complete App Review and release the listing. Open the actual link from a signed-out iPhone and verify it identifies Pasofi before setting the website’s `VITE_ONESA_PASOFI_IOS_DOWNLOAD_URL` to its public TestFlight or App Store URL. The current native projects use the same product identifier for preview and release.

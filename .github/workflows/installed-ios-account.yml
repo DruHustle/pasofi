@@ -148,7 +148,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           echo "PASOFI_SIMULATOR=$device" >> "$GITHUB_ENV"
           xcrun simctl install "$device" "$RUNNER_TEMP/pasofi-installed-client/package/App.app"
-          xcrun simctl launch "$device" com.onesa.pasofi
+          xcrun simctl launch "$device" onesa.pasofi
       - name: Observe native account, navigation, Home and read-only purchase layouts
         timeout-minutes: 11
         run: |

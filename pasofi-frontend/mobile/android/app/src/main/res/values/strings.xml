@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">PasoFi</string>
     <string name="title_activity_main">PasoFi</string>
-    <string name="package_name">com.onesa.pasofi</string>
+    <string name="package_name">onesa.pasofi</string>
     <string name="custom_url_scheme">com.onesa.pasofi</string>
 
     <string name="netum_title">Print receipt</string>

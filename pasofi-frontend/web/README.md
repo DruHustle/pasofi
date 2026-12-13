@@ -82,11 +82,20 @@ Set the Vercel project's **Root Directory** to `pasofi-frontend/web`, select the
 
 When the production Vercel gateway has both native customer flags enabled, its web
 build requires both native association inputs. Set `PASOFI_ASSOCIATED_IOS_APP_ID`
-to the distributed iOS app's application identifier and `PASOFI_ANDROID_APP_LINK_CERT_SHA256`
-to the approved app-signing certificate fingerprints. Keep Vercel system environment
+to the verified Apple team prefix followed by `.onesa.pasofi`. Set
+`PASOFI_ONESA_ANDROID_APP_LINK_CERT_SHA256` to the approved SHA-256 fingerprints
+for the new Play app signing certificate, separated by commas. Supply both
+as build process variables on each verified host. Keep Vercel system environment
 variables available at build time so the build can identify the production target.
 After deployment, verify the canonical host serves both `/.well-known/apple-app-site-association`
 and `/.well-known/assetlinks.json` directly before qualifying an installed app.
+
+Until cutover, existing builds that specify the old iOS identifier and
+`PASOFI_ANDROID_APP_LINK_CERT_SHA256` retain associations for `com.onesa.pasofi`
+only. Remove that Android variable and switch both inputs together after
+verification. A build with both Android variables or a mismatched Apple identifier
+fails. The storefront serves the native sign-in callback. The hotspot serves
+only the receipt-print path for Apple and never adds web credentials.
 
 Configure these **server-side Vercel environment variables** in the appropriate project environment before redeploying:
 
@@ -162,9 +171,11 @@ Reports and screenshots live in Playwright's ignored `test-results` directory. D
 
 The website footer shows iOS and Android availability independently. Leave each
 public build variable empty until its destination has been verified from a
-signed-out browser. Set `VITE_IOS_DOWNLOAD_URL` to this app's App Store listing
-or public TestFlight invitation. Set `VITE_ANDROID_DOWNLOAD_URL` to the Google
-Play details URL for `com.onesa.pasofi`. Rebuild the website after changing either
+signed-out browser. Set `VITE_ONESA_PASOFI_IOS_DOWNLOAD_URL` to this app's App Store listing
+or public TestFlight invitation. Set `VITE_ONESA_PASOFI_ANDROID_DOWNLOAD_URL` to the Google
+Play details URL `https://play.google.com/store/apps/details?id=onesa.pasofi`.
+The old download settings are ignored. Verify every new listing, invite and APK
+against `onesa.pasofi` before enabling it. Rebuild the website after changing either
 value. Internal builds, simulator artifacts and debug APKs are not public releases.
 
-For a direct Android install, publish the signed `pasofi-<version>.apk` under `https://pasofi.mobile.onesa.eu/downloads/` or as a versioned GitHub Release asset in `DruHustle/pasofi`. Verify its public bytes and owner certificate as described in [mobile distribution](../mobile/DISTRIBUTION.md), then set `VITE_ANDROID_DOWNLOAD_URL` and `VITE_ANDROID_APK_SHA256` and rebuild. Android asks the user to approve installation after downloading the file.
+For a direct Android install, publish the signed `pasofi-<version>.apk` under `https://pasofi.mobile.onesa.eu/downloads/` or as a versioned GitHub Release asset in `DruHustle/pasofi`. Verify its public bytes and owner certificate as described in [mobile distribution](../mobile/DISTRIBUTION.md), then set `VITE_ONESA_PASOFI_ANDROID_DOWNLOAD_URL` and `VITE_ONESA_PASOFI_ANDROID_APK_SHA256` and rebuild. Android asks the user to approve installation after downloading the file.
