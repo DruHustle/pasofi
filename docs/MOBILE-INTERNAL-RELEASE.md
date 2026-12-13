@@ -117,9 +117,10 @@ or has moved since dispatch.
 The `requiredChecks` list in `.github/mobile-release.json` names the product CI
 checks that must have completed successfully on that exact main SHA. The workflow
 reads GitHub check runs with a read-only token before preparation and again before
-upload. After compiling the Android bundle, both the manual and automated paths
-also recheck the prepared source, required checks and current main before signing.
-If main moved during the build, the job stops before creating a signed bundle.
+upload. Both platforms also recheck the prepared source, required checks and
+current main immediately before signing. Android does this after compilation
+for manual and automated builds. iOS does this after CocoaPods and optional
+NETUM setup. If main moved during preparation, the job stops before signing.
 Only GitHub Actions results from an independent run qualify. A missing,
 queued, skipped, cancelled or failed check blocks publication. The release workflow
 cannot qualify itself. If path filters omitted a required product workflow on a

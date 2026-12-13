@@ -34,18 +34,22 @@ class PipelineTests(unittest.TestCase):
         mobile = (WORKFLOWS / "mobile.yml").read_text()
         self.assertIn("  verify-configured-ios:\n    needs: ios", mobile)
 
-    def test_android_rechecks_reviewed_main_before_signing_in_both_modes(self):
+    def test_both_platforms_recheck_reviewed_main_immediately_before_signing(self):
         workflow = (WORKFLOWS / "mobile-internal-release.yml").read_text()
-        android = workflow.split("\n  android:\n", 1)[1].split("\n  ios-toolchain:", 1)[0]
-        steps = android.split("\n      - ")
-        signing = next(i for i, step in enumerate(steps) if "release.py sign --platform android" in step)
-        self.assertIn("build.sh android android", steps[signing - 2])
-        gate = steps[signing - 1]
-        self.assertNotIn("if:", gate)
-        self.assertNotIn("continue-on-error:", gate)
-        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", gate)
-        self.assertIn('run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" '
-                      '--build-number "$RELEASE_BUILD_NUMBER" --work "$RUNNER_TEMP/onesa-mobile-release"', gate)
+        for platform, last_input in (("android", "build.sh android android"),
+                                     ("ios", "ios/netum/prepare-sdk.py")):
+            with self.subTest(platform=platform):
+                job = workflow.split(f"\n  {platform}:\n", 1)[1]
+                steps = job.split("\n      - ")
+                signing = next(i for i, step in enumerate(steps) if f"release.py sign --platform {platform}" in step)
+                self.assertIn(last_input, steps[signing - 2])
+                gate = steps[signing - 1]
+                self.assertNotIn("if:", gate)
+                self.assertNotIn("continue-on-error:", gate)
+                self.assertNotIn("secrets.", gate)
+                self.assertIn("GITHUB_TOKEN: ${{ github.token }}", gate)
+                self.assertIn('run: python3 scripts/mobile_release/release.py source --source-sha "$RELEASE_SOURCE_SHA" '
+                              '--build-number "$RELEASE_BUILD_NUMBER" --work "$RUNNER_TEMP/onesa-mobile-release"', gate)
 
     def test_android_removes_signing_before_the_dsl_locks(self):
         build = (ROOT / "scripts/mobile_release/build.sh").read_text()
