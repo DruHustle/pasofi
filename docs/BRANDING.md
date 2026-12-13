@@ -36,7 +36,7 @@ alternative product brands and must not be renamed as a text-only cleanup:
 | Identifier | Reason |
 | --- | --- |
 | `com.onesa.pasofi` and `com.onesa.pasofi.identity` URI schemes | Account handoff, OIDC registration and sign-in, and Stripe return callbacks |
-| `merchant.com.onesa.pasofi` | Separately provisioned Apple Pay merchant, subject to signed profile checks |
+| `merchant.onesa.pasofi` | Separately provisioned Apple Pay merchant, subject to signed profile checks |
 | `PasoFiCustomerApi`, `PasoFiStripe`, matching native classes and Info.plist keys | Existing JavaScript/native bridge and signed entitlement contract |
 | `X-PasoFi-Native-Customer`, existing `X-PamoFi-*` / `X-Pamofi-*` headers | Deployed transport contract |
 | Existing `pamofi.*` storage keys, `__Host-pamofi_*` cookies and `PAMOFI_*` settings | Existing sessions, queued retries, configuration and recovery |
