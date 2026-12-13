@@ -10,7 +10,7 @@ PACKAGE = "com.onesa.pasofi"
 REPOSITORY = "DruHustle/pasofi"
 LANGUAGE = "en-US"
 SOURCE = Path(__file__).with_name("play-listing") / LANGUAGE
-COPY_DIGEST = "bda9767407d68721f42bac992f4da8d94a0841d3ce924c9b67322f257906d8db"
+COPY_DIGEST = "7771e997c8ce212fe87b85ac0f6f872a48c73e207f3ae4450ad2a76231cfa3d3"
 ASSETS = {
     "icon": (
         ("01-PasoFi-app-icon.png", "03f1708c984e5cda935259d22031a2938e11f80beedb883abb881e59dca259e8"),
@@ -70,7 +70,7 @@ def apply_listing(edit_url, token, approved, call):
     verified = bool(existing and same_listing(existing[0], listing))
     if existing and not verified:
         draft = existing[0]
-        require(draft.get("title") in ("PasoFi", listing["title"]) and not any(
+        require(draft.get("title") == listing["title"] and not any(
             draft.get(key) for key in ("shortDescription", "fullDescription", "video")),
             "Play English listing differs from the approved copy or the observed name-only draft")
 

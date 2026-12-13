@@ -76,20 +76,20 @@ class ApprovedListingTests(unittest.TestCase):
         ios = plistlib.loads((mobile / "ios/App/App/Info.plist").read_bytes())
         android = ET.parse(mobile / "android/app/src/main/res/values/strings.xml")
         title = self.approved[0]["title"]
-        self.assertEqual(title, "Onesa PasoFi")
+        self.assertEqual(title, "PasoFi")
         self.assertEqual(ios["CFBundleDisplayName"], title)
         for name in ("app_name", "title_activity_main"):
             self.assertEqual(android.findtext(f"string[@name='{name}']"), title)
-        self.assertIn("appName: 'Onesa PasoFi'", (mobile / "capacitor.config.ts").read_text())
+        self.assertIn("appName: 'PasoFi'", (mobile / "capacitor.config.ts").read_text())
         self.assertEqual(play_listing.PACKAGE, "com.onesa.pasofi")
 
-    def test_both_known_name_only_drafts_can_be_completed(self):
-        for title in ("PasoFi", "Onesa PasoFi"):
-            with self.subTest(title=title):
-                self.current = {"language": "en-US", "title": title}
-                self.images = {kind: [] for kind in self.approved[1]}
-                self.publish()
-                self.assertEqual(self.current["title"], "Onesa PasoFi")
+    def test_publishing_twice_keeps_the_standalone_name(self):
+        self.publish()
+        self.assertEqual(self.current["title"], "PasoFi")
+        self.calls.clear()
+        self.publish()
+        self.assertEqual(self.current["title"], "PasoFi")
+        self.assertFalse(any(method == "PUT" and "/listings" in path for method, path, _ in self.calls))
 
     def test_unrelated_draft_title_cannot_be_renamed(self):
         self.current = {"language": "en-US", "title": "Other title"}
