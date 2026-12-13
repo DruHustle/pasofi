@@ -15,7 +15,7 @@ const issuer = new URL(process.env.VITE_PASOFI_ONESA_ISSUER || 'https://auth.one
 if (issuer.protocol !== 'https:' || issuer.href !== issuer.origin + '/') throw Error('Expected a public HTTPS identity origin.');
 
 const config: CapacitorConfig = {
-  appId: 'com.onesa.pasofi',
+  appId: 'onesa.pasofi',
   appName: 'PasoFi',
   webDir: 'dist',
   // Capacitor debug logs otherwise include native call arguments, including a

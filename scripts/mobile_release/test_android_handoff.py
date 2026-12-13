@@ -8,7 +8,7 @@ import zipfile
 from download_android_handoff import WORKFLOW, handoff
 from release import sha256
 
-CONFIG = {"repository": "DruHustle/pasofi", "appId": "com.onesa.pasofi"}
+CONFIG = {"repository": "DruHustle/pasofi", "appId": "onesa.pasofi"}
 SOURCE = "1" * 40
 VERSION = "1.0.3"
 BUILD = "13"

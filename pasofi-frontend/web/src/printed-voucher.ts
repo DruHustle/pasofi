@@ -1,4 +1,4 @@
-const voucherCharacters = /^[A-HJ-NP-Z2-9]{16}$/;
+export const voucherCharacters = /^[A-HJ-NP-Z2-9]{16}$/;
 const voucherFragment = '#voucher?';
 
 export function normalizePrintedVoucher(code: string) {

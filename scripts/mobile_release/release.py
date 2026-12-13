@@ -132,7 +132,7 @@ def pasofi_apple_pay_selection(config, env=os.environ):
     if config.get("repository") != "DruHustle/pasofi":
         require(not merchant, "PasoFi Apple Pay selection cannot apply to another product")
         return None
-    require(config.get("appId") == "com.onesa.pasofi" and config.get("framework") == "capacitor"
+    require(config.get("appId") == "onesa.pasofi" and config.get("framework") == "capacitor"
             and config.get("mobilePath") == "pasofi-frontend/mobile" and config.get("scheme") == "App",
             "PasoFi Apple Pay selection requires the existing native app identity")
     require(merchant in ("", PASOFI_APPLE_PAY_MERCHANT), "Unreviewed PasoFi Apple Pay merchant")
@@ -169,7 +169,8 @@ def load_config(root=ROOT):
     require(value.get("schema") == 1 and re.fullmatch(r"DruHustle/[a-z0-9-]+", value.get("repository", "")),
             "Invalid release repository contract")
     require(value.get("framework") in {"expo", "capacitor"}, "Unsupported native framework")
-    require(re.fullmatch(r"[A-Za-z0-9]+(?:\.[A-Za-z0-9]+){2,}", value.get("appId", "")), "Invalid existing app ID")
+    require(value.get("repository") == "DruHustle/pasofi" and value.get("appId") == "onesa.pasofi",
+            "Invalid PasoFi release identity")
     for key in ("mobilePath", "xcodeContainer"):
         path = Path(value.get(key, ""))
         require(str(path) not in {"", "."} and not path.is_absolute() and ".." not in path.parts,

@@ -1,6 +1,6 @@
 # Stripe cards, Apple Pay and Google Pay
 
-This integration extends the existing Pasofi checkout, order, reconciliation and
+This integration extends the existing PasoFi checkout, order, reconciliation and
 invoice ledger. It does not enable payments in any running environment. Base
 production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
 `PAMOFI_PAYMENT_MODE=disabled`.
@@ -22,7 +22,7 @@ production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
    or Google Pay wallets. Native apps present
    Stripe PaymentSheet for cards and the available, configured platform wallet.
    Stripe owns card collection and authentication. No raw card number, CVC or
-   wallet token passes through Pasofi's API.
+   wallet token passes through PasoFi's API.
 4. Only the authenticated owner receives the original intent's client secret.
    It remains in component/native-call memory, not URLs, browser storage, database
    rows or logs. Reloading restores the original checkout key and asks the server
@@ -230,7 +230,7 @@ acceptance records.
 
 ## Native provisioning and acceptance
 
-The app identifier remains `com.onesa.pasofi`. See
+The replacement app identifier is `onesa.pasofi`. See
 `pasofi-frontend/mobile/NATIVE_BUILDS.md` for the exact SDK pins, return URL,
 entitlement/build setting and native signing requirements added with this change.
 The apps also require the separately qualified [native customer connection](NATIVE_CUSTOMER_CONNECTION.md)
