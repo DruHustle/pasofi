@@ -126,6 +126,15 @@ public class ReceiptClaimTest {
         rejects(testClaim(), claim -> job(claim).put("voucherId", VOUCHER));
     }
 
+    @Test public void validatesTheFullCopyCountBeforeNarrowingIt() throws Exception {
+        // These long values become 1 and 5 if truncated to an int.
+        for (Object copies : new Object[]{4_294_967_297L, -4_294_967_291L, "1", true, JSONObject.NULL}) {
+            rejects(receiptClaim(), claim -> job(claim).put("copies", copies));
+            rejects(testClaim(), claim -> job(claim).put("copies", copies));
+        }
+        rejects(testClaim(), claim -> job(claim).remove("copies"));
+    }
+
     @Test public void rejectsAReceiptThatIsNotTheJobsPaidCashVoucher() throws Exception {
         rejects(receiptClaim(), claim -> claim.remove("receipt"));
         rejects(receiptClaim(), claim -> job(claim).put("saleId", VOUCHER));
