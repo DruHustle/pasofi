@@ -119,7 +119,7 @@ jobs:
         run: |
           {
             echo '### PasoFi mobile validation passed'
-            printf 'Revision `%s` • proposed build `%s`\n\n' "$GITHUB_SHA" "$BUILD_NUMBER"
+            printf 'Revision **%s** • proposed build **%s**\n\n' "$GITHUB_SHA" "$BUILD_NUMBER"
             echo 'Product checks, release contracts and Apple tools passed. This run did not sign or upload a build.'
           } >> "$GITHUB_STEP_SUMMARY"
 
