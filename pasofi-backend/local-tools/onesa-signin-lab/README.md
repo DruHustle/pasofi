@@ -38,13 +38,15 @@ Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with gener
 - A guest keeps this browser's purchases by signing in.
 - Account & devices → Delete account signs out everywhere, deletes the login through the Management API, and the same email can sign up again.
 - A bound administrator and a bound agent reach PasoFi Staff through the shared sign-in; an agent with no PasoFi staff record gets no staff access.
+- A staff email at the customer Sign in is refused on the login page ("Wrong email or password.", as the real tenant does); the footer's Staff entry then leads to PasoFi Staff, where the administrator signs in.
+- If the customer login ever returned a staff account (the post-login refusal, or a staff token for the customer client), the callback opens PasoFi Staff with no customer account or session created. The fake arms this once through `POST <issuer>lab/staff-on-customer-login` with `{"persona":"agent","mode":"deny"|"token"}`.
 
 Add `--open` to keep everything running and try it by hand. Customer Sign in and Sign up show an email-and-password page; verification mail is at `<issuer>lab/mailbox?to=<email>`. Staff sign-in shows the test personas, so no password is needed.
 
 What the fake mirrors from the tenant, and must change with it:
 
 - the customer client's rules: only the `pasofi-customers` connection, `acr_values` containing `urn:onesa:authentication:pasofi-customer`, PKCE without a secret, passwords of at least 10 characters;
-- the post-login rule: an unverified email is refused with `access_denied` and `PasoFi email verification is required.`;
+- the post-login rule: an unverified email is refused with `access_denied` and `PasoFi email verification is required.`; any other account on the customer client is refused with `Onesa access is unavailable for this application.`;
 - the claims the tenant's Action adds under `https://onesa.eu/claims/`: `user_id`, `products`, `roles`, `mfa_time` for staff, and for customers `realm: pasofi-customer` with `user_id` derived from the provider user (`pasofiCustomerId`);
 - refresh-token rotation, `/userinfo`, and the Management API user read and delete, users-by-email and `jobs/verification-email`.
 

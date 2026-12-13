@@ -17,7 +17,7 @@ export type Configuration = {
     customer?: { clientId: string; connection: string };
   };
 };
-export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer' };
+export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer'; staffRole?: true };
 // Mirrors the Onesa post-login Action: a PasoFi customer ID derived from the
 // provider's immutable user ID (RFC 9562 version 8 layout).
 export function pasofiCustomerId(providerSubject: string) {
@@ -37,6 +37,13 @@ export class RejectedStaffSession extends OnesaError {
   constructor(readonly hash: Buffer) { super(401, 'onesa_sign_in_rejected'); }
 }
 const denied = () => new OnesaError(401, 'onesa_sign_in_rejected');
+// A verified PasoFi token for a staff account, seen on a customer entry. It is
+// refused like any other rejected sign-in; PasoFi's own customer login sends
+// the person to the staff sign-in instead. It never opens a customer account.
+export class StaffOnCustomerEntry extends OnesaError {
+  constructor(readonly authorizedClient: string | undefined, readonly providerSubject: string) { super(401, 'onesa_sign_in_rejected'); }
+}
+const staffRoleNames = ['admin', 'administrator', 'agent', 'support'];
 
 export function nativeCustomerClient(platform: 'ios' | 'android', confidentialId: string) {
   const shared = process.env.PASOFI_ONESA_NATIVE_CLIENT_ID;
@@ -350,7 +357,8 @@ export class OnesaStaff {
         // Customer access requires its own product grant. Legacy global roles
         // are outside the managed resource-token contract.
         if (roles.includes('customer')) return identity;
-        if (roles.length===1 && (roles[0]==='admin' || roles[0]==='administrator') && (freshMfa || renewal)) return identity;
+        if (roles.length===1 && (roles[0]==='admin' || roles[0]==='administrator') && (freshMfa || renewal)) return { ...identity, staffRole: true as const };
+        if (roles.some(role => staffRoleNames.includes(role))) throw new StaffOnCustomerEntry(identity.authorizedClient, payload.sub);
         throw denied();
       }
       // Every managed staff role, including administrator, needs its matching

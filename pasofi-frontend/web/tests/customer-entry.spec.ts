@@ -352,3 +352,51 @@ for (const width of [320, 1280]) test(`a guest whose Onesa login already has an 
   expect(record).toMatchObject({ staff: false, returnTo: '/#usage' });
   expect(record.expires).toBeGreaterThan(Date.now() + 800_000);
 });
+
+// A staff member who uses the customer sign-in is sent to PasoFi Staff, where the
+// staff sign-in runs with its own verification. Nothing is signed in on the way.
+for (const signal of ['service', 'sign-in page'] as const) test(`a staff account at the customer sign-in opens PasoFi Staff (${signal})`, async ({ page }) => {
+  const state = 'k'.repeat(43);
+  await page.addInitScript(state => {
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: false, returnTo: '/#account', expires: Date.now() + 900000 }));
+  }, state);
+  const calls: string[] = [];
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    calls.push(path);
+    if (path === '/api/onesa/complete') return route.fulfill({ status: 403, json: { error: 'staff_sign_in_required' } });
+    return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+  });
+  await page.goto(signal === 'service' ? '/onesa-callback.html?code=fixture&state=' + state
+    : '/onesa-callback.html?error=access_denied&error_description=' + encodeURIComponent('Onesa access is unavailable for this application.') + '&state=' + state);
+  await expect(page).toHaveURL(/\/admin$/);
+  expect(calls.includes('/api/session')).toBe(false);
+  expect(calls.filter(path => path === '/api/onesa/complete')).toHaveLength(signal === 'service' ? 1 : 0);
+});
+
+test('the same refusal reason on a staff sign-in keeps the staff guidance', async ({ page }) => {
+  const state = 'm'.repeat(43);
+  await page.addInitScript(state => {
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: true, returnTo: '/admin', expires: Date.now() + 900000 }));
+  }, state);
+  await page.goto('/onesa-callback.html?error=access_denied&error_description=' + encodeURIComponent('Onesa access is unavailable for this application.') + '&state=' + state);
+  await expect(page.getByRole('heading', { name: 'Staff sign-in needs attention' })).toBeVisible();
+  await expect(page).toHaveURL(/\/onesa-callback\.html$/);
+});
+
+test('the footer Staff entry opens PasoFi Staff and the account menu stays customer-only', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    const body = url.pathname === '/api/onesa/availability' ? { origin: url.origin }
+      : url.pathname === '/api/capabilities' ? paused : url.pathname === '/api/bundles' ? { products: [], candidate: false }
+      : url.pathname === '/api/help' ? { articles: [] } : { error: 'not_authenticated' };
+    return route.fulfill({ status: url.pathname === '/api/session' ? 401 : 200, json: body });
+  });
+  await page.goto('/#home');
+  await page.getByRole('button', { name: 'Your account' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /staff/i })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+});
