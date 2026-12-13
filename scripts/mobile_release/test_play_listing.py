@@ -83,6 +83,14 @@ class ApprovedListingTests(unittest.TestCase):
         self.assertIn("appName: 'PasoFi'", (mobile / "capacitor.config.ts").read_text())
         self.assertEqual(play_listing.PACKAGE, "com.onesa.pasofi")
 
+    def test_payment_sheets_match_the_approved_display_name(self):
+        mobile = Path(__file__).resolve().parents[2] / "pasofi-frontend/mobile"
+        title = self.approved[0]["title"]
+        swift = mobile / "ios/App/App/PasoFiStripePlugin.swift"
+        java = mobile / "android/app/src/main/java/com/onesa/pasofi/PasoFiStripePlugin.java"
+        self.assertIn(f'configuration.merchantDisplayName = "{title}"', swift.read_text())
+        self.assertIn(f'new PaymentSheet.Configuration.Builder("{title}")', java.read_text())
+
     def test_publishing_twice_keeps_the_standalone_name(self):
         self.publish()
         self.assertEqual(self.current["title"], "PasoFi")
