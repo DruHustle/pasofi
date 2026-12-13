@@ -21,7 +21,7 @@
       // transaction is still valid, and the message must name the right entry.
       if (typeof pending?.staff === 'boolean' && Number.isFinite(pending.expires)) {
         flow = pending;
-        expired = pending.expires < Date.now();
+        expired = pending.expires <= Date.now();
       }
     }
     legacyCustomer = sessionStorage.getItem('pasofi-onesa-customer') === '1';
@@ -152,7 +152,7 @@
   // here: staff sign in on PasoFi Staff, which has its own verification. The
   // web opens it straight away; the Wi-Fi login page offers it as a link.
   async function openStaff() {
-    failure('Use staff sign-in', 'This is a PasoFi staff account. Staff sign in on PasoFi Staff.');
+    failure('Customer sign-in unavailable', 'If you work for PasoFi, use the separate staff sign-in.');
     let target = hotspot ? null : '/admin';
     if (hotspot) {
       try {
@@ -165,7 +165,7 @@
     if (!target) return;
     link(target, 'Open PasoFi Staff');
     if (!hotspot) {
-      if (status) status.textContent = 'This is a PasoFi staff account. Opening PasoFi Staff…';
+      if (status) status.textContent = 'Customer sign-in could not finish. Opening PasoFi Staff…';
       location.replace(target);
     }
   }
@@ -177,6 +177,13 @@
   if (kind === 'staff' && expired) {
     // The server cannot exchange an elapsed staff attempt; offer a fresh start.
     failure('Staff sign-in expired', 'Start again from PasoFi Admin and finish sign-in and verification in the same tab.');
+    return;
+  }
+  // Provider errors never reach the server for expiry validation. Do not
+  // send a stale customer attempt to the staff page. Successful code returns
+  // still use the server's one-use flow and expiry checks.
+  if (kind === 'customer' && expired && query.has('error')) {
+    failure('Sign-in expired', 'Return to PasoFi and start a new sign-in.');
     return;
   }
   if (query.has('error')) {

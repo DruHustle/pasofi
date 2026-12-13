@@ -400,3 +400,18 @@ test('the footer Staff entry opens PasoFi Staff and the account menu stays custo
   await page.getByRole('button', { name: 'Staff', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
 });
+
+test('an expired customer refusal stays on the callback with a way back', async ({ page }) => {
+  const state = 'e'.repeat(43);
+  await page.addInitScript(state => {
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({
+      staff: false, returnTo: '/#account', expires: Date.now() - 1000
+    }));
+  }, state);
+  await page.goto('/onesa-callback.html?error=access_denied&error_description=' +
+    encodeURIComponent('Onesa access is unavailable for this application.') + '&state=' + state);
+  await expect(page.getByRole('heading', { name: 'Sign-in expired' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Return to PasoFi' })).toHaveAttribute('href', '/#account');
+  await expect(page).toHaveURL(/\/onesa-callback\.html$/);
+  expect(await page.evaluate(state => sessionStorage.getItem('pasofi-onesa-flow:' + state), state)).toBeNull();
+});

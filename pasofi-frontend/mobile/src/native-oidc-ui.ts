@@ -3,7 +3,7 @@ import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { api, mobileApiOrigin } from './api';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
-import { finishNativeSignIn, isNativeCallback, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
+import { finishNativeSignIn, isNativeCallback, staffSignInRequired, openStaffSignIn, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
@@ -16,7 +16,7 @@ export function nativePlatform() {
   const platform = Capacitor.getPlatform();
   return platform === 'ios' || platform === 'android' ? platform : null;
 }
-export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff') => void) {
+export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'staff-unavailable') => void) {
   const platform = nativePlatform();
   if (!platform) return () => {};
   let active = true,
@@ -52,9 +52,9 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
       if (active && staffSignInRequired(error)) {
         // Nothing was signed in. Open PasoFi Staff on the web instead.
         if (platform === 'android') await Browser.close().catch(() => {});
-        const url = staffSignInUrl(mobileApiOrigin);
-        if (url) await Browser.open({ url }).catch(() => {});
-        onFailure('staff');
+        if (!active) return;
+        const opened = await openStaffSignIn(mobileApiOrigin, url => Browser.open({ url }));
+        if (active) onFailure(opened ? 'staff' : 'staff-unavailable');
       } else if (active) onFailure();
     } finally {
       completing = false;
