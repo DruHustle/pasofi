@@ -92,6 +92,8 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Build and verify all services, web, and mobile
         run: node pasofi-backend/local-tools/verify.mjs --integration --browser
+      - name: Verify the public discovery files in the built site
+        run: python3 pasofi-frontend/web/tools/check-discovery.py
       - name: Verify the Vercel server proxy with real HTTP and TLS
         run: npm --prefix pasofi-frontend/web run test:proxy
       - name: Verify the outlet receipt print worker

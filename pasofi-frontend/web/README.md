@@ -74,6 +74,15 @@ PAMOFI_IDENTITY_URL=http://localhost:28181 npm run dev -- --host 127.0.0.1 --por
 
 The Nginx image uses the private Docker service names. Build `dist` before building the image. A production deployment also needs the private backend network, TLS gateway, correct origin, secrets and provider/router qualification; see the backend production infrastructure documentation. The runtime image is pinned to `nginx:1.30.6-alpine3.24`.
 
+## Verify public discovery files
+
+From `pasofi-frontend/web`, run `python3 tools/check-discovery.py` after the production web build.
+After deployment, run `python3 tools/check-discovery.py --live` from the release checkout
+before notifying IndexNow. This checks the canonical website's robots file, homepage-only
+sitemap and public ownership proof without sending an indexing request. A 404 or HTML fallback
+means the deployment is missing the expected static asset. Verify the selected deployment
+and project root before retrying. These checks do not verify an application commit or login.
+
 ## Vercel frontend with an Oracle backend
 
 Set the Vercel project's **Root Directory** to `pasofi-frontend/web`, select the **Vite** framework and a supported Node.js version of at least 22, and deploy this directory with its `vercel.json`. The checked-in settings use `npm ci`, `npm run build` and output directory `dist`. Vercel separately builds the root `api/gateway.mjs` Node function and traces its server-only import from `server/oracle-proxy.mjs`. Uploading only `dist` omits that function. This uses Vercel's documented [root `api/` function layout](https://vercel.com/docs/functions/runtimes/node-js#create-a-nodejs-function-in-api) and [`.mjs` entry point rules](https://vercel.com/docs/functions/runtimes/node-js/advanced-node-configuration) alongside the [Vite static build](https://vercel.com/docs/frameworks/frontend/vite).
