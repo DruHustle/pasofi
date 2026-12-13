@@ -55,8 +55,9 @@ final class ReceiptClaim {
             JSONObject job = object(claim, "job");
             if (!"system".equals(string(job, "transport")) || !"printing".equals(string(job, "status"))
                 || integer(job, "paperWidth") != 58) throw invalid();
-            int copies = (int) integer(job, "copies");
-            if (copies < 1 || copies > 5) throw invalid();
+            long copyCount = integer(job, "copies");
+            if (copyCount < 1 || copyCount > 5) throw invalid();
+            int copies = (int) copyCount;
             boolean reprint = bool(job, "reprint");
             String kind = string(job, "kind");
             String siteId = uuid(job, "siteId");

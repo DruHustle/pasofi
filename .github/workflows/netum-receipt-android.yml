@@ -1,0 +1,86 @@
+name: Verify PasoFi receipts on Android
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/netum-receipt-android.yml'
+      - 'pasofi-frontend/mobile/android/**'
+      - 'pasofi-frontend/mobile/capacitor.config.ts'
+      - 'pasofi-frontend/mobile/package*.json'
+      - 'pasofi-frontend/mobile/scripts/gradle-ci.sh'
+      - 'pasofi-frontend/mobile/scripts/maven-central-ci.init.gradle'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pasofi-netum-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-receipts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VITE_PAMOFI_API_BASE_URL: ''
+    defaults:
+      run:
+        working-directory: pasofi-frontend/mobile
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.1'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build the unconfigured app and instrumentation APKs
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npx --no-install cap sync android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          bash scripts/gradle-ci.sh --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Allow this hosted runner to use KVM
+        run: |
+          sudo chgrp "$(id -g)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Exercise Android fonts, voucher QR decoding and print screens
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash "$GITHUB_WORKSPACE/pasofi-frontend/mobile/scripts/gradle-ci.sh" --no-daemon --max-workers=2 :app:connectedDebugAndroidTest
+      - name: Require every receipt and app identity test to run
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          required = {
+              "onesa.pasofi.AppIdentityTest.applicationIdMatchesProject",
+              "onesa.pasofi.netum.ReceiptRendererTest.aPaidReceiptRendersAs384DotsWithTextAndAScannableVoucher",
+              "onesa.pasofi.netum.ReceiptRendererTest.aTestReceiptHasNoVoucherCode",
+              "onesa.pasofi.netum.ReceiptPrintActivityTest.aMissingOrMalformedTicketOffersNoPrinterControls",
+              "onesa.pasofi.netum.ReceiptPrintActivityTest.theHeadingAndControlsStayClearOfTheSystemBars",
+              "onesa.pasofi.netum.ReceiptPrintActivityTest.aValidTicketShowsTheScanStepAndIsRemovedFromTheIntent",
+          }
+          results = Path("android/app/build/outputs/androidTest-results/connected")
+          passed = set()
+          for report in results.rglob("TEST-*.xml"):
+              suite = ET.parse(report).getroot()
+              for tag, count in (("skipped", "skipped"), ("failure", "failures"), ("error", "errors")):
+                  if int(suite.get(count, "0")) or suite.find(f".//{tag}") is not None:
+                      raise SystemExit(f"Android instrumentation reported {tag}")
+              for case in suite.iter("testcase"):
+                  passed.add(f"{case.attrib['classname']}.{case.attrib['name']}")
+          if required - passed:
+              raise SystemExit(f"Missing Android checks {sorted(required - passed)}")
+          print(f"Passed {len(passed)} Android instrumentation tests, including all required receipt checks")
+          PY
