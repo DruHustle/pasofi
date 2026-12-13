@@ -9,6 +9,7 @@ import {spawn} from 'node:child_process';
 import {randomInt,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {prepare} from './prepare.mjs';
+import {checkAccounting} from './lab-accounting.mjs';
 import {ipv4Number} from '../remote-access/validation.mjs';
 
 if(process.argv.length!==2)throw Error('Use run-lab.mjs without arguments');
@@ -178,7 +179,8 @@ try{
   const meteredSession = 'TRANSPORT-LAB';
   const timedSession = 'TRANSPORT-LAB-TIMED';
   const auth = `User-Name = "fixture_user_123456"\nUser-Password = "fixture_password_32_characters_safe"\nAcct-Session-Id = "${meteredSession}"\nMessage-Authenticator = 0x00000000000000000000000000000000\n`;
-  const packet=(nasName,authPort,kind,secret,input,target=serverIp)=>compose(['exec','-T',nasName==='nas-a'?'nas-a-packets':nasName,'/opt/bin/radclient','-x','-t','2','-r','1',`${target}:${authPort+(kind==='auth'?0:1)}`,kind,secret],{input,timeout:10000,allowFailure:true});
+  // A successful accounting probe must outwait the 3s REST deadline. Send each frame once.
+  const packet=(nasName,authPort,kind,secret,input,target=serverIp,timeoutSeconds=2)=>compose(['exec','-T',nasName==='nas-a'?'nas-a-packets':nasName,'/opt/bin/radclient','-x','-t',String(timeoutSeconds),'-r','1',`${target}:${authPort+(kind==='auth'?0:1)}`,kind,secret],{input,timeout:10000,allowFailure:true});
   stage='published UDP authentication from off-bridge NAS';let accepted;
   for(let attempt=0;attempt<20;attempt++){
     await requireRadiusRunning();
@@ -209,9 +211,10 @@ try{
   const withoutCertificate=await compose(['exec','-T','radius-api','node','--input-type=module','-e',"import https from 'node:https';import fs from 'node:fs';const r=https.get('https://radius-api:3443/',{ca:fs.readFileSync('/run/secrets/radius_ca'),minVersion:'TLSv1.3',timeout:2000},()=>process.exit(1));r.on('error',e=>{console.log(e.code);process.exit(e.code==='ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED'?0:1)});r.on('timeout',()=>process.exit(1));"],{allowFailure:true});assert.equal(withoutCertificate.code,0,withoutCertificate.stdout+withoutCertificate.stderr);
   stage='published UDP accounting response and denial';
   const accounting='Acct-Status-Type = Start\nAcct-Session-Id = "TRANSPORT-LAB"\n';
-  assert.match((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);
-  assert.doesNotMatch((await packet('nas-b',1812,'acct',secretB,accounting)).stdout,/Received Accounting-Response/);
+  checkAccounting(await packet('nas-a',1812,'acct',secretA,accounting,serverIp,5), 'metered Start');
+  checkAccounting(await packet('nas-b',1812,'acct',secretB,accounting), 'unapproved NAS', {denied: true});
   stage = 'published UDP time-only accounting';
+  const readEvents = async () => (await readFile(join(directory, 'events/events.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   const timedFrames = [
     {status: 'Start', inputOctets: 0, outputOctets: 0},
     {status: 'Interim-Update', inputOctets: 12345, outputOctets: 67890},
@@ -219,10 +222,11 @@ try{
   ];
   for (const {status, inputOctets, outputOctets} of timedFrames) {
     const input = `Acct-Status-Type = ${status}\nAcct-Session-Id = "${timedSession}"\nClass = ${timedClass}\nAcct-Input-Octets = ${inputOctets}\nAcct-Output-Octets = ${outputOctets}\n`;
-    const result = await packet('nas-a', 1812, 'acct', secretA, input);
-    assert.match(result.stdout, /Received Accounting-Response/, `${status} must be acknowledged for the time-only session`);
+    const result = await packet('nas-a', 1812, 'acct', secretA, input, serverIp, 5);
+    const recorded = (await readEvents()).filter(event => event.result === 'timed-accounting' && event.status === status).length;
+    checkAccounting(result, `time-only ${status}`, {recorded});
   }
-  const events=(await readFile(join(directory,'events/events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const events = await readEvents();
   assert.ok(events.some(e=>e.result==='pin-rejected'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_b'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_a'&&e.path==='/radius/accounting'));
   const timedEvents = events.filter(event => event.result === 'timed-accounting');
   assert.deepEqual(timedEvents, timedFrames.map(frame => ({result: 'timed-accounting', ...frame})));
@@ -230,7 +234,7 @@ try{
   stage='second-site accounting, credential and outage isolation';
   const packet02=(kind,secret,input)=>packet('nas-site02',1812,kind,secret,input,site02ServerIp);
   assert.match((await packet02('auth',site02Secret,auth)).stdout,/Received Access-Accept/);
-  assert.match((await packet02('acct',site02Secret,accounting)).stdout,/Received Accounting-Response/);
+  checkAccounting(await packet('nas-site02',1812,'acct',site02Secret,accounting,site02ServerIp,5), 'second-site Start');
   assert.doesNotMatch((await packet02('auth',secretA,auth)).stdout,/Received Access-Accept/);
   assert.doesNotMatch((await packet('nas-a',1812,'auth',site02Secret,auth)).stdout,/Received Access-Accept/);
   const site02Events=(await readFile(join(directory,'events-site02/events.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
@@ -249,7 +253,7 @@ try{
   const bind=await compose(['exec','-T','-e','PAMOFI_RADIUS_TUNNEL_IP=0.0.0.0','radius','/bin/sh','/opt/pamofi-radius/entrypoint.sh'],{allowFailure:true});assert.notEqual(bind.code,0);assert.match(bind.stderr+bind.stdout,/bind/i);
   await compose(['stop','radius-api']);
   assert.doesNotMatch((await packet('nas-a',1812,'auth',secretA,auth)).stdout,/Received Access-Accept/);
-  assert.doesNotMatch((await packet('nas-a',1812,'acct',secretA,accounting)).stdout,/Received Accounting-Response/);
+  checkAccounting(await packet('nas-a',1812,'acct',secretA,accounting), 'authority outage', {denied: true});
   assert.match((await packet02('auth',site02Secret,auth)).stdout,/Received Access-Accept/);
   console.log('Time-only transport fixture passed: finite Session-Timeout, no MikroTik byte-cap attributes, and correlated Start, Interim-Update and Stop. Metered Access-Accept retained both byte caps.');
   console.log('Production RADIUS transport lab passed: first- and second-site private UDP binds, preserved NAS source, independent secrets, mTLS authorities and accounting, HTTPS egress with host-source NAT, closed gates and fail-closed authority outages. This is synthetic transport evidence; real ledger behavior is covered separately by pasofi-radius/lab.');
