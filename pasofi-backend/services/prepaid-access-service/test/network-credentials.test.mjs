@@ -35,7 +35,7 @@ async function fixture(t,work){
    }
    if(sql.startsWith('SELECT id,allowance_type FROM purchase_entitlements')){
     assert.ok(sql.endsWith('FOR SHARE'));
-    assert.deepEqual(values,grant()?[grant().entitlement_id,customerId]:[customerId]);
+    assert.deepEqual(values,grant()?[grant().entitlement_id,customerId]:[customerId,siteId]);
     state.log.push(grant()?'bound-entitlement-lock':'entitlement-lock');
     return {rowCount:state.entitlement?1:0,rows:state.entitlement?[{id:entitlementId,allowance_type:state.allowanceType}]:[]};
    }
