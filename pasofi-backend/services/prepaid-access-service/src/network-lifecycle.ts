@@ -49,7 +49,7 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
       const version:AccessContractVersion=grant?grant.access_contract_version:requestedVersion;
       const entitlement=grant
         ?await client.query('SELECT id,allowance_type FROM purchase_entitlements WHERE id=$1 AND customer_id=$2 FOR SHARE',[grant.entitlement_id,customerId])
-        :await selectNetworkEntitlement(client,customerId);
+        :await selectNetworkEntitlement(client,customerId,selection.siteId);
       const eligibilityError=grant?'session_pending_or_active':'no_usable_entitlement';
       if(!entitlement.rowCount)throw new CredentialBoundaryError(eligibilityError);
       async function assertEligible(expiresAt?:string) {
