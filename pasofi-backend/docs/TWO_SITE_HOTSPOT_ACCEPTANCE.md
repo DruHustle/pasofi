@@ -16,3 +16,26 @@ Run only with the owner's authorization and a qualified private router/RADIUS tr
 Measure the intended simultaneous customer load and memory/uptime on the actual routers before assigning a capacity limit. Inspect and deliberately replace any old isolated pilot forwarding policy through a reviewed site-specific plan; never remove all pilot drops simply to obtain internet access.
 
 An isolated lab, a sales-site record or a redeemed voucher is not evidence of physical connectivity. Keep network access and native cookie capabilities disabled until their separate acceptance is complete.
+
+### Bench-only voucher issuance
+
+For a physical bench run, an authorized prepaid database operator can issue one
+site-bound test voucher per gateway after migration 048 and its runtime grants
+are deployed. Use the established protected operator environment for the prepaid
+database and voucher delivery keyring. The normal runtime role has read access
+only to the bench issuance register. The command requires an enabled physical
+site UUID, a stable issue UUID for this voucher and a new private file path.
+
+```sh
+node dist/issue-bench-voucher.js "$SITE_ID" "$ISSUE_ID" "$PRIVATE_OUTPUT_PATH"
+```
+
+Record the site and issue IDs in the private commissioning record. If delivery
+is interrupted, rerun with the same IDs and a new output path. The code can be
+redeemed once within two hours and grants 8 MiB for up to ten minutes from first
+activation. Issuance records the database login and time. The voucher creates
+no cash sale, stock debit, commission or invoice. Use a customer test session
+with no existing usable allowance, verify that the trial has expired, then
+check external traffic and matching NAS accounting. Keep the code out of logs.
+Retail payment, receipts, stock movement and cross-site use of a commercial
+allowance require separate acceptance.
