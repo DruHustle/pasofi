@@ -12,8 +12,8 @@ async function tx<T>(pool:Pool, fn:(client:PoolClient)=>Promise<T>):Promise<T> {
 }
 function normalized(value:string):string { return value.toUpperCase().replace(/[-\s]/g,''); }
 function digest(value:string):Buffer { return createHash('sha256').update(value).digest(); }
-function decrypt(row:{id:string;sale_id:string|null;ecocash_credit_id:string|null;key_id:string;code_iv:Buffer;code_cipher:Buffer;code_tag:Buffer},keys:DeliveryKeys):string {
- const source=row.sale_id ?? `ecocash:${row.ecocash_credit_id}`;
+function decrypt(row:{id:string;sale_id:string|null;ecocash_credit_id:string|null;bench_issue_id?:string|null;key_id:string;code_iv:Buffer;code_cipher:Buffer;code_tag:Buffer},keys:DeliveryKeys):string {
+ const source=row.sale_id ?? (row.bench_issue_id ? `bench:${row.bench_issue_id}` : `ecocash:${row.ecocash_credit_id}`);
  return unseal({keyId:row.key_id,iv:row.code_iv,cipher:row.code_cipher,tag:row.code_tag},keys,`${source}:${row.id}`);
 }
 /** Customer SMS text: the PasoFi brand and the published bundle name, never the versioned internal id. */
@@ -23,12 +23,25 @@ export function voucherSmsMessage(bundleId:string,code:string,demo=false){
 }
 function newCode(){return Array.from({length:16},()=>alphabet[randomInt(alphabet.length)]).join('');}
 function format(code:string){return code.match(/.{4}/g)!.join('-');}
-async function makeVoucher(client:PoolClient,source:{saleId:string}|{creditId:string},parentId:string|null,key:DeliveryKeys){
+async function makeVoucher(client:PoolClient,source:{saleId:string}|{creditId:string}|{benchId:string},parentId:string|null,key:DeliveryKeys){
   const saleId='saleId' in source?source.saleId:null, creditId='creditId' in source?source.creditId:null;
-  const code=newCode(), id=randomUUID(), encrypted=seal(code,key,`${saleId ?? `ecocash:${creditId}`}:${id}`);
-  await client.query(`INSERT INTO issued_vouchers (id,sale_id,parent_id,code_hash,code_cipher,code_iv,code_tag,key_id,state,ecocash_credit_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'valid',$9)`,[id,saleId,parentId,digest(code),encrypted.cipher,encrypted.iv,encrypted.tag,encrypted.keyId,creditId]);
+  const benchId='benchId' in source?source.benchId:null;
+ const origin=saleId ?? (benchId ? `bench:${benchId}` : `ecocash:${creditId}`);
+ const code=newCode(), id=randomUUID(), encrypted=seal(code,key,`${origin}:${id}`);
+  await client.query(`INSERT INTO issued_vouchers (id,sale_id,parent_id,code_hash,code_cipher,code_iv,code_tag,key_id,state,ecocash_credit_id,bench_issue_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'valid',$9,$10)`,[id,saleId,parentId,digest(code),encrypted.cipher,encrypted.iv,encrypted.tag,encrypted.keyId,creditId,benchId]);
   return {id,code:format(code)};
+}
+// Operator CLI only. Repeating an issue ID recovers the same voucher.
+export async function issueBenchVoucher(pool:Pool, id:string, siteId:string, keys:DeliveryKeys) {
+ return tx(pool,async client=>{
+  await client.query('INSERT INTO bench_voucher_issues(id,site_id) SELECT $1,id FROM sales_locations WHERE id=$2 AND enabled AND kind=\'physical\' ON CONFLICT(id) DO NOTHING',[id,siteId]);
+  const issue=(await client.query("SELECT site_id,issued_at + interval '2 hours' > clock_timestamp() AS usable FROM bench_voucher_issues WHERE id=$1 FOR UPDATE",[id])).rows[0];
+  if(!issue || issue.site_id!==siteId || !issue.usable)throw new VoucherError('bench_issue_unavailable');
+  const prior=(await client.query('SELECT * FROM issued_vouchers WHERE bench_issue_id=$1',[id])).rows[0];
+  if(prior && prior.state!=='valid')throw new VoucherError('bench_issue_used');
+  return prior ? format(decrypt(prior,keys)) : (await makeVoucher(client,{benchId:id},null,keys)).code;
+ });
 }
 // The credit writer holds the credit lock and writes its delivery event in the same transaction.
 export async function createEcoCashVoucher(client:PoolClient,creditId:string,keys:DeliveryKeys):Promise<string>{
@@ -138,6 +151,11 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
       c.paid_at AS sold_at,c.start_by,c.start_by>=clock_timestamp() AS usable
       FROM issued_vouchers v JOIN ecocash_credits c ON c.id=v.ecocash_credit_id WHERE c.id=$1 AND v.code_hash=$2 FOR UPDATE OF v`,[credit.id,codeHash])).rows[0];
   }
+  if(!v) v=(await client.query(`SELECT v.*, 'bench-qa'::text AS bundle_id, 'metered' AS allowance_type,
+      '8388608' AS allowance, 600 AS validity_seconds, b.issued_at AS sold_at,
+      b.issued_at + interval '2 hours' AS start_by, b.issued_at + interval '2 hours' > clock_timestamp() AS usable
+      FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
+      WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash])).rows[0];
   if(!v)throw new VoucherError('invalid_or_used');
   if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
   if(v.paired_customer_id&&v.paired_customer_id!==customerId)throw new VoucherError('invalid_or_used');
