@@ -37,6 +37,7 @@
     "paid_invoices": ["SELECT", "INSERT"],
     "invoice_delivery_intents": ["SELECT", "INSERT"],
     "invoice_deliveries": ["SELECT", "INSERT"],
+    "bench_voucher_issues": ["SELECT"],
     "issued_vouchers": ["SELECT", "INSERT", "UPDATE"],
     "event_outbox": ["SELECT", "INSERT", "UPDATE"],
     "outbox_replay_audit": ["SELECT", "INSERT"],

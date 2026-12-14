@@ -18,9 +18,11 @@ const canStartSession = `e.revoked_at IS NULL AND ${allowanceAvailable} AND
   ((e.activated_at IS NULL AND e.start_by>=statement_timestamp() AND e.validity_seconds>=31)
     OR e.activated_at+make_interval(secs=>e.validity_seconds)>=statement_timestamp()+interval '31 seconds')`;
 
-export function selectNetworkEntitlement(client:PoolClient, customerId:string) {
+export function selectNetworkEntitlement(client:PoolClient, customerId:string, siteId:string) {
   return client.query(`SELECT id,allowance_type FROM purchase_entitlements e WHERE e.customer_id=$1 AND ${networkSource} AND ${canStartSession}
-    ORDER BY (e.activated_at IS NULL),e.purchased_at,e.id LIMIT 1 FOR SHARE`,[customerId]);
+    AND NOT EXISTS(SELECT 1 FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
+      WHERE v.id=e.source_voucher_id AND b.site_id<>$2::uuid)
+    ORDER BY (e.activated_at IS NULL),e.purchased_at,e.id LIMIT 1 FOR SHARE`,[customerId,siteId]);
 }
 export class GrantError extends Error { constructor(public readonly code: string) { super(code); } }
 // Check the next entitlement after normal FIFO selection. Legacy requests must
@@ -85,7 +87,7 @@ export async function issueGrant(pool:Pool, customerId:string, siteId:string, na
     }
     const existing=await client.query("SELECT id FROM access_grants WHERE customer_id=$1 AND state <> 'closed'",[customerId]);
     if(existing.rowCount) throw new GrantError('session_pending_or_active');
-    const chosen=await selectNetworkEntitlement(client,customerId);
+    const chosen=await selectNetworkEntitlement(client,customerId,siteId);
     if(!chosen.rowCount) throw new GrantError('no_usable_entitlement');
     requireNetworkAllowance(chosen.rows[0].allowance_type,version,siteId);
     // Recheck on a fresh statement clock after acquiring the entitlement lock.
