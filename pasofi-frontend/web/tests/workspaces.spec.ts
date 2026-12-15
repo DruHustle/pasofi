@@ -355,6 +355,40 @@ test('administrator can refresh, view and clear reported hotspot connections', a
   await expect(connections.getByText('No open hotspot connections have been reported.')).toBeVisible();
 });
 
+test('administrator reviews exact over-quota router counters while the customer charge remains capped', async ({ page }) => {
+  let submissions = 0;
+  await mock(page, async (route, path) => {
+    if (path === '/api/staff/session') { await json(route, staff('admin')); return true; }
+    if (path === '/api/admin/network/connections') { await json(route, {connections:[],truncated:false}); return true; }
+    if (path === '/api/admin/network/reviews') {
+      const at = new Date().toISOString();
+      await json(route, {reviews:[{id:saleId,customerId,siteId,nasId,state:'uncertain',version:'3',
+        uploadHigh:'1000000',downloadHigh:'7388896',chargedBytes:'8388608',reservedBytes:'8388608',
+        absentVerifiedAt:at,credentialFencedAt:at,reason:'usage_requires_reconciliation',accountingAnomaly:true}],hasMore:false});
+      return true;
+    }
+    if (path === `/api/admin/network/reviews/${saleId}/resolve`) {
+      submissions++;
+      expect(route.request().postDataJSON()).toMatchObject({expectedVersion:'3',finalUpload:'1000000',finalDownload:'7388896'});
+      await json(route,{state:'closed',grantId:saleId,chargedBytes:'8388608',additionalBytes:'0',replayed:false});
+      return true;
+    }
+    return false;
+  });
+  await page.goto('/admin');
+  await page.getByRole('button',{name:'Wi-Fi sessions',exact:true}).click();
+  await page.getByRole('button',{name:'Review final accounting'}).click();
+  await expect(page.getByText(/maximum customer charge is 8388608 bytes/)).toBeVisible();
+  await page.getByLabel('Verified final upload bytes').fill('1000000');
+  await page.getByLabel('Verified final download bytes').fill('7388896');
+  await page.getByLabel('Evidence reference',{exact:true}).fill('Local test evidence');
+  await page.getByLabel('Resolution reason').fill('Compared both final counters.');
+  await page.getByRole('checkbox').check();
+  await page.getByRole('button',{name:'Resolve using verified final counts'}).click();
+  await expect(page.getByText(/Review closed with 8388608 cumulative bytes charged/)).toBeVisible();
+  expect(submissions).toBe(1);
+});
+
 test('administrator approval uses the reviewed version and allocation excludes unpublished bundles', async ({ page }) => {
   let applicant = staff('agent', 'pending', agentId); let allocation: unknown, decision: unknown;
   await mock(page, async (route, path, method) => {
