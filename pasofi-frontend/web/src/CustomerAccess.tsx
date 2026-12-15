@@ -667,7 +667,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {checkoutPending && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>Your checkout is saved</strong><small>Check its status before starting another payment.</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && <>
-      {owner && <LiveUsage usage={usage} onBuyData={buyData} />}
+      {owner && <LiveUsage usage={usage} onBuyData={buyData} onConnect={capabilities.networkAccess ? () => selectTab('wifi') : undefined} />}
       {owner && capabilities.vouchers && <div className="customer-shortcuts">
         <button className="secondary" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" />Redeem a voucher</button>
       </div>}
