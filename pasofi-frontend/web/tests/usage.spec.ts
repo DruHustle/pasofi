@@ -394,7 +394,7 @@ test('queued data keeps the full percentage inside the ring and leads to hotspot
   await page.goto('/');
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   const action = page.getByRole('button', { name: 'Connect to a hotspot', exact: true });
-  await expect(page.getByTestId('usage-connection-status')).toHaveText('Not connected');
+  await expect(page.getByTestId('usage-connection-status')).toHaveText('Ready to connect');
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
   await expect(action).toBeVisible();
 
