@@ -696,7 +696,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </p> : (tab === 'purchase' && capabilities.paymentCheckout || tab === 'receipt' && agentPurchaseAvailable) ? <p className="notice customer-session-notice">
       You can buy without signing in. PasoFi saves the purchase in this browser. Save your recovery key to use it on another device. <button className="text-button" onClick={recovered}>Recover an existing account</button>
     </p> : (tab === 'access' || tab === 'wifi' || tab === 'history') && <p className="customer-signin-alt">Bought before without an account? <button className="text-button" onClick={recovered}>Recover an existing account</button></p>)}
-    {recoveryReminder && owner && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep access to your bundle.</strong><p>Save your account reference and recovery key before changing devices or clearing this browser.</p><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Review recovery details</button></aside>}
+    {recoveryReminder && owner && guestSession && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep access to your bundle.</strong><p>Save your account reference and recovery key before changing devices or clearing this browser.</p><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Review recovery details</button></aside>}
     {showPurchaseOptions && <>
       {catalogueLoading && <p role="status">Loading purchase options…</p>}
       {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
@@ -739,6 +739,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           </div>
           <p id="customer-voucher-help" className="customer-voucher-help">Use the code on your agent receipt or SMS. {owner && !guestSession ? 'The bundle is added to your account.' : 'The bundle is saved in this browser.'} Its time starts when you first connect.</p>
         </form>}
+      {capabilities.vouchers && !loading && !memberSignInRequired && (owner
+        ? <p className="customer-signin-alt">Already redeemed here? <button className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>
+        : <p className="customer-signin-alt">Already redeemed in the Wi-Fi welcome window or another browser? Sign in to the same account, or use your saved guest recovery details. <button className="text-button" onClick={recovered}>Recover an existing account</button></p>)}
       {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
     </section>}
