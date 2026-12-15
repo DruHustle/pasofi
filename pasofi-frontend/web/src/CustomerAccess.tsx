@@ -739,13 +739,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           </div>
           <p id="customer-voucher-help" className="customer-voucher-help">Use the code on your agent receipt or SMS. {owner && !guestSession ? 'The bundle is added to your account.' : 'The bundle is saved in this browser.'} Its time starts when you first connect.</p>
         </form>}
-      {capabilities.vouchers && !loading && !memberSignInRequired && <div className="customer-signin-alt">
-        {owner && <p>Already redeemed here? <button className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
-        {(!owner || guestSession) && <p>Redeemed in another browser or the Wi-Fi welcome window? {guestSession ? 'You can switch to the guest account where you redeemed it using its saved reference and recovery key.' : 'Sign in to the same account, or use your saved guest recovery details.'} <button className="text-button" onClick={recovered}>Recover an existing account</button></p>}
-      </div>}
       {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
     </section>}
+    {tab === 'voucher' && !upgradeRequired && capabilities.vouchers && !loading && !memberSignInRequired && <div className="customer-signin-alt">
+        {owner && <p>Already redeemed here? <button className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
+        {(!owner || guestSession) && <p>Redeemed in another browser or the Wi-Fi welcome window? {guestSession ? 'You can switch to the guest account where you redeemed it using its saved reference and recovery key.' : 'Sign in to the same account, or use your saved guest recovery details.'} <button className="text-button" onClick={recovered}>Recover an existing account</button></p>}
+      </div>}
 
     {tab === 'receipt' && !upgradeRequired && <div className={agentPurchaseAvailable ? 'customer-checkout-layout' : undefined}><section className="workspace-card customer-agent-checkout">
       {agentPurchaseAvailable && <><div className="eyebrow">CASH, MADE SIMPLE</div><h3>Receive a private agent receipt</h3><p>Get a code, show it to an authorized agent and pay the exact cash price. Your voucher appears here, so keep this page open.</p></>}
