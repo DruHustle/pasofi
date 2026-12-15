@@ -102,7 +102,6 @@ export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: Retu
   const statusText = status === 'upgrade' ? 'Update PasoFi to view these bundles. Your purchases are safe.' : status === 'offline' ? 'Offline · showing the last confirmed balance' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? 'Update delayed · showing the last confirmed balance' : status === 'ready' ? 'Updates automatically every 5 seconds' : 'Checking your data balance…';
   const session = snapshot?.session;
   const connected = fresh && snapshot?.connectivity === 'recent_accounting' && session?.state === 'active' && session.connected && !session.disconnectRequested && !snapshot.hold.active;
-  const connectionText = !fresh ? 'Status unverified' : snapshot?.hold.active || snapshot?.connectivity === 'uncertain' || snapshot?.connectivity === 'held' ? 'Needs review' : session?.disconnectRequested ? 'Disconnect pending' : connected ? 'Connected' : snapshot?.connectivity === 'stale' ? 'Router update delayed' : session ? 'Sign-in pending' : 'Not connected';
   // Bundle validity comes from the entitlement, never the shorter session-grant deadline.
   // Anchor the countdown to the server snapshot plus monotonic age, avoiding device clock skew.
   const verifiedNow = snapshot ? Date.parse(snapshot.asOf) + (ageSeconds ?? 0) * 1000 : 0;
@@ -119,6 +118,7 @@ export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: Retu
   const usable = snapshot?.contractVersion === 2 ? snapshot.hasUsableAllowance : snapshot && BigInt(snapshot.totals.remainingBytes) > 0n;
   const connectNext = onConnect && hasQueued && usable && fresh && snapshot?.connectivity === 'none' && !session && !snapshot.hold.active;
   const primaryAction = connectNext ? onConnect : onBuyData;
+  const connectionText = !fresh ? 'Status unverified' : snapshot?.hold.active || snapshot?.connectivity === 'uncertain' || snapshot?.connectivity === 'held' ? 'Needs review' : session?.disconnectRequested ? 'Disconnect pending' : connected ? 'Connected' : snapshot?.connectivity === 'stale' ? 'Router update delayed' : session ? 'Sign-in pending' : connectNext ? 'Ready to connect' : 'Not connected';
   // No bundle at all: a ring, meter and breakdown of zeros says nothing a new customer can use.
   const empty = !!snapshot && !hasTimed && snapshot.totals.bundleCount === 0 && BigInt(snapshot.totals.usedBytes) === 0n;
   const showMetered = !!snapshot && !empty && (!hasTimed || snapshot.totals.bundleCount > 0);
