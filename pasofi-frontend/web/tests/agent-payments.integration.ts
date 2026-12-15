@@ -94,7 +94,8 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   await login(adminPage,admin,baseURL!);await expect(adminPage.getByRole('heading',{name:'Administration',exact:true})).toBeVisible();
   const allocation=await adminPage.request.post(new URL('/api/admin/inventory/allocations',baseURL).href,{headers:{origin:baseURL!,'Idempotency-Key':randomUUID()},data:{agentId:agent.staffId,siteId:site,bundleId:'flex',quantity:3,reason:'Owned isolated digital payment browser fixture'}});
   expect(allocation.status()).toBe(201);
-  await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Your sites and sales'})).toBeVisible();
+  await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Sales counter'})).toBeVisible();
+  await agentPage.getByRole('link', { name: 'Card & wallet', exact: true }).click();
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
   // A syntactically valid but unowned reference must still be refused.
   const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
