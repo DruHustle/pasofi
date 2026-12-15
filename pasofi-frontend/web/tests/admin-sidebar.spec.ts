@@ -160,33 +160,40 @@ for (const width of [1280, 390]) test(`cash drawers and refunds are independent 
 
 test('drawers distinguish the first load, failed refresh, access loss and confirmed empty result', async ({ page }) => {
   await openAdmin(page);
-  const pending: Route[] = [];
-  await page.route('**/api/staff/cash-shifts*', route => { pending.push(route); });
+  let response: { body: unknown; status: number } = {
+    body: { shifts:[{...shift,id:'f0000004-bbbb-4bbb-8bbb-bbbbbbbbbbbb',siteId:site.id}], currencies:['USD'], nextCursor:null }, status:200,
+  };
+  let allowRead!: () => void;
+  const holdRead = () => new Promise<void>(resolve => { allowRead = resolve; });
+  let gate = holdRead();
+  await page.route('**/api/staff/cash-shifts*', async route => {
+    const { body, status } = response;
+    await gate;
+    await json(route, body, status);
+  });
   const nav = page.locator('#admin-nav');
   await nav.getByRole('button', { name:'Cash drawers', exact:true }).click();
   const refresh = page.getByRole('button', { name:'Refresh shifts' });
   const empty = page.getByText('No cash shifts recorded.', {exact:false});
   const populated = page.getByRole('row', { name:/Example site/ });
-  const nextRead = async () => {
-    await expect.poll(() => pending.length).toBe(1);
-    return pending.shift()!;
-  };
   await expect(page.getByText('Loading cash shifts…')).toBeVisible();
   await expect(empty).toHaveCount(0);
-  await json(await nextRead(), {shifts:[{...shift,id:'f0000004-bbbb-4bbb-8bbb-bbbbbbbbbbbb',siteId:site.id}],currencies:['USD'],nextCursor:null});
+  allowRead();
   await expect(populated).toBeVisible();
+  response = { body:{error:'service_unavailable'}, status:503 };
+  gate = holdRead();
   await refresh.click();
   await expect(page.getByText('Refreshing cash shifts…')).toBeVisible();
   await expect(populated).toBeVisible();
-  await json(await nextRead(), {error:'service_unavailable'}, 503);
+  allowRead();
   await expect(page.getByText('Showing the last confirmed records.', { exact:false })).toBeVisible();
   await expect(populated).toBeVisible();
+  response = { body:{error:'forbidden'}, status:403 };
   await refresh.click();
-  await json(await nextRead(), {error:'forbidden'}, 403);
   await expect(populated).toHaveCount(0);
   await expect(empty).toHaveCount(0);
   await expect(page.getByText('Cash shifts are unavailable.', {exact:false})).toBeVisible();
+  response = { body:{shifts:[],currencies:['USD'],nextCursor:null}, status:200 };
   await refresh.click();
-  await json(await nextRead(), {shifts:[],currencies:['USD'],nextCursor:null});
   await expect(empty).toBeVisible();
 });
