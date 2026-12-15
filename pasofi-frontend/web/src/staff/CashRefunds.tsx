@@ -4,7 +4,7 @@ import {api,ApiError} from '../api';
 import {type Staff,cashListUrl,finishMutation,localDate,messageFor,money,mutationIntent} from '../business';
 type Refund={id:string;saleId:string;siteName:string;bundleId:string;amountMinor:number;currency:string;reason:string;state:'requested'|'approved'|'rejected'|'paying'|'paid';requestedAt:string;decisionNote:string|null;auditHead:string;events:{sequence:number;state:string;actorId:string;recordedAt:string;hash:string}[]};
 type Draft={path:string;body:Record<string,unknown>};
-export default function CashRefunds({staff}:{staff:Staff}) {
+export default function CashRefunds({staff,title="Cash refunds and voucher voids",headingRef}:{staff:Staff;title?:string;headingRef?:React.Ref<HTMLHeadingElement>}) {
  const [refunds,setRefunds]=useState<Refund[]>([]),[saleId,setSaleId]=useState(''),[reason,setReason]=useState('');
  const [selected,setSelected]=useState<Refund|null>(null),[action,setAction]=useState<'approved'|'rejected'|'prepare'|'payout'>('approved');
  const [draft,setDraft]=useState<Draft|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -49,7 +49,7 @@ export default function CashRefunds({staff}:{staff:Staff}) {
    if(live.current)setMessage(messageFor(error,'The refund result is unconfirmed. Retry the saved request; do not return cash twice.'));
   }finally{if(live.current)setBusy(false);}
  }
- return <section className="workspace-card"><div className="workspace-section-head"><div><h3>Cash refunds and voucher voids</h3><p>A separate administrator approves withdrawal of unused access. Reserve the refund against an open shift before returning cash, then confirm the actual return once.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh refunds</button></div>
+ return <section className="workspace-card"><div className="workspace-section-head"><div><h3 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</h3><p>{staff.role === 'admin' ? 'Review requests to withdraw unused vouchers. The agent records the cash return after approval.' : 'A separate administrator approves withdrawal of unused access. Reserve the refund against an open shift before returning cash, then confirm the actual return once.'}</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh refunds</button></div>
   {message&&<p className="feedback" role="status">{message}</p>}
   {(staff.role==='agent'||selected||draft)&&<form className="form-grid" onSubmit={submit}>
    <h4>{draft?'Recover saved refund request':selected?action==='prepare'?'Prepare cash return':action==='payout'?'Record cash returned':`${action==='approved'?'Approve':'Reject'} refund`:'Request a refund'}</h4>

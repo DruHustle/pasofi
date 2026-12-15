@@ -11,20 +11,26 @@
 .cashier-options { margin: .25rem 0 1rem; }
 .cashier-tasks + .workspace-card { margin-top: 1rem; }
 @media (max-width: 600px) {
-  .agent-workspace .cashier-records { overflow: visible; border: 0; }
-  .agent-workspace .cashier-records table, .agent-workspace .cashier-records tbody { display: block; }
-  .agent-workspace .cashier-records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .agent-workspace .cashier-records tr { display: block; border: 1px solid #d1dfd8; border-radius: .5rem; padding: .75rem; margin: .65rem 0; }
-  .agent-workspace .cashier-records td { display: block; border: 0; padding: .3rem 0; overflow-wrap: anywhere; }
-  .agent-workspace .cashier-records td::before { content: attr(data-label); display: block; font-size: .75rem; font-weight: 700; color: #36564a; }
-  .agent-workspace .cashier-records td:empty { display: none; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records { overflow: visible; border: 0; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records table, :is(.agent-workspace, .admin-workspace) .cashier-records tbody { display: block; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.agent-workspace, .admin-workspace) .cashier-records tr { display: block; border: 1px solid #d1dfd8; border-radius: .5rem; padding: .75rem; margin: .65rem 0; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records td { display: block; border: 0; padding: .3rem 0; overflow-wrap: anywhere; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records td::before { content: attr(data-label); display: block; font-size: .75rem; font-weight: 700; color: #36564a; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records td:empty { display: none; }
 }
 
 .cashier-shift-details { margin-top: .4rem; }
 .cashier-shift-details summary { cursor: pointer; color: #17594d; line-height: 1.6; padding: .35rem 0; }
 @media (max-width: 600px) {
-  .agent-workspace .cashier-records td[data-label="Shift"]::before,
-  .agent-workspace .cashier-records td[data-label="Action"]::before { display: none; }
+  :is(.agent-workspace, .admin-workspace) .cashier-records td[data-label="Shift"]::before,
+  :is(.agent-workspace, .admin-workspace) .cashier-records td[data-label="Action"]::before { display: none; }
+}
+
+.drawer-mobile-details { display: none; }
+@media (max-width: 600px) {
+  .admin-workspace .cashier-records .drawer-wide-detail { display: none; }
+  .admin-workspace .drawer-mobile-details { display: block; }
 }
 
 @media (max-width: 600px) {
