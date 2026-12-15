@@ -1204,7 +1204,7 @@ test('cancelling a staff sign-in leaves a customer account signed in', async ({ 
   await expect(accountButton(page)).toHaveAttribute('data-session', 'member');
 });
 
-for (const width of [320, 1280]) test(`cashier task navigation preserves work at ${width}px`, async ({ page }, info) => {
+for (const width of [320, 390, 1280]) test(`cashier task navigation preserves work at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 850 });
   await mock(page, async (route, path) => {
     if (path === '/api/staff/session') { await json(route, staff()); return true; }
@@ -1238,7 +1238,7 @@ for (const width of [320, 1280]) test(`cashier task navigation preserves work at
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await nav.getByRole('link', { name: 'Sell' }).click();
   await page.getByLabel('Customer pairing code').fill('');
-  if (width === 320) {
+  if (width <= 390) {
     await nav.getByRole('link', {name: 'Cash drawer'}).click();
     await expect(page.getByRole('button', {name: 'Count and close'})).toBeVisible();
     const row = page.getByRole('row').filter({has: page.getByRole('button', {name: 'Count and close'})});
@@ -1249,5 +1249,8 @@ for (const width of [320, 1280]) test(`cashier task navigation preserves work at
     await expect(reference).toBeVisible();
     await row.locator('summary').click();
   }
-  await page.locator('.agent-workspace').screenshot({ path: info.outputPath(`cashier-sell-${width}.png`) });
+  const heading=page.getByRole('heading', {name:'Sales counter'});
+  await heading.click();
+  await heading.evaluate(element=>window.scrollTo({top:window.scrollY+element.getBoundingClientRect().top-100,behavior:'instant'}));
+  await page.screenshot({path:info.outputPath(`cashier-sell-${width}.png`)});
 });
