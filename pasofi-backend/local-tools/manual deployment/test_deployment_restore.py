@@ -161,19 +161,22 @@ class ExactRestoreTests(unittest.TestCase):
         network = {'Id': 'f' * 64, 'Name': 'pamofi-production_stripe_egress',
                    'Labels': {'eu.onesa.product': 'pasofi'},
                    'IPAM': {'Config': [{'Subnet': '10.245.244.0/28'}]}}
-        docker.existing_networks = [network]
+        docker.existing_networks = [network, *[
+            {'Id': marker * 64, 'Name': name, 'IPAM': {'Config': [{'Subnet': subnet}]}}
+            for marker, name, subnet in [('a', 'site02_transport', '10.245.246.0/28'),
+                                         ('b', 'site02_ingress', '10.245.246.16/28')]]]
         original = json.dumps(docker.existing_networks, sort_keys=True)
         docker.route = [{'dst': '10.245.244.0/28', 'dev': 'stripe-example0'}]
         result = self.invoke(docker)
         self.assertEqual(result['status'], 'passed')
         create = next(argv for argv in docker.calls if argv[:3] == ['docker', 'network', 'create'])
-        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')
+        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.240/28')
         self.assertEqual(json.dumps(docker.existing_networks, sort_keys=True), original)
         self.assertFalse(any(identifier == network['Id'] for _, identifier in docker.removed))
         self.assertTrue(all(not rows for rows in docker.resources.values()))
 
     def test_designated_restore_overlaps_stop_before_creation(self):
-        for subnet in ('10.245.246.0/24', '10.245.246.16/28', '10.245.244.0/22'):
+        for subnet in ('10.245.246.0/24', '10.245.246.240/28', '10.245.246.248/29', '10.245.244.0/22'):
             for source in ('network', 'route'):
                 with self.subTest(subnet=subnet, source=source):
                     docker = DockerBoundary()

@@ -13,8 +13,8 @@ import secrets
 import time
 
 DATABASES = ('pamofi_identity', 'pamofi_prepaid_access', 'pamofi_network', 'pamofi_notification', 'pamofi_assistant')
-# Keep aligned with the monthly drill, outside the live payment egress range.
-SUBNET = '10.245.246.0/24'
+# Use the upper end of the designated drill range, separate from site02 RADIUS.
+SUBNET = '10.245.246.240/28'
 PURPOSE = 'automatic-deployment-restore'
 ROOT = '/home/ubuntu/pamofi/production'
 PGDATA = '/var/lib/postgresql/data/pgdata'
