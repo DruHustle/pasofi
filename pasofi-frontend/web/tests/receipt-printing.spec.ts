@@ -304,6 +304,7 @@ test('per-sale opt-in queues an Epson job only after payment and leaves the brow
 test('printer setup defaults off and a test receipt contains no voucher', async ({ page }) => {
   const state = await setup(page, {}, { printer: false });
   await page.goto('/admin');
+  await page.getByRole('link', { name: 'Sales & receipts', exact: true }).click();
   await page.getByText('Printer settings', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).not.toBeChecked();
