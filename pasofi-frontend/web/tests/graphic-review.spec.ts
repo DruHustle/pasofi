@@ -48,7 +48,7 @@ test('customer usage metadata remains readable on the vivid blue surface, includ
   await fixture(page, true); await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/');
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  const selectors = ['.usage-card-top .eyebrow', '.usage-freshness', '.usage-meter-label', '.usage-validity dt', '.usage-validity small', '.usage-allowances dt', '.usage-allowances small', '.usage-ring span', '.usage-explanation summary', '.usage-refresh', '.usage-connection-pill'];
+  const selectors = ['.usage-card-top .eyebrow', '.usage-freshness', '.usage-meter-label', '.usage-validity dt', '.usage-validity small', '.usage-allowances dt', '.usage-allowances small', '.usage-ring-label', '.usage-explanation summary', '.usage-refresh', '.usage-connection-pill'];
   async function checkContrast(selector: string) {
     const element = page.locator(`.premium-usage ${selector}`).first(); await expect(element).toBeVisible();
     const ratio = await element.evaluate(node => {
