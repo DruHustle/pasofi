@@ -1,5 +1,6 @@
 import { allowanceDataLabel, type CamelAllowanceTerms } from '../business';
 import { planName } from '../planName';
+import './cashier.css';
 import CashRefunds from './CashRefunds';
 import CashShifts from './CashShifts';
 import AgentDigitalSales from './AgentDigitalSales';
@@ -32,7 +33,48 @@ function invalidDelivery(payload: SalePayload): string | null {
   if (smsDelivery(payload.delivery) && !/^263[0-9]{9}$/.test(normalizedPhone(payload.phone ?? ''))) return 'Enter a valid Zimbabwe number, for example +263 77 123 4567 or 077 123 4567.';
   return null;
 }
+const tasks = ['sell', 'card', 'stock', 'drawer', 'refunds', 'receipts'] as const;
+type Task = typeof tasks[number];
+function taskUrl(task: Task) {
+  const url = new URL(location.href);
+  url.searchParams.set('staffTask', task);
+  return url.pathname + url.search + url.hash;
+}
+function initialTask(staffId: string): Task {
+  const requested = new URLSearchParams(location.search).get('staffTask');
+  const task = tasks.find(value => value === requested);
+  if (task) return task;
+  try {
+    const key = 'pamofi.operation:staff:' + staffId + ':';
+    if (sessionStorage.getItem(key + 'cash-shift')) return 'drawer';
+    if (sessionStorage.getItem(key + 'sale')) return 'sell';
+    if (sessionStorage.getItem(key + 'cash-refund')) return 'refunds';
+    if (sessionStorage.getItem(key + 'agent-checkout')) return 'card';
+  } catch { /* Browsers can deny tab storage. */ }
+  return 'sell';
+}
 export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
+  const [task, setTask] = useState<Task>(() => initialTask(staff.staffId));
+  const cardAvailable = !!(capabilities?.agentDigitalSales || capabilities?.agentCheckoutRecovery);
+  const activeTask = task === 'card' && capabilities && !cardAvailable ? 'sell' : task;
+  const section = activeTask === 'refunds' ? 'drawer' : activeTask === 'stock' || activeTask === 'card' ? 'sell' : activeTask;
+  function navigate(next: Task) {
+    if (task === next) return;
+    history.pushState(history.state, '', taskUrl(next));
+    setTask(next);
+  }
+  useEffect(() => {
+    const sync = () => setTask(initialTask(staff.staffId));
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, [staff.staffId]);
+  function taskLink(next: Task, label: string, current: boolean) {
+    return <a href={taskUrl(next)} aria-current={current ? 'page' : undefined} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigate(next);
+    }}>{label}</a>;
+  }
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [sales, setSales] = useState<Sale[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
@@ -48,6 +90,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const receiptRequest = useRef(0);
   const receiptHeading = useRef<HTMLHeadingElement>(null);
   const receiptId = receipt?.sale.id;
+  useEffect(() => { hideReceipt(); setDeliverySale(null); setPrintNotice(''); }, [task]);
   useEffect(() => { if (receiptId) receiptHeading.current?.focus(); }, [receiptId]);
   const printChanged = () => setPrintVersion(value => value + 1);
   function freshInvoiceDelivery(): InvoiceDelivery { return delivery === 'paper' ? { channel: 'download' } : defaultInvoiceDelivery(capabilities); }
@@ -244,9 +287,19 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     && !!receipt.voucher.code && receipt.sale.payment?.method === 'cash'
     && receipt.sale.payment.evidence === 'agent_attestation' && !!receipt.sale.payment.confirmedAt
     && receipt.sale.payment.receivedMinor === receipt.sale.priceMinor && receipt.sale.payment.currency === receipt.sale.currency;
-  return <div className="agent-workspace"><div className="workspace-section-head"><div><h3>Your sites and sales</h3><p>You can sell at any active site: choose the site you are at for each shift and sale. Open a cash shift before receiving cash; use a customer payment link for card and wallet sales below.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
+  return <div className="agent-workspace">
+    <div className="workspace-section-head"><h3>Sales counter</h3><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
+    <nav className="cashier-tasks" aria-label="Counter tasks">
+      {taskLink('sell','Sell',section === 'sell')}{taskLink('drawer','Cash drawer',section === 'drawer')}{taskLink('receipts','Sales & receipts',section === 'receipts')}
+    </nav>
+    {section === 'sell' && <nav className="cashier-options" aria-label="Sale options">
+      {taskLink('sell','Cash sale',activeTask === 'sell')}{cardAvailable && taskLink('card','Card & wallet',activeTask === 'card')}{taskLink('stock','Stock',activeTask === 'stock')}
+    </nav>}
+    {section === 'drawer' && <nav className="cashier-options" aria-label="Drawer options">
+      {taskLink('drawer','Shifts',activeTask === 'drawer')}{taskLink('refunds','Refunds',activeTask === 'refunds')}
+    </nav>}
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
-    {loaded && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
+    {loaded && <div hidden={activeTask !== 'sell'}><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
       {!capabilities?.staffSales && <p className="notice">Voucher sales are not enabled in this environment.</p>}
       {!!capabilities?.staffSales && !pending && !siteCashApproved && <p className="notice">
         {siteId ? 'Cash sales are paused at this location. Choose an approved selling location.' : 'Choose the location where you’re selling.'}
@@ -279,10 +332,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
             onChange={event => setPrintOnConfirmation(event.target.checked)} />Queue receipt print after this sale</label>}
         <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference)))}>{pending ? 'Retry saved sale safely' : capabilities?.demo ? 'Confirm demo sale' : 'Confirm cash and issue voucher'}</button>
       </form>
-    </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{planName(item.bundleId)}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
-    {loaded && <AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} />}
-    <CashShifts staff={staff} selling={!!capabilities?.staffSales} />
-    <CashRefunds staff={staff} />
+    </section></div>}
+    {loaded && <div hidden={activeTask !== 'stock'}><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{planName(item.bundleId)}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
+    <div hidden={activeTask !== 'card'}>{loaded && <AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} />}</div>
+    <div hidden={activeTask !== 'drawer'}><CashShifts staff={staff} selling={!!capabilities?.staffSales} /></div>
+    <div hidden={activeTask !== 'refunds'}><CashRefunds staff={staff} /></div>
     {printNotice && <p className="feedback" role="status">{printNotice}</p>}
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Private customer receipt</h3><button className="secondary" onClick={() => { hideReceipt(); setPrintNotice(''); }}>Hide receipt</button></div>
@@ -304,13 +358,13 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         receipt={receipt} staff={staff} verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />}
     </section>}
-    {loaded && capabilities?.receiptPrinting && <details className="workspace-card printer-settings" onToggle={event => setPrinterSettingsOpen(event.currentTarget.open)}>
+    <div hidden={activeTask !== 'receipts'}>{loaded && capabilities?.receiptPrinting && <details className="workspace-card printer-settings" onToggle={event => setPrinterSettingsOpen(event.currentTarget.open)}>
       <summary>Printer settings</summary>
       {printerSettingsOpen && <PrinterCenter staff={staff} sites={sites} preferredSiteId={receipt?.sale.siteId ?? siteId}
         verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />}
     </details>}
-    <section className="workspace-card"><h3>Recent sales</h3>{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>
-    {deliverySale && <DeliveryStatus key={deliverySale.id} staff={staff} sale={deliverySale} enabled={!!capabilities?.deliverySms} close={() => setDeliverySale(null)} />}
+    <section className="workspace-card"><h3>Recent sales</h3>{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll cashier-records"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td data-label="Sale"><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td data-label="Site">{sale.siteName}</td><td data-label="Amount">{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td data-label="Commission">{money(sale.commissionMinor, sale.currency)}</td><td data-label="Delivery">{sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td data-label="Receipt"><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>
+    {deliverySale && <DeliveryStatus key={deliverySale.id} staff={staff} sale={deliverySale} enabled={!!capabilities?.deliverySms} close={() => setDeliverySale(null)} />}</div>
   </div>;
 }

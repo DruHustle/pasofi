@@ -53,6 +53,7 @@ async function fixture(page: Page, sites = [defaultSite], cashSales = false) {
     return json({ error: 'unexpected_request' }, 500);
   });
   await page.goto('/admin');
+  await page.getByRole('link', { name: 'Card & wallet', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
   if (sites.length === 1) await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeEnabled();
   return { state, calls };
@@ -69,18 +70,25 @@ test('multi-site agents choose the location for shifts, cash sales and payment l
   const cash = page.getByRole('combobox', { name: 'Sale site', exact: true });
   const digital = page.getByRole('combobox', { name: 'Digital sale site', exact: true });
   const shift = page.getByRole('combobox', { name: 'Shift site', exact: true });
-  for (const picker of [cash, digital, shift]) {
+  for (const [tab, picker] of [['Card & wallet',digital], ['Sell',cash], ['Cash drawer',shift]] as const) {
+    await page.getByRole('link', { name: tab, exact: true }).click();
     await expect(picker.locator('option')).toHaveCount(3);
     await expect(picker).toHaveValue('');
+    if (tab === 'Card & wallet') await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
+    if (tab === 'Sell') await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
+    if (tab === 'Cash drawer') {
+      await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check();
+      await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
+    }
+    await picker.selectOption(goromonzi.id);
   }
-  await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check();
-  await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
-  for (const picker of [cash, digital, shift]) await picker.selectOption(goromonzi.id);
-  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
   await page.getByRole('button', { name: 'Refresh shifts' }).click();
-  for (const picker of [cash, digital, shift]) await expect(picker).toHaveValue(goromonzi.id);
+  await expect(shift).toHaveValue(goromonzi.id);
+  await page.getByRole('link', { name: 'Sell', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
+  await expect(cash).toHaveValue(goromonzi.id);
+  await page.getByRole('link', { name: 'Card & wallet', exact: true }).click();
+  await expect(digital).toHaveValue(goromonzi.id);
   await create(page);
   expect(calls.creates[0].body).toEqual({ siteId: goromonzi.id, bundleId: 'flex' });
   await expect(selected(page)).toContainText('Goromonzi');

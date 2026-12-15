@@ -161,6 +161,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   await expect(page.getByText('The original receipt was recovered', { exact: false })).toBeVisible();
   expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].body).toMatchObject({ invoiceDelivery: { channel: 'email', recipient: 'buyer@example.com' } });
+  await page.getByRole('link', { name: 'Sales & receipts', exact: true }).click();
   const file = page.waitForEvent('download');
   await page.getByRole('row').filter({ hasText: saleId }).getByRole('button', { name: 'Invoice PDF', exact: true }).click();
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
