@@ -381,3 +381,46 @@ test('hotspot preparation handles unavailable tab storage without issuing a repl
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
   expect(state.requests).toHaveLength(2);
 });
+
+test('queued data keeps the full percentage inside the ring and leads to hotspot selection', async ({ page }) => {
+  let prepares = 0;
+  await mock(page, async (route, path) => {
+    if (path === '/api/capabilities') { await json(route, { demo: true, networkAccess: true }); return true; }
+    if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint(), accessPoint(secondNasId, 'Second hotspot')] }); return true; }
+    if (path === '/api/usage') { await json(route, usageSnapshot('0', { queuedBytes: '5000000000' })); return true; }
+    if (path === '/api/network/credentials') prepares++;
+    return false;
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+  const action = page.getByRole('button', { name: 'Connect to a hotspot', exact: true });
+  await expect(page.getByTestId('usage-connection-status')).toHaveText('Ready to connect');
+  await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
+  await expect(action).toBeVisible();
+
+  for (const [width, height, textScale] of [[414, 896, 100], [414, 896, 200], [375, 568, 200], [360, 640, 100], [320, 568, 200], [1280, 800, 100]]) {
+    await page.evaluate(scale => {
+      document.documentElement.style.fontSize = scale + '%';
+      document.documentElement.style.webkitTextSizeAdjust = scale + '%';
+    }, textScale);
+    await page.setViewportSize({ width, height });
+    const ring = page.locator('.usage-ring');
+    if (width >= 360) {
+      await expect(ring.locator('text').first()).toHaveText('100%');
+      // Every label corner must lie inside the painted circle's inner edge.
+      const inside = await ring.locator('text').evaluateAll(labels => labels.every(label => {
+        const { x, y, width, height } = (label as SVGGraphicsElement).getBBox();
+        return [x, x + width].every(left => [y, y + height].every(top => Math.hypot(left - 60, top - 60) < 48.5));
+      }));
+      expect(inside).toBe(true);
+    } else {
+      await expect(page.getByTestId('usage-remaining')).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+
+  await action.click();
+  await expect(page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' })).toBeVisible();
+  await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
+  expect(prepares).toBe(0);
+});
