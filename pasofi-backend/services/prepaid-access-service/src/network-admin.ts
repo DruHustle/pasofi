@@ -13,8 +13,8 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   await client.query('BEGIN');const owner=(await client.query('SELECT customer_id FROM access_grants WHERE id=$1',[grantId])).rows[0];if(!owner)throw new NetworkReviewError('not_found');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[owner.customer_id]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`network-resolution:${actorId}:${key}`]);
-  const previous=(await client.query('SELECT * FROM network_operator_resolutions WHERE actor_id=$1 AND request_key=$2',[actorId,key])).rows[0];
-  if(previous){if(!previous.request_hash.equals(hash))throw new NetworkReviewError('idempotency_conflict');await client.query('COMMIT');return {state:'closed',grantId:previous.grant_id,chargedBytes:(BigInt(previous.final_upload)+BigInt(previous.final_download)).toString(),additionalBytes:String(previous.additional_bytes),version:String(previous.resolved_version),replayed:true};}
+  const previous=(await client.query('SELECT r.*,LEAST(r.final_upload::numeric+r.final_download::numeric,g.reserved_bytes::numeric)::text AS charged FROM network_operator_resolutions r JOIN access_grants g ON g.id=r.grant_id WHERE r.actor_id=$1 AND r.request_key=$2',[actorId,key])).rows[0];
+  if(previous){if(!previous.request_hash.equals(hash))throw new NetworkReviewError('idempotency_conflict');await client.query('COMMIT');return {state:'closed',grantId:previous.grant_id,chargedBytes:previous.charged,additionalBytes:String(previous.additional_bytes),version:String(previous.resolved_version),replayed:true};}
   const g=(await client.query(`SELECT *,review_version::text AS version,absent_verified_at>=clock_timestamp()-interval '60 seconds' AND absent_verified_at<=clock_timestamp()+interval '5 seconds' AS fresh FROM access_grants WHERE id=$1 FOR UPDATE`,[grantId])).rows[0];
   if(g.version!==input.expectedVersion)throw new NetworkReviewError('stale_review');
   const hold=(await client.query('SELECT grant_id FROM network_account_holds WHERE customer_id=$1 FOR UPDATE',[g.customer_id])).rows[0];
@@ -27,15 +27,25 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   if(!g.fresh||!g.absent_verified_at||!g.credential_fenced_at||g.credential_fenced_at.getTime()<g.issued_at.getTime()||g.credential_fenced_at.getTime()>g.absent_verified_at.getTime()||g.absent_verified_at.getTime()<requiredAt)throw new NetworkReviewError('fresh_independent_absence_required');
   const up=BigInt(input.finalUpload),down=BigInt(input.finalDownload),observedUp=BigInt(g.upload_high)>BigInt(late.upload??0)?BigInt(g.upload_high):BigInt(late.upload??0),observedDown=BigInt(g.download_high)>BigInt(late.download??0)?BigInt(g.download_high):BigInt(late.download??0),total=up+down;
   const timeOnly=g.allowance_type==='time_only';
-  if(up<observedUp||down<observedDown||total<BigInt(g.charged_bytes)||(!timeOnly&&total>BigInt(g.reserved_bytes)))throw new NetworkReviewError('final_usage_not_bounded');
-  const delta=total-BigInt(g.charged_bytes),entitlement=(await client.query('SELECT consumed_bytes::text,byte_limit::text,allowance_type FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[g.entitlement_id])).rows[0];
+  if(up<observedUp||down<observedDown||total<BigInt(g.charged_bytes))throw new NetworkReviewError('final_usage_not_bounded');
+  let charge = total;
+  if(!timeOnly && total>BigInt(g.reserved_bytes)){
+   // Only an operator may accept a fully charged quota overrun. Keep the raw
+   // Stop counts as evidence and never debit the excess to a later bundle.
+   if(hold || late.observed_at || !g.accounting_anomaly || !g.accounting_started_at || !g.stop_received_at ||
+      BigInt(g.charged_bytes)!==BigInt(g.reserved_bytes) || up!==observedUp || down!==observedDown ||
+      g.stop_upload===null || g.stop_download===null || up!==BigInt(g.stop_upload) || down!==BigInt(g.stop_download))
+     throw new NetworkReviewError('final_usage_not_bounded');
+   charge=BigInt(g.reserved_bytes);
+  }
+  const delta=charge-BigInt(g.charged_bytes),entitlement=(await client.query('SELECT consumed_bytes::text,byte_limit::text,allowance_type FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[g.entitlement_id])).rows[0];
   if(!entitlement||entitlement.allowance_type!==g.allowance_type||(!timeOnly&&BigInt(entitlement.consumed_bytes)+delta>BigInt(entitlement.byte_limit)))throw new NetworkReviewError('final_usage_not_bounded');
   await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2,activated_at=CASE WHEN $3::boolean THEN COALESCE(activated_at,$4) ELSE activated_at END WHERE id=$1',[g.entitlement_id,delta.toString(),total>0n,g.issued_at]);
-  const closed=(await client.query("UPDATE access_grants SET state='closed',closed_at=COALESCE(closed_at,now()),upload_high=$2,download_high=$3,charged_bytes=$4 WHERE id=$1 RETURNING review_version::text AS version",[grantId,up.toString(),down.toString(),total.toString()])).rows[0];
+  const closed=(await client.query("UPDATE access_grants SET state='closed',closed_at=COALESCE(closed_at,now()),upload_high=$2,download_high=$3,charged_bytes=$4 WHERE id=$1 RETURNING review_version::text AS version",[grantId,up.toString(),down.toString(),charge.toString()])).rows[0];
   await client.query('DELETE FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,grantId]);
   await client.query('INSERT INTO network_operator_resolutions(id,actor_id,request_key,grant_id,request_hash,previous_version,resolved_version,final_upload,final_download,additional_bytes,reason,evidence_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[randomUUID(),actorId,key,grantId,hash,input.expectedVersion,closed.version,up.toString(),down.toString(),delta.toString(),input.reason.trim(),input.evidenceReference.trim()]);
   await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'operator_resolution',now(),$3)",[randomUUID(),grantId,JSON.stringify({actorId,requestId:key,previousVersion:input.expectedVersion,finalUpload:up.toString(),finalDownload:down.toString(),additionalBytes:delta.toString(),reason:input.reason.trim(),evidenceReference:input.evidenceReference.trim()})]);
-  await client.query('COMMIT');return {state:'closed',grantId,chargedBytes:total.toString(),additionalBytes:delta.toString(),version:closed.version,replayed:false};
+  await client.query('COMMIT');return {state:'closed',grantId,chargedBytes:charge.toString(),additionalBytes:delta.toString(),version:closed.version,replayed:false};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 export function registerNetworkAdmin(app:FastifyInstance,pool:Pool|null,staff:StaffGuard){
