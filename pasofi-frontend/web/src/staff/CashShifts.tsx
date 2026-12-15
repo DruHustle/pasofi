@@ -16,6 +16,8 @@ export default function CashShifts({staff,selling,users=[]}:{staff:Staff;selling
  const [draft,setDraft]=useState<Draft|null>(null),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [activeOnly,setActiveOnly]=useState(false),[nextCursor,setNextCursor]=useState<string|null>(null),[canFilter,setCanFilter]=useState(false);
  const live=useRef(false),owner=`staff:${staff.staffId}`;
+ const savedHeading=useRef<HTMLHeadingElement>(null);
+ const focusSavedClose=useRef(false);
  const siteId=sellingSiteId(sites,selectedSiteId);
  async function verify() { const current=await api<Staff>('/api/staff/session');if(current.staffId!==staff.staffId||current.version!==staff.version||current.role!==staff.role||current.status!=='approved')throw new ApiError(401,'staff_changed'); }
  async function refresh(active=activeOnly,before:string|null=null) {
@@ -43,8 +45,28 @@ export default function CashShifts({staff,selling,users=[]}:{staff:Staff;selling
   }
   finally{if(live.current)setBusy(false);}
  }
- async function load() { setBusy(true);try{await refresh();const saved=sessionStorage.getItem(`pamofi.operation:${owner}:cash-shift`);if(live.current&&saved)setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);}catch(error){if(live.current){setShifts([]);setMessage(messageFor(error));}}finally{if(live.current)setBusy(false);} }
+ async function load() {
+  setBusy(true);
+  try {
+   await refresh();
+   const saved=sessionStorage.getItem(`pamofi.operation:${owner}:cash-shift`);
+   if(live.current && saved){
+    const request:Draft=JSON.parse(JSON.parse(saved).payload);
+    focusSavedClose.current='countedMinor' in request.body;
+    setDraft(request);
+   }
+  }catch(error){
+   if(live.current){setShifts([]);setMessage(messageFor(error));}
+  }finally{if(live.current)setBusy(false);}
+ }
  useEffect(()=>{live.current=true;void load();return()=>{live.current=false;};},[staff.staffId,staff.version]);
+ useEffect(()=>{
+  if(draft && focusSavedClose.current){
+   focusSavedClose.current=false;
+   const frame=requestAnimationFrame(()=>savedHeading.current?.focus());
+   return ()=>cancelAnimationFrame(frame);
+  }
+ },[draft]);
  async function submit(event:React.FormEvent) {
   event.preventDefault();if(busy||!confirmed||(!draft&&!closing&&!refund&&(!selling||!siteId||!currency)))return;
   let request:Draft;
@@ -57,6 +79,7 @@ export default function CashShifts({staff,selling,users=[]}:{staff:Staff;selling
    finishMutation(owner,'cash-shift');if(!live.current)return;
    setDraft(null);setClosing(null);setRefund(null);setConfirmed(false);setCounted('');setNote('');setMessage('Cash shift saved. Recorded amounts remain available for reconciliation.');await refresh();
   }catch(error){
+   if(live.current && error instanceof ApiError && error.status===428 && error.code==='staff_mfa_required')setConfirmed(false);
    const rejected=error instanceof ApiError && (
     (error.status===409 && ['shift_already_open','currency_unavailable','site_unavailable','commerce_disabled','shift_already_closed','shift_unavailable','refund_payout_pending','refund_not_approved'].includes(error.code)) ||
     (error.status===400 && ['invalid_shift','invalid_shift_close'].includes(error.code))
@@ -71,10 +94,12 @@ export default function CashShifts({staff,selling,users=[]}:{staff:Staff;selling
    if(live.current)setMessage(messageFor(error,'The result is unconfirmed. Retry the saved shift request before making another adjustment.'));
   }finally{if(live.current)setBusy(false);}
  }
+ const savedShift=draft && 'countedMinor' in draft.body ? shifts.find(shift=>draft.path===`/api/staff/cash-shifts/${shift.id}/close`) : undefined;
  return <section className="workspace-card"><div className="workspace-section-head"><div><h3>Cash shifts and reconciliation</h3><p>Expected cash is the opening float plus sales, minus cash refunds. Commission is recorded separately; it is not deducted from the cash drawer.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh shifts</button></div>
   {message&&<p role="status" className="feedback">{message}</p>}
-  {staff.role==='agent'&&<form className="form-grid" onSubmit={submit}><h4>{draft?'Recover saved shift request':closing?'Close cash shift':refund?'Open refund-only shift':'Open cash shift'}</h4>
+  {staff.role==='agent'&&<form className="form-grid" onSubmit={submit}><h4 ref={savedHeading} tabIndex={-1}>{draft?'Recover saved shift request':closing?'Close cash shift':refund?'Open refund-only shift':'Open cash shift'}</h4>
    {!draft&&!closing&&!refund&&refundOptions.length>0&&<div><p>An approved refund needs a cash shift. Count the cash available for the return.</p>{refundOptions.map(option=><button type="button" className="secondary" key={option.siteId+option.currency} disabled={busy} onClick={()=>{setRefund(option);setConfirmed(false);setOpening('0.00');}}>Open refund shift for {option.siteName} · {option.currency}</button>)}</div>}
+   {draft && 'countedMinor' in draft.body && savedShift && <p>Saved closing count for {sites.find(site=>site.id===savedShift.siteId)?.name ?? savedShift.siteId}: {cash(String(draft.body.countedMinor),savedShift.currency)}. {draft.body.note}</p>}
    {draft?<p className="notice">The original request is saved. Retry it without opening a second shift or changing your counted cash.</p>:<fieldset disabled={busy} onChange={()=>setConfirmed(false)}>{closing?<><p>{sites.find(site=>site.id===closing.siteId)?.name??closing.siteId} · {closing.currency}</p><label>Counted cash<input required inputMode="decimal" value={counted} onChange={event=>setCounted(event.target.value)}/></label><label>Reconciliation note<textarea required minLength={10} maxLength={500} value={note} onChange={event=>setNote(event.target.value)}/></label></>:<>{refund?<p>{refund.siteName} · {refund.currency} · Refunds only</p>:<><label>Shift site<select required value={siteId} onChange={event=>setSiteId(event.target.value)}><option value="">Choose a site</option>{sites.map(site=><option key={site.id} value={site.id} disabled={site.enabled===false}>{site.name}</option>)}</select></label><label>Shift currency<select required value={currency} onChange={event=>setCurrency(event.target.value)}>{currencies.map(value=><option key={value}>{value}</option>)}</select></label></>}<label>Opening cash float<input required inputMode="decimal" value={opening} onChange={event=>setOpening(event.target.value)}/></label></>}</fieldset>}
    <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event=>setConfirmed(event.target.checked)}/>{draft?'I am retrying the saved request without changing the cash count.':'I have counted the cash and confirm this amount.'}</label>
    <button className="primary" disabled={busy||!confirmed||(!draft&&!closing&&!refund&&(!selling||!siteId||!currency))}>{draft?'Retry saved shift request':closing?'Confirm counted cash and close':refund?'Confirm refund-only shift':'Open shift'}</button>{refund&&!draft&&!closing&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setRefund(null);setConfirmed(false);}}>Cancel refund shift</button>}{closing&&!draft&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setClosing(null);setConfirmed(false);}}>Keep shift open</button>}
