@@ -34,11 +34,9 @@ const tabLabels = {
   network: 'Wi-Fi sessions',
 } as const;
 type AdminTab = keyof typeof tabLabels;
-const tabPurpose: Record<AdminTab, string> = {
+const tabPurpose: Record<Exclude<AdminTab, 'cash' | 'refunds'>, string> = {
   overview: 'What needs your attention, and what customers can buy right now.',
   sales: 'Every sale with its receipt, voucher delivery and invoice.',
-  cash: 'Review cash collected, counted and reconciled at each site.',
-  refunds: 'Review cash refund requests and voucher voids.',
   inventory: 'Give agents voucher stock to sell and see what each agent holds.',
   catalogue: 'Bundle prices and terms, and which bundles are on sale.',
   sites: 'Open or pause new sales at each site, or add a site.',
@@ -276,14 +274,14 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       })}
     </nav>
     <div className="admin-panel">
-    <header className="admin-page-head"><div><h3 ref={pageHeading} tabIndex={-1}>{tabLabels[tab]}</h3><p>{tabPurpose[tab]}</p></div>
-      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
+    {tab !== 'cash' && tab !== 'refunds' && <header className="admin-page-head"><div><h3 ref={pageHeading} tabIndex={-1}>{tabLabels[tab]}</h3><p>{tabPurpose[tab]}</p></div>
+      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>}
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
-    {tab === 'cash' && <CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} />}
-    {tab === 'refunds' && <CashRefunds staff={staff} />}
+    {tab === 'cash' && <CashShifts title={tabLabels.cash} headingRef={pageHeading} staff={staff} selling={!!capabilities?.staffSales} users={users} />}
+    {tab === 'refunds' && <CashRefunds title={tabLabels.refunds} headingRef={pageHeading} staff={staff} />}
     {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Allocate bundle stock</h3><p>{capabilities?.demo ? 'Demo inventory is for verification only.' : 'Allocation changes what an agent is authorized to sell. It does not record payment from a customer.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can allocate stock to approved agents without collecting cash or issuing vouchers.' : 'Stock allocation is unavailable; sites, staff access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}><fieldset disabled={busy || pendingAllocation || !canAllocate}>
       <label>Agent<select required value={agentId} onChange={event => setAgentId(event.target.value)}><option value="">Choose an approved agent</option>{agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName && agent.displayName !== agent.email ? `${agent.displayName} · ${agent.email}` : agent.email}</option>)}</select></label>
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{planName(product.id)} · {money(product.price_minor, product.currency)}</option>)}</select></label>

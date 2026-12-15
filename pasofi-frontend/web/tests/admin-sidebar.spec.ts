@@ -70,15 +70,17 @@ test('hovering a menu item turns it Onesa blue and stays readable', async ({ pag
   expect(hovered.ratio).toBeGreaterThanOrEqual(4.5);
 });
 
+const shift = { agentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', currency: 'USD', openedAt: '2026-12-15T07:00:00Z', closedAt: null, openingMinor: '500',
+    salesMinor: '700', saleCount: '6', refundsMinor: '0', commissionMinor: '70', commissionReversedMinor: '0', expectedMinor: '1200',
+    countedMinor: null, differenceMinor: null, closeNote: null };
+
 for (const width of [1280, 390]) test(`cash drawers and refunds are independent administration views at ${width}px`, async ({ page }, info) => {
   const sites = [{ ...site, name: 'Kuwadzana' }, { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Goromonzi' }];
   const agent = { ...admin, staffId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', displayName: 'Counter agent', role: 'agent' };
   await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
   await openAdmin(page, sites, [admin, agent]);
   const reads: string[] = [], writes: string[] = [];
-  const shift = { agentId: agent.staffId, currency: 'USD', openedAt: '2026-12-15T07:00:00Z', closedAt: null, openingMinor: '500',
-    salesMinor: '700', saleCount: '6', refundsMinor: '0', commissionMinor: '70', commissionReversedMinor: '0', expectedMinor: '1200',
-    countedMinor: null, differenceMinor: null, closeNote: null };
+
   const refundId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -95,12 +97,20 @@ for (const width of [1280, 390]) test(`cash drawers and refunds are independent 
     }
     await route.fallback();
   });
+  async function capture(name: string) {
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      window.scrollTo({top: 0, behavior: 'instant'});
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.screenshot({ path: info.outputPath(`${name}-${width}.png`), fullPage: true, animations: 'disabled' });
+  }
   const nav = page.locator('#admin-nav');
   const toggle = page.getByRole('button', { name: /^Menu · / });
   const open = async (name: string) => {
     if (!(await nav.isVisible())) await toggle.press('Enter');
     await nav.getByRole('button', { name, exact: true }).press('Enter');
-    const heading = page.locator('.admin-page-head').getByRole('heading', { name, exact: true });
+    const heading = page.locator('.admin-panel').getByRole('heading', { name, exact: true });
     await expect(heading).toBeVisible();
     if (await toggle.isVisible()) {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -112,14 +122,31 @@ for (const width of [1280, 390]) test(`cash drawers and refunds are independent 
   await expect(page.getByRole('row', { name: /Goromonzi/ })).toContainText('Closed');
   await expect(page.getByRole('button', { name: 'Refresh refunds' })).toHaveCount(0);
   expect(reads).not.toContain('refunds');
+  const drawer = page.getByRole('row', { name: /Kuwadzana/ });
+  if (width === 390) {
+    const details = drawer.locator('summary');
+    await expect(drawer.getByText('Awaiting count')).toBeVisible();
+    await expect(details).toBeVisible();
+    await expect(drawer.getByText('Sales: USD 7.00 · 6 sales')).not.toBeVisible();
+    await details.press('Enter');
+    await expect(drawer.getByText('Sales: USD 7.00 · 6 sales')).toBeVisible();
+    await expect(drawer.getByText('Commission: USD 0.70 · Reversed: USD 0.00')).toBeVisible();
+    await expect(drawer.getByText('Agent: Counter agent').first()).toBeVisible();
+    await capture('cash-drawer-details');
+    await details.press('Enter');
+    expect(await drawer.evaluate(row => row.scrollWidth <= row.clientWidth)).toBe(true);
+  } else {
+    await expect(page.getByRole('columnheader', { name: 'Commission' })).toBeVisible();
+    await expect(drawer.locator('summary')).toBeHidden();
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`cash-drawers-${width}.png`), fullPage: true });
+  await capture('cash-drawers');
   await open('Refunds');
   await expect(page.getByText('Customer requested a refund for an unused voucher.')).toBeVisible();
   await expect(page.getByRole('row', { name: /Kuwadzana/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Review approval' })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath(`refunds-${width}.png`), fullPage: true });
+  await capture('refunds');
   // An unresolved decision is recovered when its view reopens. Navigation never submits it.
   await page.evaluate(({staffId,refundId}) => {
     const payload = JSON.stringify({path:`/api/admin/cash-refunds/${refundId}/decision`,body:{decision:'approved',note:'Reviewed original sale.'}});
@@ -129,4 +156,37 @@ for (const width of [1280, 390]) test(`cash drawers and refunds are independent 
   await open('Refunds');
   await expect(page.getByRole('button', { name:'Retry saved refund request' })).toBeDisabled();
   expect(writes).toEqual([]);
+});
+
+test('drawers distinguish the first load, failed refresh, access loss and confirmed empty result', async ({ page }) => {
+  await openAdmin(page);
+  const pending: Route[] = [];
+  await page.route('**/api/staff/cash-shifts*', route => { pending.push(route); });
+  const nav = page.locator('#admin-nav');
+  await nav.getByRole('button', { name:'Cash drawers', exact:true }).click();
+  const refresh = page.getByRole('button', { name:'Refresh shifts' });
+  const empty = page.getByText('No cash shifts recorded.', {exact:false});
+  const populated = page.getByRole('row', { name:/Example site/ });
+  const nextRead = async () => {
+    await expect.poll(() => pending.length).toBe(1);
+    return pending.shift()!;
+  };
+  await expect(page.getByText('Loading cash shifts…')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await json(await nextRead(), {shifts:[{...shift,id:'f0000004-bbbb-4bbb-8bbb-bbbbbbbbbbbb',siteId:site.id}],currencies:['USD'],nextCursor:null});
+  await expect(populated).toBeVisible();
+  await refresh.click();
+  await expect(page.getByText('Refreshing cash shifts…')).toBeVisible();
+  await expect(populated).toBeVisible();
+  await json(await nextRead(), {error:'service_unavailable'}, 503);
+  await expect(page.getByText('Showing the last confirmed records.', { exact:false })).toBeVisible();
+  await expect(populated).toBeVisible();
+  await refresh.click();
+  await json(await nextRead(), {error:'forbidden'}, 403);
+  await expect(populated).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+  await expect(page.getByText('Cash shifts are unavailable.', {exact:false})).toBeVisible();
+  await refresh.click();
+  await json(await nextRead(), {shifts:[],currencies:['USD'],nextCursor:null});
+  await expect(empty).toBeVisible();
 });
