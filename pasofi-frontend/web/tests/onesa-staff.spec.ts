@@ -22,6 +22,17 @@ test('Onesa callback removes credentials from the URL and returns a verified adm
   await expect(page.getByText('Onesa administrator', { exact: true })).toBeVisible();
 });
 
+for (const [task, expected] of [['receipts','/admin?staffTask=receipts'],['//other.invalid','/admin']]) {
+  test(`staff callback returns safely to ${expected}`, async ({page}) => {
+    const state='s'.repeat(43);
+    await page.addInitScript(({state,task})=>sessionStorage.setItem('pasofi-onesa-flow:'+state,
+      JSON.stringify({staff:true,staffTask:task,returnTo:'/admin',expires:Date.now()+300_000})),{state,task});
+    await page.route('**/api/staff/onesa/complete',route=>route.fulfill({json:{authenticated:true}}));
+    await page.goto('/onesa-callback.html?code=test-code&state='+state);
+    await expect(page).toHaveURL(url=>url.pathname+url.search===expected);
+  });
+}
+
 test('a cancelled or malformed callback presents a clean sign-in retry', async ({ page }) => {
   let exchange = false;
   await page.route('**/api/**/onesa/complete', route => { exchange = true; return route.fulfill({ status: 401 }); });
