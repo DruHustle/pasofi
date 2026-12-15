@@ -288,7 +288,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     && receipt.sale.payment.evidence === 'agent_attestation' && !!receipt.sale.payment.confirmedAt
     && receipt.sale.payment.receivedMinor === receipt.sale.priceMinor && receipt.sale.payment.currency === receipt.sale.currency;
   return <div className="agent-workspace">
-    <div className="workspace-section-head"><h3>Sales counter</h3><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
+    <div className="workspace-section-head"><h3>Sales counter</h3>{section !== 'drawer' && <button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button>}</div>
     <nav className="cashier-tasks" aria-label="Counter tasks">
       {taskLink('sell','Sell',section === 'sell')}{taskLink('drawer','Cash drawer',section === 'drawer')}{taskLink('receipts','Sales & receipts',section === 'receipts')}
     </nav>

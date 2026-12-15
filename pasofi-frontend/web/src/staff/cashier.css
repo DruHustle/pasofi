@@ -26,3 +26,8 @@
   .agent-workspace .cashier-records td[data-label="Shift"]::before,
   .agent-workspace .cashier-records td[data-label="Action"]::before { display: none; }
 }
+
+@media (max-width: 600px) {
+  .cashier-tasks { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .cashier-tasks a { padding: .3rem; font-size: .875rem; line-height: 1.2; text-align: center; }
+}
