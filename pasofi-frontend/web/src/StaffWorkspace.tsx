@@ -197,7 +197,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       <form className="form-grid" onSubmit={verifyMfa}><label>Authenticator code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" disabled={busy || (step === 'mfa_setup' && !secret)}>Verify authenticator</button></form><button className="text-button" disabled={busy} onClick={logout}>Cancel sign-in</button>
     </div>}
     {step === 'workspace' && staff && <>
-      {reauthenticate && <div className="reauth-bar" role="alert"><p>Verify with your authenticator before making this change.</p><button className="primary" disabled={busy} onClick={() => {
+      {reauthenticate && <div className="reauth-bar" role="alert"><p>Verify with your authenticator before making this change.</p><button autoFocus className="primary" disabled={busy} onClick={() => {
         if (onesaOrigin) void startOnesa(true);
         else { setReauthenticate(false); setStep('login'); }
       }}>Verify staff sign-in</button></div>}
