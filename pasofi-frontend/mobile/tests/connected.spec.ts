@@ -778,3 +778,20 @@ test('mobile hotspot preparation handles unavailable tab storage without issuing
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
   expect(state.requests).toHaveLength(2);
 });
+
+test('a returning mobile guest can choose the current bundles or recover a previous guest account', async ({ page, configuredBaseURL }) => {
+  const writes: string[] = [];
+  await mock(page, async (_route, path, method, reply) => {
+    if (method !== 'GET') writes.push(path);
+    if (path !== '/api/session') return false;
+    await reply({ customerId, guest: true });
+    return true;
+  });
+  await open(page, configuredBaseURL);
+  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'View my bundles' })).toBeVisible();
+  await page.getByRole('button', { name: 'Recover an existing account' }).click();
+  await expect(page.getByLabel('Account reference')).toBeVisible();
+  await expect(page.getByLabel('Recovery key')).toBeVisible();
+  expect(writes).toEqual([]);
+});

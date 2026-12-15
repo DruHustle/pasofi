@@ -336,5 +336,7 @@ test('customers can redeem an issued voucher while new sales are paused', async 
   await availability.getByRole('button', { name: 'Redeem voucher' }).click();
   await expect(page).toHaveURL(/#voucher$/);
   await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Recover an existing account' }).click();
+  await expect(page.getByRole('heading', { name: 'Recover your account' })).toBeVisible();
   expect(state.mutations).toEqual([]);
 });

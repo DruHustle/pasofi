@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +101,8 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(completed).toBe(true);
 
   completed = false;
+  // A hash-only navigation keeps the previous session in the mounted app.
+  await page.goto('about:blank');
   await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -143,6 +147,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(signupRequests.every(value => !value)).toBe(true);
   completed = false;
   signupEnabled = true;
+  await page.goto('about:blank');
   await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
@@ -157,4 +162,67 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(accountVisits).toBe(0);
   // Static assets may still be in flight through the fixture route.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a fresh portal browser recovers a guest bundle instead of redeeming the voucher again', async ({ page }) => {
+  const writes: string[] = [];
+  const reference = 'R'.repeat(14), recoveryKey = 'K'.repeat(43);
+  // Use a real same-origin response so both Chromium and WebKit process Set-Cookie.
+  const origin = createServer(async (req, res) => {
+    const path = new URL(req.url!, fixture).pathname;
+    try {
+      if (!path.startsWith('/portal-api/')) {
+        const asset = await fetch(fixture + path);
+        res.writeHead(asset.status, { 'Content-Type': asset.headers.get('content-type') ?? 'application/octet-stream' });
+        res.end(Buffer.from(await asset.arrayBuffer())); return;
+      }
+      const json = (status: number, body: unknown) => {
+        res.writeHead(status, { 'Content-Type':'application/json', 'Cache-Control':'no-store' });
+        res.end(JSON.stringify(body));
+      };
+      if (req.method === 'POST') writes.push(path);
+      const restored = req.headers.cookie?.includes('fixture_customer=restored');
+      switch (path) {
+        case '/portal-api/recovery': {
+          let body = ''; for await (const chunk of req) body += chunk;
+          const input = JSON.parse(body);
+          if (input.accountReference !== reference || input.recoveryKey !== recoveryKey) return json(401, {});
+          res.setHeader('Set-Cookie', 'fixture_customer=restored; Path=/; HttpOnly; SameSite=Lax');
+          return json(200, { customerId });
+        }
+        case '/portal-api/session':
+          return restored ? json(200, { customerId, guest: true }) : json(401, { error: 'not_authenticated' });
+        case '/portal-api/access':
+          return restored ? json(200, { customerId, entitlements: [{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
+            activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400000).toISOString() }], hasMore: false, nextOffset: null }) : json(401, {});
+        case '/portal-api/capabilities': return json(200, capabilities);
+        case '/portal-api/bundles': return json(200, { products: [], candidate: false });
+        default: return json(404, { error: 'not_found' });
+      }
+    } catch {
+      res.destroy();
+    }
+  });
+  origin.listen(0, '127.0.0.1');
+  try {
+    await once(origin, 'listening');
+    const address = origin.address();
+    if (!address || typeof address === 'string') throw Error('Expected a loopback port');
+    const voucher = 'http://127.0.0.1:' + address.port + '/connect#voucher';
+    await page.goto(voucher);
+    await page.getByRole('button', { name: 'Recover an existing account' }).click();
+    await page.getByLabel('Account reference').fill(reference);
+    await page.getByLabel('Recovery key').fill(recoveryKey);
+    await page.getByRole('button', { name: 'Recover access' }).click();
+    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+    await page.goto(voucher);
+    await expect(page.getByRole('button', { name: 'Recover an existing account' })).toBeVisible();
+    await page.getByRole('button', { name: 'View my bundles' }).click();
+    await expect(page.locator('.customer-bundles-panel')).toContainText('5 GB');
+    expect(writes).toEqual(['/portal-api/recovery']);
+  } finally {
+    origin.closeAllConnections();
+    await new Promise<void>(resolve => origin.close(() => resolve()));
+  }
 });

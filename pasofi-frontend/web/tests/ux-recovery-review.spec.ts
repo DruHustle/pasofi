@@ -104,6 +104,8 @@ test('paused issuance keeps the current session visible and allows disconnect wi
   await expect(page.getByText('Connected · recent router report', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect now →', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
+  await expect(page.getByText('If this account is connected on another device', { exact: false })).toBeVisible();
+  expect(disconnect).toBe(false);
   await page.getByRole('button', { name: 'Disconnect this hotspot session', exact: true }).click();
   await expect(page.getByText('Disconnect awaiting confirmation', { exact: true })).toBeVisible();
   expect(mutations).toEqual(['/api/network/disconnect']);
