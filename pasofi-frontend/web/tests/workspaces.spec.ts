@@ -922,19 +922,32 @@ test('refund cash reservation survives a lost response and cash is returned only
  await expect(page.getByText('Cash return recorded.',{exact:false})).toBeVisible();expect(payouts).toBe(1);await expect(page.getByRole('button',{name:'Record returned cash'})).toHaveCount(0);
 });
 
-test('a lost shift-close response restores the original count and key after reload',async({page})=>{
+for(const requiresMfa of [false,true])test(requiresMfa?'fresh MFA returns to the saved shift count for explicit confirmation':'a lost shift-close response restores the original count and key after reload',async({page})=>{
  const shiftId='12345678-1234-4123-8123-123456789abc';let closed=false;const requests:{key:string;body:unknown}[]=[];
  const shift=()=>({id:shiftId,agentId:staffId,siteId,currency:'USD',openingMinor:'100',openedAt:future(),closedAt:closed?future():null,countedMinor:closed?'190':null,expectedMinor:'200',differenceMinor:closed?'-10':null,closeNote:closed?'Ten cents short after count':null,saleCount:'1',salesMinor:'100',commissionMinor:'10',refundsMinor:'0',pendingRefundsMinor:'0',commissionReversedMinor:'0'});
  await mock(page,async(route,path)=>{
+  if(path==='/api/staff/onesa/complete'){await json(route,{authenticated:true});return true;}
   if(path==='/api/staff/session'){await json(route,staff());return true;}
   if(path==='/api/staff/inventory'){await json(route,{inventory:[]});return true;}
   if(path==='/api/staff/sales'){await json(route,{sales:[],hasMore:false,nextOffset:null});return true;}
   if(path==='/api/staff/cash-shifts'){await json(route,{shifts:[shift()],currencies:['USD']});return true;}
-  if(path===`/api/staff/cash-shifts/${shiftId}/close`){requests.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});closed=true;if(requests.length===1)await route.abort();else await json(route,{shift:shift(),replayed:true});return true;}
+  if(path===`/api/staff/cash-shifts/${shiftId}/close`){requests.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});if(requests.length===1 && requiresMfa)await json(route,{error:'staff_mfa_required'},428);else {closed=true;if(requests.length===1)await route.abort();else await json(route,{shift:shift(),replayed:!requiresMfa});}return true;}
   return false;
  });
  await openStaff(page);await page.getByRole('button',{name:'Count and close'}).click();await page.getByLabel('Counted cash').fill('1.90');await page.getByLabel('Reconciliation note').fill('Ten cents short after count');await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
- await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeEnabled();await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();
+ if(requiresMfa){
+  await expect(page.getByRole('button',{name:'Verify staff sign-in'})).toBeFocused();
+  await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeDisabled();
+ }else await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeEnabled();
+ if(requiresMfa){
+  const state='s'.repeat(43);
+  await page.evaluate(state=>sessionStorage.setItem('pasofi-onesa-flow:'+state,JSON.stringify({staff:true,returnTo:'/admin',expires:Date.now()+300_000})),state);
+  await page.goto('/onesa-callback.html?code=synthetic-step-up&state='+state);
+  await expect(page).toHaveURL(/\/admin$/);
+ }else await page.goto('/admin');
+ await expect(page.getByRole('heading',{name:'Recover saved shift request'})).toBeFocused();
+ await expect(page.getByText('Saved closing count for '+site.name+': USD 1.90.',{exact:false})).toBeVisible();
+ expect(requests).toHaveLength(1);
  await page.getByRole('checkbox',{name:'I am retrying the saved request without changing the cash count.'}).check();await page.getByRole('button',{name:'Retry saved shift request'}).click();await expect(page.getByText('Cash shift saved.',{exact:false})).toBeVisible();await expect(page.getByText('Difference: USD -0.10')).toBeVisible();expect(requests).toHaveLength(2);expect(requests[1]).toEqual(requests[0]);
 });
 
