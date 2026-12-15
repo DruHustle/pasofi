@@ -7,7 +7,7 @@ import pg from 'pg';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
 import {registerNetworkAdmin,resolveNetworkReview} from '../dist/network-admin.js';
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
-async function fixture(anomaly = true){const pool=new pg.Pool({connectionString:url,max:10}),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),site=randomUUID(),nas=randomUUID();await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'mini',50,'USD',5000,3600,'payment_confirmed',now()+interval '15 minutes')",[order,customer,randomUUID()]);await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES($1,$2,$3,'mini',5000,3600,now()+interval '1 day')",[entitlement,order,customer]);const grant=await issueGrant(pool,customer,site,nas,randomUUID(),`operator-${randomUUID()}`);const row=(await pool.query('SELECT accounting_session_id FROM access_grants WHERE id=$1',[grant.id])).rows[0];const event={grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:row.accounting_session_id,kind:'start',upload:100n,download:200n};await recordAccounting(pool,event);if(anomaly)await recordAccounting(pool,{...event,kind:'interim',upload:50n});const fresh=async()=>{await pool.query('UPDATE access_grants SET absent_verified_at=clock_timestamp(),credential_fenced_at=issued_at WHERE id=$1',[grant.id]);return (await pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[grant.id])).rows[0].version;};const cleanup=async()=>{await pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM network_operator_resolutions WHERE grant_id IN (SELECT id FROM access_grants WHERE customer_id=$1)',[customer]);await pool.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await pool.end();};return {pool,customer,order,entitlement,grant,event,fresh,cleanup,site,nas};}
+async function fixture(anomaly = true, allowance = 5000){const pool=new pg.Pool({connectionString:url,max:10}),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),site=randomUUID(),nas=randomUUID();await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'mini',50,'USD',$4,3600,'payment_confirmed',now()+interval '15 minutes')",[order,customer,randomUUID(),allowance]);await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES($1,$2,$3,'mini',$4,3600,now()+interval '1 day')",[entitlement,order,customer,allowance]);const grant=await issueGrant(pool,customer,site,nas,randomUUID(),`operator-${randomUUID()}`);const row=(await pool.query('SELECT accounting_session_id FROM access_grants WHERE id=$1',[grant.id])).rows[0];const event={grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:row.accounting_session_id,kind:'start',upload:100n,download:200n};await recordAccounting(pool,event);if(anomaly)await recordAccounting(pool,{...event,kind:'interim',upload:50n});const fresh=async()=>{await pool.query('UPDATE access_grants SET absent_verified_at=clock_timestamp(),credential_fenced_at=issued_at WHERE id=$1',[grant.id]);return (await pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[grant.id])).rows[0].version;};const cleanup=async()=>{await pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM network_operator_resolutions WHERE grant_id IN (SELECT id FROM access_grants WHERE customer_id=$1)',[customer]);await pool.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await pool.end();};return {pool,customer,order,entitlement,grant,event,fresh,cleanup,site,nas};}
 const evidence=version=>({expectedVersion:version,finalUpload:'120',finalDownload:'240',reason:'Verified final counters from archived router evidence',evidenceReference:'evidence-lab-final-counters-001'});
 test('only administrators can see open hotspot accounting and stopped sessions disappear', {skip: !url}, async () => {
  const f = await fixture(false);
@@ -74,3 +74,54 @@ test('operators can settle separately fenced sessions without prematurely cleari
  const next=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'reconnected');
  assert.equal(next.reserved_bytes,'4325');
  }finally{await f.cleanup();}});
+
+test('an operator can settle an independently fenced final quota overrun without debiting its excess', {skip:!url}, async () => {
+ const f = await fixture(false, 8388608), actor = randomUUID(), key = randomUUID();
+ const laterOrder = randomUUID(), laterEntitlement = randomUUID();
+ const usage = {...f.event, upload:1000000n, download:7388896n};
+ const details = async () => (await f.pool.query('SELECT review_version::text AS version,accounting_anomaly,charged_bytes::text,upload_high::text,download_high::text FROM access_grants WHERE id=$1',[f.grant.id])).rows[0];
+ const resolve = async (overrides = {}) => resolveNetworkReview(f.pool, f.grant.id, actor, key, {
+   ...evidence((await details()).version), finalUpload:'1000000', finalDownload:'7388896', ...overrides
+ });
+ try {
+   await recordAccounting(f.pool,{...usage,kind:'interim'});
+   await f.fresh();
+   await assert.rejects(resolve(),{code:'final_usage_not_bounded'}); // No Stop yet.
+   const stopped = await recordAccounting(f.pool,{...usage,kind:'stop'});
+   assert.deepEqual(stopped,{state:'uncertain',chargedBytes:'8388608'});
+   await assert.rejects(resolve(),{code:'fresh_independent_absence_required'});
+   const now = new Date().toISOString();
+   const closure = await reconcileGrant(f.pool,{...f.event,observationId:randomUUID(),observedAt:now,credentialRevokedAt:now,absent:true});
+   assert.equal(closure.closed,false);
+   await f.pool.query(`INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at)
+     VALUES($1,$2,$3,'flex',100,'USD',5000000000,604800,'payment_confirmed',now()+interval '1 hour')`,[laterOrder,f.customer,randomUUID()]);
+   await f.pool.query(`INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by)
+     VALUES($1,$2,$3,'flex',5000000000,604800,now()+interval '30 days')`,[laterEntitlement,laterOrder,f.customer]);
+   const connectAgain = () => issueGrant(f.pool,f.customer,f.site,f.nas,randomUUID(),'next-sale-session');
+   await assert.rejects(connectAgain(),{code:'session_pending_or_active'});
+   const version = (await details()).version;
+   await assert.rejects(resolve({finalDownload:'7388608'}),{code:'final_usage_not_bounded'});
+   await assert.rejects(resolve({finalDownload:'7388897'}),{code:'final_usage_not_bounded'});
+   const result = await resolve({expectedVersion:version});
+   assert.equal(result.chargedBytes,'8388608');
+   assert.equal(result.additionalBytes,'0');
+   const again = await resolve({expectedVersion:version});
+   assert.deepEqual(again,{...result,replayed:true});
+   const g = await details();
+   assert.equal(g.accounting_anomaly,true);
+   assert.equal(g.upload_high,'1000000');
+   assert.equal(g.download_high,'7388896');
+   assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,'8388608');
+   const audit = (await f.pool.query('SELECT final_upload::text,final_download::text,additional_bytes::text FROM network_operator_resolutions WHERE grant_id=$1',[f.grant.id])).rows;
+   assert.deepEqual(audit,[{final_upload:'1000000',final_download:'7388896',additional_bytes:'0'}]);
+   const next = await connectAgain();
+   assert.equal(next.reserved_bytes,'5000000000');
+   assert.equal((await f.pool.query('SELECT entitlement_id FROM access_grants WHERE id=$1',[next.id])).rows[0].entitlement_id,laterEntitlement);
+ } finally {
+   await f.pool.query('DELETE FROM access_grants WHERE entitlement_id=$1',[laterEntitlement]);
+   await f.pool.query('DELETE FROM purchase_entitlements WHERE id=$1',[laterEntitlement]);
+   await cleanupInvoiceEvidence(f.pool,{orderIds:[laterOrder]});
+   await f.pool.query('DELETE FROM purchase_orders WHERE id=$1',[laterOrder]);
+   await f.cleanup();
+ }
+});
