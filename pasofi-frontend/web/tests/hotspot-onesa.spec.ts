@@ -217,6 +217,7 @@ test('a fresh portal browser recovers a guest bundle instead of redeeming the vo
     await page.getByRole('button', { name: 'Recover access' }).click();
     await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
     await page.goto(voucher);
+    await expect(page.getByRole('button', { name: 'Recover an existing account' })).toBeVisible();
     await page.getByRole('button', { name: 'View my bundles' }).click();
     await expect(page.locator('.customer-bundles-panel')).toContainText('5 GB');
     expect(writes).toEqual(['/portal-api/recovery']);
