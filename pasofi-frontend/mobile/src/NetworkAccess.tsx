@@ -160,6 +160,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       </details>
       <button className="text-button" onClick={() => setCredentials(null)}>Hide connection details</button>
     </div>}
+    {session && !session.disconnectRequested && <p>If this account is connected on another device, disconnect that session here and wait for confirmation before reconnecting.</p>}
     {session && <button className="secondary" disabled={busy || !fresh || session.disconnectRequested} onClick={disconnect}>{session.disconnectRequested ? 'Waiting for disconnection' : 'Disconnect this hotspot session'}</button>}
   </section>;
 }
