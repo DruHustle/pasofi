@@ -9,7 +9,7 @@ export type Capabilities = {
   demo: boolean; paymentMode: 'disabled' | 'mock' | 'sandbox' | 'production';
   paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean; receiptPrinting?: boolean; nativeReceiptPrinting?: boolean; nativeReceiptPrintingAndroid?: boolean;
-  staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
+  staffSales: boolean; paperCashReceipts?: boolean; voucherCards?: boolean; voucherCardPrinting?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
   routerFleet?: boolean; routerFleetWrite?: boolean;
 };
 export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
@@ -98,6 +98,16 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     pairing_required: 'A private customer pairing code is required for this delivery option.',
     bundle_unavailable: 'This bundle version is unavailable. Refresh the published catalogue before choosing another.',
     invalid_phone: 'Check the customer phone number and use the supported international format.',
+    card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
+    card_not_found: 'This card wasn’t recognised. Scan it again or type the code printed under the QR code.',
+    card_already_sold: 'This card is already activated. Don’t take payment for it again.',
+    card_void: 'This card was cancelled. Don’t sell it; use another card.',
+    card_other_agent: 'This card was printed for another agent. Use a card from your own sheet.',
+    card_bundle_mismatch: 'This card is for a different bundle. Scan the card again.',
+    card_agent_not_eligible: 'Choose an approved agent, or print the sheet for any agent.',
+    invalid_card_batch: 'Choose a bundle, between 1 and 500 cards, and a reason of at least 10 characters.',
+    invalid_card_void: 'Give a reason of at least 10 characters.',
+    invalid_card: 'Enter the 16-character code printed on the card.',
     invalid_or_used: 'The voucher is invalid, unavailable or belongs to another account. Check its characters and the original receipt.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',

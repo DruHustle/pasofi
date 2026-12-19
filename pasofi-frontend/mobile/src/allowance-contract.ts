@@ -54,6 +54,8 @@ const allowanceRoutes = [
   new RegExp(`^/api/staff/sales/${uuid}/receipt$`),
   new RegExp(`^/api/staff/agent-checkouts/${uuid}$`),
   /^\/api\/admin\/(?:inventory\/allocations|bundles(?:\/[a-z][a-z0-9-]{0,39})?)$/,
+  /^\/api\/(?:admin\/voucher-cards\/batches|staff\/voucher-cards\/lookup)$/,
+  new RegExp(`^/api/admin/voucher-cards/batches/${uuid}/(?:sheet|void)$`),
 ];
 export function allowanceApiPath(path: string, version: AllowanceContractVersion = advertisedVersion): string {
   const pathname = path.split('?')[0];
