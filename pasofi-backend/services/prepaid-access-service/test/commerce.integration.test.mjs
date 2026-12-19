@@ -35,7 +35,7 @@ async function setup(options={}){
  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',IDENTITY_URL:`http://127.0.0.1:${server.address().port}`,INTERNAL_IDENTITY_SECRET:identitySecret,INTERNAL_DELIVERY_SECRET:deliverySecret,PUBLIC_ORIGIN:origin,PAMOFI_COMMERCE_ENABLED:'true',PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED:'false',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PAMOFI_AGENT_COMMISSION_BPS:'1000',PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_MODE:'mock',PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_SMS_DELIVERY_ENABLED:'false',...(options.env??{})};
  const saved=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env);const app=buildApp();
  const call=(method,path,body,who='admin',key=randomUUID())=>app.inject({method,url:path,headers:{origin,cookie:who.startsWith('customer')?`customer=${who==='customer2'?'other':'main'}`:`staff=${who}`,'idempotency-key':key},...(body===undefined?{}:{payload:body})});
- async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent,support]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
+ async function cleanup(){await app.close();await new Promise(resolve=>server.close(resolve));await pool.query('DELETE FROM commerce_audit WHERE actor_id=ANY($1::uuid[])',[[admin,agent,otherAgent,support]]);await pool.query('DELETE FROM receipt_pairings WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM access_grants WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM payment_reviews WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM verified_charges WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_entitlements WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM provider_payment_attempts WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await cleanupInvoiceEvidence(pool,{customerIds:[customer,otherCustomer]});await pool.query('DELETE FROM mock_payment_records WHERE order_id IN (SELECT id FROM purchase_orders WHERE customer_id=ANY($1::uuid[]))',[[customer,otherCustomer]]);await pool.query('DELETE FROM purchase_orders WHERE customer_id=ANY($1::uuid[])',[[customer,otherCustomer]]);await pool.query('DELETE FROM event_outbox WHERE aggregate_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM voucher_cards WHERE batch_id IN (SELECT id FROM voucher_card_batches WHERE actor_id=$1)',[admin]);await pool.query('DELETE FROM voucher_card_batches WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_sale_deliveries WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refund_events WHERE refund_id IN (SELECT r.id FROM cash_refunds r JOIN agent_sales s ON s.id=r.sale_id WHERE s.agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM cash_refunds WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await pool.query('DELETE FROM issued_vouchers WHERE sale_id IN (SELECT id FROM agent_sales WHERE agent_id=ANY($1::uuid[]))',[[agent,otherAgent]]);await cleanupInvoiceEvidence(pool,{agentIds:[agent,otherAgent]});await pool.query('DELETE FROM agent_sales WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM inventory_allocations WHERE actor_id=$1',[admin]);await pool.query('DELETE FROM agent_stock WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent,support]]);await pool.query('DELETE FROM cash_shifts WHERE agent_id=ANY($1::uuid[])',[[agent,otherAgent]]);await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[[site,otherSite]]);await pool.end();for(const [k,v]of Object.entries(saved)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
  await call('POST','/v1/admin/sites',{id:site,name:options.siteName??'Test site one'});await call('POST','/v1/admin/sites',{id:otherSite,name:'Test site two'});if(options.shifts!==false&&env.PAMOFI_COMMERCE_ENABLED==='true'){for(const who of ['agent','other'])for(const siteId of staff[who].siteIds){const opened=await call('POST','/v1/staff/cash-shifts',{siteId,currency:'USD',openingMinor:0},who);assert.equal(opened.statusCode,201);}}return {pool,app,call,cleanup,site,otherSite,customer,otherCustomer,admin,agent,otherAgent,support,staff,targetIdentity};
 }
 async function paperFixtures(f,quantity=1) {
@@ -1454,4 +1454,81 @@ test('time-only commercial terms require v2 and exact qualification, while paid 
   const invoice=(await f.pool.query('SELECT snapshot FROM paid_invoices WHERE sale_id=$1',[sale.id])).rows[0].snapshot;
   assert.equal(invoice.schemaVersion,2);assert.equal(invoice.line.allowanceType,'time_only');assert.equal(invoice.line.byteLimit,null);
  }finally{await f.cleanup();const clean=new pg.Pool({connectionString:url});try{await clean.query('DELETE FROM bundle_versions WHERE id=$1',[bundleId]);}finally{await clean.end();}}
+});
+
+test('pre-printed voucher cards stay worthless until an agent scans one and records the cash sale',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const caps=(await f.call('GET','/v1/capabilities')).json();assert.equal(caps.voucherCards,true);assert.equal(caps.voucherCardPrinting,true);
+  const batchBody={bundleId:'mini',agentId:f.agent,quantity:3,reason:'Print the first Kuwadzana card sheet'};
+  assert.equal((await f.call('POST','/v1/admin/voucher-cards/batches',batchBody,'agent')).statusCode,403);
+  for(const bad of [{...batchBody,quantity:0},{...batchBody,quantity:501},{...batchBody,reason:'short'},{...batchBody,extra:true},{...batchBody,agentId:'nope'}])
+   assert.equal((await f.call('POST','/v1/admin/voucher-cards/batches',bad)).json().error,'invalid_card_batch');
+  assert.equal((await f.call('POST','/v1/admin/voucher-cards/batches',{...batchBody,agentId:f.support})).json().error,'card_agent_not_eligible');
+  assert.equal((await f.call('POST','/v1/admin/voucher-cards/batches',{...batchBody,bundleId:'nope'})).json().error,'bundle_unavailable');
+  const key=randomUUID(),created=await f.call('POST','/v1/admin/voucher-cards/batches',batchBody,'admin',key);
+  assert.equal(created.statusCode,201,created.body);const batch=created.json().batch;
+  assert.match(batch.label,/^[A-HJ-NP-Z2-9]{4}$/);assert.deepEqual(batch.counts,{printed:3,sold:0,void:0});assert.equal(batch.agentId,f.agent);
+  const replay=await f.call('POST','/v1/admin/voucher-cards/batches',batchBody,'admin',key);assert.equal(replay.statusCode,200);assert.equal(replay.json().batch.id,batch.id);
+  assert.equal((await f.call('POST','/v1/admin/voucher-cards/batches',{...batchBody,quantity:4},'admin',key)).json().error,'idempotency_conflict');
+  assert.equal(created.body.match(/[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}/),null,'creating a batch never returns codes');
+  const listed=(await f.call('GET','/v1/admin/voucher-cards/batches')).json().batches;assert.ok(listed.some(item=>item.id===batch.id));
+  assert.equal((await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`,undefined,'agent')).statusCode,403);
+  const sheet=(await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`)).json();
+  assert.equal(sheet.cards.length,3);assert.deepEqual(sheet.cards.map(card=>card.serial),[1,2,3].map(n=>`${batch.label}-00${n}`));
+  const [first,second,third]=sheet.cards.map(card=>card.code);assert.ok(sheet.cards.every(card=>/^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/.test(card.code)));
+  assert.equal(new Set([first,second,third]).size,3);
+  // A printed card cannot be redeemed, and says so.
+  assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:first},'customer')).json().error,'card_not_activated');
+  // Agents look a card up before taking cash; another agent cannot use this agent's card.
+  const looked=(await f.call('POST','/v1/staff/voucher-cards/lookup',{code:first.replaceAll('-',' ')},'agent')).json();
+  assert.deepEqual({serial:looked.serial,state:looked.state,bundleId:looked.bundleId,priceMinor:looked.priceMinor,currency:looked.currency},{serial:`${batch.label}-001`,state:'printed',bundleId:'mini',priceMinor:50,currency:'USD'});
+  assert.equal(looked.code,undefined);
+  assert.equal((await f.call('POST','/v1/staff/voucher-cards/lookup',{code:first},'other')).json().error,'card_other_agent');
+  assert.equal((await f.call('POST','/v1/staff/voucher-cards/lookup',{code:'ABCD-EFGH-JKLM-NPQR'},'agent')).statusCode,404);
+  assert.equal((await f.call('POST','/v1/staff/voucher-cards/lookup',{code:'not a code'},'agent')).statusCode,400);
+  // Activation is an ordinary cash sale: stock, shift and exact cash still apply.
+  const sale=(code,extra={})=>({siteId:f.site,bundleId:'mini',delivery:'card',cardCode:code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'},...extra});
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(first),'agent')).json().error,'out_of_stock');
+  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,bundleId:'mini',quantity:2,reason:'Stock for the printed card sheet'})).statusCode,201);
+  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.otherAgent,bundleId:'mini',quantity:1,reason:'Stock for the other agent'})).statusCode,201);
+  for(const bad of [sale('ABCD'),sale(first,{pairingCode:'ABCDEFGHJK'}),sale(first,{phone:'263771234567'}),{...sale(first),delivery:'paper'}])
+   assert.equal((await f.call('POST','/v1/staff/sales',bad,'agent')).json().error,'invalid_sale');
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(first,{payment:{method:'cash',confirmed:true,amountMinor:40,currency:'USD'}}),'agent')).json().error,'cash_amount_mismatch');
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(first,{bundleId:'flex',payment:{method:'cash',confirmed:true,amountMinor:100,currency:'USD'}}),'agent')).json().error,'card_bundle_mismatch');
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(first),'other')).json().error,'card_other_agent');
+  assert.equal((await f.call('POST','/v1/staff/sales',sale('ABCD-EFGH-JKLM-NPQR'),'agent')).json().error,'card_not_found');
+  const saleKey=randomUUID(),[activated,racing]=await Promise.all([f.call('POST','/v1/staff/sales',sale(first),'agent',saleKey),f.call('POST','/v1/staff/sales',sale(first),'agent')]);
+  assert.equal(activated.statusCode,201,activated.body);assert.equal(activated.json().sale.delivery,'card');assert.deepEqual(activated.json().card,{serial:`${batch.label}-001`});
+  assert.equal(racing.json().error,'card_already_sold','a second scan of the same card cannot sell it twice');
+  assert.equal(activated.body.includes(first),false);
+  const again=await f.call('POST','/v1/staff/sales',sale(first),'agent',saleKey);assert.equal(again.statusCode,200);assert.equal(again.json().replayed,true);
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(second),'agent',saleKey)).json().error,'idempotency_conflict');
+  assert.equal((await f.pool.query('SELECT quantity FROM agent_stock WHERE agent_id=$1 AND bundle_id=$2',[f.agent,'mini'])).rows[0].quantity,1,'one card, one stock unit');
+  const saleId=activated.json().sale.id;
+  assert.deepEqual((await f.pool.query('SELECT channel,paired_customer_id FROM agent_sale_deliveries WHERE sale_id=$1',[saleId])).rows[0],{channel:'card',paired_customer_id:null});
+  assert.equal((await f.pool.query('SELECT count(*)::integer AS count FROM paid_invoices WHERE sale_id=$1',[saleId])).rows[0].count,1);
+  assert.equal((await f.call('GET',`/v1/staff/sales/${saleId}/receipt`,undefined,'agent')).json().receipt.voucher.code,first,'the sale issues the code printed on the card');
+  assert.equal((await f.call('POST','/v1/staff/voucher-cards/lookup',{code:first},'agent')).json().state,'sold');
+  // The customer redeems the printed code once.
+  const redeemed=await f.call('POST','/v1/vouchers/redeem',{code:first},'customer');assert.equal(redeemed.statusCode,200,redeemed.body);
+  assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:first},'customer2')).json().error,'invalid_or_used');
+  // A reprint never shows a sold card's code; voiding keeps sold cards sold.
+  const reprint=(await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`)).json();
+  assert.deepEqual(reprint.cards.map(card=>[card.state,card.code===null]),[['sold',true],['printed',false],['printed',false]]);
+  assert.equal((await f.call('POST',`/v1/admin/voucher-cards/batches/${batch.id}/void`,{reason:'short'})).json().error,'invalid_card_void');
+  const voided=(await f.call('POST',`/v1/admin/voucher-cards/batches/${batch.id}/void`,{reason:'Sheet two was lost at the site',numbers:[1,2]})).json();
+  assert.equal(voided.voided,1);assert.deepEqual(voided.batch.counts,{printed:1,sold:1,void:1});
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(second),'agent')).json().error,'card_void');
+  assert.equal((await f.call('POST','/v1/vouchers/redeem',{code:second},'customer')).json().error,'invalid_or_used');
+  assert.equal((await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`)).json().cards[1].code,null);
+  assert.equal((await f.call('POST',`/v1/admin/voucher-cards/batches/${batch.id}/void`,{reason:'Retire the rest of this sheet'})).json().voided,1);
+  assert.equal((await f.call('POST','/v1/staff/voucher-cards/lookup',{code:third},'agent')).json().state,'void');
+  // An unassigned batch can be activated by any approved agent.
+  const open=(await f.call('POST','/v1/admin/voucher-cards/batches',{bundleId:'mini',quantity:1,reason:'Cards for any agent at Lawfield'})).json().batch;assert.equal(open.agentId,null);
+  const openCode=(await f.call('GET',`/v1/admin/voucher-cards/batches/${open.id}/sheet`)).json().cards[0].code;
+  assert.equal((await f.call('POST','/v1/staff/sales',sale(openCode),'other')).statusCode,201);
+  const audit=(await f.pool.query("SELECT action FROM commerce_audit WHERE actor_id=$1 AND action LIKE 'voucher_cards.%' ORDER BY created_at",[f.admin])).rows.map(row=>row.action);
+  assert.deepEqual(audit,['voucher_cards.print','voucher_cards.void','voucher_cards.void','voucher_cards.print']);
+ }finally{await f.cleanup();}
 });

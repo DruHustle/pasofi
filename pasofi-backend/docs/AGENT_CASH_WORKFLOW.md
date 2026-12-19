@@ -33,6 +33,53 @@ SMS options remain unavailable when delivery is not configured. If SMS is later 
 
 Paper issuance does not require a data connection on the customer's device. Redeeming after the five-minute trial expires still requires that site's verified pre-login access to the hosted portal and its same-origin API. The paper-sale capability does not establish that network result; ask the agent for help if the portal cannot be opened. Paper delivery sends no SMS and defaults to a downloadable invoice.
 
+## Pre-printed voucher cards
+
+Administrators can print voucher cards in advance on plain A4 paper, ten cards
+per sheet, so agents can sell without a printer at the counter. Each card shows
+the plan, price, allowance, a card serial such as `7K3Q-014`, the 16-character
+voucher code and a QR code. The QR opens the PasoFi portal with the code filled
+in, as the thermal receipt QR does.
+
+**A printed card is worthless until it is sold.** Redeeming an unsold card is
+refused with "This card isn't active yet". The code becomes a normal voucher
+only when an agent scans the card and confirms the cash, in the same database
+transaction that records the sale, debits the agent's stock and writes the
+invoice. A lost or stolen unsold sheet therefore carries no value, and the
+administrator can cancel its unsold cards.
+
+1. **Print.** In **Administration → Voucher cards**, choose a published bundle,
+   the agent who will hold the sheets (or **Any approved agent**), the number of
+   cards (1–500) and a reason. Printing requires a recent MFA check and is
+   audited as `voucher_cards.print`. **Print unsold cards** reprints only cards
+   that are still unsold; sold and cancelled codes are never shown again.
+2. **Sell.** The agent opens their sales screen, chooses
+   **Pre-printed card · scan to activate**, selects **Scan card** and points the
+   phone's rear camera at the card's QR code. If the camera is unavailable, type
+   the printed code and select **Check card**. PasoFi checks the card is unsold,
+   not cancelled, assigned to this agent (or unassigned) and still on a
+   published bundle, then shows the exact price. The bundle comes from the card.
+3. **Take the cash and activate.** The agent takes exactly the shown price and
+   selects **Confirm cash and activate card**. The same rules as any cash sale
+   apply: an open cash shift at the selling site, stock in that bundle, and an
+   exact cash attestation. A second scan of the same card, even at the same
+   moment on another phone, is refused as already activated.
+4. **Hand over.** The customer joins PasoFi Wi-Fi, scans the QR code or enters
+   the code under **Redeem voucher**, and connects as with any paper voucher.
+5. **Cancel unsold cards.** **Cancel unsold cards** on a batch (with a reason,
+   recent MFA, audited as `voucher_cards.void`) makes every unsold card on it
+   permanently unusable. Sold cards are unaffected.
+
+Card printing and card lookup are blocked on the hotspot portal host; staff
+use the regular PasoFi site. The hotspot portal sends `camera=()`, so scanning
+also needs the regular site. Keep printed sheets out of public view: an unsold
+card has no value, but its code becomes the customer's voucher once sold.
+
+Apply migration `049_voucher_cards.sql` and the updated grant manifest
+(`voucher_card_batches`, `voucher_cards`) before deploying the prepaid service.
+The capabilities `voucherCardPrinting` and `voucherCards` advertise the
+features; older clients ignore them.
+
 ## Compatibility during rollout
 
 Apply migration `045_agent_cash_pairing_location.sql` before deploying the

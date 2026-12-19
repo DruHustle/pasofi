@@ -11,6 +11,7 @@ import HotspotConnections from './HotspotConnections';
 import SalesHistory from './SalesHistory';
 import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
+import VoucherCards from './VoucherCards';
 import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
@@ -25,6 +26,7 @@ const tabLabels = {
   sales: 'Sales',
   cash: 'Cash and refunds',
   inventory: 'Agent stock',
+  cards: 'Voucher cards',
   catalogue: 'Bundles',
   sites: 'Sites',
   printers: 'Printers',
@@ -38,6 +40,7 @@ const tabPurpose: Record<AdminTab, string> = {
   sales: 'Every sale with its receipt, voucher delivery and invoice.',
   cash: 'Refund requests to settle and agent cash shifts to reconcile.',
   inventory: 'Give agents voucher stock to sell and see what each agent holds.',
+  cards: 'Print A4 sheets of voucher cards. Each card stays inactive until an agent scans it and records the cash.',
   catalogue: 'Bundle prices and terms, and which bundles are on sale.',
   sites: 'Open or pause new sales at each site, or add a site.',
   printers: 'Receipt printers at each site and their print history.',
@@ -49,7 +52,7 @@ const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.sli
 // Grouped by the owner's jobs: selling every day, setting the business up, and the network.
 const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
   { name: null, tabs: ['overview'] },
-  { name: 'Selling', tabs: ['sales', 'cash', 'inventory'] },
+  { name: 'Selling', tabs: ['sales', 'cash', 'inventory', 'cards'] },
   { name: 'Setup', tabs: ['catalogue', 'sites', 'printers', 'people'] },
   { name: 'Network', tabs: ['routers', 'network'] },
 ];
@@ -128,8 +131,8 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
   // The overview reports its own failures inside Needs attention.
-  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
-  const tabAvailable = (value: AdminTab) => value !== 'printers' || !!capabilities?.receiptPrinting;
+  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
+  const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting);
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
   async function verify() { try { const current = await api<Staff>('/api/staff/session'); if (current.staffId !== staff.staffId || current.version !== staff.version || current.status !== 'approved' || current.role !== 'admin') throw new ApiError(401, 'staff_changed'); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); } throw error; } }
   async function load() {
@@ -277,6 +280,8 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
     {tab === 'cash' && <><CashRefunds staff={staff} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} /></>}
+    {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
+      agents={users.filter(user => user.role === 'agent' && user.status === 'approved')} />}
     {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Allocate bundle stock</h3><p>{capabilities?.demo ? 'Demo inventory is for verification only.' : 'Allocation changes what an agent is authorized to sell. It does not record payment from a customer.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can allocate stock to approved agents without collecting cash or issuing vouchers.' : 'Stock allocation is unavailable; sites, staff access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}><fieldset disabled={busy || pendingAllocation || !canAllocate}>
       <label>Agent<select required value={agentId} onChange={event => setAgentId(event.target.value)}><option value="">Choose an approved agent</option>{agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName && agent.displayName !== agent.email ? `${agent.displayName} · ${agent.email}` : agent.email}</option>)}</select></label>
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{planName(product.id)} · {money(product.price_minor, product.currency)}</option>)}</select></label>
