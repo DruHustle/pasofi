@@ -10,8 +10,9 @@ async function tx<T>(pool:Pool, fn:(client:PoolClient)=>Promise<T>):Promise<T> {
   try { await client.query('BEGIN'); const result=await fn(client); await client.query('COMMIT'); return result; }
   catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
 }
-function normalized(value:string):string { return value.toUpperCase().replace(/[-\s]/g,''); }
-function digest(value:string):Buffer { return createHash('sha256').update(value).digest(); }
+export function normalized(value:string):string { return value.toUpperCase().replace(/[-\s]/g,''); }
+export function digest(value:string):Buffer { return createHash('sha256').update(value).digest(); }
+export const voucherCodePattern=/^[A-HJ-NP-Z2-9]{16}$/;
 function decrypt(row:{id:string;sale_id:string|null;ecocash_credit_id:string|null;bench_issue_id?:string|null;key_id:string;code_iv:Buffer;code_cipher:Buffer;code_tag:Buffer},keys:DeliveryKeys):string {
  const source=row.sale_id ?? (row.bench_issue_id ? `bench:${row.bench_issue_id}` : `ecocash:${row.ecocash_credit_id}`);
  return unseal({keyId:row.key_id,iv:row.code_iv,cipher:row.code_cipher,tag:row.code_tag},keys,`${source}:${row.id}`);
@@ -21,13 +22,14 @@ export function voucherSmsMessage(bundleId:string,code:string,demo=false){
  const name=bundleId.replace(/(?:-[0-9]+(?:gb|mb))?-v[0-9]+$/i, '').replaceAll('-',' ').toUpperCase();
  return `PasoFi ${demo?'demo ':''}${name} voucher: ${code}. Redeem on PasoFi Wi-Fi. Keep this code private.`;
 }
-function newCode(){return Array.from({length:16},()=>alphabet[randomInt(alphabet.length)]).join('');}
-function format(code:string){return code.match(/.{4}/g)!.join('-');}
-async function makeVoucher(client:PoolClient,source:{saleId:string}|{creditId:string}|{benchId:string},parentId:string|null,key:DeliveryKeys){
+export function newCode(length=16){return Array.from({length},()=>alphabet[randomInt(alphabet.length)]).join('');}
+export function format(code:string){return code.match(/.{4}/g)!.join('-');}
+// A pre-printed card supplies its own code; every other source draws a new one.
+async function makeVoucher(client:PoolClient,source:{saleId:string}|{creditId:string}|{benchId:string},parentId:string|null,key:DeliveryKeys,preset?:string){
   const saleId='saleId' in source?source.saleId:null, creditId='creditId' in source?source.creditId:null;
   const benchId='benchId' in source?source.benchId:null;
  const origin=saleId ?? (benchId ? `bench:${benchId}` : `ecocash:${creditId}`);
- const code=newCode(), id=randomUUID(), encrypted=seal(code,key,`${origin}:${id}`);
+ const code=preset??newCode(), id=randomUUID(), encrypted=seal(code,key,`${origin}:${id}`);
   await client.query(`INSERT INTO issued_vouchers (id,sale_id,parent_id,code_hash,code_cipher,code_iv,code_tag,key_id,state,ecocash_credit_id,bench_issue_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'valid',$9,$10)`,[id,saleId,parentId,digest(code),encrypted.cipher,encrypted.iv,encrypted.tag,encrypted.keyId,creditId,benchId]);
   return {id,code:format(code)};
@@ -52,14 +54,16 @@ export async function createEcoCashVoucher(client:PoolClient,creditId:string,key
 }
 // These domain functions are called only after the commerce boundary resolves
 // the current MFA-verified staff role and enforces its approved site scope.
-export type SaleOptions={allowanceVersion?:AllowanceContractVersion;replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both'|'paper';pairingCode?:string;phone?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
+export type SaleOptions={allowanceVersion?:AllowanceContractVersion;replayOnly?:boolean;siteInventory?:boolean;commissionBps?:number;siteName?:string;delivery?:'receipt'|'sms'|'both'|'paper'|'card';pairingCode?:string;phone?:string;cardCode?:string;simulation?:boolean;payment?:unknown;invoiceDelivery?:unknown};
 export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bundleId:string, requestKey:string, deliveryKey:DeliveryKeys,options:SaleOptions={}) {
  const commissionBps=options.commissionBps??0,delivery=options.delivery??'receipt',version=options.allowanceVersion??1;
  // A paper handoff is a deliberate, separately persisted sale intent. Keep
  // the paired-private receipt default and reject mixed delivery authorities.
- if(!['receipt','sms','both','paper'].includes(delivery)||(delivery==='paper'&&(!options.siteInventory||options.pairingCode!==undefined||options.phone!==undefined)))throw new VoucherError('invalid_delivery');
+ const card=delivery==='card'?normalized(options.cardCode??''):null;
+ if(!['receipt','sms','both','paper','card'].includes(delivery)||((delivery==='paper'||delivery==='card')&&(!options.siteInventory||options.pairingCode!==undefined||options.phone!==undefined))||(card!==null&&!voucherCodePattern.test(card))||(card===null&&options.cardCode!==undefined))throw new VoucherError('invalid_delivery');
  const payment=options.payment&&typeof options.payment==='object'&&!Array.isArray(options.payment)?options.payment as Record<string,unknown>:null;
- const intent={siteId,bundleId,delivery,pairingCode:options.pairingCode??null,phone:options.phone??null};
+ // Only a card sale names its card; other intents keep their original fingerprints.
+ const intent={siteId,bundleId,delivery,pairingCode:options.pairingCode??null,phone:options.phone??null,...(card?{card:digest(card).toString('hex')}:{})};
  const legacyFingerprint=digest(JSON.stringify(intent));
  const invoiceDelivery=normalizeInvoiceDelivery(options.invoiceDelivery);
  const fingerprint=digest(JSON.stringify({...intent,payment:payment?{method:payment.method,confirmed:payment.confirmed,amountMinor:payment.amountMinor,currency:payment.currency}:null,...(invoiceDelivery.channel==='download'?{}:{invoiceDelivery})}));
@@ -96,6 +100,19 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   const product=await client.query('SELECT price_minor,currency,byte_limit::text,validity_seconds,allowance_type FROM bundle_versions WHERE id=$1 AND published=true FOR SHARE',[bundleId]);
   if(!product.rowCount) throw new VoucherError('bundle_unavailable');
   assertAllowanceSale(product.rows[0],version,siteId);
+  // The scanned card must be unsold, still printable and for this bundle. Its
+  // row lock makes a concurrent second scan or an administrator void wait.
+  let cardId:string|null=null;
+  if(card){
+   const found=(await client.query(`SELECT c.id,c.state,b.bundle_id,b.agent_id FROM voucher_cards c JOIN voucher_card_batches b ON b.id=c.batch_id
+     WHERE c.code_hash=$1 FOR UPDATE OF c`,[digest(card)])).rows[0];
+   if(!found)throw new VoucherError('card_not_found');
+   if(found.state==='sold')throw new VoucherError('card_already_sold');
+   if(found.state!=='printed')throw new VoucherError('card_void');
+   if(found.agent_id&&found.agent_id!==agentId)throw new VoucherError('card_other_agent');
+   if(found.bundle_id!==bundleId)throw new VoucherError('card_bundle_mismatch');
+   cardId=found.id;
+  }
   if(options.siteInventory&&(!Number.isSafeInteger(payment!.amountMinor)||payment!.amountMinor!==product.rows[0].price_minor||payment!.currency!==product.rows[0].currency))throw new VoucherError('cash_amount_mismatch');
   let shiftId:string|null=null;
   if(options.siteInventory){
@@ -128,7 +145,8 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
    await client.query('INSERT INTO agent_sale_deliveries(sale_id,channel,key_id,payload_cipher,payload_iv,payload_tag,paired_customer_id) VALUES($1,$2,$3,$4,$5,$6,$7)',[saleId,delivery,details.keyId,details.cipher,details.iv,details.tag,pairedCustomer]);
    if(pairingId)await client.query('UPDATE receipt_pairings SET sale_id=$2 WHERE id=$1',[pairingId,saleId]);
   }
-  const voucher=await makeVoucher(client,{saleId},null,deliveryKey);
+  const voucher=await makeVoucher(client,{saleId},null,deliveryKey,card??undefined);
+  if(cardId)await client.query("UPDATE voucher_cards SET state='sold',sale_id=$2,sold_at=now() WHERE id=$1",[cardId,saleId]);
   if(options.siteInventory)await issueCashInvoice(client,saleId,invoiceDelivery,deliveryKey);
   await client.query("INSERT INTO event_outbox (id,event_type,event_version,aggregate_id,aggregate_version,correlation_id,payload) VALUES ($1,'agent.sale.created',1,$2,1,$3,$4)",[randomUUID(),saleId,randomUUID(),JSON.stringify({deliveryReference:saleId})]);
   return {saleId,voucherId:voucher.id,code:voucher.code,replayed:false};
@@ -156,7 +174,11 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
       b.issued_at + interval '2 hours' AS start_by, b.issued_at + interval '2 hours' > clock_timestamp() AS usable
       FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
       WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash])).rows[0];
-  if(!v)throw new VoucherError('invalid_or_used');
+  if(!v){
+   // A pre-printed card has no value until an agent records its cash sale.
+   const card=(await client.query('SELECT state FROM voucher_cards WHERE code_hash=$1',[codeHash])).rows[0];
+   throw new VoucherError(card?.state==='printed'?'card_not_activated':'invalid_or_used');
+  }
   if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
   if(v.paired_customer_id&&v.paired_customer_id!==customerId)throw new VoucherError('invalid_or_used');
   assertAllowanceContract(v,version);

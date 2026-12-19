@@ -11,7 +11,8 @@ import {randomUUID} from 'node:crypto';
 import {SignJWT,jwtVerify} from 'jose';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
-import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError} from './vouchers.js';
+import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError,normalized,voucherCodePattern} from './vouchers.js';
+import {cardForSale,createCardBatch,listCardBatches,lookupCard,readCardSheet,voidCards} from './voucher-cards.js';
 import {loadDeliveryKeys,unseal} from './delivery-crypto.js';
 import {ecocashCheckoutAvailable,paymentConfiguration,paymentSiteQualifier} from './checkout.js';
 import {onlineLocationId,readCustomerSites} from './customer-sites.js';
@@ -105,7 +106,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  if(pool&&keys)registerReceiptPrinting(app,pool,keys,demo,(request,reply,roles)=>staff(request,reply,roles,false),
   (request,reply)=>staff(request,reply,['admin'],false,true),row=>saleDto(row,2),nativeReceiptPrinting);
  const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof AllowanceError?error.status:error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof AllowanceError||error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
- app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,receiptPrinting:!!pool&&!!keys,nativeReceiptPrinting,nativeReceiptPrintingAndroid,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
+ app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,voucherCards:!!pool&&newCashSalesEnabled,voucherCardPrinting:!!pool&&!!keys,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,receiptPrinting:!!pool&&!!keys,nativeReceiptPrinting,nativeReceiptPrintingAndroid,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
  // This endpoint remains public and never consumes a private customer cookie.
  // The authenticated /network/session read can prefer an owned connection.
  app.get('/v1/sites',async(_request,reply)=>{if(!pool)return reply.code(503).send({error:'unavailable'});try{return await customerSites();}catch{return reply.code(503).send({error:'unavailable'});}});
@@ -195,7 +196,8 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  for(const version of [1,2] as const)app.post(`/v${version}/staff/sales`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
   const s=await staff(request,reply,['agent'],false);if(!s)return;const b=record(request.body),key=requestKey(request),destination=phone(b.phone),pairing=typeof b.pairingCode==='string'?b.pairingCode.toUpperCase().replace(/[-\s]/g,''):undefined;
-  if(!key||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.bundleId!=='string'||!['receipt','sms','both','paper'].includes(String(b.delivery))||(['sms','both'].includes(String(b.delivery))&&!destination)||(['receipt','both'].includes(String(b.delivery))&&(!pairing||!/^[A-Z2-9]{10}$/.test(pairing)))||(b.delivery==='paper'&&(b.pairingCode!==undefined||b.phone!==undefined)))return reply.code(400).send({error:'invalid_sale'});
+  const card=b.delivery==='card'&&typeof b.cardCode==='string'&&b.cardCode.length<=64?normalized(b.cardCode):null;
+  if(!key||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.bundleId!=='string'||!['receipt','sms','both','paper','card'].includes(String(b.delivery))||(['sms','both'].includes(String(b.delivery))&&!destination)||(['receipt','both'].includes(String(b.delivery))&&(!pairing||!/^[A-Z2-9]{10}$/.test(pairing)))||((b.delivery==='paper'||b.delivery==='card')&&(b.pairingCode!==undefined||b.phone!==undefined))||(b.delivery==='card'&&(!card||!voucherCodePattern.test(card)))||(b.delivery!=='card'&&b.cardCode!==undefined))return reply.code(400).send({error:'invalid_sale'});
   if(!allowedSite(s,b.siteId))return reply.code(403).send({error:'site_forbidden'});
   try{const prior=(await pool!.query('SELECT site_name FROM agent_sales WHERE agent_id=$1 AND idempotency_key=$2',[s.staffId,key])).rows[0];
    if(!prior&&!demo&&!acceptedCashSites.has(b.siteId.toLowerCase()))return reply.code(409).send({error:'cash_site_not_accepted'});
@@ -204,8 +206,8 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    // Location availability is checked under the sale transaction's lock after
    // replay. An earlier enabled lookup could reject an in-flight paid retry
    // after its original sale committed and an administrator paused the site.
-   const result=await sellVoucher(pool!,s.staffId,b.siteId,b.bundleId,key,keys,{allowanceVersion:version,siteInventory:true,replayOnly:!newCashSalesEnabled,commissionBps:commission,delivery:b.delivery as 'receipt'|'sms'|'both'|'paper',phone:destination??undefined,pairingCode:pairing,simulation:demo,payment:b.payment,invoiceDelivery});
-   const sale=(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[result.saleId])).rows[0],invoice=(await pool!.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1',[result.saleId])).rows[0];return reply.code(result.replayed?200:201).send({sale:saleDto(sale,version),replayed:result.replayed,invoice:invoice?{...invoice,downloadPath:`/v1/staff/invoices/${invoice.id}/pdf`}:null});
+   const result=await sellVoucher(pool!,s.staffId,b.siteId,b.bundleId,key,keys,{allowanceVersion:version,siteInventory:true,replayOnly:!newCashSalesEnabled,commissionBps:commission,delivery:b.delivery as 'receipt'|'sms'|'both'|'paper'|'card',phone:destination??undefined,pairingCode:pairing,cardCode:card??undefined,simulation:demo,payment:b.payment,invoiceDelivery});
+   const sale=(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[result.saleId])).rows[0],invoice=(await pool!.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1',[result.saleId])).rows[0];return reply.code(result.replayed?200:201).send({sale:saleDto(sale,version),replayed:result.replayed,invoice:invoice?{...invoice,downloadPath:`/v1/staff/invoices/${invoice.id}/pdf`}:null,...(sale.delivery==='card'?{card:await cardForSale(pool!,sale.id)}:{})});
   }catch(error){return errors(reply,error);}
  });
  for(const version of [1,2] as const)app.get(`/v${version}/staff/sales`,{schema:{querystring:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:100,default:50},offset:{type:'integer',minimum:0,maximum:1000000,default:0}},additionalProperties:false}}},async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;const q=request.query as {limit:number;offset:number};try{const rows=await pool!.query('SELECT * FROM agent_sales WHERE ($1::boolean OR site_id=ANY($2::uuid[])) AND ($3::boolean OR agent_id=$4) ORDER BY sold_at DESC,id DESC LIMIT $5 OFFSET $6',[s.role==='admin',s.siteIds,s.role!=='agent',s.staffId,q.limit+1,q.offset]);const hasMore=rows.rows.length>q.limit;return {sales:rows.rows.slice(0,q.limit).map(row=>saleDto(row,version)),hasMore,nextOffset:hasMore?q.offset+q.limit:null};}catch(error){return errors(reply,error);}});
@@ -228,6 +230,51 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    return reference??reply.code(404).send({error:'reference_not_found'});
   }catch(error){return errors(reply,error);}
  });
+ // Pre-printed voucher cards. Printing creates bearer codes with no value, so
+ // it stays available while sales are paused; only a recorded cash sale
+ // activates a card. Revealing printable codes needs a fresh authenticator check.
+ for(const version of [1,2] as const){
+  app.post(`/v${version}/admin/voucher-cards/batches`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
+   const s=await staff(request,reply,['admin'],false,true);if(!s)return;
+   const b=record(request.body),key=requestKey(request),agentId=b.agentId===undefined||b.agentId===null?null:b.agentId;
+   if(!key||typeof b.bundleId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(b.bundleId)||(agentId!==null&&(typeof agentId!=='string'||!uuid.test(agentId)))||!Number.isInteger(b.quantity)||Number(b.quantity)<1||Number(b.quantity)>500||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500||Object.keys(b).some(k=>!['bundleId','agentId','quantity','reason'].includes(k)))return reply.code(400).send({error:'invalid_card_batch'});
+   const assigned=typeof agentId==='string'?agentId.toLowerCase():null;
+   try{
+    const replay=(await pool!.query('SELECT 1 FROM voucher_card_batches WHERE actor_id=$1 AND request_key=$2',[s.staffId,key])).rowCount;
+    if(assigned&&!replay){
+     const target=await identityStaff(request,demo,`/internal/v1/staff/users/${assigned}`,'staff:read'),agent=target.data;
+     if(target.status===404)return reply.code(409).send({error:'card_agent_not_eligible'});
+     if(target.status!==200||!agent||typeof agent.staffId!=='string'||agent.staffId.toLowerCase()!==assigned)return reply.code(503).send({error:'identity_unavailable'});
+     if(agent.role!=='agent'||agent.status!=='approved')return reply.code(409).send({error:'card_agent_not_eligible'});
+    }
+    const result=await createCardBatch(pool!,s.staffId,key,{bundleId:b.bundleId,agentId:assigned,quantity:Number(b.quantity),reason:b.reason.trim()},keys,version);
+    return reply.code(result.replayed?200:201).send(result);
+   }catch(error){return errors(reply,error);}
+  });
+  app.get(`/v${version}/admin/voucher-cards/batches`,async(request,reply)=>{
+   const s=await staff(request,reply,['admin'],false);if(!s)return;
+   try{return {batches:await listCardBatches(pool!,version)};}catch(error){return errors(reply,error);}
+  });
+  app.get<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/sheet`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
+   const s=await staff(request,reply,['admin'],false,true);if(!s)return;
+   if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
+   try{const sheet=await readCardSheet(pool!,request.params.id.toLowerCase(),keys,version);return sheet??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
+  });
+  app.post<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/void`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+   const s=await staff(request,reply,['admin'],false,true);if(!s)return;
+   const b=record(request.body),numbers=b.numbers===undefined?null:b.numbers;
+   if(!uuid.test(request.params.id)||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500||(numbers!==null&&(!Array.isArray(numbers)||numbers.length<1||numbers.length>500||numbers.some(n=>!Number.isInteger(n)||n<1||n>500)))||Object.keys(b).some(k=>!['reason','numbers'].includes(k)))return reply.code(400).send({error:'invalid_card_void'});
+   try{const result=await voidCards(pool!,s.staffId,request.params.id.toLowerCase(),b.reason.trim(),numbers as number[]|null,version);return result??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
+  });
+  app.post(`/v${version}/staff/voucher-cards/lookup`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+   const s=await staff(request,reply,['admin','agent']);if(!s)return;
+   const b=record(request.body);
+   if(typeof b.code!=='string'||b.code.length>64||!voucherCodePattern.test(normalized(b.code))||Object.keys(b).some(k=>k!=='code'))return reply.code(400).send({error:'invalid_card'});
+   try{const card=await lookupCard(pool!,b.code,s.role==='agent'?s.staffId:null,version);return card??reply.code(404).send({error:'card_not_found'});}catch(error){return errors(reply,error);}
+  });
+ }
  for(const version of [1,2] as const)app.post<{Params:{id:string}}>(`/v${version}/receipt-pairings/:id/cancel`,async(request,reply)=>{
   const id=await account(request,reply);if(!id)return;if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
   try{const result=await cancelCashReference(pool!,id,request.params.id,version);return result??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
@@ -266,7 +313,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     const delivery=await readEcoCashDelivery(pool!,reference,keys!,demo);
     return delivery??reply.code(404).send({error:'not_found'});
    }
-   if(data.channel==='receipt'||data.channel==='paper')return {deliveryReference:data.sale_id,saleId:data.sale_id,channel:'none',simulation:data.simulation};
+   if(data.channel==='receipt'||data.channel==='paper'||data.channel==='card')return {deliveryReference:data.sale_id,saleId:data.sale_id,channel:'none',simulation:data.simulation};
    if(data.start_by.getTime()<=Date.now())return reply.code(410).send({error:'voucher_expired'});
    const details=JSON.parse(unseal({keyId:data.key_id,iv:data.payload_iv,cipher:data.payload_cipher,tag:data.payload_tag},keys!,`sale:${data.sale_id}`));
    const voucher=await readVoucher(pool!,data.sale_id,keys!);
@@ -280,6 +327,6 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  });
  async function notification(request:FastifyRequest,path:string,method='GET',body?:unknown){const base=process.env.NOTIFICATION_URL,secret=process.env.INTERNAL_DELIVERY_SECRET;if(!base||!secret||Buffer.byteLength(secret)<32)throw Error();const target=new URL(base);if(target.username||target.password||target.search||target.hash||target.pathname!=='/'||(!demo&&target.protocol!=='https:')||(demo&&!['http:','https:'].includes(target.protocol)))throw Error();const token=await new SignJWT({scope:method==='GET'?'delivery:status':'delivery:resend'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('notification').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));const r=await fetch(new URL(path,target),{method,headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(3000),redirect:'error'});return {status:r.status,data:await boundedJson(r)};}
  app.get<{Params:{id:string}}>('/v1/staff/sales/:id/delivery',async(request,reply)=>{const s=await staff(request,reply);if(!s)return;try{const sale=await visibleSale(s,request.params.id);if(!sale)return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/status`);return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
- app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt'||sale.delivery==='paper')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
+ app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt'||sale.delivery==='paper'||sale.delivery==='card')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
  return customerSites;
 }
