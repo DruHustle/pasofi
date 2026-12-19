@@ -7,6 +7,12 @@ POSTs the standard trial identity to the exact HTTPS hotspot origin. A button
 works without JavaScript. Login errors stop automatic retries. Device identity
 and paid credentials are never added to external URLs.
 
+When no trial is offered, `login.html` leads with **Reconnect my bundle**. It
+opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
+generator substitutes the selected HotSpot hostname and customer-app origin.
+The page itself never redirects, so a refused login cannot loop. See
+[phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
+
 `status.html` displays the remaining welcome time reported by RouterOS. When
 a timed connection expires, the open status page shows an expiry dialog with
 bundle and voucher links. A backgrounded status page shows it on return.

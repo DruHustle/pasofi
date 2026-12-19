@@ -55,6 +55,19 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(render(source, { trial: 'no' }), new RegExp(label));
   assert.doesNotMatch(source, /\$\((?:link-orig|error|username)\)/);
 });
+test('a returning customer reconnects with one tap that carries no device address or credential', async () => {
+  const source = await read('login.html');
+  for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
+    const page = render(source, vars);
+    const link = /<a class="button" href="([^"]+)">Reconnect my bundle<\/a>/.exec(page);
+    assert.ok(link, 'Reconnect is the first action for a returning customer');
+    assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
+    assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
+    // The customer app makes at most one automatic attempt; the router page never redirects itself.
+    assert.doesNotMatch(page, /<script>|http-equiv="refresh"/);
+  }
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Reconnect my bundle/);
+});
 function statusPage(template, vars, supportsModal = true) {
   const source = render(template, vars);
   const script = /<script>([\s\S]*?)<\/script>/.exec(source)[1];
@@ -164,6 +177,9 @@ test('site-specific pages keep every login, countdown and app link on its select
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#bundles"/);
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#voucher"/);
   }
+  for (const name of ['login.html', 'flogin.html']) {
+    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Reconnect my bundle/);
+  }
   assert.match(pages['alogin.html'], /content="0;url=https:\/\/hotspot-lawfield\.example\.com\/status"/);
   const installer = await buildInstall({ source: 'hotspot', target: 'flash/lawfield-welcome', profile: 'lawfield-https', site });
   assert.match(installer, /dns-name\] != "hotspot-lawfield\.example\.com"/);
@@ -172,6 +188,7 @@ test('site-specific pages keep every login, countdown and app link on its select
   const swapped = await buildPages({ hotspotOrigin: 'https://hotspot.pasofi.mobile.onesa.eu', appOrigin: 'https://login.pasofi.mobile.onesa.eu' });
   assert.match(swapped['login.html'], /action="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/login"/);
   assert.match(swapped['login.html'], /href="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/connect#voucher"/);
+  assert.match(swapped['login.html'], /connect#wifi\?reconnect=1&amp;via=hotspot\.pasofi\.mobile\.onesa\.eu"/);
 });
 
 test('captive network detection and status retries lead to the site’s trusted login after expiry', async () => {

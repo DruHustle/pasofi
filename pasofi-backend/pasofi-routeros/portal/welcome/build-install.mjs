@@ -44,12 +44,15 @@ const htmlText = value => value.replace(/[&<>"'$]/g, char => ({ '&': '&amp;', '<
 
 async function renderPages(config) {
   const pages = {};
-  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin };
+  // The reconnect link names the router's sign-in host (never a device address)
+  // so the customer app can pick the matching hotspot without asking.
+  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin,
+    [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}` };
   for (const name of ['pasofi.css', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.
-    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
+    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
       .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`);
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;
