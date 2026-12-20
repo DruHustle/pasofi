@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { allowsStorefrontReplay, chooseStorefrontReplay, offersStorefrontReplay, replayPreferenceKey } from './storefront-replay';
 import './policies.css';
+import { hotspotPortal } from './api';
+import { OffsiteText, offsiteLink } from './offsite-link';
 
 export const policyVersion = '1.2';
 export const policyUpdated = '6 December 2026';
@@ -69,10 +71,15 @@ const privacy: PolicySection[] = [
 function Operator() {
   return <div className="pasofi-policy-operator"><strong>Operated by Onesa</strong><span>3964 98th Crescent Kuwadzana 5</span><span>Support and privacy requests: <a href="tel:+263715092221">+263 715 092 221</a></span><small>Version {policyVersion} · Updated {policyUpdated}</small></div>;
 }
+const externalPolicyLinks = (kind: PolicyKind) => [
+  { href: 'https://www.potraz.gov.zw/?page_id=514', label: 'POTRAZ complaints procedure' },
+  { href: 'https://www.potraz.gov.zw/?page_id=987', label: 'Submit a POTRAZ complaint' },
+  ...(kind === 'terms' ? [{ href: 'https://cpc.org.zw/', label: 'Consumer Protection Commission' }] : []),
+];
 function PolicyBody({ kind }: { kind: PolicyKind }) {
   return <>
     <ul className="pasofi-policy-summary">{(kind === 'terms' ? ['Check the published price, data, validity and start-by date before paying.', 'Uploads and downloads count. One active hotspot connection per customer.', 'Keep your receipt. Cash and card refunds and connection complaints receive a review.'] : ['Account, purchase and connection information provides and protects your service.', 'Some processing takes place outside Zimbabwe. Signing out is not deletion.', 'Call support to request access, correction, deletion where applicable or a privacy review.']).map(item => <li key={item}>{item}</li>)}</ul>
-    <div className="pasofi-policy-sections">{(kind === 'terms' ? terms : privacy).map(section => <details key={section.title}><summary>{section.title}</summary><div>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}{section.escalation && <p className="pasofi-policy-external"><a href="https://www.potraz.gov.zw/?page_id=514" target="_blank" rel="noopener noreferrer">POTRAZ complaints procedure (opens a new tab)</a><a href="https://www.potraz.gov.zw/?page_id=987" target="_blank" rel="noopener noreferrer">Submit a POTRAZ complaint (opens a new tab)</a>{kind === 'terms' && <a href="https://cpc.org.zw/" target="_blank" rel="noopener noreferrer">Consumer Protection Commission (opens a new tab)</a>}</p>}</div></details>)}</div>
+    <div className="pasofi-policy-sections">{(kind === 'terms' ? terms : privacy).map(section => <details key={section.title}><summary>{section.title}</summary><div>{section.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}{section.escalation && <p className="pasofi-policy-external">{externalPolicyLinks(kind).map(link => <a key={link.href} href={link.href} {...offsiteLink}>{hotspotPortal ? <OffsiteText>{link.label}</OffsiteText> : `${link.label} (opens a new tab)`}</a>)}</p>}</div></details>)}</div>
   </>;
 }
 
