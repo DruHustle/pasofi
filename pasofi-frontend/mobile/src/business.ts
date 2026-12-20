@@ -94,6 +94,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     pairing_required: 'A private customer pairing code is required for this delivery option.',
     bundle_unavailable: 'This bundle version is unavailable. Refresh the published catalogue before choosing another.',
     invalid_phone: 'Check the customer phone number and use the supported international format.',
+    card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
     invalid_or_used: 'The voucher is invalid, unavailable or belongs to another account. Check its characters and the original receipt.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
