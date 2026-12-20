@@ -1,7 +1,10 @@
 # Lawfield Farm router preparation
 
-The Lawfield Farm location exists in Pasofi as an inactive site. The router's
-model, current configuration and uplink have not yet been inspected. Do not
+The Lawfield Farm location is enabled in Pasofi (sales since 11 December 2026;
+site-02 NAS and Goromonzi customer network since 12 December 2026). Its router,
+G0, is a hAP lite on RouterOS 7.25.1, commissioned on the bench per
+`../commissioning/G0_SITE02_COMMISSIONING.md`; its on-site Starlink uplink has
+not yet been inspected. Do not
 reuse site 1's router private key, shared RADIUS secret, tunnel address or
 assumptions about its network.
 

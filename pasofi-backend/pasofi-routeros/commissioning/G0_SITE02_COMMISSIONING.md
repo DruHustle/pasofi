@@ -119,8 +119,14 @@ Back up first. Each change is reviewed with the owner before it is applied.
 
 ```routeros
 /system backup save name=pfi-g0-before-site02-20261212 dont-encrypt=yes
-/export file=pfi-g0-before-site02-20261212
 ```
+
+**Never run `/export` on G0.** The hAP lite has about 7 MiB of free memory; a
+text export hung on 3 and 12 December, left a stale `.rsc.in_progress` file and
+was followed by the console freezing and the router crashing (see below). The
+binary backup is the rollback; download it with WebFig **Files** and keep it
+outside Git. To compare settings, read the individual menus (`print` in
+WebFig or a terminal) instead of exporting.
 
 1. **Site link.** Make all four changes together:
    - Point the `pasofi-service` peer at the VM's site-02 endpoint:
