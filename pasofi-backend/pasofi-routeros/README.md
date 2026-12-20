@@ -78,7 +78,10 @@ The phone's captive sign-in window can drop its cookies when it closes, so the
 portal warns guest buyers there to sign in to their PasoFi account (or save
 recovery details) before buying or redeeming. The welcome trial still uses
 `T-$(mac)`; a rotated address can receive another five-minute trial, which is
-the accepted cost of an anonymous welcome. MAC and cookie login stay disabled;
+the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
+for the phone, so a bundle holder taps **I already have a bundle** on the
+welcome status page: it ends the welcome time and the logout page leads with
+**Reconnect my bundle**. MAC and cookie login stay disabled;
 802.1X/Passpoint is out of scope.
 
 **Proposed profile settings (not applied).** Read back each paid HotSpot user

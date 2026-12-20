@@ -31,12 +31,14 @@ $(endif)
 <h2>Continue with PasoFi</h2>
 <a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles">View bundles</a>
 <a class="button secondary" href="https://hotspot.pasofi.mobile.onesa.eu/connect#voucher">Redeem a voucher</a>
+$(if login-by == 'trial')
+<a class="button secondary" href="https://login.pasofi.mobile.onesa.eu/logout">I already have a bundle</a>
+$(endif)
 <p class="fine">To buy a voucher, ask your local PasoFi agent.</p>
 <div class="row"><span>Time connected</span><strong>$(uptime)</strong></div>
 <div class="row"><span>Data transferred</span><strong>$(bytes-in-nice) ↑ · $(bytes-out-nice) ↓</strong></div>
 </section>
 <footer>
-<a href="https://login.pasofi.mobile.onesa.eu/login">Open hotspot login</a> ·
 <a href="https://login.pasofi.mobile.onesa.eu/logout">Disconnect</a><br>
 Need a hand? <a href="tel:+263715092221">Call PasoFi</a>
 </footer>

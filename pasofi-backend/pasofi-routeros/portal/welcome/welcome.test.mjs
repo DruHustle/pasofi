@@ -295,3 +295,12 @@ test('logout leads with Reconnect and each site’s pages name their hotspot', a
   assert.doesNotMatch((await buildPages({}))['status.html'], /nas=/);
   for (const bad of ['', 'ABCDEF12-8f9e-4c71-9b0b-3c2f6f1a2b3c', 'not-a-uuid', 7]) await assert.rejects(buildPages({ nasId: bad }));
 });
+
+test('a bundle holder on welcome time can end it and reconnect their bundle', async () => {
+  const template = await read('status.html');
+  const trial = render(template, { 'login-by': 'trial', 'session-time-left-secs': '200' });
+  // RouterOS keeps the welcome session for this phone, so a bundle login needs it ended first.
+  assert.match(trial, /<a class="button secondary" href="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/logout">I already have a bundle<\/a>/);
+  assert.match(await read('logout.html'), /Reconnect my bundle/);
+  assert.doesNotMatch(render(template, { 'login-by': 'https', 'session-time-left-secs': '200' }), /I already have a bundle/);
+});
