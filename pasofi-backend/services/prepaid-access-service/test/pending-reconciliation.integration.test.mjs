@@ -20,6 +20,11 @@ test('a pending grant without Accounting-Start enters reconciliation after the s
     const fresh=await pending();assert.equal(fresh.statusCode,200);assert.ok(!fresh.json().grants.some(row=>row.grantId===grant.id));
     await pool.query("UPDATE access_grants SET issued_at=now()-interval '4 minutes' WHERE id=$1",[grant.id]);
     const stale=await pending();assert.equal(stale.statusCode,200);assert.equal(stale.json().grants.find(row=>row.grantId===grant.id)?.credentialId,credential);
+    // Quiet accounting alone asks the router before fencing; a requested disconnect does not.
+    assert.equal(stale.json().grants.find(row=>row.grantId===grant.id).staleOnly,true);
+    await pool.query("UPDATE access_grants SET disconnect_requested_at=now(),reconcile_attempted_at=NULL WHERE id=$1",[grant.id]);
+    assert.equal((await pending()).json().grants.find(row=>row.grantId===grant.id).staleOnly,false);
+    await pool.query("UPDATE access_grants SET disconnect_requested_at=NULL WHERE id=$1",[grant.id]);
     const row=(await pool.query('SELECT state,last_accounting_at,reserved_bytes::text,deadline>now() AS current FROM access_grants WHERE id=$1',[grant.id])).rows[0];
     assert.equal(row.state,'pending');assert.equal(row.last_accounting_at,null);assert.equal(row.reserved_bytes,'5000');assert.equal(row.current,true);
   } finally {

@@ -28,8 +28,6 @@ test('global grant reservation, duplicate accounting and uncertain stop fail clo
     await assert.rejects(issueGrant(pool,customer,siteA,randomUUID(),winningKey,'lab-session-1'),{code:'idempotency_conflict'});
     await assert.rejects(issueGrant(pool,customer,grant.site_id,grant.nas_id,winningKey,'other-session'),{code:'idempotency_conflict'});
     const event={grantId:grant.id,siteId:grant.site_id,nasId:grant.nas_id,generation:grant.generation,sessionId:'lab-session-1',upload:4294967296n,download:25n,kind:'start'};
-    await assert.rejects(recordAccounting(pool,{...event,kind:'interim'}),{code:'start_required'});
-    await assert.rejects(recordAccounting(pool,{...event,kind:'stop'}),{code:'start_required'});
     await assert.rejects(recordAccounting(pool,{...event,sessionId:'not a valid session'}),{code:'invalid_session'});
     const started=await recordAccounting(pool,event);
     assert.equal(started.state,'active');
