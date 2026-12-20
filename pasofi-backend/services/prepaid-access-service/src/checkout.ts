@@ -5,7 +5,7 @@ import type {Pool} from 'pg';
 import type Stripe from 'stripe';
 import {eligibleMethod,parseMinorUnits,type PaymentAdapter,type PaymentInput,type PaymentTerms} from './payment-provider.js';
 import {beginProviderPayment,reconcileProviderPayment,expireUnusedOrder,PaymentError} from './payments.js';
-import {processPaymentReconciliation} from './payment-reconciliation.js';
+import {processPaymentReconciliation,createPaymentMaintenance} from './payment-reconciliation.js';
 import {StripeAdapter,stripeMethod,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
 import {AgentCheckoutError,assertCurrentCheckoutAgent,withAgentCheckoutSources} from './agent-checkouts.js';
 import {ECOCASH_METHOD,EcoCashCheckoutAdapter,EcoCashCheckoutError,ecocashCheckoutConfiguration,ecocashPresentation,payerNumber,persistEcoCashContext} from './ecocash-checkout.js';
@@ -145,8 +145,12 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
     result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row),async client=>
      !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount,version);
    }
+   // A stale quote, or a sale paused since the intent was created, closes an
+   // intent that is still waiting for card details instead of presenting it.
+   const card=chosen instanceof StripeAdapter?await stripePresentation(pool,id,result.attemptId,chosen,{paused:!config.enabled||!location.rowCount}):null;
+   if(card&&'closed' in card)return reply.code(409).send({error:card.closed});
    return {...result,redirectUrl:null,simulation:SIMULATED_PROVIDERS.includes(chosen.provider),
-    ...(chosen instanceof StripeAdapter?{stripe:await stripePresentation(pool,id,result.attemptId,chosen)}:{}),
+    ...(chosen instanceof StripeAdapter?{stripe:card}:{}),
     ...(chosen instanceof EcoCashCheckoutAdapter?{ecocash:await ecocashPresentation(pool,id,result.attemptId)}:{}),
    };
   }catch(error){
@@ -164,7 +168,8 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const attempts=(await pool.query('SELECT id,provider,state,initiation_failure_code AS "failureCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
    const provenance=(await pool.query("SELECT COALESCE(bool_and(provider=ANY($3::text[])),false) AS simulated FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2",[order.id,id,SIMULATED_PROVIDERS])).rows[0];
    const e=(await pool.query('SELECT id,revoked_at FROM purchase_entitlements WHERE order_id=$1 AND customer_id=$2',[order.id,id])).rows[0];
-   const review=(await pool.query('SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL LIMIT 1',[order.id])).rowCount;
+   // A partial refund is an operator review; the customer keeps the full bundle.
+   const review=(await pool.query("SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL AND reason<>'partial_refund' LIMIT 1",[order.id])).rowCount;
    const charges=(await pool.query('SELECT state,fulfilled_entitlement_id FROM verified_charges WHERE order_id=$1',[order.id])).rows;
    const fulfillmentState=review?'pending_review':e?.revoked_at?'reversed':charges.some(c=>c.state==='succeeded'&&c.fulfilled_entitlement_id===e?.id)?'fulfilled':charges.some(c=>c.state==='reversed')?'reversed':'unconfirmed';
    return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,simulation:order.purchase_mode==='demo'||provenance.simulated};
@@ -181,6 +186,11 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
  // Each provider's worker claims only its own jobs; one provider's outage
  // cannot block reconciliation for another.
  const tick=()=>{if(running||!adapters.length)return;running=Promise.all(adapters.map(a=>processPaymentReconciliation(pool,a).catch(()=>{console.error('Payment reconciliation unavailable');}))).then(()=>{}).finally(()=>{running=undefined;});};
- if(adapter&&process.env.PAYMENT_RECONCILIATION_WORKER_ENABLED!=='false')app.addHook('onReady',async()=>{tick();timer=setInterval(tick,2000);timer.unref();});
- return async()=>{if(timer)clearInterval(timer);await running;};
+ // Housekeeping (stale initiations, abandoned agent links, deferred invoices)
+ // runs once a minute beside the reconciliation worker, never overlapping itself.
+ const maintain=createPaymentMaintenance(pool,adapters);
+ let maintaining:Promise<void>|undefined,maintenanceTimer:ReturnType<typeof setInterval>|undefined;
+ const housekeeping=()=>{if(maintaining||!adapters.length)return;maintaining=maintain().finally(()=>{maintaining=undefined;});};
+ if(adapter&&process.env.PAYMENT_RECONCILIATION_WORKER_ENABLED!=='false')app.addHook('onReady',async()=>{tick();timer=setInterval(tick,2000);timer.unref();maintenanceTimer=setInterval(housekeeping,60000);maintenanceTimer.unref();});
+ return async()=>{if(timer)clearInterval(timer);if(maintenanceTimer)clearInterval(maintenanceTimer);await running;await maintaining;};
 }

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {StripeAdapter,enqueueStripeEvent,stripePresentation} from '../dist/stripe.js';
-import {beginProviderPayment,reconcileProviderPayment} from '../dist/payments.js';
+import {beginProviderPayment,reconcileProviderPayment,retryDeferredInvoices} from '../dist/payments.js';
+import {saveOrderInvoiceIntent} from '../dist/invoices.js';
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
@@ -13,7 +14,7 @@ async function fixture(){
  const pool=new pg.Pool({connectionString:url,max:10}),customer=randomUUID(),site=randomUUID(),order=randomUUID(),key=randomUUID();
  await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) VALUES($1,$2,$3,'flex',500,'USD',5000000000,604800,'awaiting_payment',now()+interval '15 minutes','checkout')",[order,customer,randomUUID()]);
  const config={secretKey:'synthetic',publishableKey:'synthetic-publishable',webhookSecret:'synthetic-webhook',accountId:'acct_SyntheticMerchant123',country:'GB',live:false,siteIds:new Set([site]),applePayMerchantId:null,googlePay:false};
- const intents=new Map(),calls=[];let lostResponse=false;
+ const intents=new Map(),calls=[],cancels=[];let lostResponse=false;
  const client={accounts:{retrieve:async()=>({id:config.accountId,country:'GB',charges_enabled:true})},paymentIntents:{
   create:async(body,options)=>{
    calls.push(options.idempotencyKey);
@@ -21,7 +22,13 @@ async function fixture(){
    const value=intents.get(options.idempotencyKey);value.client_secret=`${value.id}_secret_SYNTHETIC`;
    if(lostResponse)throw Error('synthetic connection lost after Stripe accepted creation');
    return value;
-  },retrieve:async(reference)=>{const found=[...intents.values()].find(i=>i.id===reference);if(!found)throw Error('not found');return found;}
+  },retrieve:async(reference)=>{const found=[...intents.values()].find(i=>i.id===reference);if(!found)throw Error('not found');return found;},
+  cancel:async(reference,body,options)=>{
+   const found=[...intents.values()].find(i=>i.id===reference);if(!found)throw Error('not found');
+   cancels.push({reference,reason:body.cancellation_reason,key:options.idempotencyKey,status:found.status});
+   if(!['requires_payment_method','requires_confirmation','requires_action'].includes(found.status))throw Error('unexpected synthetic cancellation');
+   found.status='canceled';return found;
+  }
  }};
  const adapter=new StripeAdapter(config,client);
  function succeed(){const value=[...intents.values()][0];value.status='succeeded';value.amount_received=500;value.latest_charge={id:'ch_SyntheticCharge123',payment_intent:value.id,amount:500,currency:'usd',livemode:false,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false};return value;}
@@ -33,7 +40,7 @@ async function fixture(){
   await pool.query('DELETE FROM purchase_entitlements WHERE order_id=$1',[order]);await pool.query('DELETE FROM provider_payment_attempts WHERE order_id=$1',[order]);
   await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await pool.end();
  }
- return {pool,customer,site,order,key,adapter,intents,calls,start,succeed,event,cleanup,loseResponse:value=>{lostResponse=value;}};
+ return {pool,customer,site,order,key,adapter,intents,calls,cancels,start,succeed,event,cleanup,loseResponse:value=>{lostResponse=value;}};
 }
 
 test('Stripe concurrent retry, duplicate webhook and reordered delivery fulfill one original purchase',{skip:!url},async()=>{
@@ -181,12 +188,120 @@ test('partial refunds and a won Stripe dispute preserve the exact settled balanc
   intent.latest_charge.disputed=false;
   assert.equal((await check()).state,'fulfilled');
   assert.deepEqual(await entitlement(),original);
-  assert.equal((await f.pool.query('SELECT resolved_at FROM payment_reviews WHERE order_id=$1',[f.order])).rows[0].resolved_at instanceof Date,true);
+  const review=async reason=>(await f.pool.query('SELECT resolved_at FROM payment_reviews WHERE order_id=$1 AND reason=$2',[f.order,reason])).rows[0];
+  assert.equal((await review('consumed_reversal')).resolved_at instanceof Date,true);
+  assert.equal((await review('partial_refund')).resolved_at,null,'the partial refund stays visible after reinstatement');
   assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM paid_invoices WHERE order_id=$1',[f.order])).rows[0].n,1);
   intent.latest_charge.amount_refunded=intent.latest_charge.amount;
   intent.latest_charge.refunded=true;
   assert.equal((await check()).state,'pending_review');
   assert.ok((await entitlement()).revoked_at);
-  assert.equal((await f.pool.query('SELECT resolved_at FROM payment_reviews WHERE order_id=$1',[f.order])).rows[0].resolved_at,null);
+  assert.equal((await review('consumed_reversal')).resolved_at,null);
+  assert.equal((await review('partial_refund')).resolved_at instanceof Date,true,'a full refund supersedes the partial-refund review');
  }finally{await f.cleanup();}
+});
+
+test('a partial refund after fulfillment is recorded for review without revoking the bundle',{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {attemptId}=await f.start(),intent=f.succeed(),check=()=>reconcileProviderPayment(f.pool,attemptId,f.adapter);
+  assert.equal((await check()).state,'fulfilled');
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM payment_reviews WHERE order_id=$1',[f.order])).rows[0].n,0);
+  intent.latest_charge.amount_refunded=200;
+  const outcomes=await Promise.all(Array.from({length:3},check));assert.ok(outcomes.every(r=>r.state==='fulfilled'));
+  const reviews=(await f.pool.query('SELECT reason,resolved_at,charge_id FROM payment_reviews WHERE order_id=$1',[f.order])).rows;
+  assert.deepEqual(reviews.map(r=>[r.reason,r.resolved_at]),[['partial_refund',null]]);
+  assert.equal((await f.pool.query('SELECT revoked_at FROM purchase_entitlements WHERE order_id=$1',[f.order])).rows[0].revoked_at,null);
+ }finally{await f.cleanup();}
+});
+
+test('a card-network inquiry that closes without a chargeback reinstates the original bundle',{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {attemptId}=await f.start(),intent=f.succeed(),check=()=>reconcileProviderPayment(f.pool,attemptId,f.adapter);
+  const entitlement=async()=>(await f.pool.query('SELECT id,revoked_at FROM purchase_entitlements WHERE order_id=$1',[f.order])).rows[0];
+  assert.equal((await check()).state,'fulfilled');const original=(await entitlement()).id;
+  const dispute={charge:intent.latest_charge.id,payment_intent:intent.id,livemode:false,status:'warning_needs_response'};
+  f.adapter.client.disputes={list:async()=>({data:[dispute],has_more:false})};intent.latest_charge.disputed=true;
+  assert.equal((await check()).state,'reversed','an open inquiry pauses access until it closes');
+  assert.ok((await entitlement()).revoked_at);
+  dispute.status='warning_closed';intent.latest_charge.disputed=false;
+  assert.equal((await check()).state,'fulfilled');
+  const restored=await entitlement();assert.equal(restored.id,original);assert.equal(restored.revoked_at,null);
+  assert.equal((await f.pool.query("SELECT state FROM verified_charges WHERE order_id=$1",[f.order])).rows[0].state,'succeeded');
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM paid_invoices WHERE order_id=$1',[f.order])).rows[0].n,1);
+ }finally{await f.cleanup();}
+});
+
+test('a stale or paused Stripe checkout is cancelled instead of presented unless the customer is already authenticating',{skip:!url},async()=>{
+ const stale=async f=>f.pool.query("UPDATE purchase_orders SET created_at=now()-interval '25 hours' WHERE id=$1",[f.order]);
+ // An unpaid intent waiting for card details on a quote older than 24 hours.
+ let f=await fixture();
+ try{
+  const {attemptId}=await f.start();assert.ok((await stripePresentation(f.pool,f.customer,attemptId,f.adapter))?.clientSecret);
+  await stale(f);
+  assert.deepEqual(await stripePresentation(f.pool,f.customer,attemptId,f.adapter),{closed:'checkout_expired'});
+  const [intent]=[...f.intents.values()];assert.equal(intent.status,'canceled');
+  assert.deepEqual(f.cancels.map(c=>[c.reference,c.reason,c.key]),[[intent.id,'abandoned',`pasofi-cancel-unpaid-${intent.id}`]]);
+  assert.equal((await f.pool.query('SELECT state FROM payment_reconciliation_jobs WHERE attempt_id=$1',[attemptId])).rows[0].state,'pending');
+  assert.equal((await reconcileProviderPayment(f.pool,attemptId,f.adapter)).state,'failed');
+  assert.equal(await stripePresentation(f.pool,f.customer,attemptId,f.adapter),null);
+ }finally{await f.cleanup();}
+ // A paused sale closes a fresh unpaid intent too.
+ f=await fixture();
+ try{
+  const {attemptId}=await f.start();
+  assert.deepEqual(await stripePresentation(f.pool,f.customer,attemptId,f.adapter,{paused:true}),{closed:'checkout_paused'});
+  assert.equal([...f.intents.values()][0].status,'canceled');
+ }finally{await f.cleanup();}
+ // Mid-authentication intents are still presented; processing ones present nothing; neither is cancelled.
+ for(const status of ['requires_action','processing']){
+  f=await fixture();
+  try{
+   const {attemptId}=await f.start();await stale(f);const [intent]=[...f.intents.values()];intent.status=status;
+   for(const gate of [{},{paused:true}]){
+    const shown=await stripePresentation(f.pool,f.customer,attemptId,f.adapter,gate);
+    if(status==='requires_action')assert.equal(shown?.clientSecret,intent.client_secret);else assert.equal(shown,null);
+   }
+   assert.equal(intent.status,status);assert.equal(f.cancels.length,0);
+  }finally{await f.cleanup();}
+ }
+});
+
+test('invoice failure never blocks fulfillment and a durable retry issues exactly one invoice',{skip:!url},async()=>{
+ const f=await fixture(),saved={id:process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID,keys:process.env.VOUCHER_DELIVERY_KEYS_JSON};
+ const marker=async()=>(await f.pool.query('SELECT invoice_retry_at,invoice_retry_count,invoice_failure_code,invoice_retry_at>now()+interval \'45 seconds\' AS backed_off FROM verified_charges WHERE order_id=$1',[f.order])).rows[0];
+ const invoices=async()=>(await f.pool.query('SELECT count(*)::int AS n FROM paid_invoices WHERE order_id=$1',[f.order])).rows[0].n;
+ try{
+  assert.ok(saved.id&&saved.keys,'the demo environment provides synthetic delivery keys');
+  const client=await f.pool.connect();try{await saveOrderInvoiceIntent(client,f.order,{channel:'email',recipient:'buyer@example.test'});}finally{client.release();}
+  const {attemptId}=await f.start();f.succeed();
+  // Delivery keys become unavailable: the bundle is still granted.
+  delete process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID;
+  assert.equal((await reconcileProviderPayment(f.pool,attemptId,f.adapter)).state,'fulfilled');
+  const entitlement=(await f.pool.query('SELECT revoked_at FROM purchase_entitlements WHERE order_id=$1',[f.order])).rows;
+  assert.equal(entitlement.length,1);assert.equal(entitlement[0].revoked_at,null);
+  assert.equal((await f.pool.query('SELECT status FROM purchase_orders WHERE id=$1',[f.order])).rows[0].status,'payment_confirmed');
+  assert.equal(await invoices(),0);
+  let m=await marker();assert.ok(m.invoice_retry_at);assert.equal(m.invoice_retry_count,1);assert.equal(m.invoice_failure_code,'invoice_delivery_unavailable');
+  // Not yet due: nothing happens.
+  assert.deepEqual(await retryDeferredInvoices(f.pool),{issued:0,deferred:0});
+  // Due while keys are still missing: backs off again.
+  await f.pool.query("UPDATE verified_charges SET invoice_retry_at=now()-interval '1 second' WHERE order_id=$1",[f.order]);
+  assert.deepEqual(await retryDeferredInvoices(f.pool),{issued:0,deferred:1});
+  m=await marker();assert.equal(m.invoice_retry_count,2);assert.equal(m.backed_off,true);assert.equal(await invoices(),0);
+  // Keys restored: concurrent workers issue exactly one invoice.
+  process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID=saved.id;
+  await f.pool.query("UPDATE verified_charges SET invoice_retry_at=now()-interval '1 second' WHERE order_id=$1",[f.order]);
+  const results=await Promise.all(Array.from({length:4},()=>retryDeferredInvoices(f.pool)));
+  assert.equal(results.reduce((n,r)=>n+r.issued,0),1);assert.equal(await invoices(),1);
+  m=await marker();assert.equal(m.invoice_retry_at,null);assert.equal(m.invoice_failure_code,null);
+  const invoice=(await f.pool.query('SELECT id FROM paid_invoices WHERE order_id=$1',[f.order])).rows[0].id;
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM event_outbox WHERE event_type='invoice.issued' AND aggregate_id=$1",[invoice])).rows[0].n,1);
+  assert.deepEqual(await retryDeferredInvoices(f.pool),{issued:0,deferred:0});
+  assert.equal((await reconcileProviderPayment(f.pool,attemptId,f.adapter)).state,'fulfilled');assert.equal(await invoices(),1);
+ }finally{
+  if(saved.id===undefined)delete process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID;else process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID=saved.id;
+  await f.cleanup();
+ }
 });
