@@ -6,6 +6,7 @@ const defaults = Object.freeze({
   siteLabel: 'Kuwadzana',
   hotspotOrigin: 'https://login.pasofi.mobile.onesa.eu',
   appOrigin: 'https://hotspot.pasofi.mobile.onesa.eu',
+  nasId: null,
 });
 
 function httpsOrigin(value, field) {
@@ -24,13 +25,17 @@ function httpsOrigin(value, field) {
 function siteConfig(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       Object.keys(input).some(key => !Object.hasOwn(defaults, key))) {
-    throw Error('Site configuration accepts only siteLabel, hotspotOrigin and appOrigin');
+    throw Error('Site configuration accepts only siteLabel, hotspotOrigin, appOrigin and nasId');
   }
   const config = { ...defaults, ...input };
   if (typeof config.siteLabel !== 'string' || !config.siteLabel.length ||
       [...config.siteLabel].length > 80 || config.siteLabel !== config.siteLabel.trim() ||
       /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(config.siteLabel)) {
     throw Error('siteLabel must contain 1–80 printable characters without surrounding whitespace');
+  }
+  if (config.nasId !== null && (typeof config.nasId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(config.nasId))) {
+    throw Error('nasId must be the lowercase UUID of this router in PasoFi network access');
   }
   config.hotspotOrigin = httpsOrigin(config.hotspotOrigin, 'hotspotOrigin');
   config.appOrigin = httpsOrigin(config.appOrigin, 'appOrigin');
@@ -44,12 +49,16 @@ const htmlText = value => value.replace(/[&<>"'$]/g, char => ({ '&': '&amp;', '<
 
 async function renderPages(config) {
   const pages = {};
-  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin };
+  // The reconnect link names the router's sign-in host and, when configured, its
+  // PasoFi hotspot id (never a device address), so the customer app picks the
+  // matching hotspot without asking, even where sites share one sign-in host.
+  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin,
+    [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}${config.nasId ? `&amp;nas=${config.nasId}` : ''}` };
   for (const name of ['pasofi.css', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.
-    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
+    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
       .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`);
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;

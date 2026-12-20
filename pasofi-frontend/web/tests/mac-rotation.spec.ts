@@ -1,0 +1,154 @@
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
+
+// Phones rotate their private Wi-Fi address. The router then sees a new device
+// while the customer's bundle is still signed in under the old one.
+const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const nasId = '11111111-1111-4111-8111-111111111111';
+const grantId = '33333333-3333-4333-8333-333333333333';
+const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login';
+const accessPoint = { nasId, siteId, siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: routerLogin };
+const future = () => new Date(Date.now() + 86400_000).toISOString();
+const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const capabilities = { demo: true, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
+type Session = 'none' | 'active' | 'releasing';
+
+async function setup(page: Page, initial: Session = 'none') {
+  const state = { session: initial, credentials: [] as unknown[], disconnects: [] as unknown[], routerPosts: [] as string[] };
+  await page.route(routerLogin, route => {
+    state.routerPosts.push(`${route.request().method()} ${route.request().postData()}`);
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Router</title><h1>Router sign-in</h1>' });
+  });
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/capabilities') return json(route, capabilities);
+    if (path === '/api/session') return json(route, { customerId, guest: true });
+    if (path === '/api/bundles') return json(route, { products: [] });
+    if (path === '/api/help') return json(route, { articles: [] });
+    if (path === '/api/sites') return json(route, { sites: [] });
+    if (path === '/api/access') return json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: future() }], hasMore: false, nextOffset: null });
+    if (path === '/api/network/sites') return json(route, { accessPoints: [accessPoint] });
+    if (path === '/api/usage') {
+      const snapshot = usageSnapshot('1000000000');
+      if (state.session !== 'none') {
+        const now = new Date().toISOString();
+        snapshot.connectivity = 'recent_accounting';
+        snapshot.session = { grantId, entitlementId, siteId, nasId, state: 'active', connected: true, issuedAt: now, deadline: future(), lastAccountingAt: now, reservedBytes: '0', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: state.session === 'releasing', accountingAnomaly: false, accountingStale: false };
+        // The ledger confirms the earlier connection's end on a later read.
+        if (state.session === 'releasing') state.session = 'none';
+      }
+      return json(route, snapshot);
+    }
+    if (path === '/api/network/disconnect') { state.disconnects.push(request.postDataJSON()); state.session = 'releasing'; return json(route, { requested: true }); }
+    if (path === '/api/network/credentials') {
+      state.credentials.push(request.postDataJSON());
+      return json(route, { siteId, nasId, username: 'private-hotspot-user', password: 'private-hotspot-password', expiresAt: future(), loginUrl: routerLogin, accessContractVersion: 1 });
+    }
+    return json(route, { error: 'unexpected_request' }, 500);
+  });
+  return state;
+}
+
+test('the router welcome link reconnects a returning customer once, without a device address in any URL', async ({ page }) => {
+  const state = await setup(page);
+  const requested: string[] = [];
+  page.on('request', request => requested.push(request.url()));
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
+  expect(state.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+  expect(requested.filter(url => /private-hotspot|reconnect=|via=/.test(url))).toEqual([]);
+
+  // A refused router login sends the phone back. The loop guard allows one attempt per two minutes.
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page).toHaveURL(/\/connect#wifi$/);
+  await expect(page.getByText('PasoFi tried to sign you in a moment ago.', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toBeEnabled();
+  expect(state.credentials).toHaveLength(1);
+  expect(state.routerPosts).toHaveLength(1);
+});
+
+test('automatic reconnect can be cancelled before it signs in', async ({ page }) => {
+  const state = await setup(page);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/network/sites', async route => { await gate; return json(route, { accessPoints: [accessPoint] }); });
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  release();
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toBeEnabled();
+  await page.waitForTimeout(1_000);
+  expect(state.credentials).toEqual([]);
+  expect(state.routerPosts).toEqual([]);
+});
+
+test('a bundle still signed in under the old address moves to this phone with one tap', async ({ page }) => {
+  const state = await setup(page, 'active');
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page.getByText('possibly this phone before it changed its private Wi-Fi address', { exact: false })).toBeVisible({ timeout: 15_000 });
+  expect(state.credentials).toEqual([]);
+  await page.getByRole('button', { name: 'Move my Wi-Fi to this phone' }).click();
+  await expect.poll(() => state.disconnects).toEqual([{ grantId }]);
+  await expect(page.getByText('Waiting for your earlier connection to end', { exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
+  expect(state.credentials).toHaveLength(1);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+});
+
+test('a connected customer can move the bundle without the router link', async ({ page }) => {
+  const state = await setup(page, 'active');
+  await page.goto('/#wifi');
+  const move = page.getByRole('button', { name: 'Move my Wi-Fi to this phone' });
+  await expect(move).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Not online on this phone?', { exact: false })).toBeVisible();
+  await move.click();
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
+  expect(state.disconnects).toHaveLength(1);
+  expect(state.credentials).toHaveLength(1);
+});
+
+const captiveSheet = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1';
+for (const [name, userAgent, shown] of [['the iPhone Wi-Fi sign-in window', captiveSheet, true], ['Safari', safari, false]] as const) {
+  test(`guest buyers ${shown ? 'are' : 'are not'} warned to keep their bundle in ${name}`, async ({ browser }) => {
+    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await setup(page);
+    await page.goto('/connect#voucher');
+    await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible({ timeout: 15_000 });
+    const notice = page.getByRole('complementary', { name: 'Wi-Fi sign-in window' });
+    if (shown) {
+      await expect(notice).toContainText('Sign in to your PasoFi account before you buy or redeem');
+      await notice.getByRole('button', { name: 'Save recovery details' }).click();
+      await expect(page.getByRole('heading', { name: /account|profile/i }).first()).toBeVisible();
+    } else await expect(notice).toHaveCount(0);
+    await context.close();
+  });
+}
+
+test('the router link names its hotspot, so a shared sign-in host still picks the right site', async ({ page }) => {
+  const state = await setup(page);
+  const other = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', siteName: 'Lawfield Farm', name: 'Farm hotspot', loginUrl: routerLogin };
+  await page.route('**/api/network/sites', route => json(route, { accessPoints: [accessPoint, other] }));
+  await page.route('**/api/network/credentials', route => {
+    const body = route.request().postDataJSON();
+    state.credentials.push(body);
+    return json(route, { siteId: body.siteId, nasId: body.nasId, username: 'private-hotspot-user', password: 'private-hotspot-password', expiresAt: future(), loginUrl: routerLogin, accessContractVersion: 1 });
+  });
+  await page.goto(`/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${other.nasId}`);
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
+  expect(state.credentials).toEqual([{ siteId: other.siteId, nasId: other.nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+});
+
+test('without a hotspot id, two sites on one sign-in host wait for the customer to choose', async ({ page }) => {
+  const state = await setup(page);
+  const other = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', siteName: 'Lawfield Farm', name: 'Farm hotspot', loginUrl: routerLogin };
+  await page.route('**/api/network/sites', route => json(route, { accessPoints: [accessPoint, other] }));
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page.getByLabel('Choose your PasoFi hotspot')).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1500);
+  expect(state.credentials).toEqual([]);
+  expect(state.routerPosts).toEqual([]);
+});

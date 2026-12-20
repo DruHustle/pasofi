@@ -43,4 +43,53 @@ RADIUS acceptance. The web-page installer alone does not activate that policy.
 
 During physical acceptance, verify that the real Access-Request contains `User-Password`, `Acct-Session-Id` and a valid `Message-Authenticator`, while retaining only redacted evidence. Check that unsupported authentication and authority outages refuse access. Verify separate known upload-only and download-only transfers, their 64-bit accounting, and total quota enforcement before advertising live usage as physically qualified. Keep all network qualification flags closed until these checks pass. This documentation prepares the contract and changes no router configuration.
 
+## Phones that change their Wi-Fi address
+
+iOS (Private Wi-Fi Address, rotating since iOS 18) and Android (randomized MAC)
+can present a new MAC address to the same SSID. RouterOS then sees a new
+device, while the customer's bundle is still signed in under the old address.
+PasoFi never uses the MAC as identity: the bundle belongs to the customer
+account, and each paid login is a fresh two-minute RADIUS credential. One live
+connection per customer stays enforced (`session_pending_or_active`).
+
+How the old connection ends:
+
+| Path | Typical time | What happens |
+| --- | --- | --- |
+| **Move my Wi-Fi to this phone** (web and app) | under 30 s | The customer taps it on the phone that is offline. It uses the existing disconnect request. The network reconciler (10 s tick) fences the old credential, removes the router session and reports absence. The ledger closes the grant only when final usage, fresh absence and credential fencing agree. The web portal then requests fresh credentials and posts the router login once; the installed app shows **Connect now**. |
+| RouterOS keepalive | about 2–3 min | The user profile's `keepalive-timeout` (RouterOS default `2m`) removes the old host once it stops answering. RouterOS sends Accounting-Stop and the reconciler closes the grant. |
+| No accounting | 3 min + one tick | A grant with no accounting for 3 minutes is reconciled the same way, which covers a lost Stop. |
+
+The welcome page's **Reconnect my bundle** link opens
+`/connect#wifi?reconnect=1&via=<router sign-in host>&nas=<hotspot id>` on the
+customer portal. The status page's session-ended dialog (paid sessions end at
+least daily, at the 24-hour Session-Timeout cap) and the logout page lead with
+the same link. Set `nasId` in each site's welcome configuration so the link
+names that hotspot; both sites share one sign-in host, so without it a customer
+with several hotspots in their list must choose one. The fragment carries no
+device address, IP or credential and never reaches a server. With a signed-in or guest session, usable allowance and no blocking
+connection, the portal requests credentials and posts the router login once.
+A loop guard allows one automatic attempt per browser tab every two minutes; a
+refused login falls back to the visible **Connect to Wi-Fi** button. If an older
+connection still holds the bundle, the portal offers **Move my Wi-Fi to this
+phone** and never disconnects automatically.
+
+The phone's captive sign-in window can drop its cookies when it closes, so the
+portal warns guest buyers there to sign in to their PasoFi account (or save
+recovery details) before buying or redeeming. The welcome trial still uses
+`T-$(mac)`; a rotated address can receive another five-minute trial, which is
+the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
+for the phone, so a bundle holder taps **I already have a bundle** on the
+welcome status page: it ends the welcome time and the logout page leads with
+**Reconnect my bundle**. MAC and cookie login stay disabled;
+802.1X/Passpoint is out of scope.
+
+**Proposed profile settings (not applied).** Read back each paid HotSpot user
+profile and set `keepalive-timeout=2m` explicitly rather than relying on the
+default; do not set `idle-timeout` (it would end quiet phones and force more
+sign-ins) and do not enable `mac-cookie`. Shortening keepalive to `1m` would free
+a rotated phone's bundle sooner but risks ending sessions of phones that sleep
+their radio; test it on site before choosing. These are owner router operations
+in Safe Mode with a recorded readback.
+
 MikroTik documents the default CHAP profile, HTTPS login and certificate settings in [HotSpot — Captive portal](https://help.mikrotik.com/docs/spaces/ROS/pages/56459266/HotSpot%2B-%2BCaptive%2Bportal), and distinguishes PAP `User-Password` from CHAP attributes in its [RADIUS reference](https://help.mikrotik.com/docs/spaces/ROS/pages/328097/RADIUS).
