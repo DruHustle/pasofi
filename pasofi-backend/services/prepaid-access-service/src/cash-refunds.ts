@@ -3,6 +3,7 @@ import type {Pool,PoolClient} from 'pg';
 import type {FastifyInstance,FastifyReply} from 'fastify';
 import {cashTransaction,shiftTotals,cashListSchema,type CashListQuery,type CashStaffResolver} from './cash-shifts.js';
 import {VoucherError} from './vouchers.js';
+import type {ClientRateLimits} from './client-rate-limits.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const object=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{};
 const validReason=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>=10&&value.length<=500;
@@ -46,7 +47,7 @@ async function voidUnusedAccess(client:PoolClient,saleId:string) {
  // Keep the original redemption evidence. The refund record prevents redemption
  // replay, replacement, delivery or another credit for this sale.
 }
-export function registerCashRefunds(app:FastifyInstance,pool:Pool|null,staff:CashStaffResolver) {
+export function registerCashRefunds(app:FastifyInstance,pool:Pool|null,staff:CashStaffResolver,limits:ClientRateLimits) {
  const fail=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof VoucherError?409:503).send({error:error instanceof VoucherError?error.code:'unavailable'});
  app.get<{Querystring:CashListQuery}>('/v1/staff/cash-refunds',{schema:cashListSchema},async(request,reply)=>{
   const s=await staff(request,reply,['agent','admin']);if(!s)return;
@@ -62,7 +63,7 @@ export function registerCashRefunds(app:FastifyInstance,pool:Pool|null,staff:Cas
    return {refunds:await Promise.all(page.map(row=>dto(pool!,row))),nextCursor:rows.length>limit?page[limit-1].id:null};
   }catch(error){return fail(reply,error);}
  });
- app.post('/v1/staff/cash-refunds',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+ app.post('/v1/staff/cash-refunds',{onRequest:limits.staff(10)},async(request,reply)=>{
   const s=await staff(request,reply,['agent']);if(!s)return;const b=object(request.body),key=request.headers['idempotency-key'];
   if(typeof key!=='string'||!uuid.test(key)||typeof b.saleId!=='string'||!uuid.test(b.saleId)||!validReason(b.reason))return reply.code(400).send({error:'invalid_refund'});
   try{const result=await cashTransaction(pool!,async client=>{

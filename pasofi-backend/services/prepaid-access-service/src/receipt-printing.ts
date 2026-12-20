@@ -5,6 +5,7 @@ import type {Pool,PoolClient} from 'pg';
 import {cashTransaction,type CashStaffResolver} from './cash-shifts.js';
 import type {DeliveryKeys} from './delivery-crypto.js';
 import {readVoucher,VoucherError} from './vouchers.js';
+import {bodyField,clientRateLimits,credentialKey,opaqueKey,SITE_CEILING,siteRateLimit} from './client-rate-limits.js';
 
 type Staff = NonNullable<Awaited<ReturnType<CashStaffResolver>>>;
 type Transport = 'system'|'epson_epos';
@@ -34,8 +35,6 @@ const workerCodes=['paper_out','cover_open','offline','timeout','device_error','
 const verifiedDeviceCodes=['paper_out','cover_open','offline','device_error'];
 const jobScope=`($1::boolean OR (j.site_id=ANY($2::uuid[]) AND
  ((j.kind='test' AND j.requested_by=$3) OR EXISTS (SELECT 1 FROM agent_sales s WHERE s.id=j.sale_id AND s.agent_id=$3))))`;
-const mutate={config:{rateLimit:{max:45,timeWindow:'1 minute'}},bodyLimit:1024};
-const poll={config:{rateLimit:{max:180,timeWindow:'1 minute'}},bodyLimit:1024};
 
 class PrintError extends Error {
  constructor(readonly status:number,readonly code:string,readonly job?:Job){super(code);}
@@ -187,6 +186,16 @@ async function reportOutcome(client:PoolClient,job:Job,status:Outcome,code:strin
 export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:DeliveryKeys,demo:boolean,staff:CashStaffResolver,
  recentAdmin:(request:FastifyRequest,reply:FastifyReply)=>Promise<Staff|null>,saleDto:(row:Record<string,any>)=>unknown,
  nativePrinting:boolean) {
+ // Agents, the phone holding a print ticket and each site printer have their
+ // own budgets; all of them share the site's public address with customers.
+ const limits=clientRateLimits(app,demo);
+ const printerKey=(request:FastifyRequest)=>{
+  const header=request.headers.authorization;
+  return typeof header==='string'&&header.startsWith('Bearer ')&&tokenFormat.test(header.slice(7))?credentialKey('printer',header.slice(7)):null;
+ };
+ const mutate=()=>({onRequest:limits.staff(45),bodyLimit:1024});
+ const ticketLimit=()=>({preValidation:siteRateLimit(app,{max:45,ceiling:SITE_CEILING,key:request=>opaqueKey('print-ticket',bodyField(request,'ticket'))}),bodyLimit:1024});
+ const workerLimit=(max:number,ceiling:number)=>({onRequest:siteRateLimit(app,{max,ceiling,key:printerKey}),bodyLimit:1024});
  async function receipt(client:PoolClient,job:Job,actor?:Staff) {
   if(job.kind==='test')return null;
   const sale=await lockPaidPaperSale(client,job.sale_id!,demo,actor);
@@ -213,7 +222,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {printers:rows.map(printerDto)};
   });
  });
- app.post('/v1/staff/printers',mutate,async(request,reply)=>{
+ app.post('/v1/staff/printers',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const printerId=requestKey(request),body=object(request.body,['siteId',...settingNames]);
@@ -240,7 +249,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return reply.code(result.created?201:200).send({printer:printerDto(result.printer)});
   });
  });
- app.patch<Params>('/v1/staff/printers/:id',mutate,async(request,reply)=>{
+ app.patch<Params>('/v1/staff/printers/:id',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const printerId=id(request.params.id),body=object(request.body,settingNames);
@@ -258,7 +267,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {printer:printerDto(printer)};
   });
  });
- app.delete<Params>('/v1/staff/printers/:id',mutate,async(request,reply)=>{
+ app.delete<Params>('/v1/staff/printers/:id',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const printerId=id(request.params.id);
@@ -273,7 +282,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {removed:true};
   });
  });
- app.post<Params>('/v1/staff/printers/:id/credentials',mutate,async(request,reply)=>{
+ app.post<Params>('/v1/staff/printers/:id/credentials',mutate(),async(request,reply)=>{
   const actor=await recentAdmin(request,reply);if(!actor)return;
   return handle(reply,async()=>{
    const printerId=id(request.params.id);object(request.body,[]);
@@ -310,7 +319,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {jobs:rows.slice(0,limit).map(jobDto),hasMore,nextOffset:hasMore?offset+limit:null};
   });
  });
- app.post('/v1/staff/print-jobs',mutate,async(request,reply)=>{
+ app.post('/v1/staff/print-jobs',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const key=requestKey(request),body=object(request.body,['kind','printerId','saleId','reprint']);
@@ -357,7 +366,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return reply.code(result.created?201:200).send({job:jobDto(result.job)});
   });
  });
- app.post<Params>('/v1/staff/print-jobs/:id/begin',mutate,async(request,reply)=>{
+ app.post<Params>('/v1/staff/print-jobs/:id/begin',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const jobId=id(request.params.id);requestKey(request);object(request.body,[]);
@@ -375,7 +384,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {job:jobDto(result.job),receipt:result.receipt};
   });
  });
- app.post<Params>('/v1/staff/print-jobs/:id/result',mutate,async(request,reply)=>{
+ app.post<Params>('/v1/staff/print-jobs/:id/result',mutate(),async(request,reply)=>{
   const actor=await staff(request,reply,roles);if(!actor)return;
   return handle(reply,async()=>{
    const jobId=id(request.params.id),body=object(request.body,['status','code']),status=body.status;
@@ -398,7 +407,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
   });
  });
  if(nativePrinting){
-  app.post<Params>('/v1/staff/print-jobs/:id/native-handoff',mutate,async(request,reply)=>{
+  app.post<Params>('/v1/staff/print-jobs/:id/native-handoff',mutate(),async(request,reply)=>{
    const actor=await staff(request,reply,roles);if(!actor)return;
    return handle(reply,async()=>{
     const jobId=id(request.params.id);
@@ -419,7 +428,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
     return reply.code(201).send({ticket});
    });
   });
-  app.post('/v1/native/receipt-print/claim',mutate,async(request,reply)=>handle(reply,async()=>{
+  app.post('/v1/native/receipt-print/claim',ticketLimit(),async(request,reply)=>handle(reply,async()=>{
    const {ticketHash}=nativeRequest(request);
    const result=await cashTransaction(pool,async client=>{
     const link=(await client.query<{job_id:string;printer_id:string}>(`SELECT h.job_id,j.printer_id
@@ -444,7 +453,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    if('reason' in result)return reply.code(409).send({error:result.reason,job:jobDto(result.job)});
    return {job:jobDto(result.job),receipt:result.receipt};
   }));
-  app.post('/v1/native/receipt-print/result',mutate,async(request,reply)=>handle(reply,async()=>{
+  app.post('/v1/native/receipt-print/result',ticketLimit(),async(request,reply)=>handle(reply,async()=>{
    const {ticketHash,fields}=nativeRequest(request,['status','errorCode']),{status}=fields;
    const code=status==='failed'?'platform_unavailable':'submission_unverified';
    if((status!=='failed'&&status!=='unknown')||fields.errorCode!==code){
@@ -465,7 +474,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {job:jobDto(result.job)};
   }));
  }
- app.post('/v1/print-worker/claim',poll,async(request,reply)=>handle(reply,async()=>{
+ app.post('/v1/print-worker/claim',workerLimit(180,1200),async(request,reply)=>handle(reply,async()=>{
   object(request.query,[]);object(request.body,[]);
   return cashTransaction(pool,async client=>{
    const printer=await printerForWorker(client,request);
@@ -486,7 +495,7 @@ export function registerReceiptPrinting(app:FastifyInstance,pool:Pool,keys:Deliv
    return {job:jobDto(claimed),receipt:payload,claimToken,printer:{id:printer.id,address:printerDto(printer).address}};
   });
  }));
- app.post<Params>('/v1/print-worker/jobs/:id/result',mutate,async(request,reply)=>handle(reply,async()=>{
+ app.post<Params>('/v1/print-worker/jobs/:id/result',workerLimit(45,SITE_CEILING),async(request,reply)=>handle(reply,async()=>{
   object(request.query,[]);
   const jobId=id(request.params.id),body=object(request.body,['status','code','claimToken']),{status,claimToken}=body;
   const code=body.code??(status==='confirmed'?null:status==='failed'?'device_error':'submission_unverified');

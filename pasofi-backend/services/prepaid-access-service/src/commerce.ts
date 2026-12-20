@@ -22,6 +22,7 @@ import {registerRouterFleet,routerFleetCapabilities} from './router-fleet.js';
 import {InvoiceError,normalizeInvoiceDelivery} from './invoices.js';
 import {registerInvoices,invoiceDeliveryCapabilities} from './invoice-routes.js';
 import {SalesLocationError,setSalesLocationStatus} from './sales-locations.js';
+import {clientRateLimits} from './client-rate-limits.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Staff={staffId:string;role:'admin'|'agent'|'support';siteIds:string[];version:number;mfaVerified:boolean};
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
@@ -68,6 +69,9 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  // independently approved recovery switch. No new sale or pairing is unlocked.
  const redemptionEnabled=!!pool&&!!keys&&(enabled||process.env.PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED==='true');
  const redemptionAccounts=new WeakMap<FastifyRequest,string>();
+ // Agents sell at the sites whose customers share their address: every route
+ // counts the staff or customer session, then a per-address ceiling.
+ const limits=clientRateLimits(app,demo);
  let checkRedemptionRate:ReturnType<typeof app.createRateLimit>;
  app.addHook('onReady',async()=>{
   checkRedemptionRate=app.createRateLimit({max:10,timeWindow:'1 minute',keyGenerator:request=>redemptionAccounts.get(request)!});
@@ -94,9 +98,9 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  }
  async function account(request:FastifyRequest,reply:FastifyReply,requireCommerce=true){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
  async function visibleSale(s:Staff,id:string){if(!uuid.test(id))return null;const result=await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[id]);const row=result.rows[0];return row&&allowedSite(s,row.site_id)&&(s.role!=='agent'||row.agent_id===s.staffId)?row:null;}
- registerCashRefunds(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'));
- registerCashShifts(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),enabled,cashCurrencies);
- registerNetworkAdmin(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'));
+ registerCashRefunds(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),limits);
+ registerCashShifts(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),enabled,cashCurrencies,limits);
+ registerNetworkAdmin(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),limits);
  registerRouterFleet(app,demo,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'));
  registerInvoices(app,pool,demo,customer,(request,reply)=>staff(request,reply,['admin','agent'],false),originAllowed);
  registerAgentCheckouts(app,pool,demo,(request,reply,roles)=>staff(request,reply,roles,false),originAllowed);
@@ -120,7 +124,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    return {products:rows.rows.map(row=>allowanceRow(row,version)),currencies:cashCurrencies,publicationGuardVersion:1,...(version===2?{contractVersion:2}:{})};
   }catch(error){return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.post(`/v${version}/admin/bundles`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post(`/v${version}/admin/bundles`,{onRequest:limits.staff(20)},async(request,reply)=>{
   const actor=await staff(request,reply,['admin'],false,true);if(!actor)return;
   const b=record(request.body),mode=b.allowanceType===undefined?'metered':b.allowanceType;
   if(version===1&&mode==='time_only')return reply.code(426).send({error:'upgrade_required'});
@@ -138,7 +142,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    await client.query('COMMIT');return reply.code(created.rowCount?201:200).send({product:allowanceRow({id:row.id,price_minor:row.price_minor,currency:row.currency,byte_limit:row.byte_limit,validity_seconds:row.validity_seconds,allowance_type:row.allowance_type,published:row.published},version)});
   }catch(error){await client.query('ROLLBACK');return errors(reply,error);}finally{client.release();}
  });
- for(const version of [1,2] as const)app.patch<{Params:{id:string}}>(`/v${version}/admin/bundles/:id`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.patch<{Params:{id:string}}>(`/v${version}/admin/bundles/:id`,{onRequest:limits.staff(20)},async(request,reply)=>{
   const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),guard=b.requiredPublishedBundleIds;
   if(typeof b.published!=='boolean'||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500||Object.keys(b).some(k=>!['published','reason','requiredPublishedBundleIds'].includes(k)))return reply.code(400).send({error:'publication_and_reason_required'});
   if(guard!==undefined&&(b.published!==false||!Array.isArray(guard)||guard.length<1||guard.length>20||guard.some(id=>typeof id!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(id)||id===request.params.id)||new Set(guard).size!==guard.length))return reply.code(400).send({error:'invalid_publication_guard'});
@@ -156,8 +160,8 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    await client.query('COMMIT');return {product:row.rows[0]};
   }catch(error){await client.query('ROLLBACK');return errors(reply,error);}finally{client.release();}
  });
- app.post('/v1/admin/sites',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request),id=typeof b.id==='string'?b.id:key;if(!id||!uuid.test(id)||typeof b.name!=='string'||b.name.trim().length<1||b.name.trim().length>100)return reply.code(400).send({error:'invalid_site'});try{const created=await pool!.query('INSERT INTO sales_locations(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id,name',[id,b.name.trim()]);const site=created.rows[0]??(await pool!.query('SELECT id,name FROM sales_locations WHERE id=$1',[id])).rows[0];if(site.name!==b.name.trim())return reply.code(409).send({error:'idempotency_conflict'});return reply.code(created.rowCount?201:200).send({site});}catch{return errors(reply,null);}});
- app.patch<{Params:{id:string}}>('/v1/admin/sites/:id',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+ app.post('/v1/admin/sites',{onRequest:limits.staff(20)},async(request,reply)=>{const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request),id=typeof b.id==='string'?b.id:key;if(!id||!uuid.test(id)||typeof b.name!=='string'||b.name.trim().length<1||b.name.trim().length>100)return reply.code(400).send({error:'invalid_site'});try{const created=await pool!.query('INSERT INTO sales_locations(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id,name',[id,b.name.trim()]);const site=created.rows[0]??(await pool!.query('SELECT id,name FROM sales_locations WHERE id=$1',[id])).rows[0];if(site.name!==b.name.trim())return reply.code(409).send({error:'idempotency_conflict'});return reply.code(created.rowCount?201:200).send({site});}catch{return errors(reply,null);}});
+ app.patch<{Params:{id:string}}>('/v1/admin/sites/:id',{onRequest:limits.staff(20)},async(request,reply)=>{
   const s=await staff(request,reply,['admin'],false,true);if(!s)return;
   const b=record(request.body),key=requestKey(request);
   if(!uuid.test(request.params.id)||!key||typeof b.enabled!=='boolean'||typeof b.expectedVersion!=='string'||!(/^[1-9][0-9]{0,18}$/).test(b.expectedVersion)||BigInt(b.expectedVersion)>9223372036854775807n||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500||Object.keys(b).some(k=>!['enabled','expectedVersion','reason'].includes(k)))return reply.code(400).send({error:'invalid_site_status'});
@@ -167,7 +171,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  for(const version of [1,2] as const)app.get(`/v${version}/staff/inventory`,async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{// Stock is one pool per agent, usable at whichever site they work.
    // Support staff see no stock: it is not tied to their sites any more.
    const rows=await pool!.query(`SELECT i.agent_id AS "agentId",i.bundle_id AS "bundleId",i.quantity,b.allowance_type FROM agent_stock i JOIN bundle_versions b ON b.id=i.bundle_id WHERE $1::boolean OR i.agent_id=$2 ORDER BY i.agent_id,i.bundle_id`,[s.role==='admin',s.role==='support'?null:s.staffId]);return {inventory:rows.rows.map(row=>{assertAllowanceContract(row,version);const {allowance_type,...item}=row;return {...item,...(version===2?{allowanceType:allowance_type}:{})};})};}catch(error){return errors(reply,error);}});
- for(const version of [1,2] as const)app.post(`/v${version}/admin/inventory/allocations`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post(`/v${version}/admin/inventory/allocations`,{onRequest:limits.staff(30)},async(request,reply)=>{
   const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request);
   if(!key||typeof b.agentId!=='string'||!uuid.test(b.agentId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||typeof b.bundleId!=='string'||!Number.isInteger(b.quantity)||Number(b.quantity)<1||Number(b.quantity)>100000||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'invalid_allocation'});
   try{
@@ -193,7 +197,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }catch(error){return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.post(`/v${version}/staff/sales`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post(`/v${version}/staff/sales`,{onRequest:limits.staff(30)},async(request,reply)=>{
   if(!keys)return reply.code(404).send({error:'commerce_disabled'});
   const s=await staff(request,reply,['agent'],false);if(!s)return;const b=record(request.body),key=requestKey(request),destination=phone(b.phone),pairing=typeof b.pairingCode==='string'?b.pairingCode.toUpperCase().replace(/[-\s]/g,''):undefined;
   const card=b.delivery==='card'&&typeof b.cardCode==='string'&&b.cardCode.length<=64?normalized(b.cardCode):null;
@@ -212,7 +216,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  });
  for(const version of [1,2] as const)app.get(`/v${version}/staff/sales`,{schema:{querystring:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:100,default:50},offset:{type:'integer',minimum:0,maximum:1000000,default:0}},additionalProperties:false}}},async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;const q=request.query as {limit:number;offset:number};try{const rows=await pool!.query('SELECT * FROM agent_sales WHERE ($1::boolean OR site_id=ANY($2::uuid[])) AND ($3::boolean OR agent_id=$4) ORDER BY sold_at DESC,id DESC LIMIT $5 OFFSET $6',[s.role==='admin',s.siteIds,s.role!=='agent',s.staffId,q.limit+1,q.offset]);const hasMore=rows.rows.length>q.limit;return {sales:rows.rows.slice(0,q.limit).map(row=>saleDto(row,version)),hasMore,nextOffset:hasMore?q.offset+q.limit:null};}catch(error){return errors(reply,error);}});
  for(const version of [1,2] as const)app.get<{Params:{id:string}}>(`/v${version}/staff/sales/:id/receipt`,async(request,reply)=>{if(!keys)return reply.code(404).send({error:'commerce_disabled'});const s=await staff(request,reply,['admin','agent'],false);if(!s)return;try{const sale=await visibleSale(s,request.params.id);if(!sale)return reply.code(404).send({error:'not_found'});return {receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)},simulation:sale.simulation};}catch(error){return errors(reply,error);}});
- for(const version of [1,2] as const)app.post(`/v${version}/receipt-pairings`,{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post(`/v${version}/receipt-pairings`,{onRequest:limits.customer(10)},async(request,reply)=>{
   if(!newCashSalesEnabled)return reply.code(404).send({error:'cash_sales_not_ready'});
   const id=await account(request,reply);if(!id)return;const key=requestKey(request),b=record(request.body);
   if(!key)return reply.code(400).send({error:'invalid_idempotency_key'});
@@ -221,7 +225,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   if(siteId!==null&&!demo&&!acceptedCashSites.has(siteId))return reply.code(409).send({error:'cash_site_not_accepted'});
   try{const result=await createCashReference(pool!,id,key,b.bundleId,siteId,keys!,siteQualification.cash,version);return reply.code(result.replayed?200:201).send(result);}catch(error){return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.post(`/v${version}/staff/cash-references/lookup`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post(`/v${version}/staff/cash-references/lookup`,{onRequest:limits.staff(20)},async(request,reply)=>{
   const s=await staff(request,reply,['admin','agent']);if(!s)return;const b=record(request.body),code=typeof b.code==='string'?b.code.toUpperCase().replace(/[-\s]/g,''):'';
   if(!/^[A-Z2-9]{10}$/.test(code)||typeof b.siteId!=='string'||!uuid.test(b.siteId))return reply.code(400).send({error:'invalid_reference'});
   if(!allowedSite(s,b.siteId))return reply.code(403).send({error:'site_forbidden'});
@@ -234,7 +238,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  // it stays available while sales are paused; only a recorded cash sale
  // activates a card. Revealing printable codes needs a fresh authenticator check.
  for(const version of [1,2] as const){
-  app.post(`/v${version}/admin/voucher-cards/batches`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+  app.post(`/v${version}/admin/voucher-cards/batches`,{onRequest:limits.staff(30)},async(request,reply)=>{
    if(!keys)return reply.code(404).send({error:'commerce_disabled'});
    const s=await staff(request,reply,['admin'],false,true);if(!s)return;
    const b=record(request.body),key=requestKey(request),agentId=b.agentId===undefined||b.agentId===null?null:b.agentId;
@@ -256,19 +260,19 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    const s=await staff(request,reply,['admin'],false);if(!s)return;
    try{return {batches:await listCardBatches(pool!,version)};}catch(error){return errors(reply,error);}
   });
-  app.get<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/sheet`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+  app.get<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/sheet`,{onRequest:limits.staff(20)},async(request,reply)=>{
    if(!keys)return reply.code(404).send({error:'commerce_disabled'});
    const s=await staff(request,reply,['admin'],false,true);if(!s)return;
    if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
    try{const sheet=await readCardSheet(pool!,request.params.id.toLowerCase(),keys,version);return sheet??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
   });
-  app.post<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/void`,{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+  app.post<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/void`,{onRequest:limits.staff(20)},async(request,reply)=>{
    const s=await staff(request,reply,['admin'],false,true);if(!s)return;
    const b=record(request.body),numbers=b.numbers===undefined?null:b.numbers;
    if(!uuid.test(request.params.id)||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500||(numbers!==null&&(!Array.isArray(numbers)||numbers.length<1||numbers.length>500||numbers.some(n=>!Number.isInteger(n)||n<1||n>500)))||Object.keys(b).some(k=>!['reason','numbers'].includes(k)))return reply.code(400).send({error:'invalid_card_void'});
    try{const result=await voidCards(pool!,s.staffId,request.params.id.toLowerCase(),b.reason.trim(),numbers as number[]|null,version);return result??reply.code(404).send({error:'not_found'});}catch(error){return errors(reply,error);}
   });
-  app.post(`/v${version}/staff/voucher-cards/lookup`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+  app.post(`/v${version}/staff/voucher-cards/lookup`,{onRequest:limits.staff(30)},async(request,reply)=>{
    const s=await staff(request,reply,['admin','agent']);if(!s)return;
    const b=record(request.body);
    if(typeof b.code!=='string'||b.code.length>64||!voucherCodePattern.test(normalized(b.code))||Object.keys(b).some(k=>k!=='code'))return reply.code(400).send({error:'invalid_card'});
@@ -292,7 +296,9 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     return {...reference,receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)}};
    }catch(error){return errors(reply,error);}
   });
- for(const version of [1,2] as const)app.post(`/v${version}/vouchers/redeem`,{config:{rateLimit:{max:240,timeWindow:'1 minute'}}},async(request,reply)=>{
+ // Each customer session has its own budget before the per-account check below;
+ // the 600 per address ceiling replaces the earlier 240 per address limit.
+ for(const version of [1,2] as const)app.post(`/v${version}/vouchers/redeem`,{onRequest:limits.customer(20)},async(request,reply)=>{
   if(!redemptionEnabled)return reply.code(404).send({error:'voucher_redemption_disabled'});
   const id=await account(request,reply,false);if(!id)return;
   redemptionAccounts.set(request,id);
@@ -327,6 +333,6 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  });
  async function notification(request:FastifyRequest,path:string,method='GET',body?:unknown){const base=process.env.NOTIFICATION_URL,secret=process.env.INTERNAL_DELIVERY_SECRET;if(!base||!secret||Buffer.byteLength(secret)<32)throw Error();const target=new URL(base);if(target.username||target.password||target.search||target.hash||target.pathname!=='/'||(!demo&&target.protocol!=='https:')||(demo&&!['http:','https:'].includes(target.protocol)))throw Error();const token=await new SignJWT({scope:method==='GET'?'delivery:status':'delivery:resend'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access').setAudience('notification').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(secret));const r=await fetch(new URL(path,target),{method,headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(3000),redirect:'error'});return {status:r.status,data:await boundedJson(r)};}
  app.get<{Params:{id:string}}>('/v1/staff/sales/:id/delivery',async(request,reply)=>{const s=await staff(request,reply);if(!s)return;try{const sale=await visibleSale(s,request.params.id);if(!sale)return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/status`);return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
- app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{config:{rateLimit:{max:5,timeWindow:'1 minute'}}},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt'||sale.delivery==='paper'||sale.delivery==='card')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
+ app.post<{Params:{id:string}}>('/v1/staff/sales/:id/resend',{onRequest:limits.staff(5)},async(request,reply)=>{const s=await staff(request,reply,['admin','agent']);if(!s)return;const key=requestKey(request),b=record(request.body);if(!key||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'reason_required'});try{const sale=await visibleSale(s,request.params.id);if(!sale||sale.delivery==='receipt'||sale.delivery==='paper'||sale.delivery==='card')return reply.code(404).send({error:'not_found'});const result=await notification(request,`/internal/v1/deliveries/${sale.id}/resend`,'POST',{requestId:key,actorId:s.staffId,reason:b.reason.trim()});return reply.code(result.status).send(result.data);}catch{return errors(reply,null);}});
  return customerSites;
 }

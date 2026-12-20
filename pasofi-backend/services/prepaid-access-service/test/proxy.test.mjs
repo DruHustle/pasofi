@@ -23,9 +23,17 @@ test('forwarded client rate limits trust only configured proxy hops',async()=>{
     assert.equal((await call('10.0.4.3','203.0.113.5, 10.0.4.4')).statusCode,200);
     assert.equal((await call('10.0.4.3','203.0.113.5, 10.0.4.4')).statusCode,429);
     const boundary=await call('10.0.4.3','203.0.113.100, 198.51.100.7');assert.equal(boundary.json().ip,'198.51.100.7');
-    // The service's real voucher route also gets the plugin hook; the limit is
-    // enforced even while authorization/configuration refuses the requests.
-    for(let i=0;i<240;i++)assert.notEqual((await app.inject({method:'POST',url:'/v1/vouchers/redeem',remoteAddress:'198.51.100.99',payload:{code:'invalid'}})).statusCode,429);
-    assert.equal((await app.inject({method:'POST',url:'/v1/vouchers/redeem',remoteAddress:'198.51.100.99',payload:{code:'invalid'}})).statusCode,429);
+    // The real voucher route counts each customer session; requests without
+    // one share a budget per client address. Both are enforced even while
+    // authorization/configuration refuses the requests.
+    const redeem=(remoteAddress,headers={})=>app.inject({method:'POST',url:'/v1/vouchers/redeem',remoteAddress,headers,payload:{code:'invalid'}});
+    const session='A'.repeat(43),cookie={cookie:`pamofi_demo_session=${session}; __Host-pamofi_session=${session}`};
+    for(let i=0;i<20;i++)assert.notEqual((await redeem('198.51.100.99')).statusCode,429);
+    assert.equal((await redeem('198.51.100.99')).statusCode,429);
+    assert.notEqual((await redeem('198.51.100.99',cookie)).statusCode,429);
+    // Behind a configured proxy the forwarded client address is the shared key.
+    for(let i=0;i<20;i++)assert.notEqual((await redeem('10.0.4.3',{'x-forwarded-for':'203.0.113.50'})).statusCode,429);
+    assert.equal((await redeem('10.0.4.3',{'x-forwarded-for':'203.0.113.50'})).statusCode,429);
+    assert.notEqual((await redeem('10.0.4.3',{'x-forwarded-for':'203.0.113.51'})).statusCode,429);
   } finally {await app.close();for (const [key,value] of Object.entries(saved)) {if(value===undefined)delete process.env[key];else process.env[key]=value;}}
 });
