@@ -19,8 +19,11 @@ export interface PaymentAdapter {
  check(terms:PaymentTerms):Promise<VerifiedStatus>;
  // Cancels an intent that never received money. Returns 'in_progress' whenever
  // the provider cannot prove that; the caller must then keep the order open.
- cancelUnpaid?(terms:PaymentTerms):Promise<'canceled'|'in_progress'>;
+ // Automatic (non-customer) closures pass includeRequiresAction:false so a
+ // customer who is part-way through authentication is never cut off.
+ cancelUnpaid?(terms:PaymentTerms,options?:UnpaidCancelOptions):Promise<'canceled'|'in_progress'>;
 }
+export type UnpaidCancelOptions={includeRequiresAction?:boolean};
 export function parseMinorUnits(value:unknown):number|null {
  if(typeof value!=='number'&&typeof value!=='string')return null;
  const str=String(value);if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(str))return null;

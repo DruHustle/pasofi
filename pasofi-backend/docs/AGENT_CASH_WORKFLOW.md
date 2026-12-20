@@ -128,6 +128,8 @@ Specific domain rejections such as unavailable stock, an expired pairing or mism
 
 If cash was physically collected but issuance is rejected, the agent must agree the correction with the customer or return the cash. Do not mark a second sale paid or create arbitrary access to conceal the failed issuance. Expired pairings can be replaced by a fresh customer-generated code after the saved request's outcome is resolved.
 
+Card payment links share the same stock. A unit reserved by a link whose customer never finished paying returns to the agent automatically. About one hour after the link and its quote expire, PasoFi cancels the unpaid card payment at Stripe and releases the unit (see `STRIPE_PAYMENTS.md`). A customer still completing card authentication keeps the reservation until that payment finishes or fails. Do not sell the same unit for cash while a card link still shows **payment pending**.
+
 ## Automatic usage display
 
 The visible customer usage view reads the authenticated `/v1/usage` snapshot every five seconds. It refreshes on focus/reconnection and after relevant mutations, pauses in inactive views and backs off after errors or rate limits. It retains the last confirmed balance with an explicit delayed/offline label; a failed request does not display a fabricated zero.
