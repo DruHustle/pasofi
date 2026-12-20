@@ -127,3 +127,28 @@ for (const [name, userAgent, shown] of [['the iPhone Wi-Fi sign-in window', capt
     await context.close();
   });
 }
+
+test('the router link names its hotspot, so a shared sign-in host still picks the right site', async ({ page }) => {
+  const state = await setup(page);
+  const other = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', siteName: 'Lawfield Farm', name: 'Farm hotspot', loginUrl: routerLogin };
+  await page.route('**/api/network/sites', route => json(route, { accessPoints: [accessPoint, other] }));
+  await page.route('**/api/network/credentials', route => {
+    const body = route.request().postDataJSON();
+    state.credentials.push(body);
+    return json(route, { siteId: body.siteId, nasId: body.nasId, username: 'private-hotspot-user', password: 'private-hotspot-password', expiresAt: future(), loginUrl: routerLogin, accessContractVersion: 1 });
+  });
+  await page.goto(`/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${other.nasId}`);
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
+  expect(state.credentials).toEqual([{ siteId: other.siteId, nasId: other.nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+});
+
+test('without a hotspot id, two sites on one sign-in host wait for the customer to choose', async ({ page }) => {
+  const state = await setup(page);
+  const other = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', siteName: 'Lawfield Farm', name: 'Farm hotspot', loginUrl: routerLogin };
+  await page.route('**/api/network/sites', route => json(route, { accessPoints: [accessPoint, other] }));
+  await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
+  await expect(page.getByLabel('Choose your PasoFi hotspot')).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1500);
+  expect(state.credentials).toEqual([]);
+  expect(state.routerPosts).toEqual([]);
+});
