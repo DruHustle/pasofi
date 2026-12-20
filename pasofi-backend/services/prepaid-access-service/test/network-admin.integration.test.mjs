@@ -75,13 +75,13 @@ test('operators can settle separately fenced sessions without prematurely cleari
  assert.equal(next.reserved_bytes,'4325');
  }finally{await f.cleanup();}});
 
-test('an operator can settle an independently fenced final quota overrun without debiting its excess', {skip:!url}, async () => {
+test('an operator can settle a final quota overrun beyond the router tolerance without debiting its excess', {skip:!url}, async () => {
  const f = await fixture(false, 8388608), actor = randomUUID(), key = randomUUID();
  const laterOrder = randomUUID(), laterEntitlement = randomUUID();
- const usage = {...f.event, upload:1000000n, download:7388896n};
+ const usage = {...f.event, upload:1000000n, download:74497760n};
  const details = async () => (await f.pool.query('SELECT review_version::text AS version,accounting_anomaly,charged_bytes::text,upload_high::text,download_high::text FROM access_grants WHERE id=$1',[f.grant.id])).rows[0];
  const resolve = async (overrides = {}) => resolveNetworkReview(f.pool, f.grant.id, actor, key, {
-   ...evidence((await details()).version), finalUpload:'1000000', finalDownload:'7388896', ...overrides
+   ...evidence((await details()).version), finalUpload:'1000000', finalDownload:'74497760', ...overrides
  });
  try {
    await recordAccounting(f.pool,{...usage,kind:'interim'});
@@ -100,8 +100,8 @@ test('an operator can settle an independently fenced final quota overrun without
    const connectAgain = () => issueGrant(f.pool,f.customer,f.site,f.nas,randomUUID(),'next-sale-session');
    await assert.rejects(connectAgain(),{code:'session_pending_or_active'});
    const version = (await details()).version;
-   await assert.rejects(resolve({finalDownload:'7388608'}),{code:'final_usage_not_bounded'});
-   await assert.rejects(resolve({finalDownload:'7388897'}),{code:'final_usage_not_bounded'});
+   await assert.rejects(resolve({finalDownload:'74497472'}),{code:'final_usage_not_bounded'});
+   await assert.rejects(resolve({finalDownload:'74497761'}),{code:'final_usage_not_bounded'});
    const result = await resolve({expectedVersion:version});
    assert.equal(result.chargedBytes,'8388608');
    assert.equal(result.additionalBytes,'0');
@@ -110,10 +110,10 @@ test('an operator can settle an independently fenced final quota overrun without
    const g = await details();
    assert.equal(g.accounting_anomaly,true);
    assert.equal(g.upload_high,'1000000');
-   assert.equal(g.download_high,'7388896');
+   assert.equal(g.download_high,'74497760');
    assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,'8388608');
    const audit = (await f.pool.query('SELECT final_upload::text,final_download::text,additional_bytes::text FROM network_operator_resolutions WHERE grant_id=$1',[f.grant.id])).rows;
-   assert.deepEqual(audit,[{final_upload:'1000000',final_download:'7388896',additional_bytes:'0'}]);
+   assert.deepEqual(audit,[{final_upload:'1000000',final_download:'74497760',additional_bytes:'0'}]);
    const next = await connectAgain();
    assert.equal(next.reserved_bytes,'5000000000');
    assert.equal((await f.pool.query('SELECT entitlement_id FROM access_grants WHERE id=$1',[next.id])).rows[0].entitlement_id,laterEntitlement);
