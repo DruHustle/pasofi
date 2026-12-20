@@ -38,6 +38,8 @@
     "invoice_delivery_intents": ["SELECT", "INSERT"],
     "invoice_deliveries": ["SELECT", "INSERT"],
     "bench_voucher_issues": ["SELECT"],
+    "voucher_card_batches": ["SELECT", "INSERT"],
+    "voucher_cards": ["SELECT", "INSERT", "UPDATE (state, sale_id, sold_at, voided_at, voided_by, void_reason)"],
     "issued_vouchers": ["SELECT", "INSERT", "UPDATE"],
     "event_outbox": ["SELECT", "INSERT", "UPDATE"],
     "outbox_replay_audit": ["SELECT", "INSERT"],

@@ -469,6 +469,8 @@ test('cash and digital sale workflows, recovery, staff and network routes are av
     ['POST', '/api/recovery/rotate'], ['POST', '/api/handoff/redeem'], ['POST', '/api/network/credentials'],
     ['POST', '/api/network/disconnect'], ['PATCH', '/api/admin/bundles/day-1'], ['POST', `/api/admin/network/reviews/${id}/resolve`],
     ['GET', '/api/admin/network/connections'],
+    ['GET', '/api/admin/voucher-cards/batches'], ['POST', '/api/admin/voucher-cards/batches'], ['GET', `/api/admin/voucher-cards/batches/${id}/sheet`], ['POST', `/api/admin/voucher-cards/batches/${id}/void`], ['POST', '/api/staff/voucher-cards/lookup'],
+    ['GET', '/api/v2/admin/voucher-cards/batches'], ['POST', `/api/v2/admin/voucher-cards/batches/${id}/void`], ['POST', '/api/v2/staff/voucher-cards/lookup'],
     ['GET', '/api/admin/routers'], ['GET', `/api/admin/routers/${id}`],
     ['GET', `/api/admin/routers/${id}/changes`], ['POST', `/api/admin/routers/${id}/changes`],
     ['GET', `/api/admin/routers/${id}/changes/${id}`], ['POST', `/api/admin/routers/${id}/changes/${id}/apply`],
