@@ -56,10 +56,15 @@ unprivileged containers can read their individual bind mounts. The directory is
 never mounted. NAS secret files, the CA signing key and review records stay
 mode0600. Only the client container receives its client private key; only the
 authority receives its server private key. The CA signing key is never mounted.
-Keep it with the protected recovery material. Generated transport certificates
-have a **90-day lifetime**; arrange expiry monitoring and an explicitly reviewed
-certificate/fingerprint replacement before activation. Re-running preparation
-is not an in-place rotation and cannot overwrite a live set.
+Keep it with the protected recovery material. New installations get a
+**3650-day CA and 730-day server/client certificates**. Material prepared before
+this change (site-01 on 3 November 2026, site-02 in December 2026) has 90-day
+certificates. Re-running preparation is not an in-place rotation and cannot
+overwrite a live set: renew live material with `rotate-transport.py`, which keeps
+every mounted path and pin location, following
+[CERTIFICATE_ROTATION.md](CERTIFICATE_ROTATION.md). The daily
+`pasofi-site-health@radius-certs` check warns 45 days before expiry; the ensure
+jobs below refuse to recover containers from 30 days before expiry.
 
 `nas-registration.sql.review` contains explicit INSERTs with `enabled=false`.
 Review and execute it using the network migration/owner role after migrations;
@@ -246,7 +251,9 @@ and [HotSpot configuration](https://help.mikrotik.com/docs/spaces/ROS/pages/5645
 to the reviewed Onesa first-site containers, image IDs, private port bindings,
 Docker networks and tunnel. The check refuses changed definitions, requires
 the site guard and WireGuard services, checks the private RADIUS certificates
-for 30 days' remaining life, starts stopped reviewed containers and confirms
+for 30 days' remaining life (inside that window it fails before it would start
+anything, so a stopped container stays stopped until the certificates are
+rotated), starts stopped reviewed containers and confirms
 the authority's health and exact UDP listeners. Failures use the existing
 Pasofi alert service. It does not test a NAS packet or customer access.
 

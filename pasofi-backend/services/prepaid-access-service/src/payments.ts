@@ -2,7 +2,8 @@ import {allowanceType,assertAllowanceContract,assertAllowanceSale,allowanceSaleA
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {eligibleMethod,SETTLEMENT_PROVIDERS,type PaymentAdapter as Adapter,type MethodEligibility as Eligibility} from './payment-provider.js';
-import {issueDigitalInvoice} from './invoices.js';
+import {issueDigitalInvoice,InvoiceError} from './invoices.js';
+import {requestPaymentReconciliation} from './reconciliation-jobs.js';
 import {AgentCheckoutError,lockAgentCheckoutForOrder,reserveAgentCheckout,assertAgentAttemptReplay,fulfillAgentCheckout,releaseCanceledAgentCheckout,releaseRejectedAgentCheckout,type AgentCheckoutRow} from './agent-checkouts.js';
 export class PaymentError extends Error {constructor(public readonly code:string){super(code);}}
 async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{const client=await pool.connect();try{await client.query('BEGIN');const r=await fn(client);await client.query('COMMIT');return r;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}
@@ -135,48 +136,157 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
 // close it at any time: each open provider intent must first be cancelled by a
 // provider that proves no money moved. Anything ambiguous keeps the order open.
 export type UnpaidCancellation={providers:readonly Adapter[];beforeExpiry:boolean};
+type ExpiryAttempt={id:string;provider:string;state:string;provider_reference:string|null;customer_id:string;site_id:string;method_code:string};
+// Locks the order and applies every closure precondition. Returns null when an
+// earlier request already closed it.
+async function lockExpirableOrder(client:PoolClient,customerId:string,orderId:string,version:AllowanceContractVersion,cancellation:UnpaidCancellation|undefined){
+ const found=await client.query(`SELECT purchase_mode,status,allowance_type,price_minor,currency,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
+  FROM purchase_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE`,[orderId,customerId]);
+ if(!found.rowCount)throw new PaymentError('order_not_found');
+ const order=found.rows[0];assertAllowanceContract(order,version);
+ if(order.purchase_mode!=='checkout')throw new PaymentError('wrong_order_mode');
+ if(order.expired_unused_at)return null;
+ if(order.status!=='awaiting_payment')throw new PaymentError('order_not_expirable');
+ if(!order.expired&&!cancellation?.beforeExpiry)throw new PaymentError('quote_still_valid');
+ const settled=await client.query(`SELECT EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1)
+   OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) AS present`,[orderId]);
+ if(settled.rows[0].present)throw new PaymentError('payment_attempt_exists');
+ const attempts:ExpiryAttempt[]=(await client.query(`SELECT id,provider,state,provider_reference,customer_id,site_id,method_code
+   FROM provider_payment_attempts WHERE order_id=$1 ORDER BY created_at`,[orderId])).rows;
+ // Agent-prepared card checkouts keep their reserved stock until the provider's
+ // own terminal outcome; the customer cannot close them here.
+ if(attempts.length&&(!cancellation||await lockAgentCheckoutForOrder(client,orderId)))throw new PaymentError('payment_attempt_exists');
+ return {order,attempts};
+}
+const expiredResult=(orderId:string,replayed:boolean)=>({orderId,state:'expired_unused' as const,safeToRequote:true as const,replayed});
 export async function expireUnusedOrder(pool:Pool,customerId:string,orderId:string,version:AllowanceContractVersion=1,cancellation?:UnpaidCancellation){
- return tx(pool,async client=>{
-  const found=await client.query(`SELECT purchase_mode,status,allowance_type,price_minor,currency,expired_unused_at,quote_expires_at<=clock_timestamp() AS expired
-   FROM purchase_orders WHERE id=$1 AND customer_id=$2 FOR UPDATE`,[orderId,customerId]);
-  if(!found.rowCount)throw new PaymentError('order_not_found');
-  const order=found.rows[0];assertAllowanceContract(order,version);
-  if(order.purchase_mode!=='checkout')throw new PaymentError('wrong_order_mode');
-  if(order.expired_unused_at)return {orderId,state:'expired_unused',safeToRequote:true,replayed:true};
-  if(order.status!=='awaiting_payment')throw new PaymentError('order_not_expirable');
-  if(!order.expired&&!cancellation?.beforeExpiry)throw new PaymentError('quote_still_valid');
-  const settled=await client.query(`SELECT EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1)
-    OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) AS present`,[orderId]);
-  if(settled.rows[0].present)throw new PaymentError('payment_attempt_exists');
-  const attempts=(await client.query(`SELECT id,provider,state,provider_reference,customer_id,site_id,method_code
-    FROM provider_payment_attempts WHERE order_id=$1 ORDER BY created_at`,[orderId])).rows;
-  // Agent-prepared card checkouts keep their reserved stock until the provider's
-  // own terminal outcome; the customer cannot close them here.
-  if(attempts.length&&(!cancellation||await lockAgentCheckoutForOrder(client,orderId)))throw new PaymentError('payment_attempt_exists');
-  const canceled:string[]=[];
-  for(const attempt of attempts){
+ // 1. Claim: decide under the order lock which open intents need a provider
+ //    cancellation. With none, the quote closes in this same transaction.
+ const plan=await tx(pool,async client=>{
+  const locked=await lockExpirableOrder(client,customerId,orderId,version,cancellation);
+  if(!locked)return {done:expiredResult(orderId,true)};
+  const open:{attempt:ExpiryAttempt;provider:Adapter}[]=[];
+  for(const attempt of locked.attempts){
    if(attempt.state==='failed')continue;
    const provider=cancellation!.providers.find(item=>item.provider===attempt.provider&&item.cancelUnpaid);
    if(attempt.state!=='pending'||!attempt.provider_reference||!provider)throw new PaymentError('payment_attempt_exists');
-   const outcome=await provider.cancelUnpaid!({referenceNumber:attempt.provider_reference,amountMinor:order.price_minor,currency:order.currency,
-    attemptId:attempt.id,orderId,customerId:attempt.customer_id,siteId:attempt.site_id,methodCode:attempt.method_code});
-   if(outcome!=='canceled')throw new PaymentError('payment_in_progress');
-   canceled.push(attempt.id);
+   open.push({attempt,provider});
+  }
+  if(!open.length){
+   await client.query('UPDATE purchase_orders SET expired_unused_at=clock_timestamp() WHERE id=$1',[orderId]);
+   return {done:expiredResult(orderId,false)};
+  }
+  return {open,priceMinor:locked.order.price_minor as number,currency:locked.order.currency as string};
+ });
+ if('done' in plan)return plan.done;
+ // 2. Provider calls hold neither the order lock nor a pooled connection.
+ //    Stripe cancellation is idempotent, so a concurrent close is harmless.
+ const canceled=new Map<string,string>();
+ for(const {attempt,provider} of plan.open){
+  const outcome=await provider.cancelUnpaid!({referenceNumber:attempt.provider_reference!,amountMinor:plan.priceMinor,currency:plan.currency,
+   attemptId:attempt.id,orderId,customerId:attempt.customer_id,siteId:attempt.site_id,methodCode:attempt.method_code});
+  if(outcome!=='canceled')throw new PaymentError('payment_in_progress');
+  canceled.set(attempt.id,attempt.provider_reference!);
+ }
+ // 3. Re-lock and apply only if nothing changed meanwhile: a new attempt,
+ //    a charge or a different binding keeps the order open.
+ return tx(pool,async client=>{
+  const locked=await lockExpirableOrder(client,customerId,orderId,version,cancellation);
+  if(!locked)return expiredResult(orderId,true);
+  for(const attempt of locked.attempts){
+   if(attempt.state==='failed')continue;
+   if(attempt.state!=='pending'||canceled.get(attempt.id)!==attempt.provider_reference)throw new PaymentError('payment_attempt_exists');
   }
   // The provider's own verified status still settles each attempt, and releases
   // any reserved agent stock, through the ordinary reconciliation worker.
-  for(const attemptId of canceled)await client.query(`INSERT INTO payment_reconciliation_jobs(attempt_id) VALUES($1)
-   ON CONFLICT(attempt_id) DO UPDATE SET requested_version=payment_reconciliation_jobs.requested_version+1,
-    state=CASE WHEN payment_reconciliation_jobs.state='leased' THEN 'leased' ELSE 'pending' END,
-    attempt_count=CASE WHEN payment_reconciliation_jobs.state IN ('idle','dead') THEN 0 ELSE payment_reconciliation_jobs.attempt_count END,
-    due_at=CASE WHEN payment_reconciliation_jobs.state='leased' THEN payment_reconciliation_jobs.due_at ELSE now() END,updated_at=now()`,[attemptId]);
+  for(const attemptId of canceled.keys())await requestPaymentReconciliation(client,attemptId);
   await client.query('UPDATE purchase_orders SET expired_unused_at=clock_timestamp() WHERE id=$1',[orderId]);
-  return {orderId,state:'expired_unused',safeToRequote:true,replayed:false};
+  return expiredResult(orderId,false);
  });
+}
+// An agent's card link reserves one stock unit when payment starts. Stripe keeps
+// an abandoned or declined intent payable indefinitely, so after the link and
+// quote have both expired plus a grace period, an intent still waiting for card
+// details is cancelled at Stripe. The ordinary reconciliation worker then sees
+// the verified cancellation and releases the unit. Intents that are processing,
+// awaiting authentication or paid are never cancelled here.
+export const AGENT_CHECKOUT_RELEASE_GRACE_SECONDS=60*60;
+// asOf defaults to the database clock; an explicit instant is for evaluation only.
+export async function sweepAbandonedAgentCheckouts(pool:Pool,adapter:Adapter,options:{graceSeconds?:number;limit?:number;skip?:readonly string[];asOf?:Date}={}){
+ const graceSeconds=options.graceSeconds??AGENT_CHECKOUT_RELEASE_GRACE_SECONDS,limit=options.limit??20;
+ if(!Number.isInteger(graceSeconds)||graceSeconds<0||!Number.isInteger(limit)||limit<1||limit>100)throw new PaymentError('invalid_sweep');
+ const result={canceled:[] as string[],inProgress:[] as string[],unavailable:[] as string[]};
+ if(!adapter.cancelUnpaid||(adapter.provider!=='stripe'&&adapter.provider!=='stripe_test'))return result;
+ const candidates=(await pool.query(`SELECT a.id,a.provider_reference,a.order_id,a.customer_id,a.site_id,a.method_code,o.price_minor,o.currency
+  FROM agent_checkouts c JOIN purchase_orders o ON o.id=c.order_id JOIN provider_payment_attempts a ON a.order_id=c.order_id
+  WHERE c.stock_state='reserved' AND c.closed_at IS NULL AND o.status='awaiting_payment'
+   AND a.provider=$1 AND a.state IN ('pending','unknown') AND a.provider_reference IS NOT NULL
+   AND GREATEST(c.expires_at,o.quote_expires_at)<=COALESCE($5::timestamptz,now())-make_interval(secs=>$2)
+   AND NOT EXISTS(SELECT 1 FROM verified_charges v WHERE v.order_id=c.order_id)
+   AND a.id<>ALL($3::uuid[])
+  ORDER BY c.reserved_at,a.id LIMIT $4`,[adapter.provider,graceSeconds,[...(options.skip??[])],limit,options.asOf??null])).rows;
+ // No database connection or lock is held while Stripe is called.
+ for(const row of candidates){
+  try{
+   const outcome=await adapter.cancelUnpaid({referenceNumber:row.provider_reference,amountMinor:row.price_minor,currency:row.currency,
+    attemptId:row.id,orderId:row.order_id,customerId:row.customer_id,siteId:row.site_id,methodCode:row.method_code},{includeRequiresAction:false});
+   if(outcome==='canceled'){await requestPaymentReconciliation(pool,row.id);result.canceled.push(row.id);}
+   else result.inProgress.push(row.id);
+  }catch{result.unavailable.push(row.id);}
+ }
+ return result;
 }
 export async function markStaleInitiationsUnknown(pool:Pool,minimumAgeSeconds:number,attemptId?:string){
  if(!Number.isInteger(minimumAgeSeconds)||minimumAgeSeconds<60)throw new PaymentError('invalid_stale_age');
  const rows=await pool.query("UPDATE provider_payment_attempts SET state='unknown',updated_at=now() WHERE state='initiating' AND updated_at<now()-make_interval(secs=>$1) AND ($2::uuid IS NULL OR id=$2) RETURNING id",[minimumAgeSeconds,attemptId??null]);return rows.rowCount??0;
+}
+// The customer keeps the full bundle after a partial refund, so a person must
+// review it. Agent commission is flagged in the same transaction.
+async function settleFulfilledCharge(client:PoolClient,orderId:string,chargeId:string,entitlementId:string,refundedMinor:number|undefined){
+ const partial=(refundedMinor??0)>0;
+ await fulfillAgentCheckout(client,orderId,chargeId,entitlementId,partial);
+ if(partial)await client.query("INSERT INTO payment_reviews(id,order_id,charge_id,reason) VALUES ($1,$2,$3,'partial_refund') ON CONFLICT(charge_id,reason) DO NOTHING",[randomUUID(),orderId,chargeId]);
+}
+// Invoice issuance runs in a savepoint. A failure (for example missing or
+// unreadable delivery keys) rolls back only the invoice and leaves a durable
+// retry marker on the charge; the charge, entitlement and agent settlement
+// still commit. paid_invoices.order_id stays unique, so retries never issue a
+// second invoice for the order.
+const INVOICE_RETRY_FIRST_SECONDS=30,INVOICE_RETRY_MAX_SECONDS=3600;
+const invoiceFailureCode=(error:unknown)=>error instanceof InvoiceError&&/^[a-z_]{1,64}$/.test(error.code)?error.code:'invoice_unavailable';
+async function issueInvoiceOrDefer(client:PoolClient,chargeId:string):Promise<boolean>{
+ await client.query('SAVEPOINT digital_invoice');
+ try{await issueDigitalInvoice(client,chargeId);await client.query('RELEASE SAVEPOINT digital_invoice');return true;}
+ catch(error){
+  await client.query('ROLLBACK TO SAVEPOINT digital_invoice');
+  await client.query(`UPDATE verified_charges SET invoice_retry_at=now()+make_interval(secs=>LEAST($3::integer,$4::integer*power(2,LEAST(invoice_retry_count,7))::integer)),
+    invoice_retry_count=invoice_retry_count+1,invoice_failure_code=$2 WHERE id=$1`,[chargeId,invoiceFailureCode(error),INVOICE_RETRY_MAX_SECONDS,INVOICE_RETRY_FIRST_SECONDS]);
+  console.error('Digital invoice issuance deferred');
+  return false;
+ }
+}
+// Issues invoices whose first attempt was deferred. The order and charge are
+// locked in the fulfillment transaction's order; an already-issued invoice is
+// returned unchanged and simply clears the marker.
+export async function retryDeferredInvoices(pool:Pool,limit=10):Promise<{issued:number;deferred:number}>{
+ const due=(await pool.query(`SELECT id FROM verified_charges WHERE invoice_retry_at<=now() AND state='succeeded' AND fulfilled_entitlement_id IS NOT NULL
+  ORDER BY invoice_retry_at,id LIMIT $1`,[limit])).rows as {id:string}[];
+ let issued=0,deferred=0;
+ for(const {id} of due){
+  const outcome=await tx(pool,async client=>{
+   const locked=await client.query(`SELECT c.id FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id JOIN verified_charges c ON c.attempt_id=a.id
+     WHERE c.id=$1 FOR UPDATE OF a,o`,[id]);
+   if(!locked.rowCount)return 'skipped';
+   const charge=(await client.query(`SELECT invoice_retry_at<=now() AS due FROM verified_charges WHERE id=$1 AND state='succeeded'
+     AND fulfilled_entitlement_id IS NOT NULL AND invoice_retry_at IS NOT NULL FOR UPDATE`,[id])).rows[0];
+   if(!charge?.due)return 'skipped';
+   if(!await issueInvoiceOrDefer(client,id))return 'deferred';
+   await client.query('UPDATE verified_charges SET invoice_retry_at=NULL,invoice_failure_code=NULL WHERE id=$1',[id]);
+   return 'issued';
+  });
+  if(outcome==='issued')issued++;else if(outcome==='deferred')deferred++;
+ }
+ return {issued,deferred};
 }
 // Only a direct server-to-server status check may reach the fulfillment transaction.
 // Callback and browser payloads must never be passed as payment evidence.
@@ -251,6 +361,8 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
    }
    if(!safe && entitlement.rowCount)await client.query("INSERT INTO payment_reviews(id,order_id,charge_id,reason) VALUES ($1,$2,$3,'consumed_reversal') ON CONFLICT(charge_id,reason) DO UPDATE SET resolved_at=NULL",[randomUUID(),a.order_id,charge.id]);
    await client.query("UPDATE verified_charges SET state='reversed',updated_at=now() WHERE id=$1",[charge.id]);
+   // A full refund is permanent and supersedes an earlier partial refund.
+   if(status.providerStatus==='fully_refunded')await client.query("UPDATE payment_reviews SET resolved_at=now() WHERE charge_id=$1 AND reason='partial_refund' AND resolved_at IS NULL",[charge.id]);
    await client.query("UPDATE provider_payment_attempts SET state='reversed',updated_at=now() WHERE id=$1",[attemptId]);
    return {state:safe||!entitlement.rowCount?'reversed':'pending_review'};
   }
@@ -258,9 +370,9 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
   if(previous.rowCount){
    const charge=previous.rows[0];
    const reinstated=(a.provider==='stripe'||a.provider==='stripe_test')&&charge.state==='reversed'&&
-    ['dispute_won','partially_refunded'].includes(status.providerStatus??'');
+    ['dispute_won','inquiry_closed','partially_refunded'].includes(status.providerStatus??'');
    if(!reinstated){
-    if(charge.state==='succeeded'&&charge.fulfilled_entitlement_id)await fulfillAgentCheckout(client,a.order_id,charge.id,charge.fulfilled_entitlement_id,(status.refundedMinor??0)>0);
+    if(charge.state==='succeeded'&&charge.fulfilled_entitlement_id)await settleFulfilledCharge(client,a.order_id,charge.id,charge.fulfilled_entitlement_id,status.refundedMinor);
     return {state:await previousOutcome()};
    }
    if(initial.prior_charge_version!==charge.charge_version)return {state:'unable_to_verify'};
@@ -277,7 +389,7 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
    await client.query("UPDATE payment_reviews SET resolved_at=now() WHERE charge_id=$1 AND reason='consumed_reversal' AND resolved_at IS NULL",[chargeId]);
    await client.query("UPDATE verified_charges SET state='succeeded',updated_at=now() WHERE id=$1",[chargeId]);
    if(charge.fulfilled_entitlement_id){
-    await fulfillAgentCheckout(client,a.order_id,chargeId,charge.fulfilled_entitlement_id,(status.refundedMinor??0)>0);
+    await settleFulfilledCharge(client,a.order_id,chargeId,charge.fulfilled_entitlement_id,status.refundedMinor);
     await client.query("UPDATE provider_payment_attempts SET state='succeeded',updated_at=now() WHERE id=$1",[attemptId]);
     return {state:'fulfilled'};
    }
@@ -294,8 +406,9 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
   await client.query('UPDATE verified_charges SET fulfilled_entitlement_id=$2 WHERE id=$1',[chargeId,entitlementId]);
   await client.query("UPDATE purchase_orders SET status='payment_confirmed' WHERE id=$1",[a.order_id]);
   await client.query("UPDATE provider_payment_attempts SET state='succeeded',updated_at=now() WHERE id=$1",[attemptId]);
-  await fulfillAgentCheckout(client,a.order_id,chargeId,entitlementId,(status.refundedMinor??0)>0);
-  await issueDigitalInvoice(client,chargeId);
+  await settleFulfilledCharge(client,a.order_id,chargeId,entitlementId,status.refundedMinor);
+  // Access never waits for the invoice. A failed issuance is retried later.
+  await issueInvoiceOrDefer(client,chargeId);
   return {state:'fulfilled'};
  });
 }

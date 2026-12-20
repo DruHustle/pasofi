@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,stat,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {X509Certificate} from 'node:crypto';
-import {validateRegistry,renderClients,registrationSql,prepare} from './prepare.mjs';
+import {validateRegistry,renderClients,registrationSql,prepare,CA_DAYS,LEAF_DAYS} from './prepare.mjs';
 import {loadEnvironment} from './start-authority.mjs';
 const fixture=()=>({serverTunnelIp:'10.77.254.1',nases:[{nasId:'f21a346c-f639-4a84-8511-a7d26ef080f7',siteId:'792e6c6d-8b01-41f2-8892-40fd83932d34',clientName:'nas_a',siteName:'Pilot A',routerTunnelIp:'10.77.254.2',loginUrl:'https://login.example.com/login'}]});
 test('production RADIUS clients use exact NAS /32 and require authenticated requests',()=>{
@@ -29,6 +29,8 @@ test('preparation creates private independent secrets and actual mutually truste
     const ca=new X509Certificate(await readFile(join(directory,'radius_ca')));
     const server=new X509Certificate(await readFile(join(directory,'radius_server_cert'))),client=new X509Certificate(await readFile(join(directory,'radius_client_cert')));
     assert.ok(server.verify(ca.publicKey));assert.ok(client.verify(ca.publicKey));assert.equal(server.checkHost('radius-api'),'radius-api');
+    const days=certificate=>Math.round((Date.parse(certificate.validTo)-Date.parse(certificate.validFrom))/86400000);
+    assert.equal(days(ca),CA_DAYS);assert.equal(days(server),LEAF_DAYS);assert.equal(days(client),LEAF_DAYS);assert.ok(LEAF_DAYS<CA_DAYS);
     assert.equal((await readFile(join(directory,'radius_client_fingerprint'),'utf8')).trim(),client.fingerprint256.replaceAll(':','').toLowerCase());
     assert.equal(JSON.parse(await readFile(join(directory,'review.json'),'utf8')).status,'prepared-only');
     const saved=await readFile(join(directory,'nas-nas_a.secret'),'utf8');assert.match(saved,/^[a-f0-9]{64}\n$/);

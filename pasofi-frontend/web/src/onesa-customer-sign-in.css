@@ -1,0 +1,2 @@
+/* When the hotspot portal leaves out sign-in, its lead-in has nothing to point to. */
+.customer-workspace .customer-voucher-account:not(:has(.pf-onesa-sign-in)){display:none}
