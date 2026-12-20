@@ -7,6 +7,15 @@ export type AllowanceType='metered'|'time_only';
 
 // Only the authenticated network boundary may invoke these domain functions.
 const maxSessionSeconds = 86400;
+// RouterOS enforces Mikrotik-Total-Limit from counters it samples, so the final
+// Stop can exceed the reservation by a few seconds of traffic. An overrun up to
+// this bound is settled at the reservation (never debited to a later bundle)
+// without operator review; larger overruns still require review.
+export const quotaOverrunToleranceBytes = 64n*1024n*1024n;
+// A grant whose Stop never arrived (lost packet, power cut, router reboot) closes
+// at its last recorded counters once the credential has been fenced and the
+// router has reported the session absent for this long without any accounting.
+export const settlementQuietMs = 120_000;
 // Inbound EcoCash vouchers currently originate only from simulated credits.
 // Their redeemed entitlements cannot authorize a router session, even on replay.
 const networkSource = `NOT EXISTS (SELECT 1 FROM issued_vouchers v
@@ -25,6 +34,18 @@ export function selectNetworkEntitlement(client:PoolClient, customerId:string, s
     ORDER BY (e.activated_at IS NULL),e.purchased_at,e.id LIMIT 1 FOR SHARE`,[customerId,siteId]);
 }
 export class GrantError extends Error { constructor(public readonly code: string) { super(code); } }
+// A queued bundle cannot start while an earlier one is current, so its start-by
+// window must not run out in the meantime. When a bundle activates, every other
+// unexpired, unactivated bundle of the customer keeps its full start window from
+// the moment the activated bundle's validity ends.
+export async function extendQueuedStartBy(client:PoolClient, activatedEntitlementId:string) {
+  await client.query(`UPDATE purchase_entitlements q
+    SET start_by=a.activated_at+make_interval(secs=>a.validity_seconds)+(q.start_by-q.purchased_at)
+    FROM purchase_entitlements a
+    WHERE a.id=$1 AND a.activated_at IS NOT NULL AND q.customer_id=a.customer_id AND q.id<>a.id
+      AND q.activated_at IS NULL AND q.revoked_at IS NULL AND q.start_by>=statement_timestamp()
+      AND q.start_by<a.activated_at+make_interval(secs=>a.validity_seconds)+(q.start_by-q.purchased_at)`,[activatedEntitlementId]);
+}
 // Check the next entitlement after normal FIFO selection. Legacy requests must
 // never skip an unsupported bundle and activate a different purchase instead.
 export function requireNetworkAllowance(allowanceType:unknown,version:AccessContractVersion,siteId:string) {
@@ -123,7 +144,9 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     const grant=rows.rows[0];
     if(grant.site_id!==event.siteId || grant.nas_id!==event.nasId || grant.generation!==event.generation) throw new GrantError('grant_context_mismatch');
     if(!grant.accounting_session_id || grant.accounting_session_id!==event.sessionId) throw new GrantError('session_mismatch');
-    if(!grant.accounting_started_at && event.kind!=='start') throw new GrantError('start_required');
+    // A lost Accounting-Start must not leave a live session unbilled: the first
+    // Interim or Stop for this exact grant context starts it at the issue time.
+    const implicitStart=!grant.accounting_started_at && event.kind!=='start';
     // The RADIUS adapter sends zero counters on Start. A retransmission for
     // this same session is no new usage or evidence that it is still online.
     if(grant.accounting_started_at && event.kind==='start' && event.upload===0n && event.download===0n) {
@@ -151,17 +174,19 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     const up=event.upload>oldUp?event.upload:oldUp, down=event.download>oldDown?event.download:oldDown;
     const delta=(up-oldUp)+(down-oldDown),available=grant.allowance_type==='time_only'?null:BigInt(grant.reserved)-BigInt(grant.charged);
     const toCharge=available!==null&&delta>available?available:delta;
-    const anomaly=event.upload<oldUp || event.download<oldDown || (available!==null&&delta>available) || (grant.stop_received_at && (event.upload>BigInt(grant.stop_upload) || event.download>BigInt(grant.stop_download)));
+    const overrun=grant.allowance_type==='time_only'?0n:up+down-BigInt(grant.reserved);
+    const anomaly=event.upload<oldUp || event.download<oldDown || (available!==null&&delta>available&&overrun>quotaOverrunToleranceBytes) || (grant.stop_received_at && (event.upload>BigInt(grant.stop_upload) || event.download>BigInt(grant.stop_download)));
     const uncertain=grant.state==='uncertain' || anomaly;
-    if(event.kind==='start') {
+    if(event.kind==='start' || implicitStart) {
       if(!grant.accounting_started_at) await client.query('UPDATE access_grants SET accounting_started_at=now() WHERE id=$1',[grant.id]);
       // Conservative if Accounting-Start arrives late: a successful connection
       // starts validity no later than the original grant issue time.
       await client.query('UPDATE purchase_entitlements SET activated_at=COALESCE(activated_at,$2) WHERE id=$1',[grant.entitlement_id,grant.issued_at]);
+      await extendQueuedStartBy(client,grant.entitlement_id);
     }
     if(toCharge>0n) await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2 WHERE id=$1',[grant.entitlement_id,toCharge.toString()]);
     // A Stop remains reserved until independent router absence is recorded.
-    const state=uncertain || event.kind==='stop'?'uncertain':event.kind==='start'?'active':grant.state;
+    const state=uncertain || event.kind==='stop'?'uncertain':event.kind==='start'||implicitStart?'active':grant.state;
     const updated=await client.query(`UPDATE access_grants SET upload_high=$2,download_high=$3,charged_bytes=charged_bytes+$4,state=$5,
       disconnect_requested_at=CASE WHEN reserved_bytes IS NOT NULL AND charged_bytes+$4>=reserved_bytes
         THEN COALESCE(disconnect_requested_at,now()) ELSE disconnect_requested_at END,
@@ -237,12 +262,23 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
         WHERE id=$1`,[g.id,evidence.credentialRevokedAt,evidence.observedAt]);
       return {state:'closed',closed:true};
     }
-    const complete=evidence.absent && g.accounting_started_at && g.stop_received_at && !g.accounting_anomaly &&
+    const stopped=evidence.absent && g.accounting_started_at && g.stop_received_at && !g.accounting_anomaly &&
       observed>=g.stop_received_at.getTime() && BigInt(g.stop_upload)===BigInt(g.upload_high) && BigInt(g.stop_download)===BigInt(g.download_high);
+    // Without a Stop, settle at the recorded high-water counters only when the
+    // fenced credential cannot start a new session, the router reports the
+    // session absent, and no accounting has arrived for the quiet period, so no
+    // delayed Stop or Interim can contradict the settlement. Anomalies and
+    // account holds always stay with an operator.
+    const lastEvidence=Math.max(g.issued_at.getTime(),g.last_accounting_at?.getTime()??0);
+    const held=(await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[g.customer_id])).rowCount!==0;
+    const settled=!stopped && evidence.absent && !g.stop_received_at && !g.accounting_anomaly && !held &&
+      revoked>=g.issued_at.getTime() && revoked<=observed-settlementQuietMs && lastEvidence<=observed-settlementQuietMs;
+    const complete=Boolean(stopped||settled);
     await client.query(`UPDATE access_grants SET credential_fenced_at=$2,absent_verified_at=CASE WHEN $3 THEN $4::timestamptz ELSE NULL END,
       state=CASE WHEN $5 THEN 'closed' ELSE 'uncertain' END,closed_at=CASE WHEN $5 THEN now() ELSE NULL END WHERE id=$1`,
-      [g.id,evidence.credentialRevokedAt,evidence.absent,evidence.observedAt,Boolean(complete)]);
-    if(complete)await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at) VALUES($1,$2,'closed',$3)",[randomUUID(),g.id,evidence.observedAt]);
+      [g.id,evidence.credentialRevokedAt,evidence.absent,evidence.observedAt,complete]);
+    if(complete)await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'closed',$3,$4)",
+      [randomUUID(),g.id,evidence.observedAt,JSON.stringify(stopped?{}:{settlement:g.accounting_started_at?'without_stop':'never_started'})]);
     return {state:complete?'closed':'uncertain',closed:Boolean(complete),reviewRequired:!complete};
   });
 }
