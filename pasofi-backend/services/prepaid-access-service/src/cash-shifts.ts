@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {Pool, PoolClient} from 'pg';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {VoucherError} from './vouchers.js';
+import type {ClientRateLimits} from './client-rate-limits.js';
 
 type Staff = {staffId: string; role: 'admin'|'agent'|'support'; siteIds: string[]};
 export type CashStaffResolver = (request: FastifyRequest, reply: FastifyReply, roles: Staff['role'][]) => Promise<Staff|null>;
@@ -28,7 +29,7 @@ export async function shiftDto(client: Pick<PoolClient,'query'>, row: Record<str
  const totals=await shiftTotals(client,row.id),expected=BigInt(row.opening_minor)+BigInt(totals.salesMinor)-BigInt(totals.refundsMinor);
  return {id:row.id,refundOnly:row.refund_only,agentId:row.agent_id,siteId:row.site_id,currency:row.currency,openingMinor:String(row.opening_minor),openedAt:row.opened_at,closedAt:row.closed_at,countedMinor:row.counted_minor===null?null:String(row.counted_minor),expectedMinor:String(row.expected_minor??expected),differenceMinor:row.counted_minor===null?null:String(BigInt(row.counted_minor)-BigInt(row.expected_minor)),closeNote:row.close_note,...totals};
 }
-export function registerCashShifts(app: FastifyInstance,pool:Pool|null,staff:CashStaffResolver,enabled:boolean,currencies:string[]) {
+export function registerCashShifts(app: FastifyInstance,pool:Pool|null,staff:CashStaffResolver,enabled:boolean,currencies:string[],limits:ClientRateLimits) {
  const fail=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof VoucherError?409:503).send({error:error instanceof VoucherError?error.code:'unavailable'});
  app.get<{Querystring:CashListQuery}>('/v1/staff/cash-shifts',{schema:cashListSchema},async(request,reply)=>{
   const s=await staff(request,reply,['agent','admin']);if(!s)return;
@@ -50,7 +51,7 @@ export function registerCashShifts(app: FastifyInstance,pool:Pool|null,staff:Cas
    return {shifts:await Promise.all(page.map(row=>shiftDto(pool!,row))),refundOptions,currencies,nextCursor:rows.length>limit?page[limit-1].id:null};
   }catch(error){return fail(reply,error);}
  });
- app.post('/v1/staff/cash-shifts',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+ app.post('/v1/staff/cash-shifts',{onRequest:limits.staff(10)},async(request,reply)=>{
   const s=await staff(request,reply,['agent']);if(!s)return;
   const b=body(request.body),key=request.headers['idempotency-key'];
   if(typeof key!=='string'||!uuid.test(key)||typeof b.siteId!=='string'||!uuid.test(b.siteId)||typeof b.currency!=='string'||!/^[A-Z]{3}$/.test(b.currency)||!minor(b.openingMinor)||(b.refundOnly!==undefined && typeof b.refundOnly!=='boolean'))return reply.code(400).send({error:'invalid_shift'});
