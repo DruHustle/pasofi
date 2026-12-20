@@ -129,7 +129,7 @@ export function buildRadiusApp(options:Options) {
    const nas=await registeredNas(request),body=request.body,status=value(body,'Acct-Status-Type');
    if(status==='Accounting-On'||status==='Accounting-Off') {
     await ledger('/internal/v1/radius/restart','radius:account',{siteId:nas.site_id,nasId:nas.id});
-    await options.pool.query('UPDATE radius_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE nas_id=$1',[nas.id]);
+    await options.pool.query('UPDATE radius_credentials SET revoked_at=now() WHERE nas_id=$1 AND revoked_at IS NULL',[nas.id]);
     return reply.code(204).send();
    }
    const sessionId=value(body,'Acct-Session-Id'),grant=parseClass(body);
