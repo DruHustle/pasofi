@@ -80,11 +80,18 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   let accountVisits = 0;
   await page.route(url => url.hostname === 'account.onesa.eu', route => { accountVisits++; return route.abort(); });
 
+  // Without the captive callback the sign-in box is left out; guest choices stay.
+  const unavailable = page.waitForResponse(response => response.url().endsWith('/portal-api/onesa/availability'));
   await page.goto(captive + '/connect');
-  await expect(page.getByRole('button', { name: 'Retry sign-in' })).toBeVisible();
+  await unavailable;
+  await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Retry sign-in' })).toHaveCount(0);
+  await expect(page.getByText('Sign-in unavailable')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
   expect(returns).toEqual([]);
   enabled = true;
-  await page.getByRole('button', { name: 'Retry sign-in' }).click();
+  await page.reload();
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
