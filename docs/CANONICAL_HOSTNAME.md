@@ -131,8 +131,12 @@ release. Each consumer was moved and read back:
 1. Vercel `PAMOFI_ORACLE_API_ORIGIN` → `https://api.pasofi.mobile.onesa.eu`,
    followed by a production redeploy (environment changes apply only to new
    deployments).
-2. Field routers' WireGuard peer endpoint → `api.pasofi.mobile.onesa.eu` (G0;
-   K0 has no service tunnel and K1 connects by IP).
+2. Field routers' WireGuard peer endpoints (updated 12 December 2026): G0 now
+   points at the VM's own site-02 listener by address, `92.5.170.138:51823`
+   (`pfi-site02`, VM `10.77.254.4` ↔ G0 `10.77.254.5`), not at a hostname. K0
+   has its RADIUS service tunnel `pfi-k0-radius` (`10.77.254.2`) to the VM's
+   `pfi-site01` listener (UDP 51821, VM `10.77.254.1`). Neither depends on the
+   API hostname.
 3. Host monitoring (`pamofi-health-check`) and the Onesa Portal infrastructure
    monitor → `https://api.pasofi.mobile.onesa.eu/health/live`.
 4. The gateway's `PAMOFI_PUBLIC_HOST` and the identity/prepaid gateway origin
