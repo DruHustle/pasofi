@@ -8,6 +8,7 @@ import {
  agentCheckoutStatus,agentCheckoutHandoff,agentCheckoutStatusColumns,agentCheckoutStatusJoins,
 } from './agent-checkouts.js';
 import {paymentConfiguration} from './checkout.js';
+import {clientRateLimits} from './client-rate-limits.js';
 
 type Staff={staffId:string;role:'admin'|'agent'|'support';siteIds:string[];version:number};
 type StaffGuard=(request:FastifyRequest,reply:FastifyReply,roles:Staff['role'][])=>Promise<Staff|null>;
@@ -17,8 +18,10 @@ const failure=(reply:FastifyReply,error:unknown)=>reply.code((error instanceof A
 
 export function registerAgentCheckouts(app:FastifyInstance,pool:Pool|null,demo:boolean,staff:StaffGuard,originAllowed:(request:FastifyRequest)=>boolean){
  const config=()=>agentCheckoutConfiguration(demo,paymentConfiguration(demo).enabled);
+ // Agents and the customers they serve share a site's address: count sessions.
+ const limits=clientRateLimits(app,demo);
  for(const version of [1,2] as const)app.post<{Body:{siteId:string;bundleId:string}}>(`/v${version}/staff/agent-checkouts`,{
-  config:{rateLimit:{max:20,timeWindow:'1 minute'}},
+  onRequest:limits.staff(20),
   preValidation:async(request,reply)=>{
    const body=request.body;
    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['siteId','bundleId'].includes(key)))return reply.code(400).send({error:'invalid_agent_checkout'});
@@ -60,7 +63,7 @@ export function registerAgentCheckouts(app:FastifyInstance,pool:Pool|null,demo:b
   }catch(error){return failure(reply,error);}
  });
  for(const version of [1,2] as const)app.post(`/v${version}/agent-checkouts/preview`,{
-  config:{rateLimit:{max:20,timeWindow:'1 minute'}},schema:{body:agentCheckoutSourceSchema},
+  onRequest:limits.customer(20),schema:{body:agentCheckoutSourceSchema},
   preValidation:async(request,reply)=>{try{if(!parseAgentCheckoutSource(request.body))throw new AgentCheckoutError('invalid_agent_checkout',400);}catch(error){return failure(reply,error);}},
  },async(request,reply)=>{
   if(!originAllowed(request))return reply.code(403).send({error:'origin_rejected'});

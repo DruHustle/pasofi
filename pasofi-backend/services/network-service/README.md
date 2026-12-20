@@ -2,6 +2,8 @@
 
 Independent build: `npm ci && npm run build`. The service owns its database, NAS registry, temporary network credentials and router observations. The prepaid-access service owns customers' entitlements and the usage ledger. No cross-service database access is required.
 
+`DATABASE_POOL_MAX` sets the size of the service's database pool. Unset or empty means 6; any other value must be an integer from 1 to 50, or the service refuses to start. The production default fits the runtime role's `CONNECTION LIMIT 12`, which this service shares with both RADIUS authority processes (3 connections each, not configurable) (`infra/production/roles.sql`) and the database's `max_connections=80`; raise it only together with those limits.
+
 Apply migrations separately with the migration identity before starting runtime processes. The local demo uses a disposable database owner; the [production foundation](../../infra/production/README.md) separates owner, migration and restricted runtime roles. Production network access remains disabled until the actual router, private transport and accounting behavior pass acceptance. See [build status](../../docs/BUILD_STATUS.md) and the [first-router inspection](../../pasofi-routeros/site-01/INSPECTION.md).
 
 ## Customer credentials and registered sites
