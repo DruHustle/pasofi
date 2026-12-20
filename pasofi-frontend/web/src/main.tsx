@@ -1,6 +1,7 @@
 import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import { capturePrintedVoucher } from './printed-voucher';
+import { captureReconnectRequest, type ReconnectRequest } from './reconnect';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { resumeRegistration, staffEntry } from './registration';
 import { clearLoginRouteIssuer } from './login-route';
@@ -107,7 +108,7 @@ function recoverCheckoutChunk(error: unknown) {
   } catch { /* The screen boundary offers manual recovery when storage is unavailable. */ }
 }
 
-function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<typeof capturePrintedVoucher> }) {
+function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVoucher: ReturnType<typeof capturePrintedVoucher>; initialReconnect: ReconnectRequest | null }) {
   const [view, setView] = useState<View>(locationView);
   const [bundles, setBundles] = useState<Product[] | null>(null), [articles, setArticles] = useState<Article[] | null>(null);
   const [catalogueError, setCatalogueError] = useState(false), [helpError, setHelpError] = useState(false);
@@ -120,6 +121,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
   const [checkoutBundle, setCheckoutBundle] = useState<Product | null>(null);
   const [requestedBundleId, setRequestedBundleId] = useState<string | null>(locationBundleId);
   const [printedVoucher, setPrintedVoucher] = useState(initialPrintedVoucher);
+  const [reconnect, setReconnect] = useState(initialReconnect);
   const [purchase, setPurchase] = useState<Product | 'access' | 'recovery' | null>(null);
   const [customerSession, setCustomerSession] = useState<CustomerSessionStatus | null>(null);
   const [notice, setNotice] = useState(accountDeletedOnLoad ? accountDeletedNotice : ''), [offline, setOffline] = useState(!navigator.onLine);
@@ -176,8 +178,9 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
   }, []);
   useEffect(() => {
     const sync = () => {
-      const voucher = capturePrintedVoucher();
+      const voucher = capturePrintedVoucher(), returning = captureReconnectRequest();
       captureAgentCheckoutLocation();
+      if (returning) setReconnect(returning);
       const next = locationView(); setView(next); setPurchase(null); setCheckoutBundle(null);
       setWorkspace(workspaceFor(next)); setRequestedBundleId(locationBundleId());
       setCustomerTab(customerViews[next] ?? 'access');
@@ -295,7 +298,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} recovered={() => openRecovery(undefined, 'customer')} reconnect={reconnect} onReconnectHandled={() => setReconnect(null)}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -340,7 +343,7 @@ function App({ initialPrintedVoucher }: { initialPrintedVoucher: ReturnType<type
 }
 document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
 clearLoginRouteIssuer();
-const initialPrintedVoucher = capturePrintedVoucher();
+const initialPrintedVoucher = capturePrintedVoucher(), initialReconnect = captureReconnectRequest();
 captureAgentCheckoutLocation();
 resumeRegistration();
-createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App initialPrintedVoucher={initialPrintedVoucher}/></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App initialPrintedVoucher={initialPrintedVoucher} initialReconnect={initialReconnect}/></React.StrictMode>);

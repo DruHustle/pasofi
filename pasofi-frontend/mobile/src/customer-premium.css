@@ -127,6 +127,9 @@
 .customer-workspace .customer-wifi-intro p{margin:0;font-size:12px;max-width:590px}
 .customer-workspace .connection-state{border-radius:12px;padding:13px 15px;background:#f2f5f3;color:#5b7266;font-size:12px}
 .customer-workspace .connection-state.connected{color:#1a6448;background:#dff4e8}
+.customer-workspace :is(.network-automatic,.network-move){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px}
+.customer-workspace :is(.network-automatic,.network-move) p{flex:1 1 220px;margin:0}
+.customer-workspace .network-move{border:1px dashed #c9d9cf;border-radius:12px;padding:12px 14px;color:#4e655a;font-size:13px}
 .customer-workspace .form-grid{gap:18px;max-width:100%}
 .customer-workspace .form-grid fieldset{gap:18px}
 .customer-workspace .form-grid label,.customer-workspace .private-value label,.customer-workspace .private-receipt label{font-size:12px;font-weight:600;color:#3b554c;gap:8px}

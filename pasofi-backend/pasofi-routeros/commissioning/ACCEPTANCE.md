@@ -53,7 +53,8 @@ application receipt as evidence for another gate.
 
 1. Verify the approved agent's MFA session and assigned actual sales location.
    Check the immutable bundle version, currency, available stock and open cash
-   shift. Keep electronic payments disabled.
+   shift. Leave the payment configuration as it is: card checkout is live
+   separately and a cash test must not change it.
 2. The customer requests a private cash reference. The agent verifies the
    displayed amount and receives the actual cash before confirming the sale.
 3. Verify exactly one sale, stock decrement, voucher allocation and invoice.
@@ -113,6 +114,31 @@ Interrupt each dependency separately, restore it and reconcile. Record router
 free memory, uptime and error/reboot observations at the planned simultaneous
 customer load. Do not infer a customer capacity from RAM size or a successful
 single-phone test.
+
+## On-site installation checklist (K0 Kuwadzana, G0 Goromonzi)
+
+Do this when each router is installed at its site, before announcing the
+site. **Owner** steps need the owner's router password, hands on hardware,
+phones or money. **Tool** steps are read-only commands that need no router
+credentials. Record each result in this file's ordered gates with timestamps;
+keep transcripts, backups and readbacks outside Git.
+
+| # | Step | Who | How and what passes |
+| --- | --- | --- | --- |
+| 1 | Binary backup before and after | Owner | `/system backup save name=pfi-<k0\|g0>-onsite-<yyyymmdd> dont-encrypt=yes`, download it with WebFig **Files**. **Never run `/export` on G0**: it hangs and crashes the hAP lite. |
+| 2 | Guest-security read-only collector | Owner runs, Tool assesses | Generate the bundle with `prepare.mjs`; the owner runs `collect-guest-security.rsc` on the router and saves the full transcript privately. Then `node pasofi-backend/pasofi-routeros/commissioning/guest-security.mjs PRIVATE_BASELINE SITE_PLAN TRANSCRIPT [PRELOGIN_POLICY]`. Must show: FastTrack does not carry unauthenticated guest traffic, IPv6 dropped on every guest bridge, client isolation on the guest radio/bridge, walled garden limited to the exact approved hosts. Exit 0 = configuration candidate, 2 = review required, 1 = unsafe. On G0 run it right after a reboot with nothing else open, one session only, and stop if free memory falls under 3 MiB (`/system resource print`). |
+| 3 | G0 customer path off the management bridge | Owner wires, Tool checks | G0's guest Wi-Fi/VLAN must be its own bridge, not the management bridge that carries CPE1. `node pasofi-backend/pasofi-routeros/commissioning/field-wiring-gate.mjs G0 PRIVATE_BASELINE.json PRIVATE_PLAN.json` refuses G0 until that rewiring is verified and the gate is updated from the live evidence. K0 uses the same command with `K0`. |
+| 4 | Tunnels | Tool | On the VM `sudo wg show pfi-site01 latest-handshakes` (K0 `10.77.254.2`) and `pfi-site02` (G0 `10.77.254.5`) are under 3 minutes old; `pasofi-site-health@site01`/`@site02` pass. |
+| 5 | RADIUS client | Owner reads | `/radius monitor 0` after a test login shows accepts and no timeouts; the entry is not stuck on `binding: address not available` (K0 hit this after the 4 December power cut; Netwatch now re-binds it). |
+| 6 | Reboot recovery | Owner powers, Tool checks | Power-cycle the router. Within about 2 minutes the handshake is fresh (step 4), Netwatch has re-bound RADIUS, and the captive portal loads on a phone. |
+| 7 | Guest phones, mobile data off | Owner | One iOS and one Android phone: the captive page opens by itself; the welcome trial gives 5 minutes per device per 24 hours at 1 Mbps up / 3 Mbps down; the portal and sign-in work; **card checkout including 3-D Secure completes inside the trial** (the walled garden is empty, so payment happens during the trial). |
+| 8 | Real purchase per site | Owner pays, Tool verifies | Buy the smallest bundle at that site and connect. Verify Start → Interim (every 60 s) → disconnect → Stop → reconciler confirms absent → grant closed, then reconnect with the remaining allowance. `check.mjs --queues` stays clean (no `grants_accounting_stale`, `grants_uncertain_stale` or `payment_reviews_unresolved`). G0 cannot pass the absent/closed step until it has a router-control entry (`infra/production/ROUTER_CONTROL.md`). |
+| 9 | Quota and time cut-off | Owner | A small data bundle stops at its quota (`Mikrotik-Total-Limit`); a time bundle stops at `Session-Timeout`; neither reconnects without a new entitlement. |
+| 10 | Negative tests before login and after expiry | Owner | From a guest phone or laptop: no Internet; nothing on `192.168.88.0/24`; no WebFig (TCP 80/443 on the router) or WinBox (TCP 8291); no other guest client reachable; no IPv6 address or IPv6 traffic. |
+| 11 | Failure drills | Owner acts, Tool observes | Starlink off for 5 minutes: the site-health alert email arrives after about 6 minutes, sessions recover afterwards and no grant stays `uncertain` beyond 15 minutes. Tunnel down (owner disables the router's WireGuard peer briefly): same. Router power cycle: step 6. |
+| 12 | G0 load and client cap | Owner | Cap associations on G0's radio (`/interface wireless set wlan1 max-station-count=15`, at most 20; the radio may restart briefly, so do it with no customers on) and connect as many phones as available while watching `/system resource print` free memory. Stop and lower the cap if free memory drops under 3 MiB or the router reboots. Record the measured count. |
+| 13 | Router login certificates | Owner | K0 `pfi-login-k0` expires 21 February 2027 and G0's login certificate 22 February 2027. Renew with `infra/hotspot-certificate/router-login-sign.sh` and import the new chain on each router by hand before then. `infra/hotspot-certificate/check.sh` checks only the VM's copies, not what a router serves: confirm on each router with `/certificate print detail` and by opening the login page. |
+| 14 | Alerts reach the owner | Tool, Owner reads mail | `install-site-health.sh` installed; the forced test in `infra/operations/SITE_HEALTH.md` produced an email at it.infrastructure@onesa.eu. |
 
 ## Enablement and pause order
 

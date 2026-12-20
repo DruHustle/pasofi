@@ -1,0 +1,165 @@
+#!/bin/bash
+# Managed by pasofi install-site-health.sh
+# Read-only PasoFi site checks for the Onesa backend VM. Modes:
+#   site01 | site02   WireGuard handshake age and ping for the site's router
+#                     peer, both RADIUS containers and the RADIUS ensure timer
+#   queues            infra/operations/check.mjs --queues (stuck grants, payment
+#                     reviews, NAS without router control, services, HTTPS)
+#   radius-certs      expiry of the transport certificates mounted into the
+#                     RADIUS containers
+# A site or queue failure alerts only after consecutive failed runs, so a
+# single dropped Starlink packet does not page anyone. It never restarts,
+# reconfigures or prints key material.
+set -euo pipefail
+umask 077
+mode=${1:-}
+state_dir=${PASOFI_SITE_HEALTH_STATE_DIR:-/var/lib/pasofi-site-health}
+checker=${PASOFI_SITE_HEALTH_CHECKER:-/usr/local/lib/pasofi-site-health/check.mjs}
+problems=()
+fail() { problems+=("$*"); }
+
+positive() { # name value default
+    local value=${2:-$3}
+    [[ "$value" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "Invalid $1" >&2; exit 2; }
+    printf '%s' "$value"
+}
+
+container_ready() {
+    local state
+    if ! state=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$1" 2>/dev/null); then
+        fail "$1 missing"
+        return
+    fi
+    case "$state" in
+        'running healthy'|'running none') ;;
+        *) fail "$1 is ${state% none}" ;;
+    esac
+}
+
+check_site() { # interface peer ensure-timer container...
+    local interface=$1 peer=$2 timer=$3 key handshake age count
+    shift 3
+    # Only the public key, allowed IPs and handshake time are read; the private
+    # and preshared keys are never requested.
+    if ! key=$(wg show "$interface" allowed-ips 2>/dev/null | awk -v want="$peer/32" '{for(i=2;i<=NF;i++) if($i==want) print $1}'); then
+        fail "$interface is not up"
+    else
+        count=$(printf '%s' "$key" | grep -c . || true)
+        if [[ "$count" != 1 ]]; then
+            fail "$interface has $count peers for $peer"
+        else
+            handshake=$(wg show "$interface" latest-handshakes | awk -v key="$key" '$1==key {print $2}')
+            if [[ ! "$handshake" =~ ^[0-9]+$ || "$handshake" == 0 ]]; then
+                fail "$interface peer $peer has never completed a handshake"
+            else
+                age=$(( $(date +%s) - handshake ))
+                (( age <= max_age )) || fail "$interface peer $peer last handshake ${age}s ago (limit ${max_age}s)"
+            fi
+        fi
+    fi
+    if [[ "${PASOFI_SITE_PING:-1}" != 0 ]]; then
+        ping -n -q -c 3 -W 2 "$peer" >/dev/null 2>&1 || fail "$peer did not answer ping through $interface"
+    fi
+    for container in "$@"; do container_ready "$container"; done
+    if [[ -n "$timer" ]]; then
+        systemctl is-active --quiet "$timer" || fail "$timer is not active, so stopped RADIUS containers are not recovered"
+    fi
+}
+
+check_queues() {
+    local node=${PASOFI_NODE:-node} output summary args errors
+    args=(--queues "--uncertain-grant-minutes=$uncertain_minutes" "--stale-accounting-minutes=$accounting_minutes")
+    [[ -z "${PASOFI_ROUTER_CONTROL_FILE:-}" ]] || args+=("--router-control-file=$PASOFI_ROUTER_CONTROL_FILE")
+    errors=$(mktemp)
+    output=$(timeout 150 "$node" "$checker" "${args[@]}" 2>"$errors") || true
+    printf '%s\n' "$output"
+    [[ ! -s "$errors" ]] || sed 's/^/checker: /' "$errors" >&2
+    # The report holds counts and problem codes only. Only an explicit
+    # "ok": true report passes; empty or unreadable output is a failure.
+    summary=$(printf '%s' "${output:-$(cat "$errors")}" | python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print("check_unavailable"); sys.exit()
+if d.get("ok") is True and not d.get("problems"): print("ok")
+else: print(" ".join(d.get("problems") or [d.get("error") or "check_failed"]))' 2>/dev/null || echo check_unavailable)
+    rm -f "$errors"
+    [[ "$summary" == ok ]] || fail "queues: $summary"
+}
+
+check_certificates() {
+    local days=$warn_days seconds container destination source end seen=''
+    seconds=$(( days * 86400 ))
+    for container in ${PASOFI_RADIUS_CONTAINERS:-pamofi-production-radius-1 pamofi-production-radius-api-1 pasofi-radius-site02-radius-site02-1 pasofi-radius-site02-radius-api-site02-1}; do
+        local found=0 mounts
+        if ! mounts=$(docker inspect --format '{{range .Mounts}}{{.Destination}}{{"\t"}}{{.Source}}{{"\n"}}{{end}}' "$container" 2>/dev/null); then
+            fail "$container missing"
+            continue
+        fi
+        while IFS=$'\t' read -r destination source; do
+            case "$destination" in
+                /run/secrets/radius_ca|/run/secrets/radius_server_cert|/run/secrets/radius_client_cert) ;;
+                *) continue ;;
+            esac
+            found=1
+            # The CA file is mounted into both containers of a site; check it once.
+            if printf '%s' "$seen" | grep -Fxq -- "$source"; then continue; fi
+            seen+="$source"$'\n'
+            if ! end=$(openssl x509 -in "$source" -noout -enddate 2>/dev/null); then
+                fail "$container ${destination##*/} unreadable"
+            elif ! openssl x509 -in "$source" -noout -checkend "$seconds" >/dev/null 2>&1; then
+                fail "$container ${destination##*/} expires ${end#notAfter=} (within ${days} days)"
+            fi
+        done <<<"$mounts"
+        (( found )) || fail "$container has no mounted RADIUS certificate"
+    done
+}
+
+finish() { # failures needed before alerting
+    local needed=$1 file count=0
+    install -d -m 0700 "$state_dir"
+    file="$state_dir/$mode.failures"
+    if (( ${#problems[@]} == 0 )); then
+        rm -f "$file"
+        echo "PasoFi $mode checks passed."
+        exit 0
+    fi
+    if [[ -f "$file" ]]; then count=$(<"$file"); fi
+    [[ "$count" =~ ^[0-9]+$ ]] || count=0
+    count=$(( count + 1 ))
+    printf '%s\n' "$count" >"$file"
+    if (( count < needed )); then
+        printf 'PasoFi %s: failure %s of %s before alerting: %s\n' "$mode" "$count" "$needed" "$(IFS=';'; echo "${problems[*]}")"
+        exit 0
+    fi
+    printf 'PasoFi %s failed %s consecutive runs: %s\n' "$mode" "$count" "$(IFS=';'; echo "${problems[*]}")" >&2
+    exit 1
+}
+
+# Validate every setting first: a bad value is a configuration error (exit 2),
+# not a site failure.
+site_failures=$(positive PASOFI_SITE_FAILURES_BEFORE_ALERT "${PASOFI_SITE_FAILURES_BEFORE_ALERT:-}" 2)
+queue_failures=$(positive PASOFI_QUEUE_FAILURES_BEFORE_ALERT "${PASOFI_QUEUE_FAILURES_BEFORE_ALERT:-}" 2)
+max_age=$(positive PASOFI_HANDSHAKE_MAX_AGE_SECONDS "${PASOFI_HANDSHAKE_MAX_AGE_SECONDS:-}" 180)
+uncertain_minutes=$(positive PASOFI_UNCERTAIN_GRANT_MINUTES "${PASOFI_UNCERTAIN_GRANT_MINUTES:-}" 15)
+accounting_minutes=$(positive PASOFI_STALE_ACCOUNTING_MINUTES "${PASOFI_STALE_ACCOUNTING_MINUTES:-}" 5)
+warn_days=$(positive PASOFI_RADIUS_CERT_WARN_DAYS "${PASOFI_RADIUS_CERT_WARN_DAYS:-}" 45)
+case "$mode" in
+    site01)
+        check_site "${PASOFI_SITE01_INTERFACE:-pfi-site01}" "${PASOFI_SITE01_PEER:-10.77.254.2}" "${PASOFI_SITE01_ENSURE_TIMER-pamofi-radius-ensure.timer}" \
+            pamofi-production-radius-1 pamofi-production-radius-api-1
+        finish "$site_failures" ;;
+    site02)
+        check_site "${PASOFI_SITE02_INTERFACE:-pfi-site02}" "${PASOFI_SITE02_PEER:-10.77.254.5}" "${PASOFI_SITE02_ENSURE_TIMER-pasofi-radius-site02-ensure.timer}" \
+            pasofi-radius-site02-radius-site02-1 pasofi-radius-site02-radius-api-site02-1
+        finish "$site_failures" ;;
+    queues)
+        check_queues
+        finish "$queue_failures" ;;
+    radius-certs)
+        check_certificates
+        finish 1 ;;
+    *)
+        echo 'Usage: pasofi-site-health site01|site02|queues|radius-certs' >&2
+        exit 2 ;;
+esac

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { beginProviderPayment, reconcileProviderPayment, markStaleInitiationsUnknown } from '../dist/payments.js';
 import { PesepayAdapter, encryptPesepay } from '../dist/pesepay.js';
+import { createPaymentMaintenance, STALE_INITIATION_SECONDS } from '../dist/payment-reconciliation.js';
 import { issueGrant, recordAccounting } from '../dist/grants.js';
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 const method={active:true,code:'PZW211',currencies:['USD'],minimumAmount:1,maximumAmount:500};
@@ -185,4 +186,22 @@ test('an untrusted checkout URL retains the provider reference and reconciles wi
   await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);
   await pool.end();
  }
+});
+
+test('scheduled housekeeping marks only long-abandoned initiations unknown',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url,max:4}),customer=randomUUID(),site=randomUUID(),orders=[randomUUID(),randomUUID()],attempts=[randomUUID(),randomUUID()];
+ // A provider without cancellation support: only the generic steps run.
+ const adapter={provider:'pesepay',initiate:async()=>{throw Error('not called');},check:async()=>{throw Error('not called');}};
+ try{
+  assert.equal(STALE_INITIATION_SECONDS,300);
+  for(const [index,age] of [[0,'10 minutes'],[1,'2 minutes']]){
+   await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'flex',100,'USD',5000000000,604800,'awaiting_payment',now()+interval '15 minutes')",[orders[index],customer,randomUUID()]);
+   await pool.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state) VALUES($1,$2,$3,$4,$5,'PZW211','pesepay','initiating')",[attempts[index],orders[index],customer,randomUUID(),site]);
+   await pool.query(`UPDATE provider_payment_attempts SET updated_at=now()-interval '${age}' WHERE id=$1`,[attempts[index]]);
+  }
+  await createPaymentMaintenance(pool,[adapter])();
+  const states=(await pool.query('SELECT id,state FROM provider_payment_attempts WHERE id=ANY($1::uuid[])',[attempts])).rows;
+  assert.equal(states.find(r=>r.id===attempts[0]).state,'unknown','an attempt stuck far beyond any provider timeout becomes unknown');
+  assert.equal(states.find(r=>r.id===attempts[1]).state,'initiating','a recent initiation may still be waiting for its provider reply');
+ }finally{for(const order of orders){await pool.query('DELETE FROM provider_payment_attempts WHERE order_id=$1',[order]);await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);}await pool.end();}
 });

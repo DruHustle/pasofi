@@ -7,6 +7,12 @@ POSTs the standard trial identity to the exact HTTPS hotspot origin. A button
 works without JavaScript. Login errors stop automatic retries. Device identity
 and paid credentials are never added to external URLs.
 
+When no trial is offered, `login.html` leads with **Reconnect my bundle**. It
+opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
+generator substitutes the selected HotSpot hostname and customer-app origin.
+The page itself never redirects, so a refused login cannot loop. See
+[phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
+
 `status.html` displays the remaining welcome time reported by RouterOS. When
 a timed connection expires, the open status page shows an expiry dialog with
 bundle and voucher links. A backgrounded status page shows it on return.
@@ -53,13 +59,14 @@ is reachable before authentication.
 
 For another site or the [dedicated captive customer app](../../../infra/production/HOTSPOT_PORTAL.md),
 copy `site-config.example.json` to a local configuration file and replace its
-placeholders with the inspected values. Only these three fields are accepted:
+placeholders with the inspected values. Only these four fields are accepted:
 
 | Field | Required value |
 | --- | --- |
 | `siteLabel` | The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
+| `nasId` | Optional, recommended: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

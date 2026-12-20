@@ -143,3 +143,39 @@ test('a customer can cancel an unpaid checkout before expiry only when every ope
   assert.equal(calls.length,0);
  }finally{await f.cleanup();}
 });
+
+test('customer cancellation calls the provider outside the order transaction and re-validates the order afterwards',{skip:!url},async()=>{
+ const insertAttempt=async(f,state,reference)=>{const id=randomUUID();await f.pool.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state,provider_reference) VALUES($1,$2,$3,$4,$5,'STRIPE_CARD','stripe_test',$6,$7)",[id,f.order,f.customer,randomUUID(),f.site,state,reference]);return id;};
+ const adapter=cancelUnpaid=>({provider:'stripe_test',initiate:async()=>({state:'unknown'}),check:async()=>({state:'pending',providerStatus:'requires_payment_method'}),cancelUnpaid});
+ const closed=async f=>(await f.pool.query('SELECT expired_unused_at FROM purchase_orders WHERE id=$1',[f.order])).rows[0].expired_unused_at;
+ // A single-connection pool proves no pooled connection, and NOWAIT proves no
+ // order lock, is held while the provider is called.
+ let f=await fixture();const single=new pg.Pool({connectionString:url,max:1,connectionTimeoutMillis:2000});
+ try{
+  const attempt=await insertAttempt(f,'pending',`pi_${randomUUID().replaceAll('-','')}`);let observed=false;
+  const result=await expireUnusedOrder(single,f.customer,f.order,1,{providers:[adapter(async()=>{
+   await single.query('SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE NOWAIT',[f.order]);observed=true;return 'canceled';
+  })],beforeExpiry:true});
+  assert.equal(observed,true);assert.deepEqual([result.state,result.replayed],['expired_unused',false]);assert.ok(await closed(f));
+  assert.equal((await f.pool.query('SELECT state FROM payment_reconciliation_jobs WHERE attempt_id=$1',[attempt])).rows[0]?.state,'pending');
+ }finally{await single.end();await f.cleanup();}
+ // The cancelled attempt settles and a new payment starts while the provider
+ // is called: the new attempt keeps the order open.
+ f=await fixture();
+ try{
+  const first=await insertAttempt(f,'pending',`pi_${randomUUID().replaceAll('-','')}`);
+  await assert.rejects(expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[adapter(async()=>{
+   await f.pool.query("UPDATE provider_payment_attempts SET state='failed' WHERE id=$1",[first]);await insertAttempt(f,'initiating',null);return 'canceled';
+  })],beforeExpiry:true}),{code:'payment_attempt_exists'});
+  assert.equal(await closed(f),null);
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM payment_reconciliation_jobs j JOIN provider_payment_attempts a ON a.id=j.attempt_id WHERE a.order_id=$1',[f.order])).rows[0].n,0);
+ }finally{await f.cleanup();}
+ // A concurrent request that closes the order first makes this one a replay.
+ f=await fixture();
+ try{
+  await insertAttempt(f,'pending',`pi_${randomUUID().replaceAll('-','')}`);let nested=null,calls=0;
+  const provider=adapter(async()=>{calls++;if(calls===1)nested=await expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[provider],beforeExpiry:true});return 'canceled';});
+  const outer=await expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[provider],beforeExpiry:true});
+  assert.equal(nested.replayed,false);assert.equal(outer.replayed,true);assert.equal(calls,2);assert.ok(await closed(f));
+ }finally{await f.cleanup();}
+});

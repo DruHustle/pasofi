@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rememberRegistration, startProductSignIn } from './registration';
 import { hotspotPortal } from './api';
 import { inspectBrowserSession, onSessionChange } from './session';
+import './onesa-customer-sign-in.css';
 
 // Sign-in uses the product client. New accounts use PasoFi's own sign-up when the
 // service offers it; otherwise Onesa's approved enrollment client, returning
@@ -50,6 +51,9 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   // inserting it later shifts every card below it on the account screens.
   const pending = available === null;
   if (pending && !reserve) return null;
+  // The captive portal leads with this box. When sign-in is not set up or not
+  // reachable there, leave it out: guest purchases, vouchers and recovery still work.
+  if (available === false && hotspotPortal) return null;
   if (available === false) return <div className="pf-onesa-sign-in pf-onesa-sign-in-unavailable" role="group" aria-label="Customer sign-in">
     <span role="status">Sign-in unavailable</span>
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>
