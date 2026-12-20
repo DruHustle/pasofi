@@ -110,3 +110,29 @@ test('offline preflight checks token, certificate hostname/key and reports prepa
     await assert.rejects(inspectVercelConfiguration(env));
   }
 }));
+
+test('only the captive portal static files are cached and compressed; every API response stays private', async () => {
+  const template = await readFile(join(here, 'gateway', 'vercel.conf.template'), 'utf8');
+  const portal = await readFile(join(here, 'gateway', 'hotspot-portal.conf'), 'utf8');
+  // One Cache-Control header for the whole server comes from the map, never a per-location add_header,
+  // so the security headers are never dropped by nginx's add_header inheritance.
+  assert.match(template, /add_header Cache-Control \$pasofi_cache_control always;/);
+  assert.doesNotMatch(template, /add_header Cache-Control no-store always;/);
+  const map = /map "\$pasofi_hotspot_request:\$uri" \$pasofi_cache_control \{([\s\S]*?)\n\}/.exec(template)?.[1] ?? '';
+  assert.match(map, /default "no-store";/);
+  assert.match(map, /"~\^1:\/assets\/\[A-Za-z0-9\._-\]\+\$" "public, max-age=31536000, immutable";/);
+  // Every cacheable rule requires the hotspot host flag; API paths never match.
+  for (const line of map.split('\n').filter(line => line.includes('public,'))) assert.match(line, /"~\^1:\//);
+  for (const path of ['/api/session', '/portal-api/usage', '/callbacks/stripe', '/connect', '/']) {
+    for (const line of map.split('\n').filter(line => line.includes('public,'))) {
+      const pattern = new RegExp(/"~([^"]+)"/.exec(line)[1].replaceAll('\\\\', '\\'));
+      assert.equal(pattern.test(`1:${path}`), false, `${path} must stay no-store`);
+    }
+  }
+  assert.match(template, /listen 443 ssl;\n\s+#[^\n]*\n\s+http2 on;/);
+  // gzip only inside the static assets location: compressed API responses could leak secrets (BREACH).
+  assert.equal((template.match(/gzip on/g) ?? []).length, 0);
+  const assets = /location \/assets\/ \{([\s\S]*?)\n\}/.exec(portal)?.[1] ?? '';
+  assert.match(assets, /gzip on;/);
+  assert.equal((portal.match(/gzip on/g) ?? []).length, 1);
+});
