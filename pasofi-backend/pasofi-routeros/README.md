@@ -61,9 +61,13 @@ How the old connection ends:
 | No accounting | 3 min + one tick | A grant with no accounting for 3 minutes is reconciled the same way, which covers a lost Stop. |
 
 The welcome page's **Reconnect my bundle** link opens
-`/connect#wifi?reconnect=1&via=<router sign-in host>` on the customer portal. The
-fragment carries no device address, IP or credential and never reaches a
-server. With a signed-in or guest session, usable allowance and no blocking
+`/connect#wifi?reconnect=1&via=<router sign-in host>&nas=<hotspot id>` on the
+customer portal. The status page's session-ended dialog (paid sessions end at
+least daily, at the 24-hour Session-Timeout cap) and the logout page lead with
+the same link. Set `nasId` in each site's welcome configuration so the link
+names that hotspot; both sites share one sign-in host, so without it a customer
+with several hotspots in their list must choose one. The fragment carries no
+device address, IP or credential and never reaches a server. With a signed-in or guest session, usable allowance and no blocking
 connection, the portal requests credentials and posts the router login once.
 A loop guard allows one automatic attempt per browser tab every two minutes; a
 refused login falls back to the visible **Connect to Wi-Fi** button. If an older

@@ -123,7 +123,14 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   timed.now = 2000;
   timed.tick();
   assert.equal(timed.opened, 1);
-  assert.equal(timed.elements['connection-title'].textContent, 'Your PasoFi session has ended.');
+  assert.equal(timed.elements['connection-title'].textContent, 'This session has ended.');
+  // A paid session ends daily or at bundle expiry: lead with Reconnect, never imply the bundle is gone.
+  assert.match(timed.elements['connection-message'].textContent, /Reconnect to continue/);
+  const paidDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(timed.source)[1];
+  assert.match(paidDialog, /<a class="button" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu" autofocus>Reconnect my bundle/);
+  assert.doesNotMatch(paidDialog, /welcome time/);
+  const trialDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(render(template, { 'login-by': 'trial', 'session-time-left-secs': '5' }))[1];
+  assert.doesNotMatch(trialDialog, /Reconnect/);
   const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
   assert.match(fallback.elements['connection-message'].textContent, /redeem a voucher/);
   for (const duration of ['', '0', 'invalid']) {
@@ -273,4 +280,18 @@ test('CLI uses the public site config, writes a private new file and refuses ove
     assert.doesNotMatch(invalid.stderr, /DO_NOT_ECHO/);
     await assert.rejects(stat(join(dir, 'bad.rsc')), { code: 'ENOENT' });
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('logout leads with Reconnect and each site’s pages name their hotspot', async () => {
+  assert.match(await read('logout.html'), /<a class="button" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu">Reconnect my bundle<\/a>/);
+  const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c';
+  const pages = await buildPages({ siteLabel: 'L'.repeat(80), nasId, hotspotOrigin: 'https://login.goromonzi-site.pasofi.mobile.onesa.eu', appOrigin: 'https://hotspot.pasofi.mobile.onesa.eu' });
+  for (const name of ['login.html', 'status.html', 'logout.html']) {
+    const links = [...pages[name].matchAll(/href="([^"]*reconnect=1[^"]*)"/g)].map(match => match[1]);
+    assert.ok(links.length, name);
+    for (const link of links) assert.equal(link, `https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.goromonzi-site.pasofi.mobile.onesa.eu&amp;nas=${nasId}`);
+    assert.ok(Buffer.byteLength(pages[name]) <= 4000, `${name} fits the router upload limit with the longest label`);
+  }
+  assert.doesNotMatch((await buildPages({}))['status.html'], /nas=/);
+  for (const bad of ['', 'ABCDEF12-8f9e-4c71-9b0b-3c2f6f1a2b3c', 'not-a-uuid', 7]) await assert.rejects(buildPages({ nasId: bad }));
 });

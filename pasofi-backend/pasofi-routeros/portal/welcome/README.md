@@ -59,13 +59,14 @@ is reachable before authentication.
 
 For another site or the [dedicated captive customer app](../../../infra/production/HOTSPOT_PORTAL.md),
 copy `site-config.example.json` to a local configuration file and replace its
-placeholders with the inspected values. Only these three fields are accepted:
+placeholders with the inspected values. Only these four fields are accepted:
 
 | Field | Required value |
 | --- | --- |
 | `siteLabel` | The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
+| `nasId` | Optional, recommended: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

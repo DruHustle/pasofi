@@ -159,7 +159,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     handledReconnect.current = reconnect; onReconnectHandled?.();
     if (!capabilities.networkAccess) return;
     setPausedFor(null);
-    if (claimAutomaticReconnect()) setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: null, deadline: Date.now() + automaticReconnectWaitMs });
+    if (claimAutomaticReconnect()) setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
     else setPausedFor(customerId);
   }, [reconnect, capabilities.networkAccess, customerId]);
   useEffect(() => {

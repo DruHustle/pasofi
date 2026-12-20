@@ -1,6 +1,7 @@
 // A router welcome page sends a returning customer to `/connect#wifi?reconnect=1`
-// (optionally with `&via=<router sign-in host>`). The fragment never reaches a
-// server and carries no credential, device address or customer identifier.
+// (optionally with `&via=<router sign-in host>` and `&nas=<hotspot id>`, which
+// the site's pages carry when installed). The fragment never reaches a server and
+// carries no credential, device address or customer identifier.
 const marker = '#wifi?';
 const guardKey = 'pasofi.autoReconnect.v1';
 // One automatic router sign-in per tab every two minutes. A refused or looping
@@ -8,7 +9,8 @@ const guardKey = 'pasofi.autoReconnect.v1';
 export const automaticReconnectIntervalMs = 120_000;
 const hostname = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
-export type ReconnectRequest = { via: string | null; at: number };
+export type ReconnectRequest = { via: string | null; nas: string | null; at: number };
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function captureReconnectRequest(): ReconnectRequest | null {
   if (location.pathname !== '/connect' || !location.hash.startsWith(marker)) return null;
@@ -17,7 +19,8 @@ export function captureReconnectRequest(): ReconnectRequest | null {
   // Remove the marker first, so a reload or Back never repeats an automatic sign-in.
   history.replaceState(history.state, '', `${location.pathname}${location.search}#wifi`);
   const vias = params.getAll('via'), via = vias.length === 1 ? vias[0].toLowerCase() : '';
-  return { via: hostname.test(via) ? via : null, at: Date.now() };
+  const nases = params.getAll('nas'), nas = nases.length === 1 ? nases[0].toLowerCase() : '';
+  return { via: hostname.test(via) ? via : null, nas: uuid.test(nas) ? nas : null, at: Date.now() };
 }
 
 let memoryClaim = 0;
