@@ -4,6 +4,8 @@ Delivery keeps a validated provider message ID even when the send response has i
 
 Independent build: `npm ci && npm test && npm run build`. Set `DATABASE_URL` to this service’s database before `npm start`. This initial implementation is not production-ready; see `../../docs/BUILD_STATUS.md`.
 
+`DATABASE_POOL_MAX` sets the size of the service's database pool. Unset or empty means 3; any other value must be an integer from 1 to 50, or the service refuses to start. The production default fits the runtime role's `CONNECTION LIMIT 12` (`infra/production/roles.sql`) and the database's `max_connections=80`; raise it only together with those limits.
+
 Apply owned migrations as a separate release step with `DATABASE_URL=... npm run migrate`. The database user must have migration privileges. This local-demo setup does not yet separate runtime and migration roles.
 
 The private `POST /internal/v1/events` validates a short-lived service JWT and records an inbox row and delivery-reference job atomically. Duplicate events return success only if their immutable content matches. The reference contains no phone or voucher. Notification resolves details through prepaid's authenticated `GET /internal/v1/deliveries/:id`, using a separate `INTERNAL_DELIVERY_SECRET` and JWT issuer/subject `notification`, audience `prepaid-access`, scope `delivery:read`. Response identity, size, simulation mode and destination are validated. HTTPS is required outside demo/development; redirects are refused. Receipt-only jobs are canceled without an SMS attempt.

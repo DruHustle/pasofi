@@ -20,6 +20,7 @@ services:
     restart: unless-stopped
     mem_limit: 192m
     pids_limit: 100
+    # Five services at DATABASE_POOL_MAX 4 (plus the prepaid outbox connection) stay under 30.
     command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=30"]
     environment:
       POSTGRES_USER: pamofi_bootstrap
@@ -46,6 +47,7 @@ services:
     image: pamofi-staging-identity:${PAMOFI_RELEASE:?required}
     environment:
       DATABASE_URL: postgresql://pamofi_identity:${IDENTITY_DB_PASSWORD}@postgres:5432/pamofi_identity
+      DATABASE_POOL_MAX: "4"
       APP_ENV: staging
       NODE_ENV: production
       PUBLIC_ORIGIN: https://pamofi.vercel.app
@@ -60,6 +62,7 @@ services:
     image: pamofi-staging-prepaid-access:${PAMOFI_RELEASE:?required}
     environment:
       DATABASE_URL: postgresql://pamofi_prepaid_access:${PREPAID_DB_PASSWORD}@postgres:5432/pamofi_prepaid_access
+      DATABASE_POOL_MAX: "4"
       APP_ENV: staging
       NODE_ENV: production
       PUBLIC_ORIGIN: https://pamofi.vercel.app
@@ -73,6 +76,7 @@ services:
     image: pamofi-staging-network:${PAMOFI_RELEASE:?required}
     environment:
       DATABASE_URL: postgresql://pamofi_network:${NETWORK_DB_PASSWORD}@postgres:5432/pamofi_network
+      DATABASE_POOL_MAX: "4"
       APP_ENV: staging
       NODE_ENV: production
     depends_on:
@@ -84,6 +88,7 @@ services:
     image: pamofi-staging-notification:${PAMOFI_RELEASE:?required}
     environment:
       DATABASE_URL: postgresql://pamofi_notification:${NOTIFICATION_DB_PASSWORD}@postgres:5432/pamofi_notification
+      DATABASE_POOL_MAX: "4"
       APP_ENV: staging
       NODE_ENV: production
       INTERNAL_EVENTS_SECRET: ${INTERNAL_EVENTS_SECRET:?required}
@@ -96,6 +101,7 @@ services:
     image: pamofi-staging-assistant:${PAMOFI_RELEASE:?required}
     environment:
       DATABASE_URL: postgresql://pamofi_assistant:${ASSISTANT_DB_PASSWORD}@postgres:5432/pamofi_assistant
+      DATABASE_POOL_MAX: "4"
       APP_ENV: staging
       NODE_ENV: production
     depends_on:

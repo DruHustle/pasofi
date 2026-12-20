@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { OnesaStaff, OnesaError, StaffOnCustomerEntry, customerAssertion, configuredOnesaStaff, nativeCustomerClient, type Admin } from './onesa-staff.js';
 import { freshOpaque, isOpaque, mfaKey, opaqueHash } from './staff-crypto.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
+import { bodyField, credentialKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
 
 const denied = () => new OnesaError(401, 'onesa_sign_in_rejected');
 // A staff member who signed in through PasoFi's customer login. Clients open
@@ -477,7 +478,8 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
     } } : {}) };
   });
   app.post<{Body:{accessToken:string;platform:'ios'|'android';refreshToken?:string}}>('/v1/onesa/native-session', {
-    config:{rateLimit:{max:20,timeWindow:'1 minute'}}, schema:{body:{type:'object',additionalProperties:false,
+    // Counted per presented access token; phones at one site share an address.
+    preValidation:siteRateLimit(app,{max:20,ceiling:SITE_CEILING,key:request=>credentialKey('native',bodyField(request,'accessToken'))}), schema:{body:{type:'object',additionalProperties:false,
       required:['accessToken','platform'],properties:{
         platform:{enum:['ios','android']},accessToken:{type:'string',minLength:100,maxLength:12000},
         refreshToken:{type:'string',minLength:1,maxLength:3000},
@@ -494,7 +496,7 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
   });
   // Deletes a PasoFi-login account from inside the app (App Store 5.1.1).
   app.post<{Body:{confirm:'delete-account'}}>('/v1/onesa/close-account', {
-    config:{rateLimit:{max:5,timeWindow:'1 minute'}},
+    onRequest:siteRateLimit(app,{max:5,ceiling:SITE_CEILING,key:request=>opaqueKey('customer',request.cookies[sessionCookie])}),
     schema:{body:{type:'object',additionalProperties:false,required:['confirm'],properties:{confirm:{const:'delete-account'}}}},
   }, async (request,reply)=>{
     reply.header('Cache-Control','no-store');
@@ -515,7 +517,12 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
   // same whether or not the address has an account, and it is sent before the
   // provider is asked, so neither the answer nor its timing reveals one.
   app.post<{Body:{email:string}}>('/v1/onesa/verification-email', {
-    config:{rateLimit:{max:10,timeWindow:'10 minutes'}},
+    // Counted per address asked about, so one person's retries never use up a
+    // site's budget; the address ceiling bounds provider lookups per caller.
+    preValidation:siteRateLimit(app,{max:10,ceiling:60,timeWindow:'10 minutes',key:request=>{
+      const email=bodyField(request,'email');
+      return typeof email==='string'&&email.length<=254?credentialKey('verification',email.trim().toLowerCase()):null;
+    }}),
     schema:{body:{type:'object',additionalProperties:false,required:['email'],properties:{email:{type:'string',minLength:3,maxLength:254}}}},
   }, async (request,reply)=>{
     reply.header('Cache-Control','no-store');

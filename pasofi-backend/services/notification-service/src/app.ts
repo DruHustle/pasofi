@@ -4,12 +4,13 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { jwtVerify } from 'jose';
 import {registerDelivery} from './worker.js';
 import {registerInvoiceDelivery} from './invoice-worker.js';
+import {databasePoolMax} from './database-pool.js';
 const { Pool } = pg;
 type SaleEvent={id:string;version:1;producer:'prepaid-access';aggregateId:string;aggregateVersion:number;occurredAt:string;correlationId:string}&({type:'agent.sale.created'|'ecocash.voucher.issued';payload:{deliveryReference:string}}|{type:'invoice.issued';payload:{invoiceId:string}});
 const uuidPattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
 export function buildApp() {
  const app=Fastify({logger:false,bodyLimit:16384,ajv:{customOptions:{removeAdditional:false}}});
- const pool=process.env.DATABASE_URL ? new Pool({connectionString:process.env.DATABASE_URL,max:3,connectionTimeoutMillis:2000}) : null;
+ const pool=process.env.DATABASE_URL ? new Pool({connectionString:process.env.DATABASE_URL,max:databasePoolMax(3),connectionTimeoutMillis:2000}) : null;
   // pg discards the broken idle connection; handling its error keeps the
   // service alive so readiness and later requests can recover. Never log DSNs.
   pool?.on('error', () => console.error('notification: database idle connection lost'));
