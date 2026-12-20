@@ -3,10 +3,13 @@ import pg from 'pg';
 import {registerNetworkInternal} from './internal.js';
 import {startReconciler} from './reconciler.js';
 import {registerRouterFleet} from './fleet.js';
+import {databasePoolMax} from './database-pool.js';
 const { Pool } = pg;
 export function buildApp() {
   const app = Fastify({ logger: false, bodyLimit: 16384 });
-  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 2000 }) : null;
+  // Default 6: the runtime role's CONNECTION LIMIT 12 also serves both RADIUS
+  // authority processes (3 connections each, radius-server.ts).
+  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: databasePoolMax(6), connectionTimeoutMillis: 2000 }) : null;
   // pg discards the broken idle connection; handling its error keeps the
   // service alive so readiness and later requests can recover. Never log DSNs.
   pool?.on('error', () => console.error('network: database idle connection lost'));

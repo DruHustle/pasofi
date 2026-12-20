@@ -1,5 +1,6 @@
 import {SignJWT} from 'jose';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
+import {clientRateLimits} from './client-rate-limits.js';
 
 type Staff = {staffId: string; role: 'admin'|'agent'|'support'; version: number; mfaVerified: boolean};
 type StaffGuard = (request: FastifyRequest, reply: FastifyReply, roles: Staff['role'][]) => Promise<Staff|null>;
@@ -105,10 +106,11 @@ function publicData(action: string, data: Record<string, unknown>) {
 // Neither the browser cookie nor a caller-supplied RouterOS URL is forwarded.
 export function registerRouterFleet(app: FastifyInstance, demo: boolean, guard: StaffGuard) {
   type Params = {id?: string; changeId?: string};
+  const limits = clientRateLimits(app, demo);
   const register = (method: 'GET'|'POST', suffix: string, action: 'list'|'detail'|'history'|'status'|'preview'|'apply'|'reconcile'|'rollback') => {
     app.route<{Params: Params}>({
       method, url: `/v1/admin/routers${suffix}`,
-      config: {rateLimit: {max: method === 'GET' ? 90 : 20, timeWindow: '1 minute'}},
+      onRequest: limits.staff(method === 'GET' ? 90 : 20),
       handler: async (request, reply) => {
         reply.header('Cache-Control', 'no-store');
         const capabilities = routerFleetCapabilities(demo);
