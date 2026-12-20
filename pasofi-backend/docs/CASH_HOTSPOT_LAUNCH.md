@@ -51,7 +51,7 @@ The gates have separate purposes:
 
 The base production Compose file keeps both cash commissioning controls closed. Include [`infra/production/cash-sales.compose.yaml`](../infra/production/cash-sales.compose.yaml) in the reviewed complete Compose stack when the owner has authorized cash commissioning for the specific site. Supply both values through the protected deployment environment. The overlay defaults to `false` and `[]`. Render the complete stack privately to confirm the intended values reach `prepaid-access` before a separately approved rollout.
 
-Keep `PAMOFI_PAYMENTS_ENABLED=false`, `PAMOFI_PAYMENT_MODE=disabled` and unqualified delivery channels disabled. Do not use demo/simulation mode to represent a real cash receipt.
+Card checkout is live in production (Stripe, `PAMOFI_PAYMENTS_ENABLED=true`, `PAMOFI_PAYMENT_MODE=production`, since 4 December 2026) through [`stripe-payments.compose.yaml`](../infra/production/stripe-payments.compose.yaml) and [STRIPE_PAYMENTS.md](../../STRIPE_PAYMENTS.md); it stays disabled unless customer network, RADIUS and router control are all qualified. Cash commissioning at a new site does not change those settings: keep the existing payment configuration as it is, keep unfinished mobile-money adapters and unqualified delivery channels disabled, and never use demo/simulation mode to represent a real cash receipt.
 
 ## 2. Upgrade the application while preserving its existing gates
 
@@ -120,7 +120,7 @@ For an app that remains usable after welcome expiry, deploy and test the [dedica
 
 Generate site-specific welcome assets using [the welcome site's configuration instructions](../pasofi-routeros/portal/welcome/README.md#select-the-site-and-verified-portal-origins). Supply the inspected `siteLabel`, `hotspotOrigin` and qualified `appOrigin`. `build-install.mjs` changes copied HTML/profile directory only. It does not enable HotSpot, trial, forwarding, RADIUS or sales.
 
-If the welcome offer is included, physically prove its intended two minutes per device per 24 hours, 1 Mbps upload/3 Mbps download, expiry and repeat-login restriction. RouterOS trial eligibility is MAC-based and is separate from paid account allowance. With mobile data disabled, test actual iOS and Android captive discovery, HTTPS, the fallback button, countdown/status and post-expiry app/account access. An expired unauthenticated device must still be blocked from unrelated internet, private networks and management ports. Keep native cookie capability unqualified until its own actual-device checks pass.
+If the welcome offer is included, physically prove its live policy of five minutes per device per 24 hours (`trial-uptime-limit=5m`, `trial-uptime-reset=1d`), 1 Mbps upload/3 Mbps download, expiry and repeat-login restriction. RouterOS trial eligibility is MAC-based and is separate from paid account allowance. With mobile data disabled, test actual iOS and Android captive discovery, HTTPS, the fallback button, countdown/status and post-expiry app/account access. An expired unauthenticated device must still be blocked from unrelated internet, private networks and management ports. Keep native cookie capability unqualified until its own actual-device checks pass.
 
 ## 6. Run one controlled cash purchase through the paid connection
 
