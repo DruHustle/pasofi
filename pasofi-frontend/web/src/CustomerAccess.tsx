@@ -16,6 +16,7 @@ import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveU
 import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
+import { cardFormUnavailableMessage, stripeFormReachable } from './stripe-reachability';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
@@ -556,6 +557,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     if (!order && !checkoutPending && methodCode === 'ECOCASH' && !ecocashNumber(payerMsisdn)) { setMessage('Enter the EcoCash number that will approve this payment, for example 077 123 4567.'); return; }
     const revision = generation.current; setBusy(true); setMessage(''); setRedirectUrl(''); setStripePayment(null); setEcocashPayment(null);
     try {
+      // Without Stripe's form a new order would dead-end, so check it can load first.
+      if ((savedPurchase?.methodCode ?? methodCode) === 'STRIPE_CARD' && !await stripeFormReachable()) { if (isCurrent(revision)) setMessage(cardFormUnavailableMessage(checkoutPending)); return; }
       const id = await identity(true), purchaseOwner = `customer:${id}`;
       // Restore the complete original request, including an omitted legacy invoice
       // choice. Current capabilities must never change an unresolved retry body.

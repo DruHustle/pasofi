@@ -57,6 +57,8 @@ async function fixture(page: Page, baseURL: string) {
     loseOrderReply: false, loseCheckoutReply: false, stripe: false, replayOrderId: null as string | null };
   const calls = { previews: [] as Record<string, any>[], orders: [] as Call[], checkouts: [] as Call[], lookups: [] as string[], signIns: [] as Record<string, any>[] };
   let order: Order | null = null;
+  // Card checkout first checks that Stripe's form can load. Answer from a synthetic script, never the real host.
+  await page.route('https://js.stripe.com/**', route => route.fulfill({ contentType: 'application/javascript', body: 'window.Stripe = function () { return {}; };' }));
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
     const headers = { 'Access-Control-Allow-Origin': request.headers().origin || baseURL, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key', 'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS' };

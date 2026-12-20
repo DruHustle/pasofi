@@ -175,8 +175,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     const selectedPrint = !pending && printOnConfirmation && autoPrinter?.siteId === siteId ? autoPrinter.printerId : null;
     setPrintOnConfirmation(false);
     setBusy(true); setMessage(''); hideReceipt(); setPrintNotice('');
+    let firstTry = false;
     try {
       await verify();
+      // A new idempotency key has no earlier request that could still be finishing.
+      firstTry = sessionStorage.getItem(`pamofi.operation:${owner}:sale`) === null;
       const key = mutationIntent(owner, 'sale', payload); savedPayload.current = payload; setPending(true);
       const result = await api<{ sale: Sale; replayed: boolean; card?: { serial: string } | null }>('/api/staff/sales', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload) });
       finishMutation(owner, 'sale');
@@ -195,16 +198,22 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       // Only these domain rejections run after the same-key replay lock and roll back.
       // Gateway/availability errors can race another committed request and stay pending.
       const invalidSavedRequest = error instanceof ApiError && error.status === 400 && error.code === 'invalid_sale' && !!invalid;
-      const rolledBack = invalidSavedRequest || (error instanceof ApiError && error.status === 409 && ['cash_sale_site_unavailable', 'out_of_stock', 'bundle_unavailable', 'pairing_unavailable', 'pairing_terms_mismatch', 'shift_required', 'pairing_required', 'invalid_phone', 'cash_confirmation_required', 'cash_amount_mismatch', 'card_not_found', 'card_already_sold', 'card_void', 'card_other_agent', 'card_bundle_mismatch'].includes(error.code));
+      // Site acceptance and the SMS switch are fixed service settings checked
+      // before any sale is written, so an earlier try met the same refusal.
+      // SMS availability is live: only a first try is certainly not recorded.
+      const smsUnavailable = error instanceof ApiError && error.status === 503 && error.code === 'sms_delivery_unavailable';
+      const rolledBack = invalidSavedRequest || (smsUnavailable && firstTry) || (error instanceof ApiError && error.status === 409 && ['cash_sale_site_unavailable', 'cash_site_not_accepted', 'sms_delivery_disabled', 'out_of_stock', 'bundle_unavailable', 'pairing_unavailable', 'pairing_terms_mismatch', 'shift_required', 'pairing_required', 'invalid_phone', 'cash_confirmation_required', 'cash_amount_mismatch', 'card_not_found', 'card_already_sold', 'card_void', 'card_other_agent', 'card_bundle_mismatch'].includes(error.code));
       if (rolledBack) { finishMutation(owner, 'sale'); savedPayload.current = null; }
       if (live.current) {
         if (rolledBack) {
           setPending(false); setConfirmed(false); setCashReference(null); setCard(null);
-          if (smsDelivery(payload.delivery) && !smsAvailable) {
+          const smsRefused = smsUnavailable || (error instanceof ApiError && error.code === 'sms_delivery_disabled');
+          if (smsDelivery(payload.delivery) && (!smsAvailable || smsRefused)) {
             setDelivery('receipt'); setPairingCode(''); setPhone('');
           }
           setMessage(`${invalidSavedRequest ? invalid : messageFor(error)} This request did not record a sale or debit inventory. Review the details before trying again.`);
-        } else setMessage(messageFor(error, 'The sale response could not be verified. Retry the saved request to check the same sale; do not collect payment again.'));
+        } else if (smsUnavailable) setMessage('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing, so it stays saved. Retry it in a minute to check; don’t take cash again.');
+        else setMessage(messageFor(error, 'The sale response could not be verified. Retry the saved request to check the same sale; do not collect payment again.'));
       }
     }
     finally { if (live.current) setBusy(false); }

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {loadStripe} from '@stripe/stripe-js/pure';
 import type {Stripe,StripeElements,StripeExpressCheckoutElement,StripeExpressCheckoutElementConfirmEvent,StripePaymentElement} from '@stripe/stripe-js';
+import {savedCheckoutFormMessage,stripeFormReachable} from './stripe-reachability';
 
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
@@ -18,14 +19,18 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
  useEffect(()=>{
   mounted.current=true;generation.current+=1;let current=true,element:StripePaymentElement|undefined,wallets:StripeExpressCheckoutElement|undefined;
   setReady(false);setMessage('');setWalletsAvailable(false);
-  void loadStripe(payment.publishableKey).then(client=>{
+  // The bounded check stops a blocked host from leaving the form loading forever.
+  void stripeFormReachable().then(loaded=>{
+   if(!loaded)throw Error('stripe_unavailable');
+   return loadStripe(payment.publishableKey);
+  }).then(client=>{
    if(!current||!host.current)return;
    if(!client)throw Error('stripe_unavailable');
    stripe.current=client;
    elements.current=client.elements({clientSecret:payment.clientSecret,appearance:{theme:'stripe',variables:{colorPrimary:'#146e60'}}});
    element=elements.current.create('payment',{layout:'tabs',wallets:{applePay:'never',googlePay:'never',link:'never'}});
    element.on('ready',()=>{if(current)setReady(true);});
-   element.on('loaderror',()=>{if(current)setMessage('The secure payment form could not load. Retry this saved checkout.');});
+   element.on('loaderror',()=>{if(current)setMessage(savedCheckoutFormMessage('The secure payment form could not load. Retry this saved checkout.'));});
    element.mount(host.current);
    if(walletHost.current){
     wallets=elements.current.create('expressCheckout',{paymentMethods:{applePay:'auto',googlePay:'auto',link:'never',paypal:'never',amazonPay:'never',klarna:'never'}});
@@ -36,7 +41,7 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
     wallets.on('confirm',event=>confirmWallet.current(event));
     wallets.mount(walletHost.current);
    }
-  }).catch(()=>{if(current)setMessage('The secure payment form is unavailable. Retry this saved checkout.');});
+  }).catch(()=>{if(current)setMessage(savedCheckoutFormMessage('The secure payment form is unavailable. Retry this saved checkout.'));});
   return()=>{current=false;mounted.current=false;wallets?.destroy();element?.destroy();elements.current=null;stripe.current=null;};
  },[payment.clientSecret,payment.publishableKey,owner]);
  async function pay(wallet?:StripeExpressCheckoutElementConfirmEvent){
