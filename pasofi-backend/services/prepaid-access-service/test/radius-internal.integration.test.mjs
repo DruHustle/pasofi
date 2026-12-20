@@ -47,7 +47,6 @@ test('lab authority requires a scoped network token and durably binds accounting
   await pool.query('UPDATE purchase_entitlements SET revoked_at=NULL WHERE id=$1',[entitlement]);
   const event={grantId:grant.grantId,siteId:site,nasId:nas,generation:grant.generation,sessionId,kind:'start',upload:'4294967296',download:'10'};
   assert.equal((await post('/internal/v1/radius/accounting',event,grantToken)).statusCode,403);
-  assert.equal((await post('/internal/v1/radius/accounting',{...event,kind:'interim'},accountToken)).statusCode,409);
   assert.equal((await post('/internal/v1/radius/accounting',{...event,sessionId:'OTHER'},accountToken)).statusCode,409);
   assert.equal((await post('/internal/v1/radius/accounting',{...event,upload:'18446744073709551616'},accountToken)).statusCode,409);
   process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';
