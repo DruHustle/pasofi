@@ -1,7 +1,8 @@
 import Stripe from 'stripe';
 import type {FastifyInstance} from 'fastify';
 import type {Pool} from 'pg';
-import type {InitiationResult,PaymentAdapter,PaymentInput,PaymentTerms,VerifiedStatus} from './payment-provider.js';
+import type {InitiationResult,PaymentAdapter,PaymentInput,PaymentTerms,UnpaidCancelOptions,VerifiedStatus} from './payment-provider.js';
+import {requestPaymentReconciliation} from './reconciliation-jobs.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const intentId=/^pi_[A-Za-z0-9]{8,128}$/;
@@ -132,15 +133,26 @@ export class StripeAdapter implements PaymentAdapter {
    }
    if(disputes.data.some(dispute=>!['won','warning_closed','prevented'].includes(dispute.status)))return {state:'reversed',providerStatus:'disputed'};
    if(disputes.data.some(dispute=>dispute.status==='won'))return {state:'verified_success',providerStatus:'dispute_won',...(charge.amount_refunded>0?{refundedMinor:charge.amount_refunded}:{})};
+   // A card-network inquiry (warning_*) that closes without becoming a
+   // chargeback leaves the money with the merchant, exactly like a won dispute.
+   // An inquiry that escalates appears as a separate, still-open dispute above.
+   if(disputes.data.some(dispute=>dispute.status==='warning_closed'))return {state:'verified_success',providerStatus:'inquiry_closed',...(charge.amount_refunded>0?{refundedMinor:charge.amount_refunded}:{})};
   }
   return {state:'verified_success',providerStatus:charge.amount_refunded>0?'partially_refunded':'succeeded',...(charge.amount_refunded>0?{refundedMinor:charge.amount_refunded}:{})};
  }
- async cancelUnpaid(terms:PaymentTerms):Promise<'canceled'|'in_progress'> {
+ async cancelUnpaid(terms:PaymentTerms,options:UnpaidCancelOptions={}):Promise<'canceled'|'in_progress'> {
   const intent=await this.retrieve(terms.referenceNumber);
   if(intent.id!==terms.referenceNumber||!this.matches(intent,terms))throw Error('stripe_intent_mismatch');
-  if(intent.amount_received!==0||intent.latest_charge)return 'in_progress';
+  // A declined card leaves a failed, unpaid charge on an intent that is again
+  // awaiting a payment method. Any other charge evidence may mean money moved.
+  const charge=intent.latest_charge;
+  const declinedOnly=!charge||(typeof charge!=='string'&&charge.payment_intent===intent.id&&charge.status==='failed'
+   &&charge.paid===false&&charge.captured===false&&charge.amount_captured===0);
+  if(intent.amount_received!==0||!declinedOnly)return 'in_progress';
   if(intent.status==='canceled')return 'canceled';
-  if(!['requires_payment_method','requires_confirmation','requires_action'].includes(intent.status))return 'in_progress';
+  // Automatic closures never interrupt a customer who is authenticating.
+  const cancellable=options.includeRequiresAction===false?['requires_payment_method','requires_confirmation']:['requires_payment_method','requires_confirmation','requires_action'];
+  if(!cancellable.includes(intent.status))return 'in_progress';
   let canceled:Stripe.PaymentIntent;
   try{canceled=await this.client.paymentIntents.cancel(intent.id,{cancellation_reason:'abandoned'},{idempotencyKey:`pasofi-cancel-unpaid-${intent.id}`});}
   catch(error){
@@ -150,27 +162,42 @@ export class StripeAdapter implements PaymentAdapter {
   }
   return canceled.id===intent.id&&canceled.status==='canceled'&&canceled.amount_received===0?'canceled':'in_progress';
  }
- async presentation(terms:PaymentTerms):Promise<StripePresentation|null> {
+ async presentation(terms:PaymentTerms,options:{statuses?:readonly string[]}={}):Promise<StripePresentation|null> {
   const intent=await this.retrieve(terms.referenceNumber);
   if(intent.id!==terms.referenceNumber||!this.matches(intent,terms))throw Error('stripe_intent_mismatch');
-  if(!['requires_payment_method','requires_confirmation','requires_action'].includes(intent.status))return null;
+  if(!(options.statuses??['requires_payment_method','requires_confirmation','requires_action']).includes(intent.status))return null;
   if(!intent.client_secret?.startsWith(`${intent.id}_secret_`))throw Error('stripe_secret_unavailable');
   return {provider:'stripe',clientSecret:intent.client_secret,publishableKey:this.config.publishableKey,testMode:!this.config.live,
    merchantCountryCode:this.config.country,merchantDisplayName:'PasoFi',applePayMerchantId:this.config.applePayMerchantId,googlePay:this.config.googlePay};
  }
 }
 
-export async function stripePresentation(pool:Pool,customerId:string,attemptId:string,adapter:StripeAdapter) {
- const row=(await pool.query(`SELECT a.*,o.price_minor,o.currency FROM provider_payment_attempts a
-  JOIN purchase_orders o ON o.id=a.order_id WHERE a.id=$1 AND a.customer_id=$2 AND o.customer_id=$2`,[attemptId,customerId])).rows[0];
+// An unpaid intent stays payable at Stripe until it is cancelled. A quote older
+// than this, or a sale that is now paused, is closed instead of presented.
+export const STALE_STRIPE_QUOTE_SECONDS=24*60*60;
+export type StripeCheckoutClosure={closed:'checkout_expired'|'checkout_paused'};
+export async function stripePresentation(pool:Pool,customerId:string,attemptId:string,adapter:StripeAdapter,gate:{paused?:boolean}={}):Promise<StripePresentation|null|StripeCheckoutClosure> {
+ const row=(await pool.query(`SELECT a.*,o.price_minor,o.currency,o.created_at<=now()-make_interval(secs=>$3) AS stale_quote FROM provider_payment_attempts a
+  JOIN purchase_orders o ON o.id=a.order_id WHERE a.id=$1 AND a.customer_id=$2 AND o.customer_id=$2`,[attemptId,customerId,STALE_STRIPE_QUOTE_SECONDS])).rows[0];
  // Current site qualification gates creation of new attempts in beginProviderPayment.
  // Do not strand a previously bound Stripe intent: its owner must still be able
  // to complete or inspect that exact attempt, and adapter.presentation re-fetches
  // and verifies its immutable customer/order/site/amount metadata before exposing
  // a client secret. Unknown attempts never create a replacement on this path.
  if(!row||row.provider!==adapter.provider||!row.provider_reference||!['pending','unknown'].includes(row.state))return null;
- return adapter.presentation({referenceNumber:row.provider_reference,attemptId:row.id,orderId:row.order_id,
-  customerId:row.customer_id,siteId:row.site_id,methodCode:row.method_code,amountMinor:row.price_minor,currency:row.currency});
+ const terms={referenceNumber:row.provider_reference,attemptId:row.id,orderId:row.order_id,
+  customerId:row.customer_id,siteId:row.site_id,methodCode:row.method_code,amountMinor:row.price_minor,currency:row.currency};
+ if(!row.stale_quote&&!gate.paused)return adapter.presentation(terms);
+ // A stale or paused sale never re-opens an intent that is still waiting for
+ // card details: Stripe cancels it, proving that no money moved, and the
+ // worker records the failure and releases any reserved agent stock.
+ if(await adapter.cancelUnpaid(terms,{includeRequiresAction:false})==='canceled'){
+  await requestPaymentReconciliation(pool,row.id);
+  return {closed:row.stale_quote?'checkout_expired':'checkout_paused'};
+ }
+ // Started payments are never stranded: a customer part-way through
+ // authentication can finish it. Processing or paid intents present nothing.
+ return adapter.presentation(terms,{statuses:['requires_action']});
 }
 
 // A signed event wakes the existing reconciliation worker. Only a fresh Stripe
