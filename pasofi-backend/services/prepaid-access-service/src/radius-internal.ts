@@ -54,7 +54,13 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
      SELECT id FROM access_grants WHERE (state<>'closed' AND (disconnect_requested_at IS NOT NULL OR stop_received_at IS NOT NULL OR
        charged_bytes>=reserved_bytes OR accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) OR id IN (SELECT grant_id FROM network_account_holds)
      ORDER BY reconcile_attempted_at NULLS FIRST,issued_at LIMIT 50 FOR UPDATE SKIP LOCKED)
-     RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId"`);
+     RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId",
+       -- Selected only because accounting went quiet: the router is asked first
+       -- whether the session is still there, so a WAN or RADIUS outage does not
+       -- disconnect customers who are still online.
+       (state<>'uncertain' AND disconnect_requested_at IS NULL AND stop_received_at IS NULL AND NOT accounting_anomaly
+         AND NOT COALESCE(charged_bytes>=reserved_bytes,false) AND deadline>now()
+         AND id NOT IN (SELECT grant_id FROM network_account_holds)) AS "staleOnly"`);
    return {grants:rows.rows};
   }catch{return reply.code(503).send({error:'unavailable'});}
  });
