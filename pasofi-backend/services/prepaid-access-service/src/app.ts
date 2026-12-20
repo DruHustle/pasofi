@@ -11,6 +11,8 @@ import {registerCommerce} from './commerce.js';
 import {registerCheckout,paymentConfiguration} from './checkout.js';
 import {registerCustomerNetwork} from './network-lifecycle.js';
 import {trustedProxyCidrs} from './proxy.js';
+import {clientRateLimits} from './client-rate-limits.js';
+import {databasePoolMax} from './database-pool.js';
 import {registerUsage} from './usage.js';
 import type {UsageIdentity} from './usage-activity.js';
 import {InvoiceError,invoiceDeliverySchema,normalizeInvoiceDelivery,saveOrderInvoiceIntent,assertOrderInvoiceIntent} from './invoices.js';
@@ -19,7 +21,9 @@ const { Pool } = pg;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function buildApp(demoStripeClient?: Stripe) {
   const app = Fastify({ logger: false, bodyLimit: 16384, trustProxy:trustedProxyCidrs() });
-  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 2000 }) : null;
+  // Default 10, plus the outbox dispatcher's own connection (server.ts), stays
+  // within the runtime role's CONNECTION LIMIT 12.
+  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: databasePoolMax(10), connectionTimeoutMillis: 2000 }) : null;
   // pg emits an error when an idle pooled connection is dropped. Keep the
   // process alive so readiness can report the outage and later reconnect.
   pool?.on('error', () => { console.error('Prepaid database connection unavailable'); });
@@ -29,6 +33,9 @@ export function buildApp(demoStripeClient?: Stripe) {
   // Otherwise route-level rateLimit settings are silently ignored.
   app.after(error=>{
   if(error)throw error;
+  // Customers at one hotspot site share a public address: count each by its
+  // own session (see client-rate-limits.ts), never the whole site at once.
+  const limits=clientRateLimits(app,demo);
   // Account and internal authority responses must never be reused by a cache.
   app.addHook('onSend', async (_request, reply, payload) => {
     reply.header('Cache-Control', 'no-store');
@@ -121,7 +128,7 @@ export function buildApp(demoStripeClient?: Stripe) {
     } catch(error) { return allowanceFailure(reply,error)??reply.code(503).send({error:'unavailable'}); }
   });
   for(const version of [1,2] as const) app.post<{Body:{bundleId:string;mode?:'demo'|'checkout';invoiceDelivery?:unknown;agentCheckout?:unknown}}>(`/v${version}/orders`, {
-    config:{rateLimit:{max:30,timeWindow:'1 minute'}},
+    onRequest:limits.customer(30),
     schema:{body:{type:'object',required:['bundleId'],additionalProperties:false,properties:{
       bundleId:{type:'string',minLength:1,maxLength:40,pattern:'^[a-z][a-z0-9-]{0,39}$'},
       mode:{type:'string',enum:['demo','checkout'],default:'demo'},invoiceDelivery:invoiceDeliverySchema,agentCheckout:agentCheckoutSourceSchema,
@@ -171,7 +178,7 @@ export function buildApp(demoStripeClient?: Stripe) {
       return reply.code(error instanceof AgentCheckoutError?error.status:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:known?error.code:'unavailable'});
     }
   });
-  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/demo-confirm`, {config:{rateLimit:{max:30,timeWindow:'1 minute'}}}, async (request, reply) => {
+  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/demo-confirm`, {onRequest:limits.customer(30)}, async (request, reply) => {
     if (!demo) return reply.code(404).send({error:'not_found'});
     if (!pool) return reply.code(503).send({error:'unavailable'});
     if (!originAllowed(request)) return reply.code(403).send({error:'origin_rejected'});

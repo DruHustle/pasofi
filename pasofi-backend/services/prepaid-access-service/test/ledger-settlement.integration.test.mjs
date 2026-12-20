@@ -26,7 +26,13 @@ async function fixture(limit=8n*MiB){
  const grantRow=id=>pool.query('SELECT state,accounting_anomaly,accounting_started_at,charged_bytes::text AS charged,upload_high::text AS up,download_high::text AS down,disconnect_requested_at FROM access_grants WHERE id=$1',[id]).then(r=>r.rows[0]);
  const entitlementRow=id=>pool.query('SELECT consumed_bytes::text AS consumed,activated_at FROM purchase_entitlements WHERE id=$1',[id]).then(r=>r.rows[0]);
  // Evidence the reconciler would post: credential fenced `fencedAgo` ms ago, router absent now.
- const absent=(event,fencedAgo)=>reconcileGrant(pool,{...event,observationId:randomUUID(),observedAt:new Date().toISOString(),credentialRevokedAt:new Date(Date.now()-fencedAgo).toISOString(),absent:true});
+ // One reading of the database clock gives both times, so a millisecond tick
+ // between two readings can never put the fence after the observation, and the
+ // fence is never earlier than the grant's database issue time.
+ const absent=async(event,fencedAgo)=>{
+  const now=(await pool.query('SELECT clock_timestamp() AS now')).rows[0].now.getTime();
+  return reconcileGrant(pool,{...event,observationId:randomUUID(),observedAt:new Date(now).toISOString(),credentialRevokedAt:new Date(now-fencedAgo).toISOString(),absent:true});
+ };
  const age=(id,{issued='10 minutes',accounting=null})=>pool.query(`UPDATE access_grants SET issued_at=now()-$2::interval,last_accounting_at=CASE WHEN $3::interval IS NULL THEN last_accounting_at ELSE now()-$3::interval END WHERE id=$1`,[id,issued,accounting]);
  const cleanup=async()=>{
   await pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[customer]);
