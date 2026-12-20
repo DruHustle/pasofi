@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import type {ClientRateLimits} from './client-rate-limits.js';
+import {extendQueuedStartBy} from './grants.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const counter=/^(0|[1-9][0-9]{0,19})$/;
 type StaffGuard=(request:FastifyRequest,reply:FastifyReply,roles:Array<'admin'|'agent'|'support'>)=>Promise<{staffId:string}|null>;
@@ -42,6 +43,7 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   const delta=charge-BigInt(g.charged_bytes),entitlement=(await client.query('SELECT consumed_bytes::text,byte_limit::text,allowance_type FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[g.entitlement_id])).rows[0];
   if(!entitlement||entitlement.allowance_type!==g.allowance_type||(!timeOnly&&BigInt(entitlement.consumed_bytes)+delta>BigInt(entitlement.byte_limit)))throw new NetworkReviewError('final_usage_not_bounded');
   await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2,activated_at=CASE WHEN $3::boolean THEN COALESCE(activated_at,$4) ELSE activated_at END WHERE id=$1',[g.entitlement_id,delta.toString(),total>0n,g.issued_at]);
+  if(total>0n)await extendQueuedStartBy(client,g.entitlement_id);
   const closed=(await client.query("UPDATE access_grants SET state='closed',closed_at=COALESCE(closed_at,now()),upload_high=$2,download_high=$3,charged_bytes=$4 WHERE id=$1 RETURNING review_version::text AS version",[grantId,up.toString(),down.toString(),charge.toString()])).rows[0];
   await client.query('DELETE FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,grantId]);
   await client.query('INSERT INTO network_operator_resolutions(id,actor_id,request_key,grant_id,request_hash,previous_version,resolved_version,final_upload,final_download,additional_bytes,reason,evidence_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[randomUUID(),actorId,key,grantId,hash,input.expectedVersion,closed.version,up.toString(),down.toString(),delta.toString(),input.reason.trim(),input.evidenceReference.trim()]);
