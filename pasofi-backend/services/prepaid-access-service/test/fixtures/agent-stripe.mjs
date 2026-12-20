@@ -8,7 +8,7 @@ import Stripe from 'stripe';
 export function createAgentStripeFixture(){
  const secret='sk_test_'+ 'SYNTHETIC'.repeat(4),publishable='pk_test_'+ 'SYNTHETIC'.repeat(4);
  const webhookSecret='whsec_'+ 'SYNTHETIC'.repeat(4),accountId='acct_SyntheticAgentMerchant123',country='GB';
- const intents=new Map(),byKey=new Map(),disputes=new Map(),createCalls=[];
+ const intents=new Map(),byKey=new Map(),disputes=new Map(),createCalls=[],cancelCalls=[];
  let loseResponse=false,beforeCreate=null;
  const response=body=>new Response(JSON.stringify(body),{status:200,headers:{'content-type':'application/json','request-id':'req_SYNTHETIC'}});
  const client=new Stripe(secret,{apiVersion:'2026-10-28.endive',maxNetworkRetries:0,httpClient:Stripe.createFetchHttpClient(async(url,options)=>{
@@ -29,6 +29,16 @@ export function createAgentStripeFixture(){
    }
    if(loseResponse)throw Error('Synthetic response lost after the provider saved the intent');
    return response(intents.get(byKey.get(key)));
+  }
+  // Mirrors Stripe: only an intent that has not started processing can be
+  // cancelled; any other state is refused as an invalid request.
+  if(/^\/v1\/payment_intents\/[^/]+\/cancel$/.test(target.pathname)&&options.method==='POST'){
+   const found=intents.get(decodeURIComponent(target.pathname.split('/').at(-2)));
+   if(!found)throw Error('Unknown synthetic intent');
+   cancelCalls.push({id:found.id,key:new Headers(options.headers).get('idempotency-key'),reason:new URLSearchParams(options.body).get('cancellation_reason'),status:found.status});
+   if(!['requires_payment_method','requires_confirmation','requires_action','canceled'].includes(found.status))
+    return new Response(JSON.stringify({error:{type:'invalid_request_error',code:'payment_intent_unexpected_state',message:'Synthetic refusal'}}),{status:400,headers:{'content-type':'application/json','request-id':'req_SYNTHETIC'}});
+   found.status='canceled';return response(found);
   }
   if(target.pathname.startsWith('/v1/payment_intents/')){
    const found=intents.get(decodeURIComponent(target.pathname.split('/').at(-1)));
@@ -51,6 +61,11 @@ export function createAgentStripeFixture(){
   return value;
  }
  function cancel(reference){const value=get(reference);assert.notEqual(value.status,'succeeded');value.status='canceled';return value;}
+ // A declined card leaves a failed, unpaid charge and the intent awaits another card.
+ function decline(reference){const value=get(reference);assert.equal(value.status,'requires_payment_method');
+  value.latest_charge={id:'ch_'+randomUUID().replaceAll('-',''),object:'charge',payment_intent:value.id,amount:value.amount,currency:value.currency,
+   livemode:false,status:'failed',paid:false,captured:false,amount_captured:0,refunded:false,amount_refunded:0,disputed:false};return value;}
+ function setStatus(reference,status){const value=get(reference);assert.notEqual(value.status,'succeeded');value.status=status;return value;}
  function refund(reference,amount){const value=get(reference);assert.equal(value.status,'succeeded');const charge=value.latest_charge;
   charge.amount_refunded=amount??charge.amount;charge.refunded=charge.amount_refunded===charge.amount;return value;}
  function dispute(reference,status){const value=get(reference),charge=value.latest_charge;assert.ok(charge);
@@ -62,7 +77,7 @@ export function createAgentStripeFixture(){
    data:{object:type.startsWith('payment_intent.')?{id:value.id,object:'payment_intent'}:{id:value.latest_charge?.id??'ch_SYNTHETIC',object:'charge',payment_intent:value.id}}};
  }
  function webhook(reference,type){const value=event(reference,type),raw=JSON.stringify(value);return {event:value,raw,signature:client.webhooks.generateTestHeaderString({payload:raw,secret:webhookSecret})};}
- return {client,intents,createCalls,get,succeed,cancel,refund,dispute,event,webhook,loseResponse:value=>{loseResponse=value;},beforeCreate:handler=>{beforeCreate=handler;},
+ return {client,intents,createCalls,cancelCalls,get,succeed,cancel,decline,setStatus,refund,dispute,event,webhook,loseResponse:value=>{loseResponse=value;},beforeCreate:handler=>{beforeCreate=handler;},
   environment:siteIds=>({PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_PROVIDER:'stripe',PAMOFI_PAYMENT_MODE:'sandbox',
    STRIPE_SECRET_KEY:secret,STRIPE_PUBLISHABLE_KEY:publishable,STRIPE_WEBHOOK_SECRET:webhookSecret,STRIPE_ACCOUNT_ID:accountId,
    STRIPE_MERCHANT_COUNTRY:country,STRIPE_MINIMUM_USD_MINOR:'50',STRIPE_QUALIFIED_SITE_IDS_JSON:JSON.stringify(siteIds),STRIPE_PRODUCTION_QUALIFIED:'false',

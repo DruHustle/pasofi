@@ -206,6 +206,27 @@ test('Stripe distinguishes a won dispute from a current contest and rejects fore
  assert.equal((await adapter.check({...t,verifyPriorReversal:true})).state,'unknown');
 });
 
+test('a card-network inquiry closed without a chargeback is reported like a won dispute',async()=>{
+ const c=config(),t=terms(),value=intent(t);
+ const disputes=[{charge:value.latest_charge.id,payment_intent:t.referenceNumber,livemode:false,status:'warning_needs_response'}];
+ value.latest_charge.disputed=true;
+ const adapter=new StripeAdapter(c,{accounts:{retrieve:async()=>({id:c.accountId,country:c.country})},paymentIntents:{retrieve:async()=>value},
+  disputes:{list:async()=>({has_more:false,data:disputes})}});
+ for(const status of ['warning_needs_response','warning_under_review']){disputes[0].status=status;assert.deepEqual(await adapter.check(t),{state:'reversed',providerStatus:'disputed'},status);}
+ disputes[0].status='warning_closed';value.latest_charge.disputed=false;
+ assert.deepEqual(await adapter.check({...t,verifyPriorReversal:true}),{state:'verified_success',providerStatus:'inquiry_closed'});
+ value.latest_charge.amount_refunded=100;
+ assert.deepEqual(await adapter.check({...t,verifyPriorReversal:true}),{state:'verified_success',providerStatus:'inquiry_closed',refundedMinor:100});
+ value.latest_charge.amount_refunded=0;
+ // An inquiry that escalates into a chargeback is a separate, open dispute.
+ disputes.push({charge:value.latest_charge.id,payment_intent:t.referenceNumber,livemode:false,status:'needs_response'});value.latest_charge.disputed=true;
+ assert.deepEqual(await adapter.check(t),{state:'reversed',providerStatus:'disputed'});
+ disputes[1].status='won';value.latest_charge.disputed=false;
+ assert.equal((await adapter.check({...t,verifyPriorReversal:true})).providerStatus,'dispute_won');
+ disputes[1].status='lost';
+ assert.equal((await adapter.check({...t,verifyPriorReversal:true})).state,'reversed');
+});
+
 test('an unpaid checkout intent is cancelled only when Stripe proves no money moved',async t=>{
  const c=config(),termsValue=terms();
  const unpaid={amount_received:0,latest_charge:null};
@@ -216,6 +237,11 @@ test('an unpaid checkout intent is cancelled only when Stripe proves no money mo
   ['processing',{...unpaid,status:'processing'},'in_progress',false],
   ['succeeded',{status:'succeeded'},'in_progress',false],
   ['charge attached',{status:'requires_payment_method',amount_received:0},'in_progress',false],
+  ['declined card',{...unpaid,status:'requires_payment_method',latest_charge:{id:'ch_SyntheticDecline123',object:'charge',payment_intent:termsValue.referenceNumber,status:'failed',paid:false,captured:false,amount_captured:0}},'canceled',true],
+  ['charge pending',{...unpaid,status:'requires_payment_method',latest_charge:{id:'ch_SyntheticPending123',object:'charge',payment_intent:termsValue.referenceNumber,status:'pending',paid:false,captured:false,amount_captured:0}},'in_progress',false],
+  ['failed charge with captured amount',{...unpaid,status:'requires_payment_method',latest_charge:{id:'ch_SyntheticOdd123',object:'charge',payment_intent:termsValue.referenceNumber,status:'failed',paid:false,captured:false,amount_captured:1}},'in_progress',false],
+  ['foreign declined charge',{...unpaid,status:'requires_payment_method',latest_charge:{id:'ch_SyntheticForeign123',object:'charge',payment_intent:'pi_Foreign',status:'failed',paid:false,captured:false,amount_captured:0}},'in_progress',false],
+  ['unexpanded charge',{...unpaid,status:'requires_payment_method',latest_charge:'ch_SyntheticCharge123'},'in_progress',false],
  ];
  for(const [name,changes,expected,cancels]of cases)await t.test(name,async()=>{
   const requests=[];let cancelled=false;
@@ -232,4 +258,20 @@ test('an unpaid checkout intent is cancelled only when Stripe proves no money mo
   }
  });
  await assert.rejects(new StripeAdapter(c,clientFor(c,termsValue,()=>({...unpaid,status:'requires_payment_method'}))).cancelUnpaid({...termsValue,orderId:randomUUID()}),/stripe_intent_mismatch/);
+ // Automatic closures never interrupt a customer who is authenticating.
+ for(const [status,expected,cancels] of [['requires_payment_method','canceled',1],['requires_confirmation','canceled',1],['requires_action','in_progress',0],['processing','in_progress',0]])await t.test(`automatic closure: ${status}`,async()=>{
+  const requests=[];let cancelled=false;
+  const adapter=new StripeAdapter(c,clientFor(c,termsValue,()=>cancelled?{...unpaid,status:'canceled'}:{...unpaid,status},requests));
+  const original=adapter.client.paymentIntents.cancel.bind(adapter.client.paymentIntents);
+  adapter.client.paymentIntents.cancel=async(...args)=>{cancelled=true;return original(...args);};
+  assert.equal(await adapter.cancelUnpaid(termsValue,{includeRequiresAction:false}),expected);
+  assert.equal(requests.filter(r=>r.url.pathname.endsWith('/cancel')).length,cancels);
+ });
+});
+
+test('presentation can be limited to a customer already authenticating',async()=>{
+ const c=config(),t=terms();let state='requires_payment_method';
+ const adapter=new StripeAdapter(c,clientFor(c,t,()=>({status:state,amount_received:0,latest_charge:null})));
+ assert.equal(await adapter.presentation(t,{statuses:['requires_action']}),null);
+ state='requires_action';assert.ok((await adapter.presentation(t,{statuses:['requires_action']}))?.clientSecret);
 });
