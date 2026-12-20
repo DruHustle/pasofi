@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { currentSession } from './session';
 import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
-import { claimAutomaticReconnect, type ReconnectRequest } from './reconnect';
+import { captiveBrowser, claimAutomaticReconnect, type ReconnectRequest } from './reconnect';
 
 type NetworkPoint = { nasId: string; siteId: string; siteName: string; name: string; loginUrl: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,6 +26,7 @@ type Credential = { username: string; password: string; expiresAt: string; login
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 export default function NetworkAccess({ customerId, capabilities, usage, fresh, refreshing, refresh, onUpgradeRequired, reconnect = null, onReconnectHandled, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; autoSubmit?: boolean }) {
+  const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState('');
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
   const [credentials, setCredentials] = useState<Credential | null>(null);
@@ -225,7 +226,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       </> : <p>This location needs a manual sign-in. Open the connection details below to continue.</p>}
       <p>Sign-in expires at {localDate(credentials.expiresAt)}. Your connection is confirmed only after a recent router report appears above.</p>
       <details><summary>Manual connection details</summary>
-        <a className="secondary button-link" href={credentials.loginUrl} target="_blank" rel="noopener noreferrer">Open registered hotspot sign-in ↗</a>
+        {/* A captive sign-in window cannot open a second tab; copy the details first, then open the page here. */}
+        {captive ? <a className="secondary button-link" href={credentials.loginUrl} rel="noreferrer">Open registered hotspot sign-in</a> : <a className="secondary button-link" href={credentials.loginUrl} target="_blank" rel="noopener noreferrer">Open registered hotspot sign-in ↗</a>}
         <p>Enter these temporary details only on the registered hotspot page.</p>
         <label>Hotspot username<input readOnly autoComplete="off" value={credentials.username} onFocus={event => event.target.select()} /></label>
         <label>Hotspot password<input readOnly type={showPassword ? 'text' : 'password'} autoComplete="off" value={credentials.password} onFocus={event => event.target.select()} /></label>
