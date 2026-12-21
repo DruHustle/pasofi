@@ -8,7 +8,7 @@ import { api, ApiError, hotspotPortal } from './api';
 import { inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { RecoverySetup } from './Recovery';
-import NetworkAccess from './NetworkAccess';
+import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
 import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
@@ -19,6 +19,7 @@ import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import { cardFormUnavailableMessage, stripeFormReachable } from './stripe-reachability';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
 import { captiveBrowser, type ReconnectRequest } from './reconnect';
+import { iphoneSignInWindow, readHotspotHint, reconnectLink } from './hotspot-hint';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
 import './customer-premium.css';
@@ -80,6 +81,9 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
 }
 export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, reconnect = null, onReconnectHandled }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
+  // A hotspot the phone has just joined, shown by name before a one-tap connection uses it.
+  const [suggestedHotspot, setSuggestedHotspot] = useState<SuggestedHotspot | null>(null), [connectRequest, setConnectRequest] = useState<ReconnectRequest | null>(null);
+  const [safariLink, setSafariLink] = useState<'idle' | 'copied' | 'manual'>('idle');
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
     return messageFor(error, fallback);
@@ -686,7 +690,22 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
   // My WiFi shows no balance card, so its connection panel carries the balance state and the way to buy.
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={tab === 'wifi' ? buyData : undefined} reconnect={reconnect} onReconnectHandled={onReconnectHandled} />;
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={tab === 'wifi' ? buyData : undefined} reconnect={connectRequest ?? reconnect} onReconnectHandled={() => { if (connectRequest) setConnectRequest(null); else onReconnectHandled?.(); }} onHotspotSuggested={setSuggestedHotspot} />;
+  // Usage's Connect button signs this phone in at the hotspot it just joined, in
+  // one tap, using the same bounded automatic attempt as the router's Reconnect link.
+  function connectHere() {
+    if (suggestedHotspot) setConnectRequest({ via: null, nas: suggestedHotspot.nasId, at: Date.now() });
+    selectTab('wifi');
+  }
+  // In the iPhone's Wi-Fi sign-in window a Safari purchase is invisible: the window
+  // keeps its own cookies. Send the customer to Safari, where the bundle is, with a
+  // link that carries only the hotspot id and runs Reconnect there.
+  const iphoneSheet = !loading && !owner && !memberSignInRequired && (tab === 'wifi' || tab === 'access') && iphoneSignInWindow();
+  const safariReconnect = iphoneSheet ? reconnectLink(location.origin, reconnect?.nas ?? readHotspotHint()?.nas ?? null, reconnect?.via ?? null) : '';
+  async function copySafariLink() {
+    try { await navigator.clipboard.writeText(safariReconnect); setSafariLink('copied'); }
+    catch { setSafariLink('manual'); }
+  }
   // The phone's Wi-Fi sign-in window can drop its cookies when it closes.
   const captiveWindow = !loading && (!owner || guestSession) && !memberSignInRequired && (tab === 'voucher' || tab === 'purchase' || tab === 'receipt') && captiveBrowser();
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy || loading} data-screen={tab}>
@@ -694,6 +713,19 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {flow && <button className="pf-back" onClick={back} aria-label={hotspotPortal ? 'Back' : 'Back to bundles'}><CustomerGlyph name="back" /><span>{hotspotPortal ? 'Back' : 'Bundles'}</span></button>}
     <div className="purchase-head customer-page-heading"><div><h2 id="customer-heading" tabIndex={-1} ref={heading}>{titles[tab]}</h2>{subtitles[tab] && <p>{subtitles[tab]}</p>}</div></div>
     {sectionNavigation}
+    {iphoneSheet && <aside className="notice customer-captive-notice customer-safari-reconnect" aria-label="Reconnect from Safari">
+      <strong>Bought or redeemed in Safari? Reconnect there.</strong>
+      <p>Your bundle is saved in Safari. This Wi-Fi window can’t see it.</p>
+      <ol>
+        <li>Tap <b>Copy link for Safari</b>.</li>
+        <li>Tap <b>Cancel</b>, then <b>Use Without Internet</b>.</li>
+        <li>Open Safari, touch and hold the address bar, then tap <b>Paste and Go</b>. PasoFi connects this phone.</li>
+      </ol>
+      <button className="primary" onClick={() => void copySafariLink()}>Copy link for Safari</button>
+      {safariLink === 'copied' && <p role="status">Link copied. Now tap Cancel, then Use Without Internet.</p>}
+      {safariLink === 'manual' && <label>Copy this link<input readOnly autoComplete="off" value={safariReconnect} onFocus={event => event.target.select()} /></label>}
+      <p className="customer-safari-alt">Or open your PasoFi page in Safari and tap Connect.</p>
+    </aside>}
     {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve guest={guestSession} />}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
@@ -714,7 +746,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {checkoutPending && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>Your checkout is saved</strong><small>Check its status before starting another payment.</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && <>
-      {owner && <LiveUsage usage={usage} onBuyData={buyData} onConnect={capabilities.networkAccess ? () => selectTab('wifi') : undefined} />}
+      {owner && <LiveUsage usage={usage} onBuyData={buyData} onConnect={capabilities.networkAccess ? connectHere : undefined} connectLabel={suggestedHotspot ? `Connect at ${suggestedHotspot.siteName}` : undefined} />}
       {owner && capabilities.vouchers && <div className="customer-shortcuts">
         <button className="secondary" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" />Redeem a voucher</button>
       </div>}
