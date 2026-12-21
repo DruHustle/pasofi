@@ -2,6 +2,7 @@ import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload, invoiceFilename, invoiceStatusText, parseInvoicePage } from '../src/invoice-delivery';
 import { usageSnapshot } from './usage-fixture';
+import { openAgentSection } from './agent-menu';
 
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', staffId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', saleId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
@@ -161,6 +162,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   await expect(page.getByText('The original receipt was recovered', { exact: false })).toBeVisible();
   expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].body).toMatchObject({ invoiceDelivery: { channel: 'email', recipient: 'buyer@example.com' } });
+  await openAgentSection(page, 'Recent sales');
   const file = page.waitForEvent('download');
   await page.getByRole('row').filter({ hasText: saleId }).getByRole('button', { name: 'Invoice PDF', exact: true }).click();
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
