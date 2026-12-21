@@ -31,24 +31,31 @@ customer copy rather than a router fix:
 
 - **iCloud Private Relay.** With Private Relay on, Safari resolves names through
   Apple, so the router-only `login.pasofi.mobile.onesa.eu` reaches the VM and
-  its `hotspot.pasofi` certificate, and the app's **Connect now** step fails. The
-  routers answer `mask.icloud.com` and `mask-h2.icloud.com` with NXDOMAIN
-  (Apple's documented signal; K0 since 20 Dec, G0 still to add), so the iPhone
-  asks once. The customer must tap **Use Without Private Relay**; the highlighted
-  **Use Other Network** leaves PasoFi. The per-network switch is Settings ›
-  Wi-Fi › ⓘ › **Limit IP Address Tracking** (called iCloud Private Relay on
-  older iOS).
+  its `hotspot.pasofi` certificate, and the app's **Connect now** step fails.
+  The per-network switch is Settings › Wi-Fi › ⓘ › **Limit IP Address
+  Tracking** (called iCloud Private Relay on older iOS); turning it off fixes
+  this for PasoFi only.
+  - **K0** answers `mask.icloud.com` and `mask-h2.icloud.com` with NXDOMAIN
+    (Apple's documented signal, since 20 Dec), so its iPhones ask once. The
+    customer must tap **Use Without Private Relay**; the highlighted **Use
+    Other Network** leaves PasoFi.
+  - **G0 does not block these names, and must not.** On 21 Dec the block made
+    G0's hAP lite (32 MB, about 7 MB free) run out of memory and restart twice,
+    each time right after an iPhone joined: with Private Relay off, every
+    pre-login app HTTPS connection goes to the hotspot's TLS handler
+    (`hs-unauth` 443 → 64875). G0 iPhones get no prompt, so the copy leads with
+    the switch and keeps the prompt wording for K0.
 - **After welcome time ends without a purchase,** iOS stops sending traffic over
   PasoFi (Safari: "not connected to the internet") and does not show the login
   sheet again on a known network, so no PasoFi page can load. Forget This
   Network and join again brings the sheet back. Customers therefore need the
   steps *before* the time ends.
 
-The welcome status page shows both steps during welcome time and warns in the
-last minute; the expiry dialog (welcome and paid) and the logout page carry a
+The welcome status page shows the switch, the prompt and the rejoin steps during
+welcome time and warns in the last minute; the expiry dialog (welcome and paid) and the logout page carry a
 one-line version; the login page has a **Using an iPhone?** section. The web
 app's Help has the same two answers built in, so they show when its API is
-unreachable, and the Connect step names the Private Relay setting.
+unreachable, and the Connect guide and Connect step name the switch.
 
 **Warning before expiry.** `api.json` sends RFC 8908 `seconds-remaining`.
 RFC 8908 lets a client suggest the portal near the limit, and Apple says iOS
@@ -113,6 +120,11 @@ or already serves that release. The output directory gets two forms:
 
 Both forms print the undo before switching. The files are new mode-0600 files;
 existing files are not overwritten.
+
+A release changes only page files and the profile's `html-directory`: no DNS,
+firewall, certificate or service settings (the tests enforce this). Keep router
+settings such as the Private Relay DNS block out of page releases, and never add
+that block to G0.
 
 ### Select the site and verified portal origins
 

@@ -341,15 +341,19 @@ test('welcome time warns once in its last minute; paid sessions never do', async
   assert.equal(paid.elements['connection-message'].textContent, undefined);
 });
 
-test('iPhone customers see the Private Relay choice and how to rejoin after welcome time', async () => {
+test('iPhone customers see how to turn off Private Relay and how to rejoin after welcome time', async () => {
   const pages = await buildPages({ siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' });
   const rejoin = /open Settings › Wi-Fi, tap ⓘ next to PasoFi, tap Forget This Network, then join PasoFi again\./;
+  // Only K0 blocks Apple's relay names, so only K0 iPhones get Apple's prompt;
+  // at G0 customers turn the per-network switch off themselves.
   const relay = /If it asks about iCloud Private Relay, tap Use Without Private Relay\./;
+  const tracking = /If Connect or a PasoFi page does not open, open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking/;
   const short = /iPhone not loading pages\? Forget PasoFi in Settings › Wi-Fi, then join again\./;
   for (const name of ['login.html', 'flogin.html']) for (const vars of [{ trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }, { trial: 'no' }, { trial: 'no', error: 'failed' }]) {
     const page = render(pages[name], vars);
     assert.match(page, /<details><summary>Using an iPhone\?<\/summary>/);
     assert.match(page, rejoin);
+    assert.match(page, tracking);
     assert.match(page, relay);
     assert.match(page, /Use Other Network takes you off PasoFi\./);
     assert.match(page, /Buy, redeem or reconnect before the welcome time ends\./);
@@ -357,6 +361,7 @@ test('iPhone customers see the Private Relay choice and how to rejoin after welc
   const trial = render(pages['status.html'], { 'login-by': 'trial', 'session-time-left-secs': '200' });
   assert.match(trial, /Your five-minute welcome connection is active\. Buy, redeem or reconnect before it ends\./);
   assert.match(trial, rejoin);
+  assert.match(trial, tracking);
   assert.match(trial, relay);
   // A paid session can end on an iPhone in the same way, so the dialog covers both.
   const paid = render(pages['status.html'], { 'login-by': 'https', 'session-time-left-secs': '200' });
@@ -380,6 +385,10 @@ test('a release installs over whichever dated folder is live, whole or in small 
     assert.ok(script.indexOf('These pages are already live') < script.indexOf('/file'));
     assert.match(script, /A separate portal override is active/);
     assert.doesNotMatch(script, /\/file remove|\/ip firewall|walled-garden|\/radius|login-by=|password=/);
+    // G0 (hAP lite) ran out of memory with the Private Relay DNS block: a page
+    // release changes page files and the page folder, nothing else.
+    assert.doesNotMatch(script, /\/ip dns|mask(-h2)?\.icloud|\/certificate|\/ip service|\/system|\/interface|\/ip hotspot (?!profile )/);
+    for (const set of script.match(/^\/ip hotspot profile set [^\n]*/gm) ?? []) assert.equal(set, '/ip hotspot profile set [find name=$profile] html-directory=$target');
     assert.ok(script.endsWith('}\n'));
   }
   const writes = (contents, name) => `:local page ${routerString(contents)}\n:local path ($target . "/${name}")`;
