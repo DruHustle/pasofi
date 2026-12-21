@@ -299,7 +299,14 @@ test('logout leads with Reconnect and each site’s pages name their hotspot', a
     for (const link of links) assert.equal(link, `https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.goromonzi-site.pasofi.mobile.onesa.eu&amp;nas=${nasId}`);
     assert.ok(Buffer.byteLength(pages[name]) <= 4000, `${name} fits the router upload limit with the longest label`);
   }
-  assert.doesNotMatch((await buildPages({}))['status.html'], /nas=/);
+  // Every customer-app link names the hotspot, so Safari (where an iPhone opens
+  // these links during welcome time) can preselect it later.
+  for (const [name, page] of Object.entries(pages)) {
+    for (const [, link] of page.matchAll(/href="(https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/[^"]*)"/g)) assert.match(link, new RegExp(`[?&;]nas=${nasId}$`), `${name}: ${link}`);
+  }
+  assert.match(pages['status.html'], new RegExp(`href="https://hotspot\\.pasofi\\.mobile\\.onesa\\.eu/connect#bundles\\?nas=${nasId}"`));
+  assert.match(pages['rlogin.html'], new RegExp(`href="https://hotspot\\.pasofi\\.mobile\\.onesa\\.eu/connect#voucher\\?nas=${nasId}"`));
+  for (const page of Object.values(await buildPages({}))) assert.doesNotMatch(page, /nas=/);
   for (const bad of ['', 'ABCDEF12-8f9e-4c71-9b0b-3c2f6f1a2b3c', 'not-a-uuid', 7]) await assert.rejects(buildPages({ nasId: bad }));
 });
 
