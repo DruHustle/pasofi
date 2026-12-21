@@ -13,13 +13,51 @@ generator substitutes the selected HotSpot hostname and customer-app origin.
 The page itself never redirects, so a refused login cannot loop. See
 [phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
 
-`status.html` displays the remaining welcome time reported by RouterOS. When
-a timed connection expires, the open status page shows an expiry dialog with
-bundle and voucher links. A backgrounded status page shows it on return.
-Browsers without modal support still show the expiry message and actions on
-the page. The login and logout pages offer the same links. An unauthenticated
+`status.html` displays the remaining welcome time reported by RouterOS. Its
+countdown is the static `status.js`, served from the same portal folder; the
+page passes it the time left in the expiry dialog's `data-left` attribute, which
+keeps every page under the 4,000-byte RouterOS write limit. In the last minute
+of welcome time the page says so once. When a timed connection expires, the open
+status page shows an expiry dialog with bundle and voucher links. A backgrounded
+status page shows it on return. Browsers without modal support still show the
+expiry message and actions on the page. The login and logout pages offer the same links. An unauthenticated
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
+
+### iPhone customers
+
+Two iPhone behaviours, seen in the 20 December 2026 tests at K0 and G0, need
+customer copy rather than a router fix:
+
+- **iCloud Private Relay.** With Private Relay on, Safari resolves names through
+  Apple, so the router-only `login.pasofi.mobile.onesa.eu` reaches the VM and
+  its `hotspot.pasofi` certificate, and the app's **Connect now** step fails. The
+  routers answer `mask.icloud.com` and `mask-h2.icloud.com` with NXDOMAIN
+  (Apple's documented signal; K0 since 20 Dec, G0 still to add), so the iPhone
+  asks once. The customer must tap **Use Without Private Relay**; the highlighted
+  **Use Other Network** leaves PasoFi. The per-network switch is Settings ›
+  Wi-Fi › ⓘ › **Limit IP Address Tracking** (called iCloud Private Relay on
+  older iOS).
+- **After welcome time ends without a purchase,** iOS stops sending traffic over
+  PasoFi (Safari: "not connected to the internet") and does not show the login
+  sheet again on a known network, so no PasoFi page can load. Forget This
+  Network and join again brings the sheet back. Customers therefore need the
+  steps *before* the time ends.
+
+The welcome status page shows both steps during welcome time and warns in the
+last minute; the expiry dialog (welcome and paid) and the logout page carry a
+one-line version; the login page has a **Using an iPhone?** section. The web
+app's Help has the same two answers built in, so they show when its API is
+unreachable, and the Connect step names the Private Relay setting.
+
+**Warning before expiry.** `api.json` sends RFC 8908 `seconds-remaining`.
+RFC 8908 lets a client suggest the portal near the limit, and Apple says iOS
+processes the API, but Apple documents no warning or notification for it, and
+none was seen in the 20 Dec iPhone tests (nor did the sheet return at expiry).
+So the warning lives in the page: `status.js` changes the message at one
+minute left while the status page is open. Note that `api.json` reports
+`session-timeout-secs` while the page counts `session-time-left-secs`; the
+physical check below confirms that `seconds-remaining` decreases.
 
 The installer writes the RouterOS `api.json` template. With a valid HotSpot DNS
 name and certificate, RouterOS advertises its HTTPS `/api` endpoint through DHCP.
@@ -47,6 +85,34 @@ Generate a private installer with:
 node build-install.mjs EXISTING_DIRECTORY NEW_DIRECTORY HTTPS_PROFILE OUTPUT.rsc
 node --test welcome.test.mjs
 ```
+
+### Release installers that find the live folder
+
+For a dated update of an installed site, generate a release instead:
+
+```sh
+node build-install.mjs --release 20261221 OUTPUT_DIRECTORY /protected/site-welcome.json
+```
+
+Each script finds the one HotSpot profile whose DNS name is the site's HotSpot
+host and reads its live folder. The new folder is the live folder's base name
+plus `-pasofi-20261221` (a second release on one day adds a letter, such as
+`20261221b`). Nothing changes if the profile is ambiguous, has an HTML override
+or already serves that release. The output directory gets two forms:
+
+- `pasofi-pages-RELEASE-full.rsc`: one import that copies the live folder,
+  writes and verifies every page, then switches. It refuses an existing target.
+  Use it on routers with memory to spare (K0's hEX).
+- `pasofi-pages-RELEASE-partN-of-M.rsc`: the same work in pieces of at most
+  6 KB, for G0's hAP lite, whose console crashed on one 23 KB import. Import
+  them in order with `/import file-name=... verbose=no` and wait for the prompt
+  between pieces. Part 1 copies the live folder (or reuses the target from an
+  interrupted run); each part writes and reads back its pages; the last part
+  (`-switch`) checks that every page and every copied file is present, prints
+  the one-line undo and switches the profile.
+
+Both forms print the undo before switching. The files are new mode-0600 files;
+existing files are not overwritten.
 
 ### Select the site and verified portal origins
 

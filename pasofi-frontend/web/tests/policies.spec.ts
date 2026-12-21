@@ -96,6 +96,20 @@ test('help retains a local policy and complaint route when help articles fail', 
   await expect(notice.getByRole('link', { name: '+263 715 092 221', exact: true })).toHaveAttribute('href', 'tel:+263715092221');
 });
 
+test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page }) => {
+  await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
+  await page.goto('/#help');
+  await expect(page.getByText('Policy and iPhone Wi-Fi answers are available below.', { exact: true })).toBeVisible();
+  const faq = page.locator('.pf-faq');
+  await page.getByLabel('Find a quick answer').fill('private relay');
+  await faq.getByText('My iPhone says PasoFi isn’t compatible with iCloud Private Relay. What do I do?', { exact: true }).click();
+  await expect(faq.getByText('Tap Use Without Private Relay. This turns Private Relay off for PasoFi only', { exact: false })).toBeVisible();
+  await expect(faq.getByText('turn off Limit IP Address Tracking', { exact: false })).toBeVisible();
+  await page.getByLabel('Find a quick answer').fill('forget');
+  await faq.getByText('My welcome time ended and my iPhone says it is not connected. What do I do?', { exact: true }).click();
+  await expect(faq.getByText('tap Forget This Network, then join PasoFi again', { exact: false })).toBeVisible();
+});
+
 test('frontend policy answers supersede older API copy and searches stay local', async ({ page }) => {
   const requests: string[] = [];
   await page.route('**/api/**', route => {
