@@ -2,6 +2,7 @@ import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { readFile } from 'node:fs/promises';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
+import { openAgentSection } from './agent-menu';
 
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const staffId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -99,7 +100,7 @@ test('a lost agent sale response restores the exact intent and cannot debit stoc
   await page.reload(); await page.getByRole('button', { name: 'Staff', exact: true }).click(); await expect(page.getByLabel('Customer pairing code')).toHaveValue('ABCD234567');
   await page.getByRole('checkbox', { name: /simulated sale/ }).check(); await page.getByRole('button', { name: 'Retry saved sale safely' }).click();
   await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);
-  await expect(page.getByText(`Sale reference: ${saleId}`)).toBeVisible();
+  await openAgentSection(page, 'Recent sales'); await expect(page.getByText(`Sale reference: ${saleId}`)).toBeVisible();
   await page.getByRole('button', { name: 'View private receipt' }).click(); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PRIVATEVOUCHER234567');
   await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { document.body.dataset.copiedVoucher = value; } } }); window.print = () => {}; });
   await page.getByRole('button', { name: 'Copy voucher' }).click(); await expect(page.locator('body')).toHaveAttribute('data-copied-voucher', 'PRIVATEVOUCHER234567');
@@ -148,6 +149,7 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); expect(payloads[0]).toEqual(payloads[1]);
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(1);
   await page.getByRole('button', { name: 'Hide receipt', exact: true }).click();
+  await openAgentSection(page, 'Recent sales');
   await page.getByRole('button', { name: 'Delivery status', exact: true }).click();
   await expect(page.getByText('This sale uses a paper receipt.', { exact: false })).toBeVisible();
   expect(deliveryReads).toBe(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
@@ -159,6 +161,8 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await expect(page.locator('.agent-print-receipt')).toContainText('PAPERONLYVOUCHER2345');
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint'))); await page.emulateMedia({ media: 'screen' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await openAgentSection(page, 'Sell');
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Invoice copy', exact: true }).selectOption('email');
   await page.getByLabel('Invoice email', { exact: true }).fill('paper.customer@example.invalid');
   await page.getByRole('button', { name: 'Refresh inventory and sales', exact: true }).click();
@@ -193,6 +197,7 @@ test('a confirmed walk-in receipt offers optional voucher delivery and downloads
   });
   await page.setViewportSize({ width: 320, height: 844 });
   await openStaff(page);
+  await openAgentSection(page, 'Recent sales');
   await page.getByRole('button', { name: 'View private receipt', exact: true }).click();
 
   const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
@@ -536,10 +541,12 @@ test('staff can filter and page open shifts and pending refunds', async ({ page 
     return true;
   });
   await openStaff(page);
+  await openAgentSection(page, 'Cash shifts');
   await page.getByLabel('Open shifts only').check();
   await page.getByRole('button',{name:'Load more shifts'}).click();
   await expect(page.getByRole('button',{name:'Count and close'})).toHaveCount(2);
   await expect(page.getByRole('button',{name:'Load more shifts'})).toHaveCount(0);
+  await openAgentSection(page, 'Refunds');
   await page.getByLabel('Pending refunds only').check();
   await page.getByRole('button',{name:'Load more refunds'}).click();
   await expect(page.getByRole('button',{name:'Record returned cash'})).toHaveCount(2);
@@ -606,6 +613,7 @@ test('published cash-only bundles open private pairing and require the exact age
   });
   await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click(); await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible(); const summary = page.getByRole('complementary').filter({ has: page.getByRole('heading', { name: 'Data bundle', exact: true }) }); await expect(summary.getByText('$1.00', { exact: true })).toBeVisible(); await expect(summary).not.toContainText('FLEX'); await expect(page.getByRole('button', { name: 'Prepare checkout' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toBeEnabled();
   await page.getByRole('button', { name: 'Back to bundles', exact: true }).click(); await page.getByRole('button', { name: 'Staff', exact: true }).click(); await page.getByLabel('Customer pairing code').fill('ABCD234567'); await page.getByRole('button', { name: 'Look up cash reference' }).click(); await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeDisabled(); await page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true }).check(); await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
+  await expect(page.getByText('Sale confirmed: $1.00.', { exact: false })).toBeVisible(); await openAgentSection(page, 'Recent sales');
   await expect(page.getByText('Cash received: $1.00 · confirmed by agent', { exact: true })).toBeVisible(); expect(received).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } });
 });
 
@@ -657,7 +665,7 @@ test('a legacy committed sale retries its exact saved body without inventing cas
     if (path === '/api/staff/sales') { if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toBe(key); expect(route.request().postDataJSON()).toEqual(legacy); await json(route, { sale: sale(), replayed: true }); } else await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
-  await openStaff(page); await expect(page.getByText('Do not collect cash again.', { exact: false })).toBeVisible(); await page.getByRole('checkbox', { name: /without collecting payment again/ }).check(); await page.getByRole('button', { name: 'Retry saved sale safely' }).click(); await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible(); await expect(page.getByText('Cash confirmation was not recorded for this earlier sale.', { exact: true })).toBeVisible();
+  await openStaff(page); await expect(page.getByText('Do not collect cash again.', { exact: false })).toBeVisible(); await page.getByRole('checkbox', { name: /without collecting payment again/ }).check(); await page.getByRole('button', { name: 'Retry saved sale safely' }).click(); await expect(page.getByText('stock was not debited twice', { exact: false })).toBeVisible(); await openAgentSection(page, 'Recent sales'); await expect(page.getByText('Cash confirmation was not recorded for this earlier sale.', { exact: true })).toBeVisible();
 });
 
 test('managed staff can be approved when unrelated commerce reads fail', async ({ page }) => {
@@ -911,10 +919,10 @@ test('refund cash reservation survives a lost response and cash is returned only
   if(path===`/api/staff/cash-refunds/${refundId}/payout`){expect(route.request().postDataJSON()).toEqual({confirmed:true});payouts++;state='paid';await json(route,{refund:refund()});return true;}
   return false;
  });
- await openStaff(page);await page.getByRole('button',{name:'Prepare cash return',exact:true}).click();
+ await openStaff(page);await openAgentSection(page,'Refunds');await page.getByRole('button',{name:'Prepare cash return',exact:true}).click();
  await page.getByRole('checkbox',{name:'The customer is present and I am ready to return the approved amount.'}).check();await page.getByRole('button',{name:'Reserve cash for refund'}).click();
  await expect(page.getByRole('button',{name:'Retry saved refund request'})).toBeEnabled();expect(payouts).toBe(0);
- await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();
+ await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAgentSection(page,'Refunds');
  await page.getByRole('checkbox',{name:'I am recovering the saved request and will not return cash a second time.'}).check();await page.getByRole('button',{name:'Retry saved refund request'}).click();
  await expect(page.getByText('Cash reserved.',{exact:false})).toBeVisible();expect(new Set(prepared).size).toBe(1);expect(prepared.length).toBe(2);expect(payouts).toBe(0);
  await page.getByRole('button',{name:'Record returned cash'}).click();await expect(page.getByRole('button',{name:'Confirm cash returned'})).toBeDisabled();
@@ -933,8 +941,8 @@ test('a lost shift-close response restores the original count and key after relo
   if(path===`/api/staff/cash-shifts/${shiftId}/close`){requests.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});closed=true;if(requests.length===1)await route.abort();else await json(route,{shift:shift(),replayed:true});return true;}
   return false;
  });
- await openStaff(page);await page.getByRole('button',{name:'Count and close'}).click();await page.getByLabel('Counted cash').fill('1.90');await page.getByLabel('Reconciliation note').fill('Ten cents short after count');await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
- await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeEnabled();await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();
+ await openStaff(page);await openAgentSection(page,'Cash shifts');await page.getByRole('button',{name:'Count and close'}).click();await page.getByLabel('Counted cash').fill('1.90');await page.getByLabel('Reconciliation note').fill('Ten cents short after count');await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
+ await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeEnabled();await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAgentSection(page,'Cash shifts');
  await page.getByRole('checkbox',{name:'I am retrying the saved request without changing the cash count.'}).check();await page.getByRole('button',{name:'Retry saved shift request'}).click();await expect(page.getByText('Cash shift saved.',{exact:false})).toBeVisible();await expect(page.getByText('Difference: USD -0.10')).toBeVisible();expect(requests).toHaveLength(2);expect(requests[1]).toEqual(requests[0]);
 });
 
@@ -970,6 +978,34 @@ test('an approved agent can inspect assigned stock before sales are enabled', as
   await expect(page.getByRole('combobox', { name: 'Sale site', exact: true })).toHaveValue(siteId);
   await expect(page.getByRole('heading', { name: 'Available inventory' }).locator('..')).toContainText('5');
   expect(writes).toEqual([]);
+});
+
+test('the agent menu lists only selling sections and shows one at a time behind a 390px menu button', async ({ page }) => {
+  await mock(page, async (route, path) => {
+    if (path === '/api/capabilities') { await json(route, { ...capabilities, agentDigitalSales: true, receiptPrinting: true }); return true; }
+    if (path === '/api/staff/session') { await json(route, staff()); return true; }
+    if (path === '/api/staff/inventory') { await json(route, { inventory: [{ agentId: staffId, bundleId: 'flex', quantity: 1 }] }); return true; }
+    if (path === '/api/staff/sales') { await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
+    return false;
+  });
+  await page.setViewportSize({ width: 390, height: 844 }); await openStaff(page);
+  const nav = page.getByRole('navigation', { name: 'Selling' }), sell = page.getByRole('button', { name: 'Confirm demo sale', exact: true });
+  const shifts = page.getByRole('heading', { name: 'Cash shifts and reconciliation', exact: true }), refunds = page.getByRole('heading', { name: 'Cash refunds and voucher voids', exact: true });
+  await expect(sell).toBeVisible(); await expect(shifts).toHaveCount(0); await expect(refunds).toHaveCount(0);
+  await expect(nav).toBeHidden();
+  const menu = page.getByRole('button', { name: 'Menu · Sell', exact: true });
+  await expect(menu).toHaveAttribute('aria-expanded', 'false'); await menu.click(); await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(nav.getByRole('button')).toHaveText(['Sell', 'Payment links', 'Cash shifts', 'Refunds', 'Recent sales', 'Printer']);
+  await expect(nav.getByRole('button', { name: 'Sell', exact: true })).toHaveAttribute('aria-current', 'page');
+  for (const name of ['Overview', 'Bundles', 'Team', 'Routers', 'Sites']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Administration', exact: true })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Cash shifts', exact: true }).click();
+  await expect(nav).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Menu · Cash shifts', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(shifts).toBeVisible(); await expect(sell).toHaveCount(0); await expect(refunds).toHaveCount(0);
+  await openAgentSection(page, 'Refunds');
+  await expect(refunds).toBeVisible(); await expect(shifts).toHaveCount(0); await expect(sell).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 for (const hostname of ['login.pasofi.mobile.onesa.eu', 'wifi.pasofi.mobile.onesa.eu'])
@@ -1026,6 +1062,7 @@ test('a rejected shift close releases the old count before the agent settles a r
     return false;
   });
   await openStaff(page);
+  await openAgentSection(page, 'Cash shifts');
   for (const count of ['1.00','0.50']) {
     await page.getByRole('button',{name:'Count and close'}).click();
     await page.getByLabel('Counted cash').fill(count);
@@ -1058,6 +1095,7 @@ test('an agent can open a refund drawer while sales and all sale locations are p
     return false;
   });
   await openStaff(page);
+  await openAgentSection(page, 'Cash shifts');
   await expect(page.getByRole('button',{name:'Open shift',exact:true})).toBeDisabled();
   await page.getByRole('button',{name:'Open refund shift for Paused site · ZWG'}).click();
   await page.getByLabel('Opening cash float').fill('2.50');

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openAgentSection } from './agent-menu';
 
 // UI contract tests use synthetic staff/API evidence. Only server verification
 // may mark a payment paid or a commission earned; these tests never contact Stripe.
@@ -53,9 +54,18 @@ async function fixture(page: Page, sites = [defaultSite], cashSales = false) {
     return json({ error: 'unexpected_request' }, 500);
   });
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
+  await openPaymentLinks(page);
   if (sites.length === 1) await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeEnabled();
   return { state, calls };
+}
+async function openPaymentLinks(page: Page) {
+  // The section reads its link history each time it opens; wait for that read
+  // so a click cannot land while the form is briefly busy.
+  const listed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/staff/agent-checkouts' && response.request().method() === 'GET');
+  await openAgentSection(page, 'Payment links');
+  await listed;
+  await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refresh card and wallet sales', exact: true })).toBeEnabled();
 }
 const selected = (page: Page) => page.locator('[aria-label="Selected card or wallet sale"]');
 async function create(page: Page) {
@@ -69,21 +79,32 @@ test('multi-site agents choose the location for shifts, cash sales and payment l
   const cash = page.getByRole('combobox', { name: 'Sale site', exact: true });
   const digital = page.getByRole('combobox', { name: 'Digital sale site', exact: true });
   const shift = page.getByRole('combobox', { name: 'Shift site', exact: true });
-  for (const picker of [cash, digital, shift]) {
-    await expect(picker.locator('option')).toHaveCount(3);
-    await expect(picker).toHaveValue('');
-  }
+  const unchosen = async (picker: typeof cash) => { await expect(picker.locator('option')).toHaveCount(3); await expect(picker).toHaveValue(''); };
+  await openAgentSection(page, 'Sell');
+  await unchosen(cash);
   await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
+  await cash.selectOption(goromonzi.id);
+  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
+  await expect(cash).toHaveValue(goromonzi.id);
+  await openAgentSection(page, 'Cash shifts');
+  await unchosen(shift);
   await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check();
   await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
-  for (const picker of [cash, digital, shift]) await picker.selectOption(goromonzi.id);
-  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
+  await shift.selectOption(goromonzi.id);
   await page.getByRole('button', { name: 'Refresh shifts' }).click();
-  for (const picker of [cash, digital, shift]) await expect(picker).toHaveValue(goromonzi.id);
+  await expect(shift).toHaveValue(goromonzi.id);
+  await openPaymentLinks(page);
+  await unchosen(digital);
+  await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
+  await digital.selectOption(goromonzi.id);
+  await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
+  await expect(digital).toHaveValue(goromonzi.id);
   await create(page);
   expect(calls.creates[0].body).toEqual({ siteId: goromonzi.id, bundleId: 'flex' });
   await expect(selected(page)).toContainText('Goromonzi');
+  // The cash sale keeps its chosen site while the agent moves between sections.
+  await openAgentSection(page, 'Sell');
+  await expect(cash).toHaveValue(goromonzi.id);
 });
 
 for (const width of [390, 1280]) test(`agent creates a customer link and QR without charging or adding shift cash at ${width}px`, async ({ page }, info) => {
@@ -101,7 +122,7 @@ for (const width of [390, 1280]) test(`agent creates a customer link and QR with
 });
 
 test('reload recovers the original unclaimed QR with GET and never creates another link', async ({ page }) => {
-  const f = await fixture(page); await create(page); await page.reload();
+  const f = await fixture(page); await create(page); await page.reload(); await openPaymentLinks(page);
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
   expect(f.calls.creates).toHaveLength(1); expect(f.calls.details).toContain(checkoutId);
   expect(f.calls.mutations).toEqual(['/api/staff/agent-checkouts']);
@@ -113,7 +134,7 @@ test('an ambiguous create response keeps its original owner-scoped key across re
   await expect(page.getByText('The link response could not be confirmed.', { exact: false })).toBeVisible();
   const original = f.calls.creates[0];
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toContain(original.key);
-  await page.reload();
+  await page.reload(); await openPaymentLinks(page);
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
   expect(f.calls.creates).toHaveLength(1);
   await page.getByRole('button', { name: 'Retry saved payment link', exact: true }).click();
@@ -152,7 +173,7 @@ test('verified status drives pending, earned, and reversed commission without an
 });
 
 test('pausing new sales retains status recovery and keeps new link creation disabled', async ({ page }) => {
-  const f = await fixture(page); await create(page); f.state.selling = false; await page.reload();
+  const f = await fixture(page); await create(page); f.state.selling = false; await page.reload(); await openPaymentLinks(page);
   await expect(page.getByText('New card and wallet sales are paused.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeDisabled();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
