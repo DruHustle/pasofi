@@ -1,0 +1,70 @@
+# iPhone Wi-Fi flows
+
+An iPhone on PasoFi Wi-Fi uses two separate browsers. Each has its own cookies:
+
+- **The Wi-Fi sign-in window** (Apple's captive sheet). It opens when the phone joins and shows the router's pages.
+- **Safari.**
+
+## Why a bundle can end up "missing"
+
+Seen at G0 on 21 Dec 2026:
+
+1. During the free 5-minute welcome, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
+2. The customer buys or redeems there. Their guest session cookie is saved in Safari.
+3. After the welcome ends, the router's **Reconnect my bundle** opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
+
+Before this change the only way back took eight steps. You closed the window, chose Use Without Internet, opened Safari and went to Usage. Then you tapped Connect to a hotspot, picked the location, tapped Connect to Wi-Fi and tapped Connect now.
+
+## What PasoFi does now
+
+**The router's links name the hotspot.** For a site whose `nasId` is configured, `build-install.mjs` adds the hotspot id to every link from the router into the app. That covers bundles, voucher and reconnect:
+
+- `/connect#bundles?nas=<id>`
+- `/connect#voucher?nas=<id>`
+- `/connect#wifi?reconnect=1&via=<router host>&nas=<id>`
+
+The id travels in the fragment, so it never reaches a server. When the app opens one of these links, `hotspot-hint.ts` does the following:
+
+- It reads the id once and removes it from the address bar.
+- It keeps `{nas, at}` in that browser's `localStorage` for 48 hours.
+- When the router confirms a connection, it updates the hint from the server's session record.
+
+**The id is only a hint, never trusted on its own:**
+
+- It is used only if it names a hotspot in the current `/api/network/sites` list.
+- It is always shown by name before use.
+- It cannot authorize anything. The network service checks every credential request, and the router's RADIUS sign-in binds the credential to the real hotspot.
+- It holds no customer, device address, session or credential.
+- Session secrets stay out of URLs and `localStorage`; see `session.ts`.
+
+**In Safari:**
+
+- **My WiFi** preselects the hotspot, with the note "Chosen from the PasoFi Wi-Fi this phone joined."
+- **Usage**'s button reads **Connect at Lawfield Farm** (the hinted site). One tap runs the same single, bounded automatic sign-in as the router's Reconnect link: it prepares the credential and submits the router form, and Cancel stays available.
+- Without a hint, nothing changes: **Connect to a hotspot** opens My WiFi to choose.
+
+**In the iPhone Wi-Fi window, signed out on My WiFi or Usage:** a card reads "Bought or redeemed in Safari? Reconnect there." It gives three steps and a **Copy link for Safari** button. The copied link is the reconnect link with the router host and hotspot id only. In Safari it signs the phone in automatically, using Safari's own cookie. If the clipboard is blocked, the link is shown for manual copying. Members can still sign in inside the window, as before.
+
+## The customer flow
+
+**Bought or redeemed in Safari, and the welcome time has ended:**
+
+1. In the Wi-Fi window, tap **Reconnect my bundle**, then **Copy link for Safari**.
+2. Tap **Cancel**, then **Use Without Internet**.
+3. In Safari, touch and hold the address bar, then tap **Paste and Go**. PasoFi connects the phone.
+
+Or, with the PasoFi page still open in Safari: open **Usage** and tap **Connect at *site***.
+
+**Signed-in members** can sign in inside the Wi-Fi window and reconnect there. This flow is unchanged.
+
+## Options not chosen
+
+- **A handoff code from Safari into the Wi-Fi window.** It takes more steps, because the customer must leave the window and come back. iOS may close the window when you leave it. It would also give a 30-day session to a window that throws away its cookies. Safari already holds the bundle and can sign the phone in itself.
+- **Detecting the site from the request's address.** Customer traffic leaves each site through Starlink's CGNAT. Those addresses are shared with other subscribers and change, so they cannot identify a PasoFi site.
+
+## Still to check on a real iPhone
+
+- **Router release.** The bundle and voucher links carry the hotspot id only after the next router page release from `build-install.mjs`. Until then, only Reconnect links carry it, and Safari learns the site from them or from a confirmed connection.
+- **The Wi-Fi window itself.** Check that **Copy link for Safari** reaches the clipboard. Check that Cancel → Use Without Internet keeps the phone on PasoFi, and that Paste and Go then reconnects.
+- **Connecting in Safari during welcome time.** RouterOS keeps the welcome login for the phone; the status page's "I already have a bundle" ends it first. Confirm what a bundle sign-in from Safari does while the welcome is still running.
+- **The mobile app.** Its copies of `NetworkAccess.tsx` and `CustomerAccess.tsx` (`pasofi-frontend/mobile`) are unchanged. The app is not a captive window.

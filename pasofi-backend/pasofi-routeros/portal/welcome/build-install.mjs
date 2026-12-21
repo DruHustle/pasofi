@@ -53,14 +53,18 @@ async function renderPages(config) {
   // The reconnect link names the router's sign-in host and, when configured, its
   // PasoFi hotspot id (never a device address), so the customer app picks the
   // matching hotspot without asking, even where sites share one sign-in host.
+  // The bundle and voucher links carry the same id: on an iPhone they open in
+  // Safari, which then knows where this phone joined (see docs/IPHONE_WIFI.md).
+  const nas = config.nasId ? `?nas=${config.nasId}` : '';
   const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin,
-    [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}${config.nasId ? `&amp;nas=${config.nasId}` : ''}` };
+    [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}${config.nasId ? `&amp;nas=${config.nasId}` : ''}`,
+    'connect#bundles"': `connect#bundles${nas}"`, 'connect#voucher"': `connect#voucher${nas}"` };
   // status.js is a static countdown script; status.html passes it the time left.
   for (const name of ['pasofi.css', 'login.html', 'status.html', 'status.js', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.
-    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
+    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu|connect#(?:bundles|voucher)"/g, origin => origins[origin])
       .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`);
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;
