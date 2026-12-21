@@ -89,7 +89,8 @@ export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: Retu
   const percent = snapshot && total > 0n ? Number(BigInt(snapshot.totals.usedBytes) * 1000n / total) / 10 : 0;
   const remainingPercent = total > 0n ? Math.max(0, 100 - percent) : 0;
   const routerAge = snapshot?.lastAccountingAt ? Math.max(0, (Date.parse(snapshot.asOf) - Date.parse(snapshot.lastAccountingAt)) / 1000 + (ageSeconds ?? 0)) : null;
-  const statusText = status === 'upgrade' ? 'Update PasoFi to view these bundles. Your purchases are safe.' : status === 'offline' ? 'Offline · showing the last confirmed balance' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? 'Update delayed · showing the last confirmed balance' : status === 'ready' ? 'Updates automatically every 5 seconds' : 'Checking your data balance…';
+  // Only claim a "last confirmed balance" when one is on screen.
+  const statusText = status === 'upgrade' ? 'Update PasoFi to view these bundles. Your purchases are safe.' : status === 'offline' ? snapshot ? 'Offline · showing the last confirmed balance' : 'Offline · balance not checked yet' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? snapshot ? 'Update delayed · showing the last confirmed balance' : 'Balance check delayed · retrying automatically' : status === 'ready' ? 'Updates automatically every 5 seconds' : 'Checking your data balance…';
   const session = snapshot?.session;
   const connected = fresh && snapshot?.connectivity === 'recent_accounting' && session?.state === 'active' && session.connected && !session.disconnectRequested && !snapshot.hold.active;
   // Bundle validity comes from the entitlement, never the shorter session-grant deadline.
