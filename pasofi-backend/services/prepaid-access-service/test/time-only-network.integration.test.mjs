@@ -128,6 +128,6 @@ test('the versioned ledger route requires its own signed grant scope and keeps a
  assert.equal(Date.parse(grant.deadline)-Date.parse(grant.issuedAt),86400000,'long bundles retain the existing one-day per-session deadline cap');
  process.env.PAMOFI_TIME_ONLY_NETWORK_ENABLED='false';
  assert.equal((await post('/internal/v2/radius/grants',body,'radius:grant:v2')).json().error,'time_only_unavailable');
- const accounting={grantId:grant.grantId,siteId:f.site,nasId:f.nas,generation:grant.generation,sessionId:body.sessionId,kind:'start',upload:'0',download:'0'};
+ const accounting={grantId:grant.grantId,siteId:f.site,nasId:f.nas,generation:grant.generation,sessionId:body.sessionId,kind:'start',clientUpload:'0',clientDownload:'0'};
  const received=await post('/internal/v1/radius/accounting',accounting,'radius:account');assert.equal(received.statusCode,200);assert.deepEqual(received.json(),{state:'active',chargedBytes:'0'});
 });

@@ -8,12 +8,13 @@ import type {AccessContractVersion} from './credentials.js';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
 
 type Attr={value?:unknown};
-type RadiusInput=Record<string,Attr>;
+export type RadiusInput=Record<string,Attr>;
 type Options={pool:Pool;tls:SecureContextOptions;clientFingerprint:string;prepaidUrl:string;networkSecret:string};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const session=/^[A-Za-z0-9._:-]{1,128}$/;
 const maximum=(1n<<64n)-1n;
 class RadiusInvalid extends Error {}
+class LedgerRejectedBody extends Error {}
 function value(body:RadiusInput,name:string):string {
  const attr=body?.[name];
  if(!attr || !Array.isArray(attr.value) || attr.value.length!==1 || (typeof attr.value[0]!=='string' && typeof attr.value[0]!=='number')) throw new RadiusInvalid();
@@ -35,6 +36,17 @@ function parseClass(body:RadiusInput) {
  const parts=decoded.split(':');
  if(parts.length!==3 || (parts[0]!=='pasofi' && parts[0]!=='pamofi') || !uuid.test(parts[1]) || !uuid.test(parts[2])) throw new RadiusInvalid();
  return {grantId:parts[1],generation:parts[2]};
+}
+// RFC 2866: Acct-Input counts octets the NAS received from the customer (their
+// upload) and Acct-Output counts octets it sent to them (their download).
+// RouterOS HotSpot follows the RFC: on 21 Dec 2026 at G0 an App Store download
+// raised /ip hotspot active bytes-out and Acct-Output-Octets together.
+// Gigawords are required on interim/stop so a missing high word cannot
+// silently create free traffic.
+export function accountingOctets(body:RadiusInput,status:string):{upload:bigint;download:bigint} {
+ if(status==='Start')return {upload:0n,download:0n};
+ return {upload:(counter(body,'Acct-Input-Gigawords')<<32n)+counter(body,'Acct-Input-Octets'),
+  download:(counter(body,'Acct-Output-Gigawords')<<32n)+counter(body,'Acct-Output-Octets')};
 }
 export function paidRateReply(policy='5M/15M'):Record<string,string> {
  if(policy==='router-profile')return {};
@@ -93,6 +105,7 @@ export function buildRadiusApp(options:Options) {
   const token=await new SignJWT({scope}).setProtectedHeader({alg:'HS256'}).setIssuer('network').setSubject('network').setAudience('prepaid-access').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(options.networkSecret));
   const res=await fetch(new URL(path,upstream),{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(2000)});
   if(res.status===409) throw new RadiusInvalid();
+  if(res.status===400) throw new LedgerRejectedBody('ledger_rejected_body');
   if(!res.ok) throw new Error('ledger_unavailable');
   return await res.json() as Record<string,unknown>;
  }
@@ -134,11 +147,18 @@ export function buildRadiusApp(options:Options) {
    }
    const sessionId=value(body,'Acct-Session-Id'),grant=parseClass(body);
    if(!session.test(sessionId) || !['Start','Interim-Update','Stop'].includes(status)) throw new RadiusInvalid();
-   // RouterOS describes output as client upload. Gigawords are required on
-   // interim/stop so a missing high word cannot silently create free traffic.
-   const upload=status==='Start'?0n:(counter(body,'Acct-Output-Gigawords')<<32n)+counter(body,'Acct-Output-Octets');
-   const download=status==='Start'?0n:(counter(body,'Acct-Input-Gigawords')<<32n)+counter(body,'Acct-Input-Octets');
-   await ledger('/internal/v1/radius/accounting','radius:account',{...grant,siteId:nas.site_id,nasId:nas.id,sessionId,kind:status==='Start'?'start':status==='Stop'?'stop':'interim',upload:upload.toString(),download:download.toString()});
+   const {upload,download}=accountingOctets(body,status);
+   const event={...grant,siteId:nas.site_id,nasId:nas.id,sessionId,kind:status==='Start'?'start':status==='Stop'?'stop':'interim'};
+   try {
+    await ledger('/internal/v1/radius/accounting','radius:account',{...event,clientUpload:upload.toString(),clientDownload:download.toString()});
+   } catch(error) {
+    // The release deploys network before prepaid-access. A ledger from before
+    // the direction fix strips the unknown client* fields and answers 400, so
+    // send it the reversed upload/download pair it has always stored. Nothing
+    // was recorded by the rejected request.
+    if(!(error instanceof LedgerRejectedBody))throw error;
+    await ledger('/internal/v1/radius/accounting','radius:account',{...event,upload:download.toString(),download:upload.toString()});
+   }
    // rlm_rest treats a successful JSON body as RADIUS attributes. Accounting
    // has no reply attributes, so acknowledge the durable commit with 204.
    return reply.code(204).send();
