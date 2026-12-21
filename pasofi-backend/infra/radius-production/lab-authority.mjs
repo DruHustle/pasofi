@@ -44,8 +44,10 @@ const server=createServer({key:readFileSync('/run/secrets/radius_server_key'),ce
         record({
           result: 'timed-accounting',
           status: payload['Acct-Status-Type']?.value?.[0],
-          inputOctets: Number(payload['Acct-Input-Octets']?.value?.[0]),
-          outputOctets: Number(payload['Acct-Output-Octets']?.value?.[0]),
+          // RFC 2866, as the PasoFi adapter reads it: Acct-Input is the
+          // customer's upload and Acct-Output their download.
+          upload: Number(payload['Acct-Input-Octets']?.value?.[0]),
+          download: Number(payload['Acct-Output-Octets']?.value?.[0]),
         });
       }
       response.writeHead(204);response.end();return;

@@ -131,6 +131,10 @@ for attempt in 1 2; do
 done
 consumed=$(compose exec -T postgres psql -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "SELECT consumed_bytes FROM purchase_entitlements WHERE id='$entitlement'")
 test "$consumed" = 4294967306
+# RFC 2866: Acct-Input (10 octets) is the customer's upload and Acct-Output
+# (one gigaword) their download.
+directions=$(compose exec -T postgres psql -At -U pamofi_prepaid_access -d pamofi_prepaid_access -c "SELECT upload_high||'/'||download_high||'/'||CASE WHEN octet_labels_reversed THEN 'reversed' ELSE 'rfc2866' END FROM access_grants WHERE entitlement_id='$entitlement'")
+test "$directions" = 10/4294967296/rfc2866
 sed 's/Interim-Update/Stop/' "$lab_temp/interim" > "$lab_temp/stop"
 compose exec -T nas-a /opt/bin/radclient -x -t 2 -r 2 radius:1813 acct LAB_ONLY_nas_a_secret_26characters < "$lab_temp/stop" > "$lab_temp/stop-result" 2>&1
 grep -q 'Received Accounting-Response' "$lab_temp/stop-result"

@@ -13,6 +13,13 @@ export function radiusLimit(bytes: bigint): { low: bigint; high: bigint } {
   return { low: bytes % WORD, high: bytes / WORD };
 }
 export type Counters = { upload: bigint; download: bigint };
+/** Grants recorded before the RFC 2866 direction fix keep their original
+ * labels: the upload columns hold the customer's download and vice versa.
+ * Convert customer-direction counters to a row's labels, or back: the swap is
+ * its own inverse. */
+export function rowCounters(counters: Counters, labelsReversed: boolean): Counters {
+  return labelsReversed ? { upload: counters.download, download: counters.upload } : counters;
+}
 export type Observation = { highWater: Counters; additionalBytes: bigint; uncertain: boolean };
 /** A lower observation may be a reset or a reordered packet. Preserve high water
  * and flag uncertainty: never release reserved capacity without evidence. */
