@@ -36,6 +36,26 @@ function invalidDelivery(payload: SalePayload): string | null {
   if (smsDelivery(payload.delivery) && !/^263[0-9]{9}$/.test(normalizedPhone(payload.phone ?? ''))) return 'Enter a valid Zimbabwe number, for example +263 77 123 4567 or 077 123 4567.';
   return null;
 }
+const agentTabLabels = {
+  sell: 'Sell',
+  digital: 'Payment links',
+  shifts: 'Cash shifts',
+  refunds: 'Refunds',
+  sales: 'Recent sales',
+  printer: 'Printer',
+} as const;
+type AgentTab = keyof typeof agentTabLabels;
+const agentTabPurpose: Record<AgentTab, string> = {
+  sell: 'Choose the site you are at, take the exact cash, then give the voucher or activate a printed card.',
+  digital: 'Customers pay by card or wallet on their own phone. Create their payment link here.',
+  shifts: 'Open a cash shift before you take cash, then count and close it at the end of the day.',
+  refunds: 'Ask an administrator to approve a refund for an unused voucher.',
+  sales: 'Your recent sales, with private receipts and delivery status.',
+  printer: 'Set up and test the receipt printer at your site.',
+};
+// These pages show this workspace's own inventory and sales; their Refresh reloads them.
+const agentLoadedPages = new Set<AgentTab>(['sell', 'digital', 'sales']);
+
 export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [sales, setSales] = useState<Sale[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -45,7 +65,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const [receipt, setReceipt] = useState<Receipt | null>(null), [pending, setPending] = useState(false);
   const [cashReference, setCashReference] = useState<CashReference | null>(null);
   const [cardCode, setCardCode] = useState(''), [card, setCard] = useState<(VoucherCard & { code: string }) | null>(null), [scanning, setScanning] = useState(false);
-  const [printerSettingsOpen, setPrinterSettingsOpen] = useState(false);
+  const [tab, setTab] = useState<AgentTab>('sell'), [menuOpen, setMenuOpen] = useState(false);
   const [printVersion, setPrintVersion] = useState(0);
   const [printNotice, setPrintNotice] = useState('');
   const [autoPrinter, setAutoPrinter] = useState<{ siteId: string; printerId: string } | null>(null);
@@ -219,6 +239,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     finally { if (live.current) setBusy(false); }
   }
   function hideReceipt() { ++receiptRequest.current; setReceipt(null); }
+  function openTab(value: AgentTab) { if (value !== tab) { hideReceipt(); setPrintNotice(''); setMessage(''); } setTab(value); setMenuOpen(false); }
   async function loadReceipt(sale: Sale, request: number) {
     const result = await api<{ receipt: Receipt }>(`/api/staff/sales/${sale.id}/receipt`);
     if (result.receipt?.sale.id !== sale.id) throw new Error('receipt_unavailable');
@@ -278,9 +299,24 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     && !!receipt.voucher.code && receipt.sale.payment?.method === 'cash'
     && receipt.sale.payment.evidence === 'agent_attestation' && !!receipt.sale.payment.confirmedAt
     && receipt.sale.payment.receivedMinor === receipt.sale.priceMinor && receipt.sale.payment.currency === receipt.sale.currency;
-  return <div className="agent-workspace"><div className="workspace-section-head"><div><h3>Your sites and sales</h3><p>You can sell at any active site: choose the site you are at for each shift and sale. Open a cash shift before receiving cash; use a customer payment link for card and wallet sales below.</p></div><button className="secondary" disabled={busy} onClick={load}>Refresh inventory and sales</button></div>
+  const tabAvailable = (value: AgentTab) => value === 'digital' ? capabilities?.agentCheckoutRecovery === true || capabilities?.agentDigitalSales === true
+    : value === 'printer' ? !!capabilities?.receiptPrinting : true;
+  const tabs = (Object.keys(agentTabLabels) as AgentTab[]).filter(tabAvailable);
+  return <div className="agent-workspace"><div className="admin-layout">
+    <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="agent-nav" onClick={() => setMenuOpen(open => !open)}>
+      <span aria-hidden="true">☰</span> Menu · {agentTabLabels[tab]}
+    </button>
+    <nav id="agent-nav" className={`admin-nav${menuOpen ? ' open' : ''}`} aria-labelledby="agent-nav-title">
+      <h3 className="admin-nav-title" id="agent-nav-title">Selling</h3>
+      <div className="admin-nav-group"><div className="admin-nav-items">{tabs.map(value => <button key={value} type="button"
+        className={tab === value ? 'selected' : ''} aria-current={tab === value ? 'page' : undefined}
+        onClick={() => openTab(value)}>{agentTabLabels[value]}</button>)}</div></div>
+    </nav>
+    <div className="admin-panel">
+    <header className="admin-page-head"><div><h3>{agentTabLabels[tab]}</h3><p>{agentTabPurpose[tab]}</p></div>
+      {agentLoadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh inventory and sales" onClick={load}>Refresh</button>}</header>
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
-    {loaded && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
+    {loaded && tab === 'sell' && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
       {!capabilities?.staffSales && <p className="notice">Voucher sales are not enabled in this environment.</p>}
       {!!capabilities?.staffSales && !pending && !siteCashApproved && <p className="notice">
         {siteId ? 'Cash sales are paused at this location. Choose an approved selling location.' : 'Choose the location where you’re selling.'}
@@ -325,9 +361,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference) || (delivery === 'card' && !cardReady)))}>{pending ? 'Retry saved sale safely' : capabilities?.demo ? 'Confirm demo sale' : delivery === 'card' ? 'Confirm cash and activate card' : 'Confirm cash and issue voucher'}</button>
       </form>
     </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{planName(item.bundleId)}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
-    {loaded && <AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} />}
-    <CashShifts staff={staff} selling={!!capabilities?.staffSales} />
-    <CashRefunds staff={staff} />
+    {/* These sections stay loaded while hidden, so a half-filled shift, refund or
+        payment link form is still there when the agent comes back to it. */}
+    {loaded && <div hidden={tab !== 'digital'}><AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} /></div>}
+    <div hidden={tab !== 'shifts'}><CashShifts staff={staff} selling={!!capabilities?.staffSales} /></div>
+    <div hidden={tab !== 'refunds'}><CashRefunds staff={staff} /></div>
     {printNotice && <p className="feedback" role="status">{printNotice}</p>}
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Private customer receipt</h3><button className="secondary" onClick={() => { hideReceipt(); setPrintNotice(''); }}>Hide receipt</button></div>
@@ -349,15 +387,15 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         receipt={receipt} staff={staff} verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />}
     </section>}
-    {loaded && capabilities?.receiptPrinting && <details className="workspace-card printer-settings" onToggle={event => setPrinterSettingsOpen(event.currentTarget.open)}>
-      <summary>Printer settings</summary>
-      {printerSettingsOpen && <PrinterCenter staff={staff} sites={sites} preferredSiteId={receipt?.sale.siteId ?? siteId}
+    {loaded && tab === 'printer' && capabilities?.receiptPrinting && <div className="printer-settings">
+      <PrinterCenter staff={staff} sites={sites} preferredSiteId={receipt?.sale.siteId ?? siteId}
         verify={verify} refreshVersion={printVersion} onChanged={printChanged}
-        nativeEnabled={nativeReceiptRoute(capabilities)} />}
-    </details>}
-    <section className="workspace-card"><h3>Recent sales</h3>{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery === 'card' ? 'printed card' : sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>
+        nativeEnabled={nativeReceiptRoute(capabilities)} />
+    </div>}
+    {tab === 'sales' && <section className="workspace-card">{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery === 'card' ? 'printed card' : sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>}
     {scanning && <CardScanner onCode={code => { setScanning(false); setCardCode(formatVoucherCode(code)); void lookupCard(code); }}
       onClose={problem => { setScanning(false); if (problem) setMessage(problem); }} />}
     {deliverySale && <DeliveryStatus key={deliverySale.id} staff={staff} sale={deliverySale} enabled={!!capabilities?.deliverySms} close={() => setDeliverySale(null)} />}
-  </div>;
+    </div>
+  </div></div>;
 }
