@@ -361,9 +361,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference) || (delivery === 'card' && !cardReady)))}>{pending ? 'Retry saved sale safely' : capabilities?.demo ? 'Confirm demo sale' : delivery === 'card' ? 'Confirm cash and activate card' : 'Confirm cash and issue voucher'}</button>
       </form>
     </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{planName(item.bundleId)}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
-    {loaded && tab === 'digital' && <AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} />}
-    {tab === 'shifts' && <CashShifts staff={staff} selling={!!capabilities?.staffSales} />}
-    {tab === 'refunds' && <CashRefunds staff={staff} />}
+    {/* These sections stay loaded while hidden, so a half-filled shift, refund or
+        payment link form is still there when the agent comes back to it. */}
+    {loaded && <div hidden={tab !== 'digital'}><AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} /></div>}
+    <div hidden={tab !== 'shifts'}><CashShifts staff={staff} selling={!!capabilities?.staffSales} /></div>
+    <div hidden={tab !== 'refunds'}><CashRefunds staff={staff} /></div>
     {printNotice && <p className="feedback" role="status">{printNotice}</p>}
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Private customer receipt</h3><button className="secondary" onClick={() => { hideReceipt(); setPrintNotice(''); }}>Hide receipt</button></div>
@@ -385,11 +387,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         receipt={receipt} staff={staff} verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />}
     </section>}
-    {loaded && tab === 'printer' && capabilities?.receiptPrinting && <section className="workspace-card printer-settings">
+    {loaded && tab === 'printer' && capabilities?.receiptPrinting && <div className="printer-settings">
       <PrinterCenter staff={staff} sites={sites} preferredSiteId={receipt?.sale.siteId ?? siteId}
         verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />
-    </section>}
+    </div>}
     {tab === 'sales' && <section className="workspace-card">{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery === 'card' ? 'printed card' : sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>}
     {scanning && <CardScanner onCode={code => { setScanning(false); setCardCode(formatVoucherCode(code)); void lookupCard(code); }}
       onClose={problem => { setScanning(false); if (problem) setMessage(problem); }} />}

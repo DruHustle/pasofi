@@ -59,11 +59,9 @@ async function fixture(page: Page, sites = [defaultSite], cashSales = false) {
   return { state, calls };
 }
 async function openPaymentLinks(page: Page) {
-  // The section reads its link history each time it opens; wait for that read
-  // so a click cannot land while the form is briefly busy.
-  const listed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/staff/agent-checkouts' && response.request().method() === 'GET');
+  // The section stays loaded while hidden; its own Refresh is enabled once its
+  // history read has finished, so a click cannot land while the form is busy.
   await openAgentSection(page, 'Payment links');
-  await listed;
   await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh card and wallet sales', exact: true })).toBeEnabled();
 }
