@@ -995,7 +995,7 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
   });
   await openCustomer(page);
   await expect(page.getByRole('combobox', { name: /location|Hotspot site/ })).toHaveCount(0);
-  await expect(page.getByRole('list', { name: 'How to connect' })).toContainText('If your iPhone asks about iCloud Private Relay, tap Use Without Private Relay.');
+  await expect(page.getByRole('list', { name: 'How to connect' })).toContainText('On an iPhone, also turn off Limit IP Address Tracking for that network in Settings › Wi-Fi › ⓘ, or tap Use Without Private Relay if asked.');
   await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click();
   await expect(page.getByLabel('Hotspot username', { exact: true })).not.toBeVisible();
   await expect(page.getByLabel('Hotspot password', { exact: true })).not.toBeVisible();

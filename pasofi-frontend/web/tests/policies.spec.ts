@@ -102,9 +102,9 @@ test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page 
   await expect(page.getByText('Policy and iPhone Wi-Fi answers are available below.', { exact: true })).toBeVisible();
   const faq = page.locator('.pf-faq');
   await page.getByLabel('Find a quick answer').fill('private relay');
-  await faq.getByText('My iPhone says PasoFi isn’t compatible with iCloud Private Relay. What do I do?', { exact: true }).click();
-  await expect(faq.getByText('Tap Use Without Private Relay. This turns Private Relay off for PasoFi only', { exact: false })).toBeVisible();
-  await expect(faq.getByText('turn off Limit IP Address Tracking', { exact: false })).toBeVisible();
+  await faq.getByText('Connect now does not open on my iPhone, or it mentions iCloud Private Relay. What do I do?', { exact: true }).click();
+  await expect(faq.getByText('Turn off Private Relay for PasoFi: open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking', { exact: false })).toBeVisible();
+  await expect(faq.getByText('tap Use Without Private Relay, which does the same', { exact: false })).toBeVisible();
   await page.getByLabel('Find a quick answer').fill('forget');
   await faq.getByText('My welcome time ended and my iPhone says it is not connected. What do I do?', { exact: true }).click();
   await expect(faq.getByText('tap Forget This Network, then join PasoFi again', { exact: false })).toBeVisible();
