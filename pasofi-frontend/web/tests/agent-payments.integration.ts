@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openAgentSection} from './agent-menu';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
@@ -94,7 +95,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   await login(adminPage,admin,baseURL!);await expect(adminPage.getByRole('heading',{name:'Administration',exact:true})).toBeVisible();
   const allocation=await adminPage.request.post(new URL('/api/admin/inventory/allocations',baseURL).href,{headers:{origin:baseURL!,'Idempotency-Key':randomUUID()},data:{agentId:agent.staffId,siteId:site,bundleId:'flex',quantity:3,reason:'Owned isolated digital payment browser fixture'}});
   expect(allocation.status()).toBe(201);
-  await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Your sites and sales'})).toBeVisible();
+  await login(agentPage,agent,baseURL!);await expect(agentPage.locator('.admin-page-head h3')).toHaveText('Sell');await openAgentSection(agentPage,'Payment links');
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
   // A syntactically valid but unowned reference must still be refused.
   const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
@@ -114,7 +115,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
      const response=await created;expect(response.status()).toBe(201);const body=await response.json();checkoutId=body.checkout.id;
      const link=await agentPage.getByLabel('Customer payment link',{exact:true}).inputValue();expect(link).toBe(body.handoff.url);
      // The link survives an agent-page reload without issuing a second sale.
-     await agentPage.reload();await expect(agentPage.getByLabel('Customer payment link',{exact:true})).toHaveValue(link);
+     await agentPage.reload();await openAgentSection(agentPage,'Payment links');await expect(agentPage.getByLabel('Customer payment link',{exact:true})).toHaveValue(link);
      await page.goto(link);
      await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toHaveValue('flex');
      await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeDisabled();
