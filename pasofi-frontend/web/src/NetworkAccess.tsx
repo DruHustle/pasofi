@@ -199,7 +199,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }, [credentials, canShowCredentials]);
   return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="secondary" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Connection status not verified' : usage?.hold.active ? 'Connection needs review' : !session ? 'No active hotspot session' : session.disconnectRequested ? 'Disconnect awaiting confirmation' : connected ? 'Connected · recent router report' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Router report delayed · connection not verified' : 'Sign-in pending · not confirmed connected'}</p>
-    {!session && capabilities.networkAccess && <ol className="customer-connection-guide" aria-label="How to connect"><li>Join the Wi-Fi network named by your local agent.</li><li>Prepare your sign-in below, then finish on the registered hotspot page.</li><li>Return to My WiFi to check the connection status.</li></ol>}
+    {!session && capabilities.networkAccess && <ol className="customer-connection-guide" aria-label="How to connect"><li>Join the Wi-Fi network named by your local agent. If your iPhone asks about iCloud Private Relay, tap Use Without Private Relay.</li><li>Prepare your sign-in below, then finish on the registered hotspot page.</li><li>Return to My WiFi to check the connection status.</li></ol>}
     {session && <p>Usage recorded for this connection: {dataAmount(session.chargedBytes)} · This connection is scheduled to end by {localDate(session.deadline)}. Check the balance above for your remaining data.</p>}
     {capabilities.networkAccess && fresh && noDataRemaining && !session && !usage?.hold.active && <p className="notice" role="status">{usage?.contractVersion === 2 ? 'Your account has no usable bundle for a new hotspot connection.' : 'Your account has no remaining data for a new hotspot connection.'} Check your bundles and their validity.</p>}
     {message && <p className="feedback" role="status">{message}</p>}
@@ -223,6 +223,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           <input type="hidden" name="password" value={credentials.password} />
           <button className="primary" type="submit">Connect now →</button>
         </form>
+        {/* With Private Relay on, Safari resolves the router-only sign-in name through Apple and the step fails. */}
+        <p className="network-iphone-hint">On an iPhone, if Connect now does not open, open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.</p>
       </> : <p>This location needs a manual sign-in. Open the connection details below to continue.</p>}
       <p>Sign-in expires at {localDate(credentials.expiresAt)}. Your connection is confirmed only after a recent router report appears above.</p>
       <details><summary>Manual connection details</summary>
