@@ -424,3 +424,45 @@ test('queued data keeps the full percentage inside the ring and leads to hotspot
   await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
   expect(prepares).toBe(0);
 });
+
+test('an unconfirmed balance is never called confirmed and My WiFi explains why connecting waits', async ({ page }) => {
+  let available = false, prepares = 0;
+  await mock(page, async (route, path) => {
+    if (path === '/api/capabilities') { await json(route, { demo: true, networkAccess: true }); return true; }
+    if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
+    if (path === '/api/usage') { await json(route, available ? usageSnapshot('0') : { error: 'usage_unavailable' }, available ? 200 : 503); return true; }
+    if (path === '/api/network/credentials') { prepares++; return false; }
+    return false;
+  });
+  await page.goto('/'); await page.goto('/#wifi');
+  const hint = page.getByText('Your balance and connection could not be confirmed just now.', { exact: false });
+  const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await expect(hint).toBeVisible();
+  await expect(connect).toBeDisabled();
+  await page.getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(page.getByText('Balance check delayed · retrying automatically', { exact: true })).toBeVisible();
+  await expect(page.getByText('showing the last confirmed balance', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Wi-Fi', exact: true }).click();
+  available = true;
+  await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+  await expect(hint).toHaveCount(0);
+  await expect(connect).toBeEnabled();
+  expect(prepares).toBe(0);
+});
+
+test('My WiFi without a usable bundle leads to bundles instead of a disabled dead end', async ({ page }) => {
+  await mock(page, async (route, path) => {
+    if (path === '/api/capabilities') { await json(route, { demo: true, networkAccess: true }); return true; }
+    if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
+    if (path === '/api/usage') { await json(route, usageSnapshot('5000000000')); return true; }
+    return false;
+  });
+  await open(page);
+  await expect(page.getByText('Your account has no remaining data for a new hotspot connection.', { exact: false })).toBeVisible();
+  // The balance card already offers to buy on Usage; only My WiFi needs its own way forward.
+  await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Wi-Fi', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
+  await expect(page).toHaveURL(/#bundles$/);
+});

@@ -685,7 +685,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </li>)}</ul>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} reconnect={reconnect} onReconnectHandled={onReconnectHandled} />;
+  // My WiFi shows no balance card, so its connection panel carries the balance state and the way to buy.
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={tab === 'wifi' ? buyData : undefined} reconnect={reconnect} onReconnectHandled={onReconnectHandled} />;
   // The phone's Wi-Fi sign-in window can drop its cookies when it closes.
   const captiveWindow = !loading && (!owner || guestSession) && !memberSignInRequired && (tab === 'voucher' || tab === 'purchase' || tab === 'receipt') && captiveBrowser();
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy || loading} data-screen={tab}>
