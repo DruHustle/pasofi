@@ -53,6 +53,8 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 2. Tap **Cancel**, then **Use Without Internet**.
 3. In Safari, touch and hold the address bar, then tap **Paste and Go**. PasoFi connects the phone.
 
+iOS remembers **Use Without Internet**: it switches off **Auto-Login** for PasoFi, so the Wi-Fi window no longer opens by itself on later visits. Joining still works. The customer opens PasoFi in Safari, or taps **Open Portal Page** in Settings › Wi-Fi › PasoFi, where they can also switch Auto-Login back on. Seen on a real iPhone at Kuwadzana on 22 December 2026.
+
 Or, with the PasoFi page still open in Safari: open **Usage** and tap **Connect at *site***.
 
 **Signed-in members** can sign in inside the Wi-Fi window and reconnect there. This flow is unchanged.

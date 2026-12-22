@@ -22,7 +22,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const [localMessage, setMessage] = useState('');
   // A failed sign-in return can arrive while the app is still starting. It stays
   // until the customer acts, not until the service check that is under way ends.
-  const [signInMessage, setSignInMessage] = useState('');
+  const [signInMessage, setSignInMessage] = useState(''), [failedReturns, setFailedReturns] = useState(0);
   // A recheck may keep only an account this screen has already shown. Opening
   // the account while one is running waits for its answer.
   const confirmed = useRef(false);
@@ -43,7 +43,9 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     let mounted=true;
     const listener=watchNativeReturn(destination=>{
       if(mounted){setSignInMessage('');setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
-    },reason=>{if(mounted)setSignInMessage(reason==='staff'
+    },reason=>{if(!mounted)return;
+      // Start the sign-in screen afresh, without its earlier "complete sign-in in your browser".
+      setFailedReturns(n=>n+1);setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
         ? 'You already have a PasoFi account, so the purchases in this app were not added to it. They are still here. To open your account, save the recovery details in Account, sign out of this app, then sign in.'
@@ -103,10 +105,10 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         {!accountDisabled && <button className="secondary" onClick={retryService}>Retry service connection</button>}
       </div>
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
-      : message && <div className="mobile-notice"><div><p role="status">{message}</p><button className="mobile-primary" onClick={retryService}>Retry service connection</button>{!loading && !capabilities && webAccountEntry}</div></div>}
+      : message && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Retry service connection</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
     {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{screen === 'onesa' ? nativeReturnReady
-      ? <OnesaSignIn key={signUp ? 'sign-up' : 'sign-in'} signUp={signUp} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
+      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing the secure sign-in return…</p>
       : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} close={close} recovered={() => setScreen('recover')} authEntry={authEntry} /> : screen === 'recover' ? <Recovery close={() => setScreen('account')} recovered={() => setScreen('account')} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">

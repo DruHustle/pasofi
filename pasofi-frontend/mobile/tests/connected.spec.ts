@@ -326,6 +326,24 @@ test('mobile private receipts lead to history when cash purchases are paused', a
   expect(writes).toEqual([]);
 });
 
+test('mobile shows a refused voucher as a problem', async ({ page, configuredBaseURL }) => {
+  await mock(page, async (_route, path, _method, reply) => {
+    if (path !== '/api/vouchers/redeem') return false;
+    await reply({ error: 'card_not_activated' }, 409);
+    return true;
+  });
+  await open(page, configuredBaseURL);
+  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789');
+  await page.setViewportSize({ width: 360, height: 420 });
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  const refused = page.getByText('This card isn’t active yet.', { exact: false });
+  await expect(refused).toHaveClass(/feedback-problem/);
+  // The button is far below the message on a phone: the customer must still see why it failed.
+  await expect(refused).toBeInViewport({ ratio: 1 });
+});
+
 test('mobile keeps a replayed redemption confirmed while bundle history recovers', async ({ page, configuredBaseURL }) => {
   let redemptionCalls = 0, failBundleRead = true;
   await mock(page, async (_route, path, _method, reply) => {
@@ -346,7 +364,9 @@ test('mobile keeps a replayed redemption confirmed while bundle history recovers
   await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
-  await expect(page.getByText('This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
+  const confirmed = page.getByText('This voucher was already redeemed into your account.', { exact: true });
+  await expect(confirmed).toBeVisible();
+  await expect(confirmed).not.toHaveClass(/feedback-problem/);
   failBundleRead = false;
   await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();

@@ -34,3 +34,8 @@ test('the iOS privacy manifest declares what the account keeps and no tracking',
   assert.deepEqual(types.sort(), ['EmailAddress', 'PhoneNumber', 'PurchaseHistory', 'UserID']);
   assert.doesNotMatch(manifest, /<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<true\/>/);
 });
+
+test('iOS names the app PasoFi in its own prompts, such as the sign-in one', () => {
+  const plist = read('ios/App/App/Info.plist');
+  for (const key of ['CFBundleName', 'CFBundleDisplayName']) assert.match(plist, new RegExp(`<key>${key}</key>\\s*<string>PasoFi</string>`));
+});

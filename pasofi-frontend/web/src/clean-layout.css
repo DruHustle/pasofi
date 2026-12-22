@@ -163,6 +163,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .customer-workspace,.pf-app .customer-workspace :is(button,input,select,textarea){font-family:var(--pf-font)}
 /* Forms never show the browser's default fieldset frame. */
 .pf-app .customer-workspace fieldset{border:0;padding:0;margin:0;min-width:0}
+.pf-app .customer-workspace fieldset + .primary{margin-top:16px}
 /* Readable hero and shortcut text on phones (nothing under 12px). */
 @media (max-width:599px){
   .pf-app .pasofi-home-kicker{font-size:11px;letter-spacing:.08em}
