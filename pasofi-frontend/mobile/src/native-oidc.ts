@@ -7,7 +7,7 @@ export const callback = 'com.onesa.pasofi.identity://login/callback';
 export const verifiedCallback = 'https://pasofi.mobile.onesa.eu/native/onesa-callback.html';
 export const flowKey = 'pasofi-native-oidc-v1';
 const signInLifetimeMs = 15 * 60 * 1000;
-export type NativeRegistration = { issuer: string; audience: string; ios: string | null; android: string | null; connection?: string; verifiedCallback?: string; renewal?: boolean };
+export type NativeRegistration = { issuer: string; audience: string; ios: string | null; android: string | null; connection?: string; verifiedCallback?: string; renewal?: boolean; claimGuest?: boolean };
 // PasoFi's own customer login is named explicitly, so the sign-in page never
 // offers another product's login.
 const connectionName = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,126}[A-Za-z0-9])?$/;
@@ -21,6 +21,8 @@ type Flow = {
   clientId: string;
   issuer: string;
   callback?: string;
+  // The guest whose purchases the customer chose to keep.
+  guest?: string;
 };
 const destinations = new Set<CustomerTab>([
   'access',
@@ -82,7 +84,7 @@ export async function startNativeSignIn(
   // uses the same return while this install is not verified for the site. The
   // verified HTTPS return stays for routes that leave the app (system browser,
   // verified Android App Links).
-  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean } = {},
+  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean; guest?: string } = {},
 ) {
   if (!destinations.has(destination)) throw Error('Invalid customer destination');
   const client = await publicClient(registration, platform, options.transport);
@@ -95,6 +97,7 @@ export async function startNativeSignIn(
     clientId: registration[platform]!,
     issuer: registration.issuer,
     callback: !options.appSession && registration.verifiedCallback === verifiedCallback ? verifiedCallback : callback,
+    ...(options.guest && registration.claimGuest === true ? { guest: options.guest } : {}),
   };
   const url = oidc.buildAuthorizationUrl(client, {
     redirect_uri: flow.callback!,
@@ -158,7 +161,7 @@ export async function finishNativeSignIn(
   platform: Platform,
   value: string,
   storage: Storage,
-  establish: (accessToken: string, platform: Platform, refreshToken?: string) => Promise<void>,
+  establish: (accessToken: string, platform: Platform, refreshToken?: string, guest?: string) => Promise<void>,
   transport?: oidc.CustomFetch,
 ) {
   if (!isNativeCallback(value)) throw Error('Wrong return address');
@@ -184,6 +187,6 @@ export async function finishNativeSignIn(
     idTokenExpected: true,
   });
   if (tokens.token_type.toLowerCase() !== 'bearer') throw Error('Unexpected token type');
-  await establish(tokens.access_token, platform, registration.renewal === true ? tokens.refresh_token : undefined);
+  await establish(tokens.access_token, platform, registration.renewal === true ? tokens.refresh_token : undefined, flow.guest);
   return destination;
 }

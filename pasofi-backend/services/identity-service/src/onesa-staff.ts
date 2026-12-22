@@ -335,6 +335,9 @@ export class OnesaStaff {
       const now = Math.floor(Date.now() / 1000);
       const { payload } = await jwtVerify(token, this.verificationKeys, { algorithms: ['RS256'],
         issuer: this.config.issuer, audience: managed.audience, requiredClaims: ['sub','exp','iat'], maxTokenAge: '300s',
+        // A token checked in the second it was issued must not fail, and end a
+        // valid session, because this server's clock is slightly behind.
+        clockTolerance: 5,
       }).catch(() => { throw denied(); });
       const stable = payload[ns + 'user_id'], products = payload[ns + 'products'], roles = payload[ns + 'roles'];
       if (typeof stable !== 'string' || !uuid.test(stable) || typeof payload.sub !== 'string' || !payload.sub || !Number.isSafeInteger(payload.iat) || !payload.iat ||

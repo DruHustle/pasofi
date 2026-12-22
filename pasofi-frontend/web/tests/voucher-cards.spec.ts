@@ -179,5 +179,8 @@ test('a customer who scans a card before paying is told to ask the agent to acti
   });
   await page.goto(`/connect#voucher?code=${code}`);
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('This card isn’t active yet. Pay a PasoFi agent and ask them to scan it', { exact: false })).toBeVisible();
+  const refused = page.getByText('This card isn’t active yet. Pay a PasoFi agent and ask them to scan it', { exact: false });
+  await expect(refused).toBeVisible();
+  // A refusal must not look like a success.
+  await expect(refused).toHaveClass(/feedback-problem/);
 });

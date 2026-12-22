@@ -1,5 +1,5 @@
 /* Independent customer UI; the native build maintains its own copy. */
-.customer-workspace{--customer-forest:#103c35;--customer-mint:#c7f5b5;--customer-muted:#5c716a;--customer-line:#dae3da;--customer-wash:#f8f9f5;width:100%;max-width:1120px;margin:0 auto;padding:0;border:0;border-radius:0;background:transparent;color:var(--customer-forest);font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.5}
+.customer-workspace{--customer-forest:#103c35;--customer-mint:#c7f5b5;--customer-muted:#5c716a;--customer-line:#dae3da;--customer-wash:#f8f9f5;width:100%;max-width:1120px;margin:0 auto;padding:0;border:0;border-radius:0;background:transparent;color:var(--customer-forest);font-family:var(--pf-font,Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif);line-height:1.5}
 .customer-workspace *,.customer-workspace *::before,.customer-workspace *::after{box-sizing:border-box}
 .customer-workspace button,.customer-workspace input,.customer-workspace select{font-family:inherit}
 .customer-workspace button{touch-action:manipulation}
@@ -30,6 +30,7 @@
 .customer-workspace .customer-section-tabs button{flex-shrink:0;min-height:44px;border:1px solid transparent;padding:10px 15px;border-radius:30px;color:#5c716a;background:transparent;font-size:12px;font-weight:600}
 .customer-workspace .customer-section-tabs button.selected{background:var(--customer-forest);color:#fff}
 .customer-workspace .notice,.customer-workspace .feedback{font-size:13px;line-height:1.7;padding:15px 18px;border-radius:12px;border:1px solid #cee4da;background:#edf7f2;color:#28554a;margin:0 0 20px;overflow-wrap:anywhere}
+.customer-workspace .feedback.feedback-problem{scroll-margin:150px 0 110px;color:#624715;background:#fff1d5;border-color:#e6ce9c}
 .customer-workspace .customer-demo-notice{background:#fff7e6;border-color:#f3dfaf;color:#69501a;font-size:12px}
 .customer-workspace .customer-session-notice{font-size:12px}
 .customer-workspace .customer-session-notice .text-button{display:inline;min-height:0;padding:0;text-decoration:underline}
@@ -146,6 +147,7 @@
 .customer-workspace .pairing-card>span{color:#a9cdbd;font-size:9px;letter-spacing:1.6px}
 .customer-workspace .pairing-card>strong{font-size:34px;color:#fff;letter-spacing:5px;line-height:1.4}
 .customer-workspace .pairing-card>small{color:#c6ddcf;font-size:11px}
+.customer-workspace .pairing-card>p{color:#d7e8df;font-size:12px;line-height:1.5;margin:0}
 .customer-workspace .customer-history-summary{display:flex;align-items:flex-start;gap:16px;margin:2px 0 25px}
 .customer-workspace .customer-history-summary h3{font-size:16px;margin:0 0 5px}
 .customer-workspace .customer-history-summary p{font-size:12px;margin:0;max-width:630px}

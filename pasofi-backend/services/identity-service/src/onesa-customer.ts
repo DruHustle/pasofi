@@ -155,11 +155,17 @@ export class OnesaCustomer extends OnesaStaff {
       returnTo: customerReturnTo(result.rows[0].return_to, callback.href === this.hotspotCallback?.href),
     };
   }
-  async nativeSession(db: pg.Pool, access: string, platform: 'ios' | 'android', existingToken?: string, refresh?: string) {
+  async nativeSession(db: pg.Pool, access: string, platform: 'ios' | 'android', existingToken?: string, refresh?: string, claimGuest = false) {
     const id = this.nativeClient(platform);
     if (!this.config.managed || !id) throw new OnesaError(503,'onesa_unavailable');
     const identity = await this.signedInIdentity(access, id);
     this.assertSignIn(identity, id);
+    // The app asked to keep its own guest purchases. Only the guest session the
+    // app presents can be claimed, under the same rules as in the browser.
+    if (claimGuest) {
+      if (!isOpaque(existingToken)) throw new OnesaError(409,'guest_session_changed');
+      return this.saveCustomer(db, access, identity, undefined, refresh, opaqueHash(existingToken));
+    }
     return this.saveCustomer(db, access, identity, existingToken, refresh);
   }
   private async saveCustomer(db: pg.Pool, access: string, identity: Admin, existingToken?: string, refresh?: string, guestHash?: Buffer | null) {
@@ -468,7 +474,7 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
     const hotspotOrigin = pool && onesa?.hotspotCallback?.origin;
     return { origin, handoff: Boolean(origin), ...(origin && onesa?.signupEnabled ? { signup: true } : {}),
       ...(hotspotOrigin ? { hotspotOrigin } : {}), ...(origin && managed ? { native: {
-      issuer: onesa.config.issuer, audience: managed.audience, ios: onesa.nativeClient('ios'), android: onesa.nativeClient('android'),
+      issuer: onesa.config.issuer, audience: managed.audience, ios: onesa.nativeClient('ios'), android: onesa.nativeClient('android'), claimGuest: true,
       ...(managed.customer ? { connection: managed.customer.connection } : {}),
       ...(managed.renewal ? { renewal: true } : {}),
       ...(onesa.verifiedNativeCallback ? {
@@ -477,19 +483,19 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
       } : {}),
     } } : {}) };
   });
-  app.post<{Body:{accessToken:string;platform:'ios'|'android';refreshToken?:string}}>('/v1/onesa/native-session', {
+  app.post<{Body:{accessToken:string;platform:'ios'|'android';refreshToken?:string;claimGuest?:boolean}}>('/v1/onesa/native-session', {
     // Counted per presented access token; phones at one site share an address.
     preValidation:siteRateLimit(app,{max:20,ceiling:SITE_CEILING,key:request=>credentialKey('native',bodyField(request,'accessToken'))}), schema:{body:{type:'object',additionalProperties:false,
       required:['accessToken','platform'],properties:{
         platform:{enum:['ios','android']},accessToken:{type:'string',minLength:100,maxLength:12000},
-        refreshToken:{type:'string',minLength:1,maxLength:3000},
+        refreshToken:{type:'string',minLength:1,maxLength:3000},claimGuest:{type:'boolean'},
       }}},
   }, async (request,reply)=>{
     reply.header('Cache-Control','no-store');
     if (!pool || !onesa?.config.managed) return reply.code(503).send({error:'onesa_unavailable'});
     if (request.headers.origin !== onesa.config.callback.origin) return reply.code(403).send({error:'origin_rejected'});
     try {
-      const issued = await onesa.nativeSession(pool, request.body.accessToken, request.body.platform, request.cookies[sessionCookie], request.body.refreshToken);
+      const issued = await onesa.nativeSession(pool, request.body.accessToken, request.body.platform, request.cookies[sessionCookie], request.body.refreshToken, request.body.claimGuest === true);
       reply.setCookie(sessionCookie, issued.session, {...attributes,maxAge:issued.maxAge});
       return {customerId:issued.customerId};
     } catch(error) { return reply.code(error instanceof OnesaError ? error.status : 503).send({error:error instanceof OnesaError ? error.code : 'onesa_unavailable'}); }

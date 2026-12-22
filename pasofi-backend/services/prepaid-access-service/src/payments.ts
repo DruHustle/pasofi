@@ -83,9 +83,13 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
  let initiated:Awaited<ReturnType<Adapter['initiate']>>;
  try{initiated=await adapter.initiate({attemptId:attempt.row.id,orderId,customerId,siteId,amountMinor:attempt.order.price_minor,currency:attempt.order.currency,methodCode,eligibility});}
  catch{initiated={state:'unknown'};}
+ // An earlier request for this attempt may still have reached the provider. An
+ // agent sale stays reserved too: failing it would close the agent's link, while
+ // the same attempt can be retried and is settled below once its quote ends.
+ if(initiated.state==='not_created'&&(!attempt.created||attempt.attribution))initiated={state:'unknown'};
  try {
-  if(initiated.state==='failed'&&initiated.failure){
-   const failure=initiated.failure;
+  if(initiated.state==='not_created'||(initiated.state==='failed'&&initiated.failure)){
+   const failure=initiated.state==='failed'?initiated.failure:undefined;
    return await tx(pool,async client=>{
     // Serialize the terminal decision against replay authorization and stock
     // reservation. Only our new, never-overlapped request is conclusive.
@@ -95,7 +99,7 @@ export async function beginProviderPayment(pool:Pool,customerId:string,orderId:s
      rejected=!!(await client.query(`UPDATE provider_payment_attempts SET state='failed',initiation_failure_code=$2,
        initiation_provider_request_id=$3,updated_at=now()
       WHERE id=$1 AND state='initiating' AND provider_reference IS NULL RETURNING id`,
-      [attempt.row.id,failure.code,failure.providerRequestId])).rowCount;
+      [attempt.row.id,failure?.code??null,failure?.providerRequestId??null])).rowCount;
     }
     if(rejected)await releaseRejectedAgentCheckout(client,orderId,attempt.row.id);
     else await client.query("UPDATE provider_payment_attempts SET state='unknown',updated_at=now() WHERE id=$1 AND state='initiating' AND provider_reference IS NULL",[attempt.row.id]);
@@ -232,6 +236,38 @@ export async function sweepAbandonedAgentCheckouts(pool:Pool,adapter:Adapter,opt
     attemptId:row.id,orderId:row.order_id,customerId:row.customer_id,siteId:row.site_id,methodCode:row.method_code},{includeRequiresAction:false});
    if(outcome==='canceled'){await requestPaymentReconciliation(pool,row.id);result.canceled.push(row.id);}
    else result.inProgress.push(row.id);
+  }catch{result.unavailable.push(row.id);}
+ }
+ return result;
+}
+// A create request whose response never arrived leaves no reference to check, so
+// its order could be neither paid nor cancelled. Once the quote has been over
+// for a while no retry can create anything, and the provider's own list says
+// whether the payment exists. Only its complete answer closes the attempt; the
+// customer never received the details needed to pay it in either case.
+export const LOST_INITIATION_GRACE_SECONDS=600;
+export async function settleLostInitiations(pool:Pool,adapter:Adapter,options:{skip?:readonly string[];limit?:number}={}){
+ const result={recovered:[] as string[],closed:[] as string[],unavailable:[] as string[]};
+ if(!adapter.findInitiated||(adapter.provider!=='stripe'&&adapter.provider!=='stripe_test'))return result;
+ const candidates=(await pool.query(`SELECT a.id,a.order_id,a.customer_id,a.site_id,a.method_code,a.created_at,o.quote_expires_at,o.price_minor,o.currency
+  FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
+  WHERE a.provider=$1 AND a.state='unknown' AND a.provider_reference IS NULL AND o.status='awaiting_payment'
+   AND GREATEST(a.updated_at,o.quote_expires_at)<=now()-make_interval(secs=>$2) AND a.id<>ALL($3::uuid[])
+  ORDER BY a.created_at,a.id LIMIT $4`,[adapter.provider,LOST_INITIATION_GRACE_SECONDS,[...(options.skip??[])],options.limit??20])).rows;
+ // No database connection or lock is held while Stripe is called.
+ for(const row of candidates){
+  try{
+   const reference=await adapter.findInitiated({attemptId:row.id,orderId:row.order_id,customerId:row.customer_id,siteId:row.site_id,methodCode:row.method_code,
+    amountMinor:row.price_minor,currency:row.currency},new Date(row.created_at.getTime()-300_000),new Date(Math.max(row.created_at.getTime(),row.quote_expires_at.getTime())+300_000));
+   await tx(pool,async client=>{
+    await client.query('SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE',[row.order_id]);
+    const changed=await client.query(`UPDATE provider_payment_attempts SET state=$2,provider_reference=$3,updated_at=now()
+     WHERE id=$1 AND state='unknown' AND provider_reference IS NULL RETURNING id`,[row.id,reference?'pending':'failed',reference]);
+    if(!changed.rowCount)return;
+    if(reference)await client.query('INSERT INTO payment_reconciliation_jobs(attempt_id) VALUES($1) ON CONFLICT(attempt_id) DO NOTHING',[row.id]);
+    else await releaseRejectedAgentCheckout(client,row.order_id,row.id);
+    (reference?result.recovered:result.closed).push(row.id);
+   });
   }catch{result.unavailable.push(row.id);}
  }
  return result;

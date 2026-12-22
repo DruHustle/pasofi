@@ -30,6 +30,7 @@
 .customer-workspace .customer-section-tabs button{flex-shrink:0;min-height:44px;border:1px solid transparent;padding:10px 15px;border-radius:30px;color:#5c716a;background:transparent;font-size:12px;font-weight:600}
 .customer-workspace .customer-section-tabs button.selected{background:var(--customer-forest);color:#fff}
 .customer-workspace .notice,.customer-workspace .feedback{font-size:13px;line-height:1.7;padding:15px 18px;border-radius:12px;border:1px solid #cee4da;background:#edf7f2;color:#28554a;margin:0 0 20px;overflow-wrap:anywhere}
+.customer-workspace .feedback.feedback-problem{scroll-margin:150px 0 110px;color:#624715;background:#fff1d5;border-color:#e6ce9c}
 .customer-workspace .customer-demo-notice{background:#fff7e6;border-color:#f3dfaf;color:#69501a;font-size:12px}
 .customer-workspace .customer-session-notice{font-size:12px}
 .customer-workspace .customer-session-notice .text-button{display:inline;min-height:0;padding:0;text-decoration:underline}

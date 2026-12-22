@@ -28,6 +28,17 @@ function valid(value: unknown, now: number): value is HotspotHint {
 }
 
 let memory: HotspotHint | null = null;
+// The hotspot named by a router link opened in this page. The phone was on that
+// router's Wi-Fi a moment ago, so it outranks an earlier connection elsewhere.
+let linked: HotspotHint | null = null;
+const linkedLifetimeMs = 30 * 60_000;
+export function linkedHotspot(now = Date.now()): string | null {
+  return linked && now - linked.at < linkedLifetimeMs ? linked.nas : null;
+}
+/** The customer chose a hotspot here, which outranks a link that named another one. */
+export function chooseHotspot(nasId: string) {
+  if (linked && linked.nas !== nasId.toLowerCase()) linked = null;
+}
 export function readHotspotHint(now = Date.now()): HotspotHint | null {
   try {
     const raw = localStorage.getItem(storageKey);
@@ -50,7 +61,7 @@ export function rememberHotspot(nasId: string, now = Date.now()): boolean {
 }
 
 export function forgetHotspot() {
-  memory = null;
+  memory = null; linked = null;
   try { localStorage.removeItem(storageKey); } catch { /* Nothing stored. */ }
 }
 
@@ -69,6 +80,7 @@ export function captureHotspotHint(now = Date.now()): HotspotHint | null {
   if (!nases.length && !params.has('via')) return null;
   const nas = nases.length === 1 ? nases[0].toLowerCase() : '';
   const remembered = uuid.test(nas) && rememberHotspot(nas, now);
+  if (remembered) linked = { nas, at: now };
   if (params.get('reconnect') !== '1') {
     params.delete('nas'); params.delete('via');
     const rest = params.toString();

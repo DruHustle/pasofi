@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {reconciliationTick} from '../dist/reconciler.js';
+import {LedgerRefused,reconciliationTick} from '../dist/reconciler.js';
 
 // A fake network database: credentials by id, status rows by grant.
 function fakePool(credentials){
@@ -63,4 +63,47 @@ test('an unreachable router delays only its own site and an unconfigured NAS is 
  assert.deepEqual([...pool.statuses.values()].filter(v=>v==='unavailable').length,1);
  await tick();
  assert.equal(reports.filter(message=>message.includes(missing)).length,1);
+});
+
+test('a refused record is reported once and never blocks later grants at the same site',async()=>{
+ const nas=randomUUID(),bad=randomUUID(),good=randomUUID();
+ const pool=fakePool(new Map([[bad,{nasId:nas,username:'b'.repeat(20)}],[good,{nasId:nas,username:'g'.repeat(20)}]]));
+ const a=grant(nas,bad),b=grant(nas,good),settled=[],reports=[];
+ const router={active:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
+ const tick=reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:message=>reports.push(message),
+  ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[a,b]};if(body.grantId===a.grantId)throw new LedgerRefused();settled.push(body.grantId);return {};}});
+ await tick();await tick();
+ assert.deepEqual(settled,[b.grantId,b.grantId]);
+ assert.equal(pool.statuses.get(a.grantId),'absent','the router did answer');
+ assert.equal(reports.filter(message=>message.includes(a.grantId)).length,1);
+});
+
+test('a slow router does not hold back the next pass at another site or start twice',async()=>{
+ const slow=randomUUID(),fast=randomUUID(),s=randomUUID(),f=randomUUID();
+ const pool=fakePool(new Map([[s,{nasId:slow,username:'s'.repeat(20)}],[f,{nasId:fast,username:'f'.repeat(20)}]]));
+ const g=grant(slow,s),h=grant(fast,f);let release,slowCalls=0,fastCalls=0;
+ const answer=()=>({absent:true,observedAt:new Date().toISOString()});
+ const routers=new Map([
+  [slow,{active:async()=>[],disconnect:()=>{slowCalls++;return new Promise(resolve=>{release=()=>resolve(answer());});}}],
+  [fast,{active:async()=>[],disconnect:async()=>{fastCalls++;return answer();}}],
+ ]);
+ const tick=reconciliationTick({pool,routers,signal:new AbortController().signal,stopping:()=>false,report:()=>{},ledger:async path=>path.endsWith('/pending')?{grants:[g,h]}:{}});
+ const first=tick();await new Promise(resolve=>setTimeout(resolve,20));
+ await tick();
+ assert.equal(fastCalls,2);assert.equal(slowCalls,1);
+ release();await first;
+ const third=tick();await new Promise(resolve=>setTimeout(resolve,20));
+ assert.equal(slowCalls,2,'the slow site is served again once its pass ends');
+ release();await third;
+});
+
+test('a credential revoked just before its grant was issued is stated from the issue time',async()=>{
+ const nas=randomUUID(),credential=randomUUID(),issuedAt=new Date();
+ const pool=fakePool(new Map([[credential,{nasId:nas,username:'r'.repeat(20),revokedAt:new Date(issuedAt.getTime()-1500)}]]));
+ const sent=[];const router={active:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
+ const run=g=>reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:()=>{},
+  ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[g]};sent.push(body.credentialRevokedAt);return {};}})();
+ await run({...grant(nas,credential),issuedAt:issuedAt.toISOString()});
+ await run(grant(nas,credential));
+ assert.deepEqual(sent,[issuedAt.toISOString(),new Date(issuedAt.getTime()-1500).toISOString()],'an older ledger that sends no issue time still works');
 });

@@ -53,6 +53,8 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 2. Tap **Cancel**, then **Use Without Internet**.
 3. In Safari, touch and hold the address bar, then tap **Paste and Go**. PasoFi connects the phone.
 
+iOS remembers **Use Without Internet**: it switches off **Auto-Login** for PasoFi, so the Wi-Fi window no longer opens by itself on later visits. Joining still works. The customer opens PasoFi in Safari, or taps **Open Portal Page** in Settings › Wi-Fi › PasoFi, where they can also switch Auto-Login back on. Seen on a real iPhone at Kuwadzana on 22 December 2026.
+
 Or, with the PasoFi page still open in Safari: open **Usage** and tap **Connect at *site***.
 
 **Signed-in members** can sign in inside the Wi-Fi window and reconnect there. This flow is unchanged.
@@ -67,4 +69,4 @@ Or, with the PasoFi page still open in Safari: open **Usage** and tap **Connect 
 - **Router release.** The bundle and voucher links carry the hotspot id only after the next router page release from `build-install.mjs`. Until then, only Reconnect links carry it, and Safari learns the site from them or from a confirmed connection.
 - **The Wi-Fi window itself.** Check that **Copy link for Safari** reaches the clipboard. Check that Cancel → Use Without Internet keeps the phone on PasoFi, and that Paste and Go then reconnects.
 - **Connecting in Safari during welcome time.** RouterOS keeps the welcome login for the phone; the status page's "I already have a bundle" ends it first. Confirm what a bundle sign-in from Safari does while the welcome is still running.
-- **The mobile app.** Its copies of `NetworkAccess.tsx` and `CustomerAccess.tsx` (`pasofi-frontend/mobile`) are unchanged. The app is not a captive window.
+- **The mobile app.** The app is not a captive window and no router page links into it, so it has no Safari step. It remembers the hotspot of its last confirmed connection and signs in on its own sheet. Check **Connect to Wi-Fi** and **Move my Wi-Fi to this phone** on a real iPhone at each site.

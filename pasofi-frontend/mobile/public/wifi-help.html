@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="theme-color" content="#001a33"/>
+<title>Join PasoFi Wi-Fi</title>
+<!-- Shown by the Android app when the router's sign-in page cannot open. Works offline. -->
+<style>
+*{box-sizing:border-box}
+/* The app draws a white clock and battery, so keep navy behind them. */
+body::before{content:'';position:fixed;top:0;left:0;right:0;height:max(env(safe-area-inset-top),var(--safe-area-inset-top,0px));background:#001a33}
+body{margin:0;min-height:100vh;padding:calc(32px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom));background:#f4f7fb;color:#001a33;font:16px/1.5 Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+main{max-width:440px;margin:0 auto;padding:24px;background:#fff;border:1px solid #e1e7ef;border-radius:16px}
+img{display:block;width:48px;height:48px}
+h1{margin:16px 0 8px;font-size:24px;line-height:1.25}
+p{margin:0 0 16px}
+ol{margin:0 0 24px;padding-left:22px}
+li{margin:0 0 10px}
+a{display:block;min-height:48px;padding:12px 20px;border-radius:12px;background:#0057d9;color:#fff;font-weight:700;text-align:center;text-decoration:none}
+a:focus-visible{outline:3px solid #001a33;outline-offset:3px}
+</style>
+</head>
+<body>
+<main>
+<img src="/favicon.svg" alt=""/>
+<h1>Join PasoFi Wi-Fi first</h1>
+<p>The Wi-Fi sign-in page opens only on PasoFi Wi-Fi. Your bundle is safe and your data has not been used.</p>
+<ol>
+<li>Open your phone’s Wi-Fi settings and join the PasoFi network.</li>
+<li>Turn off mobile data until you are connected.</li>
+<li>Return to PasoFi and choose Connect to Wi-Fi again.</li>
+</ol>
+<a href="/#wifi">Return to PasoFi</a>
+</main>
+</body>
+</html>

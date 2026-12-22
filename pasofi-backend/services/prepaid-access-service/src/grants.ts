@@ -38,14 +38,16 @@ export class GrantError extends Error { constructor(public readonly code: string
 // A queued bundle cannot start while an earlier one is current, so its start-by
 // window must not run out in the meantime. When a bundle activates, every other
 // unexpired, unactivated bundle of the customer keeps its full start window from
-// the moment the activated bundle's validity ends.
+// the moment the activated bundle's validity ends. Call it only when a bundle
+// activates, not on every session: start_by already includes earlier extensions,
+// so a window measured from it is capped at the longest one PasoFi sells.
 export async function extendQueuedStartBy(client:PoolClient, activatedEntitlementId:string) {
   await client.query(`UPDATE purchase_entitlements q
-    SET start_by=a.activated_at+make_interval(secs=>a.validity_seconds)+(q.start_by-q.purchased_at)
+    SET start_by=a.activated_at+make_interval(secs=>a.validity_seconds)+LEAST(q.start_by-q.purchased_at,interval '30 days')
     FROM purchase_entitlements a
     WHERE a.id=$1 AND a.activated_at IS NOT NULL AND q.customer_id=a.customer_id AND q.id<>a.id
       AND q.activated_at IS NULL AND q.revoked_at IS NULL AND q.start_by>=statement_timestamp()
-      AND q.start_by<a.activated_at+make_interval(secs=>a.validity_seconds)+(q.start_by-q.purchased_at)`,[activatedEntitlementId]);
+      AND q.start_by<a.activated_at+make_interval(secs=>a.validity_seconds)+LEAST(q.start_by-q.purchased_at,interval '30 days')`,[activatedEntitlementId]);
 }
 // Check the next entitlement after normal FIFO selection. Legacy requests must
 // never skip an unsupported bundle and activate a different purchase instead.
@@ -112,13 +114,16 @@ export async function issueGrant(pool:Pool, customerId:string, siteId:string, na
     const chosen=await selectNetworkEntitlement(client,customerId,siteId);
     if(!chosen.rowCount) throw new GrantError('no_usable_entitlement');
     requireNetworkAllowance(chosen.rows[0].allowance_type,version,siteId);
+    // octet_labels_reversed keeps its default (true) on purpose. The release
+    // before migration 052 stores and compares counters in those labels, so an
+    // open session survives a rollback without a second charge.
     // Recheck on a fresh statement clock after acquiring the entitlement lock.
     // An expiring bundle must not leave a reservation the router cannot accept.
     const result=await client.query(`INSERT INTO access_grants
-      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version,octet_labels_reversed)
+      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version)
       SELECT $1,e.customer_id,e.id,$3,$4,$5,$6,'pending',CASE WHEN e.allowance_type='time_only' THEN NULL ELSE e.byte_limit-e.consumed_bytes END,statement_timestamp(),
         LEAST(COALESCE(e.activated_at,statement_timestamp())+make_interval(secs=>e.validity_seconds),
-          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9,false
+          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9
       FROM purchase_entitlements e WHERE e.id=$2 AND ${networkSource} AND ${canStartSession}
       RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version`,
       [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version]);
@@ -158,6 +163,12 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       return {state:grant.state,chargedBytes:grant.charged};
     }
     const oldUp=BigInt(grant.upload), oldDown=BigInt(grant.download);
+    // RADIUS runs over UDP: an Interim can arrive after the Stop that overtook
+    // it. Counters at or below the Stop's add nothing and contradict nothing.
+    if(event.kind==='interim' && grant.state!=='closed' && grant.stop_received_at &&
+      seen.upload<=BigInt(grant.stop_upload) && seen.download<=BigInt(grant.stop_download)) {
+      return {state:grant.state,chargedBytes:grant.charged};
+    }
     if(grant.state==='closed') {
       if(seen.upload>oldUp || seen.download>oldDown) {
         // Contradictory traffic after final settlement is an incident, never an
@@ -186,8 +197,8 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       if(!grant.accounting_started_at) await client.query('UPDATE access_grants SET accounting_started_at=now() WHERE id=$1',[grant.id]);
       // Conservative if Accounting-Start arrives late: a successful connection
       // starts validity no later than the original grant issue time.
-      await client.query('UPDATE purchase_entitlements SET activated_at=COALESCE(activated_at,$2) WHERE id=$1',[grant.entitlement_id,grant.issued_at]);
-      await extendQueuedStartBy(client,grant.entitlement_id);
+      const activated=await client.query('UPDATE purchase_entitlements SET activated_at=$2 WHERE id=$1 AND activated_at IS NULL',[grant.entitlement_id,grant.issued_at]);
+      if(activated.rowCount) await extendQueuedStartBy(client,grant.entitlement_id);
     }
     if(toCharge>0n) await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2 WHERE id=$1',[grant.entitlement_id,toCharge.toString()]);
     // A Stop remains reserved until independent router absence is recorded.
