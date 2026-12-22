@@ -1618,7 +1618,7 @@ for (const platform of ['ios', 'android'] as const) {
     await live.getByRole('button', { name: 'Buy 30 mins unlimited bundle', exact: true }).click();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await expect(bundle).toHaveValue(unlimited.id);
-    await expect(bundle.locator('option:checked')).toHaveText('Unlimited data · 30 minutes · $1.25');
+    await expect(bundle.locator('option:checked')).toHaveText('Unlimited · 30 minutes · $1.25');
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
     await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · One active connection');
@@ -2445,7 +2445,12 @@ for (const outcome of ['kept', 'existing'] as const) {
     if (outcome === 'kept') {
       await expect(page.locator('.customer-profile-card').getByText('Signed in', { exact: true })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Sign in and keep your purchases' })).toHaveCount(0);
-    } else await expect(page.getByText('You already have a PasoFi account', { exact: false })).toBeVisible();
+    } else {
+      await expect(page.getByText('You already have a PasoFi account', { exact: false })).toBeVisible();
+      // The sign-in screen starts afresh, and nothing suggests the service is down.
+      await expect(page.getByText('Complete sign-in in your browser', { exact: false })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Retry service connection', exact: true })).toHaveCount(0);
+    }
     expect(signOuts).toEqual([]);
   });
 }

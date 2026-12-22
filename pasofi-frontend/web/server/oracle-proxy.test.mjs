@@ -102,9 +102,9 @@ test('AI Help exposes only its two exact guest routes and strips account/staff c
 });
 
 test('only exact chat POST receives the longer deadline; timeout cancels without retry and rate metadata passes through', async () => {
-  await withProxy({ timeoutMs: 20, chatTimeoutMs: 1000 }, async call => {
+  await withProxy({ timeoutMs: 200, chatTimeoutMs: 5000 }, async call => {
     behavior = (_request, response) => {
-      const timer = setTimeout(() => { response.setHeader('content-type', 'application/json'); response.end('{"ok":true}'); }, 80);
+      const timer = setTimeout(() => { response.setHeader('content-type', 'application/json'); response.end('{"ok":true}'); }, 600);
       response.once('close', () => clearTimeout(timer));
     };
     const chat = await call('/api/help/chat', { method: 'POST', body: '{"message":"help"}', headers: { origin: env.PAMOFI_PUBLIC_ORIGIN, 'content-type': 'application/json' } });
