@@ -814,8 +814,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         </form>}
       {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
-      {capabilities.vouchers && !loading && !memberSignInRequired && <p className="customer-voucher-help">Already redeemed it? {owner && <><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button>{guestSession && ' or '}</>}{(!owner || guestSession) && <button type="button" className="text-button" onClick={recovered}>Recover an existing account</button>}</p>}
     </section>}
+    {tab === 'voucher' && !upgradeRequired && capabilities.vouchers && !loading && !memberSignInRequired && <p className="customer-signin-alt">Already redeemed it? {owner && <><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button>{guestSession && ' or '}</>}{(!owner || guestSession) && <button type="button" className="text-button" onClick={recovered}>Recover an existing account</button>}</p>}
 
     {tab === 'receipt' && !upgradeRequired && <div className={agentPurchaseAvailable ? 'customer-checkout-layout' : undefined}><section className="workspace-card customer-agent-checkout">
       {agentPurchaseAvailable && !pairingOpen && !receipt && <><h3>Pay an agent in cash</h3><p>Get a code, show it to the agent and pay. Your voucher appears here, so keep this page open.</p></>}

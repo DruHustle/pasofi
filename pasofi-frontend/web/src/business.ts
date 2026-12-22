@@ -116,6 +116,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     time_only_site_unavailable: 'Unlimited bundles aren’t sold at this location yet. Choose a data bundle instead.',
     time_only_ecocash_unsupported: 'EcoCash can’t pay for Unlimited bundles. Choose another payment method or buy from a PasoFi agent.',
     nas_selection_required: 'Choose the PasoFi hotspot you’re at, then connect.',
+    nas_control_unavailable: 'This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.',
     network_disabled: 'New hotspot connections are paused. You can still check or disconnect a current connection.',
     voucher_redemption_disabled: 'Voucher redemption is paused. Keep your code and redeem it when service resumes.',
     agent_checkout_closed: 'This agent checkout is closed. Ask your agent for a new link.',

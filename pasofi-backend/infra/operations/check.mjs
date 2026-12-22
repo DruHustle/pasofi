@@ -112,7 +112,7 @@ export function checkBackup(rows,{now=Date.now()/1000,maxAgeHours=30}={}){
 export const queueQueries={
  'prepaid-access':`SELECT
   (SELECT count(*)::int FROM event_outbox WHERE status='dead') AS outbox_dead,
-  (SELECT count(*)::int FROM event_outbox WHERE status='pending' AND next_at<now()-interval '5 minutes') AS outbox_delayed,
+  (SELECT count(*)::int FROM event_outbox WHERE status='pending' AND (next_at<now()-interval '5 minutes' OR attempts>=10)) AS outbox_delayed,
   (SELECT count(*)::int FROM payment_reconciliation_jobs WHERE state='dead') AS payment_verification_dead,
   (SELECT count(*)::int FROM provider_payment_attempts WHERE state IN ('unknown','review')) AS payment_review,
   (SELECT count(*)::int FROM verified_charges c

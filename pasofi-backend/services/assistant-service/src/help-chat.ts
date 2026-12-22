@@ -6,6 +6,7 @@ import { ChatRateLimited, configuredCredentials, generateAnswer, validText, type
 type ChatBody = { message: string; history?: { role: 'user' | 'assistant'; content: string }[] };
 export type ChatOptions = { transport?: ProviderRequest; deadlineMs?: number; now?: () => number };
 const MINUTE = 60_000;
+const BUSY_RETRY_SECONDS = 5;
 
 // Trust only explicit proxy IPs/CIDRs, as in the other independently built
 // services. A public forwarded header cannot nominate its own rate-limit key.
@@ -80,10 +81,14 @@ export class ChatAdmission {
     if (!bucket || bucket.availability >= 60) return false;
     bucket.availability++; return true;
   }
-  acquire(ip: string): (() => void) | null {
+  /** The release function, or the number of seconds to wait before asking again. */
+  acquire(ip: string): (() => void) | number {
     const bucket = this.bucket(ip), now = this.now();
     if (now - this.global.started >= MINUTE) { this.global.started = now; this.global.chats = 0; }
-    if (!bucket || bucket.chats >= 8 || bucket.active >= 1 || this.global.chats >= 30 || this.global.active >= 2) return null;
+    if (!bucket || bucket.chats >= 8 || this.global.chats >= 30) return MINUTE / 1000;
+    // Everyone at a hotspot shares one address. When only an answer in progress
+    // is in the way, a slot frees up within seconds, not a minute.
+    if (bucket.active >= 2 || this.global.active >= 2) return BUSY_RETRY_SECONDS;
     bucket.chats++; bucket.active++; this.global.chats++; this.global.active++;
     let released = false;
     return () => { if (!released) { released = true; bucket.active--; this.global.active--; } };
@@ -126,7 +131,7 @@ export function registerHelpChat(app: FastifyInstance, options: ChatOptions = {}
     if (!available || !credentials) return reply.code(503).send({ error: 'help_chat_unavailable' });
     if (typeof request.headers.origin !== 'string' || !origins?.has(request.headers.origin)) return reply.code(403).send({ error: 'help_chat_unavailable' });
     const release = admission.acquire(request.ip);
-    if (!release) return reply.header('Retry-After', '60').code(429).send({ error: 'help_chat_rate_limited' });
+    if (typeof release === 'number') return reply.header('Retry-After', String(release)).code(429).send({ error: 'help_chat_rate_limited' });
     const controller = new AbortController(); controllers.add(controller);
     const aborted = () => controller.abort();
     const closed = () => { if (!reply.raw.writableEnded) controller.abort(); };

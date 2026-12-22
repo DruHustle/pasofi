@@ -197,3 +197,4 @@ p.shift-state { margin: 0; color: #1d5c40; font-weight: 700; }
 p.shift-state::before { content: '✓ '; }
 div.shift-state { display: grid; gap: 10px; justify-items: start; }
 .stack-table details summary { min-height: 32px; padding: 6px 0; cursor: pointer; }
+.stack-table td button { margin: 6px 6px 0 0; }

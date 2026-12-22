@@ -1,7 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {SignJWT} from 'jose';
 import type {Pool} from 'pg';
-import {configuredRouters} from './routeros.js';
 
 export type ReconcilerRouter={
  active(username:string,signal?:AbortSignal):Promise<Array<{id:string}>>;
@@ -66,8 +65,8 @@ export function reconciliationTick(deps:ReconcilerDependencies) {
  };
 }
 
-export function startReconciler(pool:Pool) {
- const routers=configuredRouters(),secret=process.env.INTERNAL_NETWORK_SECRET||'',base=new URL(process.env.PREPAID_URL||'');
+export function startReconciler(pool:Pool,routers:Map<string,ReconcilerRouter>) {
+ const secret=process.env.INTERNAL_NETWORK_SECRET||'',base=new URL(process.env.PREPAID_URL||'');
  const demo=process.env.APP_ENV==='demo'&&process.env.NODE_ENV==='development';
  if(Buffer.byteLength(secret)<32||(base.protocol!=='https:'&&!(demo&&base.protocol==='http:'))||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw new Error('invalid_network_reconciler_configuration');
  const controller=new AbortController();let stopping=false,timer:NodeJS.Timeout|undefined,running:Promise<void>|undefined;
