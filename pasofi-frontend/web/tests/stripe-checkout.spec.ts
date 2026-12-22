@@ -267,6 +267,8 @@ test('a slow earlier check cannot replace a confirmed payment',async({page})=>{
  });
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
  await expect(page.getByText(confirming,{exact:true})).toBeVisible();
+ // The check made by the submission itself holds this button until it has finished.
+ await expect(page.getByRole('button',{name:'Check payment now'})).toBeEnabled();
  f.slow=true;await expect.poll(()=>held,{timeout:15_000}).toBe(true);
  await page.getByRole('button',{name:'Check payment now'}).click();
  await expect(page.getByText('Ready to connect',{exact:true})).toBeVisible();
