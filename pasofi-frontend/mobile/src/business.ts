@@ -65,7 +65,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     version_conflict: 'This record changed while you were reviewing it. Refresh and review the current details.',
     staff_changed: 'This staff record changed. Refresh and review the latest details.',
     insufficient_inventory: 'There is not enough stock for this sale. Refresh inventory or ask an administrator to allocate stock.',
-    out_of_stock: 'This bundle is out of stock at the selected site.',
+    out_of_stock: 'This agent has no more of this bundle in stock. Choose another bundle.',
     cash_confirmation_required: 'This unused request needs an explicit confirmation that the exact cash amount was received. Review the customer and amount before issuing a new sale.',
     cash_amount_mismatch: 'The cash confirmation does not match this bundle’s published price and currency. Refresh the catalogue and review the correct amount.',
     pairing_expired: 'The customer pairing code has expired. Ask the customer to create a new code.',
