@@ -89,7 +89,8 @@ private final class RouterLoginViewController: UIViewController, WKNavigationDel
     }
 
     @objc private func done() {
-        dismiss(animated: true) { [weak self] in self?.finish() }
+        // Keep the sheet alive until it has reported, so the app never waits forever.
+        dismiss(animated: true) { self.finish() }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish() }

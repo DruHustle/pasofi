@@ -4,12 +4,15 @@ import {Capacitor,registerPlugin} from '@capacitor/core';
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
 export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
- verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>};
+ verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
+ // The payment may have gone through although its reply was lost.
+ onUncertain:()=>void};
 type WalletOptions=Omit<StripePayment,'provider'|'clientSecret'|'merchantDisplayName'>;
 const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{applePay:boolean;googlePay:boolean}>;
  present:(options:Omit<StripePayment,'provider'>)=>Promise<{status:'completed'|'cancelled'|'failed'}>}>('PasoFiStripe');
 
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted}:StripeCheckoutProps){
+const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
+export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain}:StripeCheckoutProps){
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [wallets,setWallets]=useState({applePay:false,googlePay:false});
@@ -26,18 +29,18 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
  },[payment.clientSecret,payment.publishableKey,payment.testMode,payment.merchantCountryCode,payment.merchantDisplayName,payment.applePayMerchantId,payment.googlePay,owner]);
  async function pay(){
   if(operation.current||busy||disabled||!ready)return;
-  const revision=generation.current,token={};operation.current=token;
+  let sent=false;const revision=generation.current,token={};operation.current=token;
   const current=()=>mounted.current&&generation.current===revision;
   const {provider:_,...options}=payment;
   setBusy(true);onBusy(true);setMessage('');
   try{
    const id=await verify();if(!current()||id!==owner)return;
-   const result=await native.present(options);
+   sent=true;const result=await native.present(options);
    if(!current())return;
    if(result.status==='cancelled'){setMessage('Payment cancelled. You can retry the same saved checkout.');return;}
-   if(result.status!=='completed'){setMessage('Payment was not completed. Check the saved order before trying again.');return;}
+   if(result.status!=='completed'){setMessage(uncertain);onUncertain();return;}
    setMessage('Payment submitted. Checking the verified order status…');await onSubmitted();
-  }catch{if(current())setMessage('The payment response could not be confirmed. Check the saved order before trying again.');}
+  }catch{if(current()){setMessage(uncertain);if(sent)onUncertain();}}
   finally{if(operation.current===token){operation.current=null;if(mounted.current)setBusy(false);onBusy(false);}}
  }
  return <section className="form-grid stripe-checkout" aria-label="Secure app payment">
