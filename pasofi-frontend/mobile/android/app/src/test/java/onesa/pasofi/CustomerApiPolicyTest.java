@@ -59,6 +59,8 @@ public class CustomerApiPolicyTest {
     @Test public void browserSignInUsesOnlyTheCompiledPublicOrigin() {
         assertEquals("https://pasofi.example.test/#account", CustomerApiPolicy.browserSignInUrl("https://pasofi.example.test"));
         for (String value : new String[]{null, "http://pasofi.example.test", "https://pasofi.example.test?code=private", "https://user@pasofi.example.test", "https://pasofi.example.test/#account", "https://127.0.0.1"}) assertNull(CustomerApiPolicy.browserSignInUrl(value));
+        assertEquals("https://pasofi.example.test/native/onesa-callback.html", CustomerApiPolicy.signInReturnUrl("https://pasofi.example.test"));
+        assertNull(CustomerApiPolicy.signInReturnUrl("http://pasofi.example.test"));
         assertNotNull(request("GET", "/api/onesa/availability"));
         assertNull(request("POST", "/api/onesa/availability"));
         assertNull(request("GET", "/api/onesa/availability?code=private"));

@@ -2,9 +2,13 @@
 
 Independent build: `npm ci && npm test && npm run build`. Set `DATABASE_URL` to this service’s database before `npm start`. See `../../docs/BUILD_STATUS.md` for the distinction between verified source behavior and deployment qualification.
 
+`DATABASE_POOL_MAX` sets the size of the service's database pool. Unset or empty means 10; any other value must be an integer from 1 to 50, or the service refuses to start. The production default fits the runtime role's `CONNECTION LIMIT 12` (`infra/production/roles.sql`) and the database's `max_connections=80`; raise it only together with those limits.
+
 Apply owned migrations as a separate release step with `DATABASE_URL=... npm run migrate`. The database user must have migration privileges. The local demo uses a single owned login; the [production configuration](../../infra/production/README.md) separates a non-login owner, explicit migration login and restricted runtime login.
 
 `POST /v1/session` creates a customer session after validating `PUBLIC_ORIGIN`; `GET /v1/session` resolves the opaque cookie. New sessions require a 32-byte cryptographically random, unpadded base64url `Idempotency-Key`. A retry without the cookie returns the original cookie and identity for 24 hours; expired or revoked sessions cannot be resurrected. The retry key is a short-lived credential: protect it, never log it, and clear it after the cookie is confirmed. The database stores only hashes of the retry key and session token.
+
+Rate limits are per client, because a hotspot site (or several sites behind one Starlink CGNAT address) shares one public IP. Session routes count each session cookie, `POST /v1/session` counts the existing session cookie or else the `Idempotency-Key` (20 a minute), recovery counts the account reference (8 a minute), handoff redemption counts the handoff code (10 a minute), native sign-in counts the submitted token and verification email counts the address (10 per 10 minutes). Staff routes count the staff session or sign-in flow cookie. Keys are HMACs under a per-process secret, never the raw value. Requests without a key share one budget per client address at the same limit. A per-address ceiling (600 a minute; 300 for guest-session creation and handoff redemption, 120 for recovery, 60 per 10 minutes for verification email) bounds one address cycling through many keys, and counts only requests that passed their own limit. Rejected requests return 429 with `Retry-After`.
 
 `GET /v1/session` returns `{customerId,guest,email?}` with `Cache-Control: no-store`.
 The optional email is display metadata for the signed-in customer. Legacy sessions

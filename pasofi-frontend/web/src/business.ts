@@ -9,7 +9,7 @@ export type Capabilities = {
   demo: boolean; paymentMode: 'disabled' | 'mock' | 'sandbox' | 'production';
   paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean; receiptPrinting?: boolean; nativeReceiptPrinting?: boolean; nativeReceiptPrintingAndroid?: boolean;
-  staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
+  staffSales: boolean; paperCashReceipts?: boolean; voucherCards?: boolean; voucherCardPrinting?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
   routerFleet?: boolean; routerFleetWrite?: boolean;
 };
 export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
@@ -66,10 +66,12 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     cash_sale_site_unavailable: 'Sales are paused at this location. Return any cash received for this sale to the customer.',
     cash_site_not_accepted: 'This site has not passed live customer-access acceptance. Do not collect cash here until it is approved.',
     cash_sales_not_ready: 'Cash sales are not launched yet. Check the network acceptance and site status before collecting money.',
+    sms_delivery_disabled: 'SMS vouchers are switched off. Use a walk-in paper voucher or a private receipt instead.',
+    sms_delivery_unavailable: 'SMS delivery isn’t working right now. Use a walk-in paper voucher or a private receipt instead.',
     site_unavailable: 'New sales are paused or unavailable at this sales location. Paid receipts and existing allowances remain available.',
     staff_changed: 'This staff record changed. Refresh and review the latest details.',
     insufficient_inventory: 'There is not enough stock for this sale. Refresh inventory or ask an administrator to allocate stock.',
-    out_of_stock: 'This bundle is out of stock at the selected site.',
+    out_of_stock: 'This agent has no more of this bundle in stock. Choose another bundle.',
     cash_confirmation_required: 'This unused request needs an explicit confirmation that the exact cash amount was received. Review the customer and amount before issuing a new sale.',
     cash_amount_mismatch: 'The cash confirmation does not match this bundle’s published price and currency. Refresh the catalogue and review the correct amount.',
     pairing_expired: 'The customer pairing code has expired. Ask the customer to create a new code.',
@@ -98,8 +100,31 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     pairing_required: 'A private customer pairing code is required for this delivery option.',
     bundle_unavailable: 'This bundle version is unavailable. Refresh the published catalogue before choosing another.',
     invalid_phone: 'Check the customer phone number and use the supported international format.',
+    card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
+    card_not_found: 'This card wasn’t recognised. Scan it again or type the code printed under the QR code.',
+    card_already_sold: 'This card is already activated. Don’t take payment for it again.',
+    card_void: 'This card was cancelled. Don’t sell it; use another card.',
+    card_other_agent: 'This card was printed for another agent. Use a card from your own sheet.',
+    card_bundle_mismatch: 'This card is for a different bundle. Scan the card again.',
+    card_agent_not_eligible: 'Choose an approved agent, or print the sheet for any agent.',
+    invalid_card_batch: 'Choose a bundle, between 1 and 500 cards, and a reason of at least 10 characters.',
+    invalid_card_void: 'Give a reason of at least 10 characters.',
+    invalid_card: 'Enter the 16-character code printed on the card.',
     invalid_or_used: 'The voucher is invalid, unavailable or belongs to another account. Check its characters and the original receipt.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
+    time_only_unavailable: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.',
+    time_only_site_unavailable: 'Unlimited bundles aren’t sold at this location yet. Choose a data bundle instead.',
+    time_only_ecocash_unsupported: 'EcoCash can’t pay for Unlimited bundles. Choose another payment method or buy from a PasoFi agent.',
+    nas_selection_required: 'Choose the PasoFi hotspot you’re at, then connect.',
+    nas_control_unavailable: 'This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.',
+    network_disabled: 'New hotspot connections are paused. You can still check or disconnect a current connection.',
+    voucher_redemption_disabled: 'Voucher redemption is paused. Keep your code and redeem it when service resumes.',
+    agent_checkout_closed: 'This agent checkout is closed. Ask your agent for a new link.',
+    method_not_qualified: 'This payment method isn’t available for this bundle or location right now. Choose another payment method.',
+    payment_pending: 'A payment for this order is still being confirmed. Check its verified status before paying again.',
+    order_not_expirable: 'This order can no longer be cancelled. Check its verified payment status.',
+    checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
+    checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
     session_already_exists: 'This browser already has a customer account. Sign out of that account before accepting a handoff.',
     invalid_handoff: 'The handoff code has expired, was already used, or could not be verified. Create a new one on the original device.',

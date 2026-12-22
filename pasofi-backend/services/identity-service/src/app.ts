@@ -11,11 +11,13 @@ import type { StaffResetDelivery } from './staff-reset-mail.js';
 import { registerHandoffRoutes } from './handoff.js';
 import { trustedProxies } from './trusted-proxies.js';
 import { publicOrigins } from './public-origins.js';
+import { bodyField, credentialKey, firstKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
+import { databasePoolMax } from './database-pool.js';
 const { Pool } = pg;
 const tokenHash = (token: string) => createHash('sha256').update(token).digest();
 export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = {}) {
   const app = Fastify({ logger: false, bodyLimit: 16384, trustProxy: trustedProxies(), ajv: { customOptions: { removeAdditional: false } } });
-  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 2000 }) : null;
+  const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: databasePoolMax(10), connectionTimeoutMillis: 2000 }) : null;
   // pg discards the broken idle connection; handling its error keeps the
   // service alive so readiness and later requests can recover. Never log DSNs.
   pool?.on('error', () => console.error('identity: database idle connection lost'));
@@ -28,6 +30,10 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   const validOrigin = origins !== null;
   const originAllowed = (value: string | undefined) => typeof value === 'string' && origins?.has(value) === true;
   const onesaCustomer = configureOnesaCustomer(demo, originAllowed);
+  // Customers at one hotspot site share a public address: limit each by its
+  // own session (see client-rate-limits.ts), never the whole site at once.
+  const customerKey = (request: FastifyRequest) => opaqueKey('customer', request.cookies[cookieName]);
+  const customerLimit = (max: number) => siteRateLimit(app, { max, ceiling: SITE_CEILING, key: customerKey });
   app.register(cookie);
   app.register(rateLimit, { global: false });
   // Route-specific rate limits are attached by the plugin's onRoute hook. Wait
@@ -116,7 +122,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     }
     catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
-  app.delete('/v1/session', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.delete('/v1/session', { onRequest: customerLimit(20) }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     if (!pool || !validOrigin) return reply.code(503).send({ error: 'identity_unavailable' });
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({ error: 'origin_rejected' });
@@ -144,7 +150,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     } catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
   // Recovery values are displayed once, never logged or sent in URLs.
-  app.post('/v1/recovery/setup', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post('/v1/recovery/setup', { onRequest: customerLimit(10) }, async (request, reply) => {
     reply.header('Cache-Control','no-store');
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
@@ -171,7 +177,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       return result.rowCount?{configured:true,accountReference:result.rows[0].account_reference,version:result.rows[0].version}:{configured:false};
     } catch{return reply.code(503).send({error:'identity_unavailable'});}
   });
-  app.post<{Body:{expectedVersion:number}}>('/v1/recovery/rotate', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } }, schema:{body:{type:'object',required:['expectedVersion'],additionalProperties:false,properties:{expectedVersion:{type:'integer',minimum:1,maximum:2147483646}}}} }, async (request, reply) => {
+  app.post<{Body:{expectedVersion:number}}>('/v1/recovery/rotate', { onRequest: customerLimit(5), schema:{body:{type:'object',required:['expectedVersion'],additionalProperties:false,properties:{expectedVersion:{type:'integer',minimum:1,maximum:2147483646}}}} }, async (request, reply) => {
     reply.header('Cache-Control','no-store');
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
@@ -185,7 +191,12 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
   });
   app.post<{Body:{accountReference:string;recoveryKey:string}}>('/v1/recovery', {
-    config:{rateLimit:{max:8,timeWindow:'1 minute'}},
+    // Attempts count per account reference, wherever they come from; the
+    // address ceiling bounds one caller trying many references.
+    preValidation:siteRateLimit(app,{max:8,ceiling:120,key:request=>{
+      const reference=bodyField(request,'accountReference');
+      return typeof reference==='string'&&/^[A-Za-z0-9_-]{14}$/.test(reference)?credentialKey('recovery',reference):null;
+    }}),
     schema:{body:{type:'object',required:['accountReference','recoveryKey'],additionalProperties:false,properties:{accountReference:{type:'string',pattern:'^[A-Za-z0-9_-]{14}$'},recoveryKey:{type:'string',pattern:'^[A-Za-z0-9_-]{43}$'}}}}
   }, async (request,reply) => {
     reply.header('Cache-Control','no-store');
@@ -206,13 +217,26 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       } catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
   });
-  app.post('/v1/session', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply: FastifyReply) => {
+  // New visitors have no session yet: count each by its creation retry key
+  // (or its cookie), with an address ceiling sized for a busy shared site.
+  app.post('/v1/session', { onRequest: siteRateLimit(app, { max: 20, ceiling: 300,
+    key: request => firstKey(customerKey(request), opaqueKey('creation', request.headers['idempotency-key'])) }) }, async (request, reply: FastifyReply) => {
     reply.header('Cache-Control','no-store');
     if (!pool || !validOrigin) return reply.code(503).send({ error: 'identity_unavailable' });
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({ error: 'origin_rejected' });
     try {
       const existing = await current(request);
-      if (existing) return { customerId: existing };
+      if (existing) {
+        // A guest's purchases are reachable only through this browser's session,
+        // so an active guest keeps it: extend this exact unrevoked session and
+        // resend the same cookie. Members renew through their own sign-in.
+        const token = request.cookies[cookieName]!;
+        const renewed = await pool.query(`UPDATE customer_sessions s SET expires_at=now()+interval '30 days'
+          WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+            AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [tokenHash(token), existing]);
+        if (renewed.rowCount) reply.setCookie(cookieName, token, { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax', maxAge: 30 * 86400 });
+        return { customerId: existing };
+      }
       if (await previousOnesaSession(request.cookies[cookieName])) return reply.code(401).send({error:'onesa_sign_in_required'});
       // An expired Portal session must not silently become a new guest account.
       const key = request.headers['idempotency-key'];

@@ -39,6 +39,48 @@ production Compose still sets `PAMOFI_PAYMENTS_ENABLED=false` and
    bundle. Refunds or disputes enter the existing reversal/review path: unused
    access can be withdrawn, while already consumed access requires review.
 
+### Recovery rules
+
+- **Stale or paused checkout.** Recovering an intent that still waits for card
+  details (`requires_payment_method` or `requires_confirmation`) is refused when
+  its quote is older than 24 hours, or when new payments or the site are paused.
+  The service cancels it at Stripe first, so that card details entered later
+  cannot be charged, and the reconciliation worker records the cancellation
+  (releasing any agent stock). `POST /v1/orders/:id/checkout` then returns
+  `409 {"error":"checkout_expired"}` (stale quote) or
+  `409 {"error":"checkout_paused"}` (paused sale). The customer starts a new
+  order once sales reopen. An intent in `requires_action` (3-D Secure in
+  progress) is still presented, so nobody is cut off mid-authentication.
+  `processing` and paid intents are never cancelled.
+- **Invoices never block access.** Invoice issuance runs in a savepoint inside
+  the fulfillment transaction. If it fails (for example, delivery keys are
+  missing or unreadable), only the invoice rolls back. The charge, the
+  entitlement and the agent settlement still commit, and the verified charge
+  keeps a durable retry marker (`invoice_retry_at`, `invoice_retry_count`,
+  `invoice_failure_code`). A housekeeping worker retries it with back-off
+  (30 s, doubling, at most 1 h) until it succeeds. `paid_invoices.order_id`
+  stays unique and retries run under the same order lock, so each order is
+  numbered exactly once.
+- **Inquiries.** A card-network inquiry (`warning_needs_response` or
+  `warning_under_review`) pauses access like any open dispute. When it closes
+  without a chargeback (`warning_closed`), the original entitlement is
+  reinstated exactly as for a won dispute.
+- **Partial refunds.** A partial refund after fulfillment leaves the bundle in
+  place, flags the agent commission for review, and creates an unresolved
+  `payment_reviews` row with reason `partial_refund` for operators. It does not
+  change the customer's order status. A later full refund resolves that review
+  and reverses the charge as usual.
+- **Housekeeping.** Beside the 2-second reconciliation worker, a one-minute
+  housekeeping tick marks attempts stuck in `initiating` for over five minutes
+  as `unknown` (far beyond any provider timeout), cancels abandoned agent card
+  links (see below), and retries deferred invoices. It runs only where the
+  reconciliation worker runs (`PAYMENT_RECONCILIATION_WORKER_ENABLED`), and
+  makes no Stripe call while holding a database connection or lock.
+- **Customer cancellation.** `POST /v1/orders/:id/expire-unused` checks the
+  order under its lock, calls Stripe with no transaction open, then locks the
+  order again. It closes the order only if the same intents are still the only
+  open ones.
+
 Card PaymentIntents cover cards, Apple Pay and Google Pay. New production
 checkout starts at USD 1.00. The USD 0.50 Mini bundle remains available for
 cash. `STRIPE_MINIMUM_USD_MINOR` can raise the Stripe floor for the merchant's
@@ -197,9 +239,16 @@ reload and inspect existing payments while new sales are paused. Digital payment
 do not add cash to an agent's shift. The customer receives the existing private
 bundle entitlement and paid invoice.
 
-Closing a wallet or declining a card does not release stock: the original intent
-may still be payable. Only fresh, fully bound provider evidence of terminal
-cancellation can release the reservation and permanently close that sale.
+Closing a wallet or declining a card does not release stock at once: the
+original intent may still be payable. Only fresh, fully bound provider evidence
+of terminal cancellation can release the reservation and permanently close that
+sale. One hour after both the link and its quote have expired, housekeeping asks
+Stripe to cancel an intent that is still waiting for card details, including
+one with only a declined, unpaid charge. The worker then verifies the
+cancellation and returns the unit to the agent's stock. Intents in
+`requires_action`, `processing` or `succeeded` are never cancelled; they are
+rechecked on later passes. An attempt whose Stripe reference was never learned
+cannot be cancelled this way and stays reserved for reconciliation.
 Uncertain replies retain the reservation for reconciliation. A refunded or
 disputed fulfilling charge reverses or reviews its original commission; a second
 charge cannot earn a second commission. Partial refunds require review.
@@ -213,7 +262,10 @@ charge cannot earn a second commission. Partial refunds require review.
 | `POST /v1/orders` | Existing customer order route, with optional `agentCheckout:{id,code}` |
 
 Apply migration `039_agent_checkouts.sql` through the existing dedicated
-migrator before deploying this service version. Its immutable attribution and
+migrator before deploying this service version. Migration
+`051_payment_recovery.sql` adds the `partial_refund` review reason and the
+invoice retry marker on `verified_charges`; it only touches existing tables, so
+the runtime grant manifest is unchanged. Its immutable attribution and
 payment-attempt fences protect mixed-version rollouts. Use the existing reviewed
 runtime grant updater; the application does not gain migration or deletion roles.
 The configured public origin for native-compatible full links is

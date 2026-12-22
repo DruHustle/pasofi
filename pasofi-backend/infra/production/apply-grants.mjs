@@ -10,7 +10,9 @@ const prepaidUpdates = {
   receipt_printers: 'UPDATE (name, paper_width, copies, auto_print, is_default, enabled, removed_at, credential_hash, last_seen_at, device_status, device_status_at)',
   receipt_print_jobs: 'UPDATE (status, started_at, lease_expires_at, claim_token_hash, completed_at, error_code)',
   receipt_native_print_handoffs: 'UPDATE (ticket_hash, issued_at, expires_at, claimed_at)',
-  agent_stock: 'UPDATE (quantity)'
+  agent_stock: 'UPDATE (quantity)',
+  // A card is sold or voided once; its code, batch and number never change.
+  voucher_cards: 'UPDATE (state, sale_id, sold_at, voided_at, voided_by, void_reason)'
 };
 const identifier = value => { if (!/^[a-z][a-z0-9_]{0,62}$/.test(value)) throw Error('Invalid database identifier.'); return `"${value}"`; };
 

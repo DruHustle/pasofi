@@ -7,13 +7,68 @@ POSTs the standard trial identity to the exact HTTPS hotspot origin. A button
 works without JavaScript. Login errors stop automatic retries. Device identity
 and paid credentials are never added to external URLs.
 
-`status.html` displays the remaining welcome time reported by RouterOS. When
-a timed connection expires, the open status page shows an expiry dialog with
-bundle and voucher links. A backgrounded status page shows it on return.
-Browsers without modal support still show the expiry message and actions on
-the page. The login and logout pages offer the same links. An unauthenticated
+When no trial is offered, `login.html` leads with **Reconnect my bundle**. It
+opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
+generator substitutes the selected HotSpot hostname and customer-app origin.
+The page itself never redirects, so a refused login cannot loop. See
+[phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
+With a configured `nasId`, every link into the app also names the hotspot
+(`#bundles?nas=…`, `#voucher?nas=…`, `…&nas=…` on Reconnect). An iPhone opens
+these links in Safari during welcome time, and Safari then preselects this
+hotspot. See [iPhone Wi-Fi flows](../../../../docs/IPHONE_WIFI.md).
+
+`status.html` displays the remaining welcome time reported by RouterOS. Its
+countdown is the static `status.js`, served from the same portal folder; the
+page passes it the time left in the expiry dialog's `data-left` attribute, which
+keeps every page under the 4,000-byte RouterOS write limit. In the last minute
+of welcome time the page says so once. When a timed connection expires, the open
+status page shows an expiry dialog with bundle and voucher links. A backgrounded
+status page shows it on return. Browsers without modal support still show the
+expiry message and actions on the page. The login and logout pages offer the same links. An unauthenticated
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
+
+### iPhone customers
+
+Two iPhone behaviours, seen in the 20 December 2026 tests at K0 and G0, need
+customer copy rather than a router fix:
+
+- **iCloud Private Relay.** With Private Relay on, Safari resolves names through
+  Apple, so the router-only `login.pasofi.mobile.onesa.eu` reaches the VM and
+  its `hotspot.pasofi` certificate, and the app's **Connect now** step fails.
+  The per-network switch is Settings › Wi-Fi › ⓘ › **Limit IP Address
+  Tracking** (called iCloud Private Relay on older iOS); turning it off fixes
+  this for PasoFi only.
+  - **K0** answers `mask.icloud.com` and `mask-h2.icloud.com` with NXDOMAIN
+    (Apple's documented signal, since 20 Dec), so its iPhones ask once. The
+    customer must tap **Use Without Private Relay**; the highlighted **Use
+    Other Network** leaves PasoFi.
+  - **G0 does not block these names, and must not.** On 21 Dec the block made
+    G0's hAP lite (32 MB, about 7 MB free) run out of memory and restart twice,
+    each time right after an iPhone joined: with Private Relay off, every
+    pre-login app HTTPS connection goes to the hotspot's TLS handler
+    (`hs-unauth` 443 → 64875). G0 iPhones get no prompt, so the copy leads with
+    the switch and keeps the prompt wording for K0.
+- **After welcome time ends without a purchase,** iOS stops sending traffic over
+  PasoFi (Safari: "not connected to the internet") and does not show the login
+  sheet again on a known network, so no PasoFi page can load. Forget This
+  Network and join again brings the sheet back. Customers therefore need the
+  steps *before* the time ends.
+
+The welcome status page shows the switch, the prompt and the rejoin steps during
+welcome time and warns in the last minute; the expiry dialog (welcome and paid) and the logout page carry a
+one-line version; the login page has a **Using an iPhone?** section. The web
+app's Help has the same two answers built in, so they show when its API is
+unreachable, and the Connect guide and Connect step name the switch.
+
+**Warning before expiry.** `api.json` sends RFC 8908 `seconds-remaining`.
+RFC 8908 lets a client suggest the portal near the limit, and Apple says iOS
+processes the API, but Apple documents no warning or notification for it, and
+none was seen in the 20 Dec iPhone tests (nor did the sheet return at expiry).
+So the warning lives in the page: `status.js` changes the message at one
+minute left while the status page is open. Note that `api.json` reports
+`session-timeout-secs` while the page counts `session-time-left-secs`; the
+physical check below confirms that `seconds-remaining` decreases.
 
 The installer writes the RouterOS `api.json` template. With a valid HotSpot DNS
 name and certificate, RouterOS advertises its HTTPS `/api` endpoint through DHCP.
@@ -42,6 +97,43 @@ node build-install.mjs EXISTING_DIRECTORY NEW_DIRECTORY HTTPS_PROFILE OUTPUT.rsc
 node --test welcome.test.mjs
 ```
 
+### Release installers that find the live folder
+
+For a dated update of an installed site, generate a release instead:
+
+```sh
+node build-install.mjs --release 20261221 OUTPUT_DIRECTORY /protected/site-welcome.json
+```
+
+The site configuration is required and must name this router's `siteLabel` and
+`nasId`: the routers share a login name, so a script cannot tell that it was
+built for the other site.
+
+Each script finds the one HotSpot profile whose DNS name is the site's HotSpot
+host and reads its live folder. The new folder is the live folder's base name
+plus `-pasofi-20261221` (a second release on one day adds a letter, such as
+`20261221b`). Nothing changes if the profile is ambiguous, has an HTML override
+or already serves that release. The output directory gets two forms:
+
+- `pasofi-pages-RELEASE-full.rsc`: one import that copies the live folder,
+  writes and verifies every page, then switches. It refuses an existing target.
+  Use it on routers with memory to spare (K0's hEX).
+- `pasofi-pages-RELEASE-partN-of-M.rsc`: the same work in pieces of at most
+  6 KB, for G0's hAP lite, whose console crashed on one 23 KB import. Import
+  them in order with `/import file-name=... verbose=no` and wait for the prompt
+  between pieces. Part 1 copies the live folder (or reuses the target from an
+  interrupted run); each part writes and reads back its pages; the last part
+  (`-switch`) checks that every page and every copied file is present, prints
+  the one-line undo and switches the profile.
+
+Both forms print the undo before switching. The files are new mode-0600 files;
+existing files are not overwritten.
+
+A release changes only page files and the profile's `html-directory`: no DNS,
+firewall, certificate or service settings (the tests enforce this). Keep router
+settings such as the Private Relay DNS block out of page releases, and never add
+that block to G0.
+
 ### Select the site and verified portal origins
 
 The command above preserves the existing defaults: `Kuwadzana`,
@@ -53,13 +145,14 @@ is reachable before authentication.
 
 For another site or the [dedicated captive customer app](../../../infra/production/HOTSPOT_PORTAL.md),
 copy `site-config.example.json` to a local configuration file and replace its
-placeholders with the inspected values. Only these three fields are accepted:
+placeholders with the inspected values. Only these four fields are accepted:
 
 | Field | Required value |
 | --- | --- |
-| `siteLabel` | The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
+| `siteLabel` | Required for `--release`. The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
+| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

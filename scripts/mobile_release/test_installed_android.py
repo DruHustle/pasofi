@@ -343,7 +343,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         # A positioning model, not a claimed new device observation: reuse the
         # retained undershoot as intermediate feedback, then move only content.
         for node in positioned:
-            if node.get("text", "") in ("Payment method", "Prepare checkout") or node.get("text", "").startswith(("Provider limits:", "I have reviewed the price")):
+            if node.get("text", "") == "Payment method" or node.get("text", "").startswith(("Provider limits:", "Continue to pay ")):
                 x1, y1, x2, y2 = HELPER["node_bounds"](node)
                 node.set("bounds", f"[{x1},{y1 + 45}][{x2},{y2 + 45}]")
         popup, adb = self.native_options(), Mock()
@@ -382,10 +382,10 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertEqual(HELPER["native_payment_options"](list(web.iter("node"))), [])
         self.assertEqual(len(HELPER["native_payment_options"](self.native_options())), 1)
 
-    def test_changed_consent_after_native_popup_close_fails(self):
+    def test_a_created_order_after_native_popup_close_fails(self):
         nodes, popup = self.positioned_review(), self.native_options()
         changed = copy.deepcopy(nodes)
-        next(node for node in changed if node.get("class") == "android.widget.CheckBox").set("checked", "true")
+        next(node for node in changed if node.get("text", "").startswith("Continue to pay ")).set("text", "Continue saved checkout")
         adb = Mock()
         with patch.dict(HELPER["inspect_payment_method"].__globals__,
                         {"adb": adb, "capture_payment_view": Mock(), "screen": Mock(side_effect=[nodes, popup, popup, changed]),
@@ -395,7 +395,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertEqual(len([args for args in adb.call_args_list if args.args[2] == "tap"]), 1)
 
     def test_inspection_waits_for_the_complete_review_viewport(self):
-        for label in ("I have reviewed the price", "Prepare checkout"):
+        for label in ("Provider limits:", "Continue to pay "):
             nodes = self.payment_nodes()
             next(node for node in nodes if node.get("text", "").startswith(label)).set("bounds", "[0,0][0,0]")
             adb = Mock()
@@ -403,12 +403,13 @@ class InstalledAndroidGuestTests(unittest.TestCase):
                 self.assertFalse(HELPER["inspect_payment_method"](nodes))
             adb.assert_not_called()
 
-    def test_changed_consent_or_enabled_checkout_does_not_pass_close_readback(self):
-        for label, attribute, value in [("I have reviewed the price", "checked", "true"),
-                                        ("Prepare checkout", "enabled", "true")]:
+    def test_a_created_order_does_not_pass_close_readback(self):
+        self.assertTrue(HELPER["checkout_review_untouched"](self.payment_nodes()))
+        for label in ("Continue saved checkout", "Check payment now", "Cancel this unpaid checkout"):
             nodes = self.payment_nodes()
-            next(node for node in nodes if node.get("text", "").startswith(label)).set(attribute, value)
-            self.assertFalse(HELPER["checkout_review_untouched"](nodes))
+            submitted = copy.deepcopy(nodes[-1])
+            submitted.set("text", label)
+            self.assertFalse(HELPER["checkout_review_untouched"](nodes + [submitted]))
 
 
 if __name__ == "__main__":

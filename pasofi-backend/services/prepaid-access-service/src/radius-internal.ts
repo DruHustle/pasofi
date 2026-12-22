@@ -10,7 +10,16 @@ const id={type:'string',pattern:uuid};
 const session={type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'};
 const counter={type:'string',pattern:'^(0|[1-9][0-9]{0,19})$'};
 type GrantBody={customerId:string;siteId:string;nasId:string;requestKey:string;sessionId:string};
-type AccountingBody={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;kind:'start'|'interim'|'stop';upload:string;download:string};
+// clientUpload/clientDownload follow RFC 2866 from the customer's side. A body
+// with upload/download comes from a network service released before the
+// direction fix, which put Acct-Output (octets sent to the customer) under
+// upload. Exactly one pair is accepted.
+type AccountingBody={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;kind:'start'|'interim'|'stop'}
+ &({clientUpload:string;clientDownload:string;upload?:never;download?:never}|{upload:string;download:string;clientUpload?:never;clientDownload?:never});
+export function customerCounters(body:AccountingBody) {
+ return body.clientUpload!==undefined?{upload:BigInt(body.clientUpload),download:BigInt(body.clientDownload)}
+  :{upload:BigInt(body.download!),download:BigInt(body.upload!)};
+}
 
 export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:boolean) {
  async function authorize(request:FastifyRequest,reply:FastifyReply,scope:string) {
@@ -37,10 +46,10 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
    return reply.code(503).send({error:'unavailable'});
   }
  });
- app.post<{Body:AccountingBody}>('/internal/v1/radius/accounting',{schema:{body:{type:'object',additionalProperties:false,required:['grantId','siteId','nasId','generation','sessionId','kind','upload','download'],properties:{grantId:id,siteId:id,nasId:id,generation:id,sessionId:session,kind:{type:'string',enum:['start','interim','stop']},upload:counter,download:counter}}}},async(request,reply)=>{
+ app.post<{Body:AccountingBody}>('/internal/v1/radius/accounting',{schema:{body:{type:'object',additionalProperties:false,required:['grantId','siteId','nasId','generation','sessionId','kind'],oneOf:[{required:['clientUpload','clientDownload']},{required:['upload','download']}],properties:{grantId:id,siteId:id,nasId:id,generation:id,sessionId:session,kind:{type:'string',enum:['start','interim','stop']},clientUpload:counter,clientDownload:counter,upload:counter,download:counter}}}},async(request,reply)=>{
   if(!await authorize(request,reply,'radius:account'))return;
   const b=request.body;
-  try { return await recordAccounting(pool!,{...b,upload:BigInt(b.upload),download:BigInt(b.download)}); }
+  try { return await recordAccounting(pool!,{grantId:b.grantId,siteId:b.siteId,nasId:b.nasId,generation:b.generation,sessionId:b.sessionId,kind:b.kind,...customerCounters(b)}); }
   catch(error) {
    if(error instanceof GrantError) return reply.code(409).send({error:error.code});
    return reply.code(503).send({error:'unavailable'});
@@ -54,7 +63,13 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
      SELECT id FROM access_grants WHERE (state<>'closed' AND (disconnect_requested_at IS NOT NULL OR stop_received_at IS NOT NULL OR
        charged_bytes>=reserved_bytes OR accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) OR id IN (SELECT grant_id FROM network_account_holds)
      ORDER BY reconcile_attempted_at NULLS FIRST,issued_at LIMIT 50 FOR UPDATE SKIP LOCKED)
-     RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId"`);
+     RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId",
+       -- Selected only because accounting went quiet: the router is asked first
+       -- whether the session is still there, so a WAN or RADIUS outage does not
+       -- disconnect customers who are still online.
+       (state<>'uncertain' AND disconnect_requested_at IS NULL AND stop_received_at IS NULL AND NOT accounting_anomaly
+         AND NOT COALESCE(charged_bytes>=reserved_bytes,false) AND deadline>now()
+         AND id NOT IN (SELECT grant_id FROM network_account_holds)) AS "staleOnly"`);
    return {grants:rows.rows};
   }catch{return reply.code(503).send({error:'unavailable'});}
  });

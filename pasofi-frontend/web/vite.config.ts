@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
     '^/api/v2/(agent-checkouts/preview|receipt-pairings(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?)?|vouchers/redeem|network/credentials)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/v2/(staff/(inventory|sales(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/receipt)?|agent-checkouts(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|cash-references/lookup))(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/v2/(admin/(inventory/allocations|bundles(/[a-z][a-z0-9-]{0,39})?))(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/(?:v2/)?(?:admin/voucher-cards/batches(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(?:sheet|void))?|staff/voucher-cards/lookup)(?:\\?|$)': { target: prepaid, rewrite },
 
     '^/api/(?:bundles|capabilities|sites|access|usage)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/help(?:\\?|$)': { target: assistant, rewrite },

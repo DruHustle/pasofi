@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {SETTLEMENT_PROVIDERS,type PaymentAdapter,type PaymentProvider} from './payment-provider.js';
-import { reconcileProviderPayment } from './payments.js';
+import { reconcileProviderPayment, markStaleInitiationsUnknown, sweepAbandonedAgentCheckouts, retryDeferredInvoices } from './payments.js';
 
 type CallbackAdapter = {callbackAuthorized(header:unknown):boolean};
 const referencePattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -81,4 +81,31 @@ export async function processPaymentReconciliation(pool: Pool, adapter: PaymentA
  catch { result='error'; }
  await finishPaymentReconciliation(pool,lease,result);
  return true;
+}
+
+// Periodic payment housekeeping, run beside the reconciliation worker:
+// - an attempt left 'initiating' by a crashed request becomes 'unknown' after
+//   five minutes, far beyond any provider request timeout;
+// - abandoned agent card links are cancelled at Stripe so the worker releases
+//   their reserved stock; intents still in progress are rechecked later;
+// - invoices deferred during fulfillment are issued.
+// Each step is independent: one failing step never blocks the others.
+export const STALE_INITIATION_SECONDS=300;
+export const AGENT_SWEEP_RECHECK_MS=15*60*1000;
+export function createPaymentMaintenance(pool:Pool,adapters:readonly PaymentAdapter[]){
+ const recheckAfter=new Map<string,number>();
+ return async function runPaymentMaintenance(now=Date.now()):Promise<void>{
+  try{await markStaleInitiationsUnknown(pool,STALE_INITIATION_SECONDS);}
+  catch{console.error('Stale payment initiation check unavailable');}
+  for(const [id,at] of recheckAfter)if(at<=now)recheckAfter.delete(id);
+  for(const adapter of adapters){
+   try{
+    const swept=await sweepAbandonedAgentCheckouts(pool,adapter,{skip:[...recheckAfter.keys()]});
+    for(const id of [...swept.inProgress,...swept.unavailable])recheckAfter.set(id,now+AGENT_SWEEP_RECHECK_MS);
+    if(swept.unavailable.length)console.error('Abandoned agent checkout cancellation unavailable');
+   }catch{console.error('Abandoned agent checkout sweep unavailable');}
+  }
+  try{await retryDeferredInvoices(pool);}
+  catch{console.error('Deferred invoice retry unavailable');}
+ };
 }

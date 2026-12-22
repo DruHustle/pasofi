@@ -8,6 +8,7 @@ import { signOutCustomerAccount } from './session';
 import AgentWorkspace from './staff/AgentWorkspace';
 import AdminWorkspace from './staff/AdminWorkspace';
 import SalesHistory from './staff/SalesHistory';
+import { clearStaffReturn, saveStaffReturn, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
 const roleNames = { admin: 'Administrator', agent: 'Agent', support: 'Support' } as const;
@@ -18,7 +19,8 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const [enrollmentUri, setEnrollmentUri] = useState(''), [passwordStrong, setPasswordStrong] = useState(false);
   const [onesaOrigin, setOnesaOrigin] = useState<string | null>();
   const [signInCheck, setSignInCheck] = useState(0);
-  const [reauthenticate, setReauthenticate] = useState(false);
+  const [reauthenticate, setReauthenticate] = useState<'verify' | 'session' | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const [resetAvailable, setResetAvailable] = useState(false), [resetCode, setResetCode] = useState(''), [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const challengeOwner = useRef<string | null>(null), generation = useRef(0);
@@ -26,7 +28,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   function accept(value: Staff) {
     if (!value.staffId || !value.mfaVerified || !Array.isArray(value.siteIds)) throw Error('invalid_staff_session');
-    setStaff(value); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword(''); setStep('workspace');
+    setStaff(value); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword(''); setReauthenticate(null); setStep('workspace');
   }
   async function load() {
     const requestGeneration = ++generation.current;
@@ -34,6 +36,12 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     try { const current = await api<Staff>('/api/staff/session'); if (isCurrent(requestGeneration)) accept(current); }
     catch (error) {
       if (!isCurrent(requestGeneration)) return;
+      // A dropped connection says nothing about access. Closing the workspace
+      // would discard an unsaved form or the receipt an agent is showing.
+      if (staff && !(error instanceof ApiError && [401, 403].includes(error.status))) {
+        setMessage('Your staff access could not be checked just now. Your work is still here; try again in a moment.');
+        return;
+      }
       setStaff(null);
       if (error instanceof ApiError && error.status === 401) setStep(capabilities?.demo && new URLSearchParams(location.hash.split('?')[1] ?? '').get('apply') === '1' ? 'register' : 'login');
       else { setStep('unavailable'); setMessage(messageFor(error)); }
@@ -42,10 +50,12 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   useEffect(() => {
     live.current = true; heading.current?.focus(); void load();
     void api<{ enabled: boolean }>('/api/staff/password-reset/availability').then(result => { if (live.current) setResetAvailable(result.enabled === true); }).catch(() => { if (live.current) setResetAvailable(false); });
-    const requireMfa = () => setReauthenticate(true);
+    const requireMfa = () => setReauthenticate('verify');
+    const sessionEnded = () => setReauthenticate('session');
     window.addEventListener('pasofi:staff-mfa-required', requireMfa);
-    const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
-    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); unsubscribe(); };
+    window.addEventListener(staffSessionEnded, sessionEnded);
+    const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setReauthenticate(null); setUnconfirmed([]); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
+    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -154,8 +164,15 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     } catch (error) { if (isCurrent(requestGeneration)) { setCode(''); if (mfaAccepted || (error instanceof Error && error.message === 'staff_session_mismatch')) { setSecret(''); setEnrollmentUri(''); challengeOwner.current = null; setStep('login'); setMessage('The verified staff session was not kept by this browser or the account changed in another tab. Sign in again; no staff account has been accepted.'); } else setMessage(messageFor(error, 'That code could not be verified. Use the current six-digit code from your authenticator.')); } }
     finally { if (isCurrent(requestGeneration)) setBusy(false); }
   }
-  async function logout() {
-    if (busy) return; const requestGeneration = ++generation.current; setSecret(''); setEnrollmentUri(''); setCode(''); setBusy(true); setMessage('');
+  async function logout(confirmed = false) {
+    if (busy) return;
+    // Signing out clears this tab's saved requests. An agent who no longer sees
+    // an unresolved sale could take the customer's money a second time.
+    const open = step === 'workspace' && staff && !confirmed ? unconfirmedRequests(staff.staffId) : [];
+    setUnconfirmed(open);
+    if (open.length) return;
+    clearStaffReturn();
+    const requestGeneration = ++generation.current; setSecret(''); setEnrollmentUri(''); setCode(''); setBusy(true); setMessage('');
     // Signing out ends every PasoFi sign-in in this browser, so a customer
     // account signed in here does not stay behind. Cancelling a staff sign-in
     // only abandons that sign-in.
@@ -208,14 +225,18 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     {step === 'reset_confirm' && <div className="workspace-auth"><h3>Enter recovery code</h3><p>Codes expire after 15 minutes. Your existing authenticator remains required.</p><form className="form-grid" onSubmit={confirmPasswordReset}><label>Staff email<input type="email" required maxLength={254} autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} /></label><label>Recovery code<input required pattern="[A-Za-z0-9_-]{43}" minLength={43} maxLength={43} autoComplete="one-time-code" value={resetCode} onChange={event => setResetCode(event.target.value)} /></label><label>New password<input type="password" required minLength={18} maxLength={128} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label><label>Confirm new password<input type="password" required minLength={18} maxLength={128} autoComplete="new-password" value={passwordConfirmation} onChange={event => setPasswordConfirmation(event.target.value)} /></label><small>Use 18–128 characters and a unique passphrase; avoid common phrases and personal details. {password && (passwordStrong ? 'This passphrase meets the strength check.' : 'Add more uncommon words or choose a less predictable phrase.')}</small><button className="primary" disabled={busy || !passwordStrong}>Change password</button></form><button className="text-button" disabled={busy} onClick={() => { setResetCode(''); setPassword(''); setPasswordConfirmation(''); setMessage(''); setStep('reset_request'); }}>Request another code</button><button className="text-button" disabled={busy} onClick={() => { setResetCode(''); setPassword(''); setPasswordConfirmation(''); setMessage(''); setStep('login'); }}>Back to staff sign-in</button></div>}
     {(step === 'mfa_setup' || step === 'mfa_verify') && <div className="workspace-auth"><h3>{step === 'mfa_setup' ? 'Set up your authenticator' : 'Verify it is you'}</h3><p>Challenge expires in {Math.max(0, Math.ceil((expiresAt - now) / 60_000))} minutes.</p>
       {step === 'mfa_setup' && <>{!secret ? <button className="secondary" disabled={busy} onClick={prepareMfa}>Create authenticator setup key</button> : <div className="private-value"><p>Scan this QR code with your authenticator. Keep the QR code and setup key private.</p>{enrollmentUri && <div className="staff-mfa-qr"><QRCodeSVG value={enrollmentUri} size={208} level="M" marginSize={4} title="Authenticator setup QR code" /></div>}<p>Or enter this setup key manually:</p><code data-testid="mfa-setup-key">{secret}</code></div>}</>}
-      <form className="form-grid" onSubmit={verifyMfa}><label>Authenticator code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" disabled={busy || (step === 'mfa_setup' && !secret)}>Verify authenticator</button></form><button className="text-button" disabled={busy} onClick={logout}>Cancel sign-in</button>
+      <form className="form-grid" onSubmit={verifyMfa}><label>Authenticator code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" disabled={busy || (step === 'mfa_setup' && !secret)}>Verify authenticator</button></form><button className="text-button" disabled={busy} onClick={() => void logout()}>Cancel sign-in</button>
     </div>}
     {step === 'workspace' && staff && <>
-      {reauthenticate && <div className="reauth-bar" role="alert"><p>Verify with your authenticator before making this change.</p><button autoFocus className="primary" disabled={busy} onClick={() => {
-        if (onesaOrigin) void startOnesa(true);
-        else { setReauthenticate(false); setStep('login'); }
-      }}>Verify staff sign-in</button></div>}
-      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'} · <span>{staff.email}</span></p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions"><button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button><button className="text-button" disabled={busy} onClick={logout}>Sign out</button></div></div>
+      {reauthenticate && <div className="reauth-bar" role="alert"><p>{reauthenticate === 'session' ? 'Your staff sign-in has ended or changed. Sign in again to continue where you were.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p><button autoFocus className="primary" disabled={busy} onClick={() => {
+        saveStaffReturn(staff.staffId);
+        if (onesaOrigin) void startOnesa(reauthenticate === 'verify');
+        else { setReauthenticate(null); setStep('login'); }
+      }}>{reauthenticate === 'session' ? 'Sign in again' : 'Verify staff sign-in'}</button></div>}
+      {unconfirmed.length > 0 && <div className="reauth-bar" role="alert"><p>PasoFi hasn’t confirmed {unconfirmed.join(' and ')} yet. Retry it before you sign out: signing out removes the saved request from this device.</p><div className="button-row">
+        <button autoFocus className="primary" onClick={() => setUnconfirmed([])}>Stay signed in</button>
+        <button className="secondary" disabled={busy} onClick={() => void logout(true)}>Sign out anyway</button></div></div>}
+      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'} · <span>{staff.email}</span></p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions"><button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button><button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></div>
       {staff.status === 'pending' && <div className="empty"><h3>{staff.role==='admin'?'Administrator account signed in':'Waiting for administrator approval'}</h3><p>Your authenticator is ready. An administrator must review your application and assign a role and sites before you can work with customer sales.</p></div>}
       {(staff.status === 'disabled' || staff.status === 'rejected') && <div className="empty"><h3>Staff access is {staff.status}</h3><p>This account cannot perform staff actions. Contact your PasoFi administrator to resolve access.</p></div>}
       {staff.status === 'approved' && staff.role === 'agent' && <AgentWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}

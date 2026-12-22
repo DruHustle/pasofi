@@ -14,6 +14,21 @@ if (configured) {
 const issuer = new URL(process.env.VITE_PASOFI_ONESA_ISSUER || 'https://auth.onesa.eu/');
 if (issuer.protocol !== 'https:' || issuer.href !== issuer.origin + '/') throw Error('Expected a public HTTPS identity origin.');
 
+// The same exact router origins the web build may submit its hotspot form to.
+// The iOS app posts to one of these natively; an invalid list allows none.
+const routerOrigins: string[] = (() => {
+  try {
+    const values: unknown = JSON.parse(process.env.VITE_PAMOFI_ROUTER_FORM_ORIGINS ||
+      '["https://login.pasofi.mobile.onesa.eu","https://wifi.pasofi.mobile.onesa.eu"]');
+    return Array.isArray(values) && values.length <= 20 && values.every(value => {
+      if (typeof value !== 'string') return false;
+      const url = new URL(value);
+      return url.protocol === 'https:' && url.origin === value && !url.hostname.includes('*') &&
+        !['hotspot.pamofi.onesa.eu', 'hotspot.pasofi.onesa.eu'].includes(url.hostname);
+    }) ? values as string[] : [];
+  } catch { return []; }
+})();
+
 const config: CapacitorConfig = {
   appId: 'onesa.pasofi',
   appName: 'PasoFi',
@@ -21,7 +36,7 @@ const config: CapacitorConfig = {
   // Capacitor debug logs otherwise include native call arguments, including a
   // payment's client secret. Keep bridge argument logging disabled in all builds.
   loggingBehavior: 'none',
-  plugins: { PasoFiCustomerApi: { origin: customerOrigin, identityOrigin: issuer.origin } },
+  plugins: { PasoFiCustomerApi: { origin: customerOrigin, identityOrigin: issuer.origin }, PasoFiRouterLogin: { origins: routerOrigins } },
   // Bundle the app. Remote WebView URLs are for development only.
 };
 

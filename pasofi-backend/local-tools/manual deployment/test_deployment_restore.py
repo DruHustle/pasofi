@@ -1,6 +1,7 @@
 """Isolated exact-restore protocol checks using an in-memory Docker boundary."""
 import hashlib
 import importlib.util
+import ipaddress
 import json
 from pathlib import Path
 import shlex
@@ -195,14 +196,24 @@ class ExactRestoreTests(unittest.TestCase):
         script = installer.split('cat > "$tmp/pasofi-restore-drill" <<\'EOF\'\n', 1)[1].split('\nEOF\n', 1)[0]
         lines = script.splitlines()
         create = shlex.split(next(line for line in lines if line.startswith('docker network create ')))
-        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.0/24')
+        self.assertEqual(create[create.index('--subnet') + 1], '10.245.246.224/28')
+        # The drill must stay clear of the deployment restore and both site-02
+        # RADIUS networks, which exist on the same host.
+        drill = ipaddress.ip_network('10.245.246.224/28')
+        for other in (RESTORE.SUBNET, '10.245.246.0/28', '10.245.246.16/28', '10.245.244.0/28', '10.245.245.0/28'):
+            self.assertFalse(drill.overlaps(ipaddress.ip_network(other)), other)
+        compose = (Path(__file__).parents[2] / 'infra/radius-production/site02.compose.yaml').read_text()
+        self.assertIn('10.245.246.0/28', compose)
+        self.assertIn('10.245.246.16/28', compose)
         for prefix, make_input in (
                 ('docker network inspect ', lambda cidr: cidr + '\n'),
                 ('ip -j -4 route ', lambda cidr: json.dumps([{'dst': cidr}]))):
             arguments = shlex.split(next(line for line in lines if line.startswith(prefix)))
             code = arguments[arguments.index('python3') + 2]
-            for subnet, accepted in (('10.245.244.0/28', True), ('10.245.246.0/24', False),
-                                     ('10.245.246.16/28', False), ('10.245.244.0/22', False)):
+            for subnet, accepted in (('10.245.244.0/28', True), ('10.245.246.0/28', True),
+                                     ('10.245.246.16/28', True), ('10.245.246.240/28', True),
+                                     ('10.245.246.224/28', False), ('10.245.246.0/24', False),
+                                     ('10.245.246.192/26', False), ('10.245.244.0/22', False)):
                 with self.subTest(guard=prefix, subnet=subnet):
                     # Execute only the extracted pure-Python inventory guard;
                     # never run the installer, shell, Docker or host commands.

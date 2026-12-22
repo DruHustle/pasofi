@@ -45,24 +45,32 @@ test('lab authority requires a scoped network token and durably binds accounting
   await pool.query('UPDATE purchase_entitlements SET consumed_bytes=0,revoked_at=now() WHERE id=$1',[entitlement]);
   await assertReplayUnavailable();
   await pool.query('UPDATE purchase_entitlements SET revoked_at=NULL WHERE id=$1',[entitlement]);
-  const event={grantId:grant.grantId,siteId:site,nasId:nas,generation:grant.generation,sessionId,kind:'start',upload:'4294967296',download:'10'};
+  const event={grantId:grant.grantId,siteId:site,nasId:nas,generation:grant.generation,sessionId,kind:'start',clientUpload:'10',clientDownload:'4294967296'};
+  const {clientUpload:_upload,clientDownload:_download,...context}=event;
+  const counters=async()=>(await pool.query('SELECT upload_high::text AS upload,download_high::text AS download,octet_labels_reversed AS reversed FROM access_grants WHERE id=$1',[grant.grantId])).rows[0];
   assert.equal((await post('/internal/v1/radius/accounting',event,grantToken)).statusCode,403);
-  assert.equal((await post('/internal/v1/radius/accounting',{...event,kind:'interim'},accountToken)).statusCode,409);
   assert.equal((await post('/internal/v1/radius/accounting',{...event,sessionId:'OTHER'},accountToken)).statusCode,409);
-  assert.equal((await post('/internal/v1/radius/accounting',{...event,upload:'18446744073709551616'},accountToken)).statusCode,409);
+  assert.equal((await post('/internal/v1/radius/accounting',{...event,clientDownload:'18446744073709551616'},accountToken)).statusCode,409);
+  assert.equal((await post('/internal/v1/radius/accounting',{...event,upload:'10',download:'4294967296'},accountToken)).statusCode,400,'one counter pair only');
   process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';
   const first=await post('/internal/v1/radius/accounting',event,accountToken);assert.equal(first.statusCode,200,'accounting remains available while customer authentication is paused');
   process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='true';assert.equal(first.json().chargedBytes,'4294967306');
   await assertReplayUnavailable();
   const duplicate=await post('/internal/v1/radius/accounting',event,accountToken);assert.equal(duplicate.json().chargedBytes,'4294967306');
   assert.equal((await pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0].consumed_bytes,'4294967306');
+  assert.deepEqual(await counters(),{upload:'10',download:'4294967296',reversed:false},'new grants store the customer direction');
+  // A network service from before the direction fix sends Acct-Output as upload.
+  const legacy=await post('/internal/v1/radius/accounting',{...context,kind:'interim',upload:'4294967300',download:'12'},accountToken);
+  assert.equal(legacy.statusCode,200);assert.equal(legacy.json().chargedBytes,'4294967312');
+  assert.deepEqual(await counters(),{upload:'12',download:'4294967300',reversed:false});
+  assert.equal((await pool.query('SELECT accounting_anomaly FROM access_grants WHERE id=$1',[grant.grantId])).rows[0].accounting_anomaly,false);
   const queued = async () => {
    const pending = await post('/internal/v1/radius/reconcile/pending', {}, await token('radius:reconcile'));
    assert.equal(pending.statusCode, 200);
    return pending.json().grants.some(row => row.grantId === grant.grantId);
   };
   assert.equal(await queued(), false, 'a fresh grant with paid data remaining stays connected');
-  const exhausted = {...event, kind:'interim', upload:'4999999990', download:'10'};
+  const exhausted = {...event, kind:'interim', clientUpload:'12', clientDownload:'4999999988'};
   const finalUsage = await post('/internal/v1/radius/accounting', exhausted, accountToken);
   assert.equal(finalUsage.json().chargedBytes, grant.reservedBytes);
   assert.equal(await queued(), true, 'exhaustion schedules router disconnect before a Stop or timeout');

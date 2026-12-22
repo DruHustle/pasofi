@@ -198,13 +198,17 @@ test('provider has a total bounded deadline and explicit cancellation, without a
 
 test('request admissions bound per-IP/global spend and concurrency, release on completion, and cap retained addresses', () => {
   let now = 1_000; const limits = new ChatAdmission(() => now);
-  const a = limits.acquire('a'); assert.equal(typeof a, 'function'); assert.equal(limits.acquire('a'), null);
-  const b = limits.acquire('b'); assert.equal(typeof b, 'function'); assert.equal(limits.acquire('c'), null);
-  a(); a(); b();
-  for (let i = 0; i < 7; i++) limits.acquire('a')();
-  assert.equal(limits.acquire('a'), null);
+  // Two people at one hotspot can be answered together; a busy slot asks for a
+  // short wait, and a spent minute budget for the full one.
+  const a = limits.acquire('a'), second = limits.acquire('a');
+  assert.equal(typeof a, 'function'); assert.equal(typeof second, 'function');
+  assert.equal(limits.acquire('a'), 5); assert.equal(limits.acquire('c'), 5);
+  a(); a(); const b = limits.acquire('b'); assert.equal(typeof b, 'function'); assert.equal(limits.acquire('c'), 5);
+  second(); b();
+  for (let i = 0; i < 6; i++) limits.acquire('a')();
+  assert.equal(limits.acquire('a'), 60);
   for (let i = 0; i < 21; i++) limits.acquire('client-' + i)();
-  assert.equal(limits.acquire('new-client'), null);
+  assert.equal(limits.acquire('new-client'), 60);
   now += 60_000; limits.acquire('a')();
   for (let i = 0; i < 60; i++) assert.equal(limits.availability('reader'), true);
   assert.equal(limits.availability('reader'), false);

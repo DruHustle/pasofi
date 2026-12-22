@@ -5,11 +5,12 @@ import type {Pool} from 'pg';
 import type Stripe from 'stripe';
 import {eligibleMethod,parseMinorUnits,type PaymentAdapter,type PaymentInput,type PaymentTerms} from './payment-provider.js';
 import {beginProviderPayment,reconcileProviderPayment,expireUnusedOrder,PaymentError} from './payments.js';
-import {processPaymentReconciliation} from './payment-reconciliation.js';
+import {processPaymentReconciliation,createPaymentMaintenance} from './payment-reconciliation.js';
 import {StripeAdapter,stripeMethod,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
 import {AgentCheckoutError,assertCurrentCheckoutAgent,withAgentCheckoutSources} from './agent-checkouts.js';
 import {ECOCASH_METHOD,EcoCashCheckoutAdapter,EcoCashCheckoutError,ecocashCheckoutConfiguration,ecocashPresentation,payerNumber,persistEcoCashContext} from './ecocash-checkout.js';
 import {SIMULATED_PROVIDERS} from './payment-provider.js';
+import {clientRateLimits} from './client-rate-limits.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Configuration={enabled:boolean;mode:'disabled'|'mock'|'sandbox'|'production'};
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
@@ -75,6 +76,8 @@ function mockAdapter(pool:Pool):PaymentAdapter{return {
 };}
 export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:Customer,originAllowed:(request:FastifyRequest)=>boolean,demoStripeClient?:Stripe):()=>Promise<void>{
  const config=paymentConfiguration(demo);if(!pool)return async()=>{};
+ // Counted per customer session: a site's customers share one address.
+ const limits=clientRateLimits(app,demo);
  const stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo),ecocashOpen=ecocashCheckoutAvailable(demo);
  // Pausing new sales must not stop signed callbacks or reconciliation of money already received.
  const adapters:PaymentAdapter[]=[];
@@ -113,7 +116,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_methods_unavailable'});}
  });
  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/checkout`,{
-  config:{rateLimit:{max:10,timeWindow:'1 minute'}},
+  onRequest:limits.customer(10),
   preValidation:async(_request,reply)=>{if(!adapter||(!config.enabled&&!stripeAdapter))return reply.code(404).send({error:'payments_disabled'});},
   schema:{body:{type:'object',required:['siteId','methodCode'],additionalProperties:false,properties:{siteId:{type:'string'},methodCode:{type:'string',maxLength:40},payerMsisdn:{type:'string',maxLength:16}}}},
  },async(request,reply)=>{
@@ -145,8 +148,12 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
     result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row),async client=>
      !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount,version);
    }
+   // A stale quote, or a sale paused since the intent was created, closes an
+   // intent that is still waiting for card details instead of presenting it.
+   const card=chosen instanceof StripeAdapter?await stripePresentation(pool,id,result.attemptId,chosen,{paused:!config.enabled||!location.rowCount}):null;
+   if(card&&'closed' in card)return reply.code(409).send({error:card.closed});
    return {...result,redirectUrl:null,simulation:SIMULATED_PROVIDERS.includes(chosen.provider),
-    ...(chosen instanceof StripeAdapter?{stripe:await stripePresentation(pool,id,result.attemptId,chosen)}:{}),
+    ...(chosen instanceof StripeAdapter?{stripe:card}:{}),
     ...(chosen instanceof EcoCashCheckoutAdapter?{ecocash:await ecocashPresentation(pool,id,result.attemptId)}:{}),
    };
   }catch(error){
@@ -164,23 +171,29 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const attempts=(await pool.query('SELECT id,provider,state,initiation_failure_code AS "failureCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
    const provenance=(await pool.query("SELECT COALESCE(bool_and(provider=ANY($3::text[])),false) AS simulated FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2",[order.id,id,SIMULATED_PROVIDERS])).rows[0];
    const e=(await pool.query('SELECT id,revoked_at FROM purchase_entitlements WHERE order_id=$1 AND customer_id=$2',[order.id,id])).rows[0];
-   const review=(await pool.query('SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL LIMIT 1',[order.id])).rowCount;
+   // A partial refund is an operator review; the customer keeps the full bundle.
+   const review=(await pool.query("SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL AND reason<>'partial_refund' LIMIT 1",[order.id])).rowCount;
    const charges=(await pool.query('SELECT state,fulfilled_entitlement_id FROM verified_charges WHERE order_id=$1',[order.id])).rows;
    const fulfillmentState=review?'pending_review':e?.revoked_at?'reversed':charges.some(c=>c.state==='succeeded'&&c.fulfilled_entitlement_id===e?.id)?'fulfilled':charges.some(c=>c.state==='reversed')?'reversed':'unconfirmed';
    return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,simulation:order.purchase_mode==='demo'||provenance.simulated};
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}
  });
- for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/expire-unused`,{config:{rateLimit:{max:10,timeWindow:'1 minute'}},schema:{body:{type:'object',additionalProperties:false}}},async(request,reply)=>{
+ for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/expire-unused`,{onRequest:limits.customer(10),schema:{body:{type:'object',additionalProperties:false}}},async(request,reply)=>{
   const id=await account(request,reply);if(!id)return;
   if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
   try{return await expireUnusedOrder(pool,id,request.params.id,version,{providers:adapters,beforeExpiry:true});}
   catch(error){return allowanceFailure(reply,error)??reply.code(error instanceof PaymentError?(error.code==='order_not_found'?404:409):503).send({error:error instanceof PaymentError?error.code:'payment_unavailable'});}
  });
- if(mock)for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/mock-payment`,{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{const id=await account(request,reply);if(!id)return;const b=object(request.body);if(!uuid.test(request.params.id)||!['success','failed','reversed'].includes(b.outcome))return reply.code(400).send({error:'invalid_mock_outcome'});try{const target=(await pool.query('SELECT m.reference,m.state,a.id AS attempt_id,o.allowance_type FROM mock_provider_payments m JOIN provider_payment_attempts a ON a.provider_reference=m.reference JOIN purchase_orders o ON o.id=m.order_id WHERE o.id=$1 AND o.customer_id=$2 AND o.purchase_mode=\'checkout\' AND a.provider=\'mock\' ORDER BY a.created_at DESC LIMIT 1',[request.params.id,id])).rows[0];if(!target)return reply.code(404).send({error:'order_not_found'});assertAllowanceContract(target,version);const next=b.outcome==='success'?'verified_success':b.outcome;if(target.state==='reversed'&&next!=='reversed')return reply.code(409).send({error:'reversal_is_final'});await pool.query("UPDATE mock_provider_payments SET state=$2 WHERE reference=$1 AND (state<>'reversed' OR $2='reversed')",[target.reference,next]);return {...await reconcileProviderPayment(pool,target.attempt_id,mock),simulation:true};}catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}});
+ if(mock)for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/mock-payment`,{onRequest:limits.customer(10)},async(request,reply)=>{const id=await account(request,reply);if(!id)return;const b=object(request.body);if(!uuid.test(request.params.id)||!['success','failed','reversed'].includes(b.outcome))return reply.code(400).send({error:'invalid_mock_outcome'});try{const target=(await pool.query('SELECT m.reference,m.state,a.id AS attempt_id,o.allowance_type FROM mock_provider_payments m JOIN provider_payment_attempts a ON a.provider_reference=m.reference JOIN purchase_orders o ON o.id=m.order_id WHERE o.id=$1 AND o.customer_id=$2 AND o.purchase_mode=\'checkout\' AND a.provider=\'mock\' ORDER BY a.created_at DESC LIMIT 1',[request.params.id,id])).rows[0];if(!target)return reply.code(404).send({error:'order_not_found'});assertAllowanceContract(target,version);const next=b.outcome==='success'?'verified_success':b.outcome;if(target.state==='reversed'&&next!=='reversed')return reply.code(409).send({error:'reversal_is_final'});await pool.query("UPDATE mock_provider_payments SET state=$2 WHERE reference=$1 AND (state<>'reversed' OR $2='reversed')",[target.reference,next]);return {...await reconcileProviderPayment(pool,target.attempt_id,mock),simulation:true};}catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}});
  let running:Promise<void>|undefined,timer:ReturnType<typeof setInterval>|undefined;
  // Each provider's worker claims only its own jobs; one provider's outage
  // cannot block reconciliation for another.
  const tick=()=>{if(running||!adapters.length)return;running=Promise.all(adapters.map(a=>processPaymentReconciliation(pool,a).catch(()=>{console.error('Payment reconciliation unavailable');}))).then(()=>{}).finally(()=>{running=undefined;});};
- if(adapter&&process.env.PAYMENT_RECONCILIATION_WORKER_ENABLED!=='false')app.addHook('onReady',async()=>{tick();timer=setInterval(tick,2000);timer.unref();});
- return async()=>{if(timer)clearInterval(timer);await running;};
+ // Housekeeping (stale initiations, abandoned agent links, deferred invoices)
+ // runs once a minute beside the reconciliation worker, never overlapping itself.
+ const maintain=createPaymentMaintenance(pool,adapters);
+ let maintaining:Promise<void>|undefined,maintenanceTimer:ReturnType<typeof setInterval>|undefined;
+ const housekeeping=()=>{if(maintaining||!adapters.length)return;maintaining=maintain().finally(()=>{maintaining=undefined;});};
+ if(adapter&&process.env.PAYMENT_RECONCILIATION_WORKER_ENABLED!=='false')app.addHook('onReady',async()=>{tick();timer=setInterval(tick,2000);timer.unref();maintenanceTimer=setInterval(housekeeping,60000);maintenanceTimer.unref();});
+ return async()=>{if(timer)clearInterval(timer);if(maintenanceTimer)clearInterval(maintenanceTimer);await running;await maintaining;};
 }

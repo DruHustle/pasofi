@@ -209,7 +209,7 @@ paths:
                 payerMsisdn: {type: string, maxLength: 16, description: Required for methodCode ECOCASH on a new attempt. The customer's own EcoCash wallet number (07x / 2637x). Never a PIN. Sealed before the provider charge is requested.}
       responses:
         '200': {description: 'attemptId, state, nullable redirectUrl and simulation'}
-        '409': {description: Idempotency conflict or quote/method/payment cannot be initiated}
+        '409': {description: 'Idempotency conflict or quote/method/payment cannot be initiated. checkout_expired: an unpaid card intent on a quote older than 24 hours was cancelled; checkout_paused: an unpaid card intent was cancelled because new payments or the site are paused. Start a new order.'}
   /v1/orders/{id}/status:
     parameters:
       - {$ref: '#/components/parameters/Id'}

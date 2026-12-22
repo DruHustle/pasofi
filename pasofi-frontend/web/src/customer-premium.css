@@ -127,6 +127,10 @@
 .customer-workspace .customer-wifi-intro p{margin:0;font-size:12px;max-width:590px}
 .customer-workspace .connection-state{border-radius:12px;padding:13px 15px;background:#f2f5f3;color:#5b7266;font-size:12px}
 .customer-workspace .connection-state.connected{color:#1a6448;background:#dff4e8}
+.customer-workspace :is(.network-automatic,.network-move){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px}
+.customer-workspace :is(.network-automatic,.network-move) p{flex:1 1 220px;margin:0}
+.customer-workspace .network-move{border:1px dashed #c9d9cf;border-radius:12px;padding:12px 14px;color:#4e655a;font-size:13px}
+.customer-workspace .network-iphone-hint{margin:12px 0 0;color:#4e655a;font-size:13px}
 .customer-workspace .form-grid{gap:18px;max-width:100%}
 .customer-workspace .form-grid fieldset{gap:18px}
 .customer-workspace .form-grid label,.customer-workspace .private-value label,.customer-workspace .private-receipt label{font-size:12px;font-weight:600;color:#3b554c;gap:8px}
@@ -483,3 +487,12 @@
 /* A note under a balance figure is its own <dd>, so the list stays valid; it keeps the note's place and look. */
 .customer-workspace .premium-usage .usage-validity>div dd.usage-note,.customer-workspace .premium-usage .usage-breakdown>div dd.usage-note{grid-column:1;grid-row:auto;margin:0;padding:0;font-size:inherit;font-weight:400;letter-spacing:0;line-height:1.5;text-align:left;color:inherit}
 .customer-workspace .premium-usage .usage-validity>div dd.usage-note{margin-top:4px}
+/* iPhone Wi-Fi sign-in window: a bundle bought in Safari is reconnected from Safari. */
+.customer-workspace .customer-safari-reconnect{display:grid;gap:10px}
+.customer-workspace .customer-safari-reconnect :is(p,ol){margin:0}
+.customer-workspace .customer-safari-reconnect ol{padding-left:20px;display:grid;gap:4px}
+.customer-workspace .customer-safari-reconnect>button{justify-self:start}
+.customer-workspace .customer-safari-reconnect label{display:grid;gap:6px;font-weight:600}
+.customer-workspace .customer-safari-reconnect input{border:1px solid #d4e0d9;border-radius:12px;background:#fff;padding:12px;font-size:16px;min-width:0}
+.customer-workspace .customer-safari-alt{font-size:12px;color:#4e655a}
+.customer-workspace .network-hotspot-hint{display:block;margin:-10px 0 0;color:#4e655a;font-size:12px}

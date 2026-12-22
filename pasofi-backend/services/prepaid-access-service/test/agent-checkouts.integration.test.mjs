@@ -6,7 +6,7 @@ import {jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {StripeAdapter,stripeConfiguration} from '../dist/stripe.js';
-import {reconcileProviderPayment} from '../dist/payments.js';
+import {reconcileProviderPayment,sweepAbandonedAgentCheckouts,AGENT_CHECKOUT_RELEASE_GRACE_SECONDS} from '../dist/payments.js';
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {createAgentStripeFixture} from './fixtures/agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './fixtures/agent-checkouts.mjs';
@@ -348,7 +348,7 @@ test('cash and customer digital checkout cannot both sell the last allocated age
  }finally{await blocker.query('ROLLBACK').catch(()=>{});await Promise.allSettled(pending);blocker.release();await f.cleanup();}
 });
 
-test('lost Stripe response and quote expiry retain stock and recover the exact original intent after new sales stop',{skip:!database},async()=>{
+test('lost Stripe response and quote expiry retain stock and recover the exact original intent mid-authentication after new sales stop',{skip:!database},async()=>{
  const f=await fixture({stock:1});try{
   const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();
   f.stripe.loseResponse(true);const first=f.expectCode(await f.start(order,'customer',key),200);assert.equal(first.state,'unknown');assert.equal(first.stripe,null);
@@ -357,12 +357,81 @@ test('lost Stripe response and quote expiry retain stock and recover the exact o
   const before=f.stripe.createCalls.length;const retry=f.expectCode(await f.start(order,'customer',key),200);
   assert.equal(retry.attemptId,first.attemptId);assert.equal(f.stripe.createCalls.length,before);assert.equal((await f.status(offer)).stockState,'reserved');
   f.stripe.loseResponse(false);await f.deliver(original,'payment_intent.created');
+  // The customer has entered card details and is completing 3-D Secure.
+  f.stripe.setStatus(original,'requires_action');
   await f.pool.query('UPDATE sales_locations SET enabled=false WHERE id=$1',[f.site]);f.staff.agent.status='disabled';
   process.env.PAMOFI_PAYMENTS_ENABLED='false';const paused=buildApp(f.stripe.client);f.extraApps.push(paused);
   const recovered=f.expectCode(await f.start(order,'customer',key,paused),200);
   assert.equal(recovered.attemptId,first.attemptId);assert.equal(recovered.stripe.clientSecret,f.stripe.get(original).client_secret);assert.equal(f.stripe.createCalls.length,before);
+  assert.equal(f.stripe.cancelCalls.length,0,'a customer mid-authentication is never cut off by a pause');
   f.stripe.succeed(original);await f.deliver(original);assert.equal((await f.reconcile(original)).state,'fulfilled');
   const access=f.expectCode(await f.call('GET','/v1/access',undefined,'customer'),200);assert.equal(access.entitlements.length,1);assert.equal(await f.quantity(),0);
+ }finally{await f.cleanup();}
+});
+
+test('a paused sale or a stale quote cancels an unpaid card intent instead of presenting it, and the unit returns to stock',{skip:!database},async()=>{
+ const f=await fixture({stock:2});try{
+  const pausedOffer=await f.offer(),pausedOrder=await f.claim(pausedOffer),pausedKey=randomUUID();
+  const pausedStart=f.expectCode(await f.start(pausedOrder,'customer',pausedKey),200),pausedRef=await f.reference(pausedStart.attemptId);
+  assert.ok(pausedStart.stripe.clientSecret);
+  const staleOffer=await f.offer(),staleOrder=await f.claim(staleOffer),staleKey=randomUUID();
+  const staleStart=f.expectCode(await f.start(staleOrder,'customer',staleKey),200),staleRef=await f.reference(staleStart.attemptId);
+  f.stripe.decline(staleRef);assert.equal(await f.quantity(),0);
+  // A quote older than 24 hours is closed even while sales are open.
+  await f.pool.query("UPDATE purchase_orders SET created_at=now()-interval '25 hours',quote_expires_at=now()-interval '24 hours' WHERE id=$1",[staleOrder.id]);
+  assert.deepEqual(f.expectCode(await f.start(staleOrder,'customer',staleKey),409),{error:'checkout_expired'});
+  assert.equal(f.stripe.get(staleRef).status,'canceled');
+  // Paused card sales no longer present an intent that is still waiting for card details.
+  process.env.PAMOFI_PAYMENTS_ENABLED='false';const paused=buildApp(f.stripe.client);f.extraApps.push(paused);
+  assert.deepEqual(f.expectCode(await f.start(pausedOrder,'customer',pausedKey,paused),409),{error:'checkout_paused'});
+  assert.equal(f.stripe.get(pausedRef).status,'canceled');
+  assert.deepEqual(f.stripe.cancelCalls.map(call=>[call.id,call.key,call.reason]).sort(),[[pausedRef,'pasofi-cancel-unpaid-'+pausedRef,'abandoned'],[staleRef,'pasofi-cancel-unpaid-'+staleRef,'abandoned']].sort());
+  // The ordinary worker records each verified cancellation and releases both units.
+  for(const [attemptId] of [[pausedStart.attemptId],[staleStart.attemptId]])
+   assert.equal((await f.pool.query('SELECT state FROM payment_reconciliation_jobs WHERE attempt_id=$1',[attemptId])).rows[0]?.state,'pending');
+  while(await processPaymentReconciliation(f.paymentPool,f.adapter));
+  assert.equal(await f.quantity(),2);
+  for(const offer of [pausedOffer,staleOffer]){const status=await f.status(offer);assert.equal(status.stockState,'released');assert.equal(status.status,'cancelled');}
+  // A replay after the closure presents nothing and creates nothing.
+  const before=f.stripe.createCalls.length,replay=f.expectCode(await f.start(pausedOrder,'customer',pausedKey,paused),200);
+  assert.equal(replay.state,'failed');assert.equal(replay.stripe,null);assert.equal(f.stripe.createCalls.length,before);
+ }finally{await f.cleanup();}
+});
+
+test('abandoned agent card links are cancelled after expiry and grace; authenticating, processing and paid intents keep their stock',{skip:!database},async()=>{
+ const f=await fixture({stock:5,runtimeGrants:process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1'});try{
+  const started=[];
+  for(const kind of ['abandoned','declined','authenticating','processing','paid']){
+   const offer=await f.offer(),order=await f.claim(offer),start=f.expectCode(await f.start(order),200);
+   started.push({kind,offer,order,attemptId:start.attemptId,ref:await f.reference(start.attemptId)});
+  }
+  const by=Object.fromEntries(started.map(value=>[value.kind,value]));
+  f.stripe.decline(by.declined.ref);f.stripe.setStatus(by.authenticating.ref,'requires_action');f.stripe.setStatus(by.processing.ref,'processing');
+  f.stripe.succeed(by.paid.ref);assert.equal(await f.quantity(),0);
+  // Nothing is cancelled while the link or its quote is still within grace.
+  const early=await sweepAbandonedAgentCheckouts(f.paymentPool,f.adapter);
+  assert.deepEqual([early.canceled,early.inProgress,early.unavailable],[[],[],[]]);assert.equal(f.stripe.cancelCalls.length,0);
+  const later=new Date(Date.now()+(15*60+AGENT_CHECKOUT_RELEASE_GRACE_SECONDS+60)*1000);
+  const swept=await sweepAbandonedAgentCheckouts(f.paymentPool,f.adapter,{asOf:later});
+  assert.deepEqual(swept.canceled.sort(),[by.abandoned.attemptId,by.declined.attemptId].sort());
+  assert.deepEqual(swept.inProgress.sort(),[by.authenticating.attemptId,by.processing.attemptId,by.paid.attemptId].sort());
+  assert.equal(f.stripe.get(by.authenticating.ref).status,'requires_action');assert.equal(f.stripe.get(by.processing.ref).status,'processing');
+  assert.equal(f.stripe.get(by.paid.ref).status,'succeeded');
+  assert.deepEqual(f.stripe.cancelCalls.map(call=>call.id).sort(),[by.abandoned.ref,by.declined.ref].sort(),'Stripe is never asked to cancel an intent past card entry');
+  while(await processPaymentReconciliation(f.paymentPool,f.adapter));
+  assert.equal(await f.quantity(),2);
+  for(const kind of ['abandoned','declined'])assert.equal((await f.status(by[kind].offer)).stockState,'released');
+  for(const kind of ['authenticating','processing'])assert.equal((await f.status(by[kind].offer)).stockState,'reserved');
+  assert.equal((await f.reconcile(by.paid.ref)).state,'fulfilled');assert.equal((await f.status(by.paid.offer)).stockState,'consumed');
+  // A repeat sweep finds nothing new to cancel, and intents recently found in
+  // progress can be deferred by the caller.
+  const again=await sweepAbandonedAgentCheckouts(f.paymentPool,f.adapter,{asOf:later,skip:[by.authenticating.attemptId]});
+  assert.deepEqual([again.canceled,again.inProgress],[[],[by.processing.attemptId]]);
+  // Once authentication is abandoned, the next sweep releases that unit too.
+  f.stripe.setStatus(by.authenticating.ref,'requires_payment_method');
+  assert.deepEqual((await sweepAbandonedAgentCheckouts(f.paymentPool,f.adapter,{asOf:later})).canceled,[by.authenticating.attemptId]);
+  while(await processPaymentReconciliation(f.paymentPool,f.adapter));
+  assert.equal(await f.quantity(),3);assert.equal((await f.status(by.processing.offer)).stockState,'reserved');
  }finally{await f.cleanup();}
 });
 
@@ -394,7 +463,14 @@ test('early dispute, won dispute, partial refund and full reversal retain one at
   const invoice=(await f.pool.query('SELECT id,snapshot FROM paid_invoices WHERE order_id=$1',[order.id])).rows[0];
   f.stripe.refund(ref,40);await f.deliver(ref,'charge.refunded');assert.equal((await f.reconcile(ref)).state,'fulfilled');
   assert.equal((await f.status(offer)).commission.state,'review','a trusted partial refund requires commission review, not an invented pro-rata amount');
+  const partialReview=async()=>(await f.pool.query("SELECT resolved_at FROM payment_reviews WHERE order_id=$1 AND reason='partial_refund'",[order.id])).rows;
+  assert.equal((await partialReview()).length,1);assert.equal((await partialReview())[0].resolved_at,null,'a partial refund is visible to operators');
+  assert.equal((await f.pool.query('SELECT revoked_at FROM purchase_entitlements WHERE order_id=$1',[order.id])).rows[0].revoked_at,null,'the customer keeps the bundle');
+  const customerView=f.expectCode(await f.call('GET','/v1/orders/'+order.id+'/status',undefined,'customer'),200);
+  assert.equal(customerView.fulfillmentState,'fulfilled');assert.equal(customerView.entitlementId,entitlement.id);
+  assert.equal((await f.reconcile(ref)).state,'fulfilled');assert.equal((await partialReview()).length,1,'replays do not duplicate the review');
   f.stripe.refund(ref);await f.deliver(ref,'charge.refunded');assert.equal((await f.reconcile(ref)).state,'reversed');
+  assert.ok((await partialReview())[0].resolved_at,'a later full refund supersedes the partial-refund review');
   const reversed=await f.status(offer);assert.equal(reversed.commission.state,'reversed');assert.equal(reversed.stockState,'consumed');assert.equal(await f.quantity(),0);
   const after=(await f.pool.query('SELECT * FROM purchase_entitlements WHERE order_id=$1',[order.id])).rows[0];assert.equal(after.id,entitlement.id);assert.ok(after.revoked_at);
   assert.deepEqual((await f.pool.query('SELECT id,snapshot FROM paid_invoices WHERE order_id=$1',[order.id])).rows[0],invoice);

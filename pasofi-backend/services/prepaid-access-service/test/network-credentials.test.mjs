@@ -95,6 +95,8 @@ test('explicit router selection preserves authenticated account, origin, hold an
 test('a definite ambiguous-site rejection is preserved without treating other failures as a fresh selection',async t=>fixture(t,async({send,state})=>{
  state.body=JSON.stringify({error:'nas_selection_required',detail:'not returned'});
  const ambiguous=await send();assert.equal(ambiguous.statusCode,409);assert.deepEqual(ambiguous.json(),{error:'nas_selection_required'});
+ state.body=JSON.stringify({error:'nas_control_unavailable',detail:'not returned'});
+ const notReady=await send();assert.equal(notReady.statusCode,409);assert.deepEqual(notReady.json(),{error:'nas_control_unavailable'});
  for(const [status,body]of [[503,{error:'nas_selection_required'}],[409,{error:{code:'nas_selection_required'}}],[409,{error:'nas_unavailable',detail:'not returned'}]]){
   state.status=status;state.body=JSON.stringify(body);
   const result=await send();assert.equal(result.statusCode,503);assert.deepEqual(result.json(),{error:'network_unavailable'});

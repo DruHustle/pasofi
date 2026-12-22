@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { Capabilities, Staff } from '../src/business';
 import type { Receipt } from '../src/staff/AgentWorkspace';
 import type { Printer, PrintJob } from '../src/staff/receipt-printing';
+import { openAgentSection } from './agent-menu';
 
 const staffId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Bench outlet', cashSalesApproved: true };
@@ -304,8 +305,7 @@ test('per-sale opt-in queues an Epson job only after payment and leaves the brow
 test('printer setup defaults off and a test receipt contains no voucher', async ({ page }) => {
   const state = await setup(page, {}, { printer: false });
   await page.goto('/admin');
-  await page.getByRole('link', { name: 'Sales & receipts', exact: true }).click();
-  await page.getByText('Printer settings', { exact: true }).click();
+  await openAgentSection(page, 'Printer');
   await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).not.toBeChecked();
   await expect(page.getByLabel('Paper width')).toHaveValue('58');

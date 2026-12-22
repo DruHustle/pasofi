@@ -50,17 +50,17 @@ export default function PrintHistory({ siteId, printers, refreshVersion, request
     {feedback && <p className="feedback" role="status">{feedback}</p>}
     {loading && !jobs.length && <p role="status">Loading print history…</p>}
     {!loading && !jobs.length && !feedback && <p>No print jobs for this site yet.</p>}
-    {jobs.length > 0 && <div className="table-scroll"><table>
+    {jobs.length > 0 && <div className="table-scroll"><table className="stack-table">
       <thead><tr><th>Receipt</th><th>Payment</th><th>Printer</th><th>Status</th><th>Requested by</th><th>Times</th></tr></thead>
       <tbody>{jobs.map(job => <tr key={job.id}>
-        <td>{job.saleId ?? 'Test receipt'}{job.voucherId && <small>Voucher ID {job.voucherId}</small>}{job.reprint && <small>Duplicate copy</small>}</td>
-        <td>{job.kind === 'receipt' ? 'Cash confirmed' : '—'}</td>
-        <td>{printers.find(printer => printer.id === job.printerId)?.name ?? job.printerId}<small>{job.paperWidth} mm · {job.copies} {job.copies === 1 ? 'copy' : 'copies'}</small></td>
-        <td>{printStatus[job.status]}{job.errorCode && <small>{errorLabels[job.errorCode] ?? job.errorCode}</small>}
+        <td data-label="Receipt">{job.saleId ?? 'Test receipt'}{job.voucherId && <small>Voucher ID {job.voucherId}</small>}{job.reprint && <small>Duplicate copy</small>}</td>
+        <td data-label="Payment">{job.kind === 'receipt' ? 'Cash confirmed' : '—'}</td>
+        <td data-label="Printer">{printers.find(printer => printer.id === job.printerId)?.name ?? job.printerId}<small>{job.paperWidth} mm · {job.copies} {job.copies === 1 ? 'copy' : 'copies'}</small></td>
+        <td data-label="Status">{printStatus[job.status]}{job.errorCode && <small>{errorLabels[job.errorCode] ?? job.errorCode}</small>}
           {job.kind === 'test' && job.status === 'queued' && job.transport === 'system' && job.requestedBy === requestingStaffId
             && <button type="button" className="secondary" disabled={busy} onClick={() => onResume(job)}>Open print dialog</button>}</td>
-        <td>{job.requestedBy}</td>
-        <td>{localDate(job.createdAt)}{job.startedAt && <small>Started {localDate(job.startedAt)}</small>}{job.completedAt && <small>Updated {localDate(job.completedAt)}</small>}</td>
+        <td data-label="Requested by">{job.requestedBy}</td>
+        <td data-label="Times">{localDate(job.createdAt)}{job.startedAt && <small>Started {localDate(job.startedAt)}</small>}{job.completedAt && <small>Updated {localDate(job.completedAt)}</small>}</td>
       </tr>)}</tbody>
     </table></div>}
     {nextOffset !== null && <button type="button" className="secondary" disabled={loading} onClick={() => setOffset(nextOffset)}>Load more print jobs</button>}
