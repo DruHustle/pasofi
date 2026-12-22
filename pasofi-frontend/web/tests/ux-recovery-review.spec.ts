@@ -75,9 +75,9 @@ test('paused issuance without a current session gives a clear status without fai
   });
   await page.goto('/#wifi');
   await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toContainText('Ask your PasoFi agent when service is available.');
-  await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
+  await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: /Retry locations|Connect to Wi-Fi|Disconnect this hotspot session/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Retry locations|Connect to Wi-Fi|Disconnect/ })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(mutations).toEqual([]);
 });
@@ -101,10 +101,10 @@ test('paused issuance keeps the current session visible and allows disconnect wi
   });
   await page.goto('/#wifi');
   await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toBeVisible();
-  await expect(page.getByText('Connected · recent router report', { exact: true })).toBeVisible();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect now →', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Disconnect this hotspot session', exact: true }).click();
-  await expect(page.getByText('Disconnect awaiting confirmation', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Disconnecting…' })).toBeVisible();
   expect(mutations).toEqual(['/api/network/disconnect']);
 });

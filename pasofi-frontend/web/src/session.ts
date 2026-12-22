@@ -32,6 +32,29 @@ export function onCustomerProfileCleared(listener: () => void): () => void {
 function assertSessionRevision(revision: number) {
   if (sessionRevision !== revision) throw new ApiError(401, 'session_changed');
 }
+// A guest's purchases are reachable only through this browser's session cookie,
+// so an active guest extends that session once a day. The request carries no
+// creation key: the service can only extend the session it receives, never start
+// one. It is optional, and is dropped whenever this browser's account changes.
+const renewalKey = 'pamofi.guestSessionRenewedAt', renewalInterval = 86_400_000;
+let renewal: AbortController | null = null;
+export function cancelRenewal() { renewal?.abort(); renewal = null; }
+function markSessionRenewed() { try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* Renewal is optional. */ } }
+function renewGuestSession() {
+  if (renewal) return;
+  try {
+    const age = Date.now() - Number(localStorage.getItem(renewalKey) ?? NaN);
+    if (age >= 0 && age < renewalInterval) return;
+    // Record the attempt first, so a failing service is still asked only daily.
+    localStorage.setItem(renewalKey, String(Date.now()));
+  } catch { return; }
+  const controller = new AbortController(); renewal = controller;
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  void api('/api/session', { method: 'POST', signal: controller.signal }).catch(() => undefined).finally(() => {
+    clearTimeout(timer);
+    if (renewal === controller) renewal = null;
+  });
+}
 async function readProfile(path: string): Promise<CustomerSession | null> {
   const revision = sessionRevision, profile = profileRevision;
   try {
@@ -42,6 +65,7 @@ async function readProfile(path: string): Promise<CustomerSession | null> {
     if (!session.email) clearCustomerProfile();
     // A later failed check must not be undone by an earlier successful response.
     if (profile !== profileRevision) delete session.email;
+    if (session.guest === true) renewGuestSession();
     return session;
   } catch (error) {
     if (sessionRevision === revision) clearCustomerProfile();
@@ -85,8 +109,10 @@ export function ensureCustomerSession(): Promise<CustomerSession> {
   const request = (async () => {
     try { const session = await readCustomerSession(); assertSessionRevision(revision); clearCreationKey(); return session; }
     catch (error) { assertSessionRevision(revision); if (!(error instanceof ApiError) || error.status !== 401 || error.code === 'onesa_sign_in_required') throw error; }
+    cancelRenewal();
     const created = validSession(await api<CustomerSession>('/api/session', { method: 'POST', headers: { 'Idempotency-Key': retryKey() } }));
     assertSessionRevision(revision);
+    markSessionRenewed();
     const confirmed = await readCustomerSession();
     assertSessionRevision(revision);
     if (confirmed.customerId !== created) throw Error('session_changed');
@@ -101,7 +127,8 @@ export async function ensureSession(): Promise<string> { return (await ensureCus
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {
-  ++sessionRevision; clearCustomerProfile(); creating = null;
+  ++sessionRevision; clearCustomerProfile(); creating = null; cancelRenewal();
+  try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
   clearAgentCheckout();
   browserSessionCheck = null;
   clearNetworkRequest();
@@ -115,7 +142,7 @@ export function announceSessionChange(change: SessionChange) { channel?.postMess
 // Revoke this browser's customer session, clear its private retry records and
 // tell other tabs. The caller follows the returned provider logout, if any.
 export async function signOutCustomer(): Promise<LogoutResponse> {
-  ++sessionRevision; clearCustomerProfile(); browserSessionCheck = null; creating = null;
+  ++sessionRevision; clearCustomerProfile(); browserSessionCheck = null; creating = null; cancelRenewal();
   const result = await api<LogoutResponse>('/api/session', { method: 'DELETE', headers: onesaLogoutHeaders(), redirect: 'error' });
   clearSessionSecrets();
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }

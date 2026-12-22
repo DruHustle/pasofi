@@ -18,6 +18,12 @@ Status as recorded on 12 December 2026 (read the live state before acting on it)
   4. On the VM, add the G0 row to `routers.json`: `nasId` = the `site02` NAS UUID, `url` = `https://10.77.254.5/rest/`, the new account, and `caFile` = `/run/pamofi/routeros-ca/<site02 NAS UUID>.pem`; add that public certificate file under `ca/`. Keep `routers.json` mode `0444` and replace it atomically (same path). Run `preflight-router-control.mjs`, then `docker restart pamofi-production-network-1`: the reconciler reads the file only at start, and a restart keeps the reviewed container definition. Confirm the queue check no longer reports `nas_enabled_without_router_control`, and recapture the release baseline afterwards.
   5. Prove the cycle on G0 with a real session: disconnect → credential revoked → session removed → independent re-query shows it absent → grant closed → reconnect.
 
+### Hotspots without a router-control entry are not offered
+
+While the reconciler runs, the network service offers customers only the enabled NASes that have a row in `routers.json`. An enabled NAS without one is left out of the customer hotspot list and refused a new credential with `nas_control_unavailable`. Without this, a customer's first session there would stay `uncertain` and block every later connection at both sites. Retries of a credential already issued, session status and disconnect requests keep working, and nothing changes while the reconciler is off. The service reads `routers.json` only at start, so G0 appears for customers after step 4's restart, not before. Deploying this release before the G0 row exists therefore closes G0 to new connections.
+
+Grants already left `uncertain` at G0 need no data repair: once the G0 row works, the reconciler fences each credential, confirms the session is absent and closes the grant. A grant with an accounting anomaly or an account hold still needs an operator.
+
 Do not disable certificate checks or point public DNS at a private tunnel. The customer-facing captive portal name is `hotspot.pasofi.mobile.onesa.eu` on the Oracle gateway; the router login name is `login.pasofi.mobile.onesa.eu`.
 
 On a new deployment, keep `PAMOFI_ROUTER_CONTROL_QUALIFIED=false` and the reconciler off until K0 and G0 have separately verified NAS identities, restricted per-device accounts, private HTTPS endpoints reachable from the network container's actual post-NAT source, trusted certificates, and tested disconnect/re-query paths. This controller gate is a customer-session safety dependency; it does not authorize sales or payments.

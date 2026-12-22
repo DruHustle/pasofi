@@ -1,7 +1,7 @@
 import { allowanceDataLabel, type CamelAllowanceTerms } from '../business';
 import { planName } from '../planName';
-import CashRefunds from './CashRefunds';
-import CashShifts from './CashShifts';
+import CashRefunds, { type RefundSale } from './CashRefunds';
+import CashShifts, { type Shift } from './CashShifts';
 import AgentDigitalSales from './AgentDigitalSales';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
@@ -10,6 +10,7 @@ import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
 import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
 import { sellingSiteId } from './selling-site';
+import { useStaffTab, verifyStaff } from './staff-session';
 import PrinterCenter from './PrinterCenter';
 import ReceiptPrintControls from './ReceiptPrintControls';
 import VoucherShare from './VoucherShare';
@@ -45,6 +46,12 @@ const agentTabLabels = {
   printer: 'Printer',
 } as const;
 type AgentTab = keyof typeof agentTabLabels;
+const agentTabs = Object.keys(agentTabLabels) as AgentTab[];
+// Open the section that holds an unresolved request, so it is settled first.
+function savedRequestTab(staffId: string): AgentTab {
+  const saved = (operation: string) => { try { return sessionStorage.getItem(`pamofi.operation:staff:${staffId}:${operation}`) !== null; } catch { return false; } };
+  return saved('sale') ? 'sell' : saved('cash-shift') ? 'shifts' : saved('cash-refund') ? 'refunds' : saved('agent-checkout') ? 'digital' : 'sell';
+}
 const agentTabPurpose: Record<AgentTab, string> = {
   sell: 'Choose the site you are at, take the exact cash, then give the voucher or activate a printed card.',
   digital: 'Customers pay by card or wallet on their own phone. Create their payment link here.',
@@ -60,12 +67,17 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [sales, setSales] = useState<Sale[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
-  const [delivery, setDelivery] = useState<SalePayload['delivery']>('receipt'), [pairingCode, setPairingCode] = useState(''), [phone, setPhone] = useState('');
+  const [delivery, setDelivery] = useState<SalePayload['delivery']>(() => capabilities?.paperCashReceipts ? 'paper' : 'receipt'), [pairingCode, setPairingCode] = useState(''), [phone, setPhone] = useState('');
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [message, setMessage] = useState('');
   const [receipt, setReceipt] = useState<Receipt | null>(null), [pending, setPending] = useState(false);
   const [cashReference, setCashReference] = useState<CashReference | null>(null);
   const [cardCode, setCardCode] = useState(''), [card, setCard] = useState<(VoucherCard & { code: string }) | null>(null), [scanning, setScanning] = useState(false);
-  const [tab, setTab] = useState<AgentTab>('sell'), [menuOpen, setMenuOpen] = useState(false);
+  const [tab, showTab] = useStaffTab(staff.staffId, agentTabs, () => savedRequestTab(staff.staffId), () => { hideReceipt(); setPrintNotice(''); setMessage(''); setMenuOpen(false); });
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Null until the first read, so Sell never claims a shift is missing without checking.
+  const [openShifts, setOpenShifts] = useState<Shift[] | null>(null), [salesVersion, setSalesVersion] = useState(0);
+  const [shiftRequest, setShiftRequest] = useState(0), [refundSale, setRefundSale] = useState<RefundSale | null>(null);
+  const deliveryChosen = useRef(false), scanButton = useRef<HTMLButtonElement>(null);
   const [printVersion, setPrintVersion] = useState(0);
   const [printNotice, setPrintNotice] = useState('');
   const [autoPrinter, setAutoPrinter] = useState<{ siteId: string; printerId: string } | null>(null);
@@ -80,19 +92,31 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const [deliverySale, setDeliverySale] = useState<Sale | null>(null);
   const invoiceChoiceExplicit = useRef(false);
   const smsAvailable = capabilities?.deliverySms === true;
+  // Without SMS, a paired customer keeps the private receipt; anyone else gets a walk-in voucher.
+  const withoutSms = (value: SalePayload['delivery']): SalePayload['delivery'] => value !== 'both' && capabilities?.paperCashReceipts ? 'paper' : 'receipt';
   useEffect(() => {
     if (pending || smsAvailable || !smsDelivery(delivery)) return;
-    setDelivery('receipt');
+    setDelivery(withoutSms(delivery));
     setPhone('');
     setConfirmed(false);
   }, [delivery, pending, smsAvailable]);
+  // Most cash customers walk in without the app, so start with the voucher that needs no pairing code.
+  useEffect(() => {
+    if (!loaded || pending || deliveryChosen.current || !capabilities?.paperCashReceipts || delivery !== 'receipt') return;
+    setDelivery('paper'); setConfirmed(false);
+  }, [loaded, pending, delivery, capabilities?.paperCashReceipts]);
   useEffect(() => {
     if (loaded && !busy && !pending && !invoiceChoiceExplicit.current) setInvoiceDelivery(freshInvoiceDelivery());
   }, [loaded, busy, pending, delivery, capabilities?.invoices, capabilities?.invoiceEmail, capabilities?.invoiceSms]);
   const live = useRef(false), savedPayload = useRef<SalePayload | null>(null), owner = `staff:${staff.staffId}`;
   const siteAllowsCash = (site: Site) => capabilities?.demo === true || site.cashSalesApproved === true;
+  const openShiftSites = (openShifts ?? []).map(shift => shift.siteId);
   const siteId = pending && savedPayload.current ? savedPayload.current.siteId
-    : sellingSiteId(sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined);
+    : sellingSiteId(sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined, openShiftSites);
+  // The default site can change when shifts load. The cash tick and any looked-up reference belong to one site.
+  useEffect(() => { if (!savedPayload.current) { setConfirmed(false); setCashReference(null); } }, [siteId]);
+  // One site choice for selling, payment links and shifts.
+  function chooseSite(value: string) { setSiteId(value); setConfirmed(false); setCashReference(null); }
   const siteCashApproved = sites.some(site => site.id === siteId && site.enabled !== false && siteAllowsCash(site));
   useEffect(() => {
     if (!capabilities?.receiptPrinting || !loaded || delivery !== 'paper' || !siteCashApproved || pending) {
@@ -115,7 +139,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       if (live.current && digitalOwner.current === expected) setStock(result.inventory);
     }).catch(() => { /* The existing refresh action can retry an unavailable inventory read. */ });
   }
-  async function verify() { try { const current = await api<Staff>('/api/staff/session'); if (current.staffId !== staff.staffId || current.version !== staff.version || current.status !== 'approved' || current.role !== 'agent') throw new ApiError(401, 'staff_changed'); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setSales([]); setStock([]); hideReceipt(); setDeliverySale(null); setPairingCode(''); setCashReference(null); setPhone(''); invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); } throw error; } }
+  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setSales([]); setStock([]); hideReceipt(); setDeliverySale(null); setPairingCode(''); setCashReference(null); setPhone(''); invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); } throw error; } }
   async function load() {
     setBusy(true); setMessage('');
     try {
@@ -130,7 +154,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       const saved = sessionStorage.getItem(`pamofi.operation:${owner}:sale`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as SalePayload;
-        savedPayload.current = draft;
+        savedPayload.current = draft; deliveryChosen.current = true;
         setSiteId(draft.siteId); setBundleId(draft.bundleId); setDelivery(draft.delivery); setPairingCode(draft.pairingCode ?? ''); setPhone(draft.phone ?? ''); setCardCode(draft.cardCode ? formatVoucherCode(draft.cardCode) : ''); invoiceChoiceExplicit.current = true; setInvoiceDelivery(draft.invoiceDelivery ?? { channel: 'download' }); setPending(true);
         setMessage('A sale request is awaiting confirmation. Its original details have been restored; safely retry that request before starting another sale.');
       }
@@ -205,6 +229,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       finishMutation(owner, 'sale');
       if (!live.current) return;
       savedPayload.current = null; setPending(false); setConfirmed(false); setPairingCode(''); setCashReference(null); setPhone(''); setCardCode(''); setCard(null); invoiceChoiceExplicit.current = false; setInvoiceDelivery(freshInvoiceDelivery()); setSales(previous => [result.sale, ...previous.filter(item => item.id !== result.sale.id)]);
+      setSalesVersion(value => value + 1);
       setMessage(`${result.sale.simulation ? 'Demo sale' : 'Sale'} confirmed: ${money(result.sale.priceMinor, result.sale.currency)}. ${result.replayed ? 'The original receipt was recovered; stock was not debited twice.' : result.sale.delivery === 'card' ? `Card ${result.card?.serial ?? ''} is now active. Hand it to the customer: they scan its QR code or enter the code under Redeem voucher.` : result.sale.delivery === 'paper' ? 'Use the private receipt to show, copy, share or print the voucher.' : 'The voucher is issued. A delivery request does not mean an SMS has arrived.'}`);
       if (result.sale.delivery === 'paper') {
         const request = ++receiptRequest.current;
@@ -222,14 +247,16 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       // before any sale is written, so an earlier try met the same refusal.
       // SMS availability is live: only a first try is certainly not recorded.
       const smsUnavailable = error instanceof ApiError && error.status === 503 && error.code === 'sms_delivery_unavailable';
-      const rolledBack = invalidSavedRequest || (smsUnavailable && firstTry) || (error instanceof ApiError && error.status === 409 && ['cash_sale_site_unavailable', 'cash_site_not_accepted', 'sms_delivery_disabled', 'out_of_stock', 'bundle_unavailable', 'pairing_unavailable', 'pairing_terms_mismatch', 'shift_required', 'pairing_required', 'invalid_phone', 'cash_confirmation_required', 'cash_amount_mismatch', 'card_not_found', 'card_already_sold', 'card_void', 'card_other_agent', 'card_bundle_mismatch'].includes(error.code));
+      const rolledBack = invalidSavedRequest || (smsUnavailable && firstTry) || (error instanceof ApiError && error.status === 409 && ['cash_sale_site_unavailable', 'cash_site_not_accepted', 'time_only_unavailable', 'time_only_site_unavailable', 'sms_delivery_disabled', 'out_of_stock', 'bundle_unavailable', 'pairing_unavailable', 'pairing_terms_mismatch', 'shift_required', 'pairing_required', 'invalid_phone', 'cash_confirmation_required', 'cash_amount_mismatch', 'card_not_found', 'card_already_sold', 'card_void', 'card_other_agent', 'card_bundle_mismatch'].includes(error.code));
       if (rolledBack) { finishMutation(owner, 'sale'); savedPayload.current = null; }
       if (live.current) {
         if (rolledBack) {
           setPending(false); setConfirmed(false); setCashReference(null); setCard(null);
+          if (error instanceof ApiError && error.code === 'shift_required') setSalesVersion(value => value + 1);
           const smsRefused = smsUnavailable || (error instanceof ApiError && error.code === 'sms_delivery_disabled');
           if (smsDelivery(payload.delivery) && (!smsAvailable || smsRefused)) {
-            setDelivery('receipt'); setPairingCode(''); setPhone('');
+            setDelivery(withoutSms(payload.delivery)); setPhone('');
+            if (payload.delivery !== 'both') setPairingCode('');
           }
           setMessage(`${invalidSavedRequest ? invalid : messageFor(error)} This request did not record a sale or debit inventory. Review the details before trying again.`);
         } else if (smsUnavailable) setMessage('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing, so it stays saved. Retry it in a minute to check; don’t take cash again.');
@@ -239,7 +266,24 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     finally { if (live.current) setBusy(false); }
   }
   function hideReceipt() { ++receiptRequest.current; setReceipt(null); }
-  function openTab(value: AgentTab) { if (value !== tab) { hideReceipt(); setPrintNotice(''); setMessage(''); } setTab(value); setMenuOpen(false); }
+  function openTab(value: AgentTab) { if (value === tab) setMenuOpen(false); else showTab(value); }
+  function openShift() { setShiftRequest(value => value + 1); if (siteId) setSiteId(siteId); openTab('shifts'); }
+  function requestRefund(sale: Sale) {
+    setRefundSale(previous => ({ request: (previous?.request ?? 0) + 1, saleId: sale.id, summary: `${planName(sale.bundleId)} · ${money(sale.priceMinor, sale.currency)} · ${sale.siteName} · ${localDate(sale.soldAt)}` }));
+    openTab('refunds');
+  }
+  function scan() { setMessage(''); setScanning(true); }
+  function scanCard() { chooseDelivery('card'); scan(); }
+  function chooseDelivery(next: SalePayload['delivery']) {
+    deliveryChosen.current = true;
+    setDelivery(next); setCard(null); setConfirmed(false); setCashReference(null);
+    if (next === 'paper' || next === 'card') { invoiceChoiceExplicit.current = true; setInvoiceDelivery({ channel: 'download' }); }
+  }
+  const wasScanning = useRef(false);
+  useEffect(() => {
+    if (scanning) wasScanning.current = true;
+    else if (wasScanning.current && !busy) { wasScanning.current = false; scanButton.current?.focus({ preventScroll: true }); }
+  }, [scanning, busy]);
   async function loadReceipt(sale: Sale, request: number) {
     const result = await api<{ receipt: Receipt }>(`/api/staff/sales/${sale.id}/receipt`);
     if (result.receipt?.sale.id !== sale.id) throw new Error('receipt_unavailable');
@@ -274,8 +318,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   }
   async function copyVoucher() {
     if (!receipt?.voucher.code) return;
-    try { await navigator.clipboard.writeText(receipt.voucher.code); setMessage('Voucher copied. Give it only to the customer for this sale.'); }
-    catch { setMessage('Copy is unavailable. Select the voucher code to copy it manually.'); }
+    try { await navigator.clipboard.writeText(receipt.voucher.code); setPrintNotice('Voucher copied. Give it only to the customer for this sale.'); }
+    catch { setPrintNotice('Copy is unavailable. Select the voucher code to copy it manually.'); }
   }
   async function printReceipt() {
     if (!receipt?.voucher.code || !cashReceiptPaid(receipt.sale) || busy) return;
@@ -301,7 +345,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     && receipt.sale.payment.receivedMinor === receipt.sale.priceMinor && receipt.sale.payment.currency === receipt.sale.currency;
   const tabAvailable = (value: AgentTab) => value === 'digital' ? capabilities?.agentCheckoutRecovery === true || capabilities?.agentDigitalSales === true
     : value === 'printer' ? !!capabilities?.receiptPrinting : true;
-  const tabs = (Object.keys(agentTabLabels) as AgentTab[]).filter(tabAvailable);
+  const tabs = agentTabs.filter(tabAvailable);
+  const shiftAtSite = openShifts?.find(shift => shift.siteId === siteId && (!product || shift.currency === product.currency));
+  const siteName = sites.find(site => site.id === siteId)?.name ?? '';
+  // Beside the button on Sell: a warning such as "already activated" must not scroll out of view.
+  const sellMessage = loaded && tab === 'sell';
   return <div className="agent-workspace"><div className="admin-layout">
     <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="agent-nav" onClick={() => setMenuOpen(open => !open)}>
       <span aria-hidden="true">☰</span> Menu · {agentTabLabels[tab]}
@@ -315,24 +363,24 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     <div className="admin-panel">
     <header className="admin-page-head"><div><h3>{agentTabLabels[tab]}</h3><p>{agentTabPurpose[tab]}</p></div>
       {agentLoadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh inventory and sales" onClick={load}>Refresh</button>}</header>
-    {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
+    {message && !sellMessage && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
     {loaded && tab === 'sell' && <div className="workspace-columns"><section className="workspace-card"><h3>{capabilities?.demo ? 'Try a demo sale' : 'Issue a voucher'}</h3>
       {!capabilities?.staffSales && <p className="notice">Voucher sales are not enabled in this environment.</p>}
       {!!capabilities?.staffSales && !pending && !siteCashApproved && <p className="notice">
         {siteId ? 'Cash sales are paused at this location. Choose an approved selling location.' : 'Choose the location where you’re selling.'}
       </p>}
+      {!!capabilities?.staffSales && !pending && siteCashApproved && openShifts && (shiftAtSite
+        ? <p className="shift-state">Shift open at {siteName}</p>
+        : <div className="notice shift-state"><p>You have no open shift at {siteName}. Open one before you take cash.</p><button type="button" className="secondary" onClick={openShift}>Open a shift</button></div>)}
+      {!!capabilities?.staffSales && !!capabilities.voucherCards && !pending && siteCashApproved && delivery !== 'card'
+        && <button type="button" className="secondary" disabled={busy} onClick={scanCard}>Scan a voucher card</button>}
       <form className="form-grid" onSubmit={sell}>
         {/* Agents may sell at any active site; the site chosen here is recorded on the sale. */}
-        <label>Sale site<select required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => { setSiteId(event.target.value); setConfirmed(false); setCashReference(null); }}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
+        <label>Sale site<select required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => chooseSite(event.target.value)}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
         <fieldset disabled={busy || !capabilities?.staffSales || (!siteCashApproved && !pending) || pending} onChange={() => { setConfirmed(false); setCashReference(null); }}>
         <label>Bundle<select required disabled={delivery === 'card'} value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{planName(item.id)} · {money(item.price_minor, item.currency)} · {allowanceDataLabel(item)}</option>)}</select></label>
         {product && <div className="summary-tile"><small>{pending ? 'Selected bundle terms · original receipt decides the sale amount' : 'Exact cash amount to receive'}</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} in stock</span></div>}
-        <label>Customer delivery<select value={delivery} onChange={event => {
-          const next = event.target.value as SalePayload['delivery'];
-          setDelivery(next);
-          setCard(null);
-          if (next === 'paper' || next === 'card') { invoiceChoiceExplicit.current = true; setInvoiceDelivery({ channel: 'download' }); }
-        }}>
+        <label>Customer delivery<select value={delivery} onChange={event => chooseDelivery(event.target.value as SalePayload['delivery'])}>
           <option value="receipt">Private receipt · paired customer account</option>
           <option value="card" disabled={!capabilities?.voucherCards}>
             Pre-printed card · scan to activate{!capabilities?.voucherCards ? ' · not enabled' : ''}
@@ -345,7 +393,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         </select></label>
         {delivery === 'card' && <>
           <p className="notice">Scan the card the customer chose. It stays worthless until you confirm the cash below; then its printed code works once.</p>
-          <div className="card-scan-actions"><button type="button" className="primary" onClick={() => { setMessage(''); setScanning(true); }}>Scan card</button></div>
+          <div className="card-scan-actions"><button ref={scanButton} type="button" className="primary" onClick={scan}>Scan card</button></div>
           <label>Card code<input autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={32} placeholder="XXXX-XXXX-XXXX-XXXX" value={cardCode} onChange={event => { setCardCode(event.target.value.toUpperCase()); setCard(null); }} /><small>If the camera can’t read it, type the code printed on the card.</small></label>
           <button type="button" className="secondary" onClick={() => void lookupCard()}>Check card</button>
           {cardReady && card && <p className="notice">Ready: card {card.serial} · {planName(card.bundleId)} · {money(card.priceMinor, card.currency)} · {allowanceDataLabel(card)}</p>}
@@ -355,6 +403,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {pairedDelivery(delivery) && <><button type="button" className="secondary" onClick={lookupReference}>Look up cash reference</button>{cashReference && <p className="notice">Verified: {cashReference.quote.siteName} · {planName(cashReference.quote.bundleId)} · {money(cashReference.quote.priceMinor, cashReference.quote.currency)} · expires {localDate(cashReference.expiresAt)}</p>}</>}
         {smsDelivery(delivery) && <label>Customer mobile number<input type="tel" required autoComplete="off" placeholder="+263…" maxLength={20} value={phone} onChange={event => setPhone(event.target.value)} /><small>Use the international format. Delivery depends on the configured provider and verified delivery status. {delivery === 'sms' ? 'Anyone holding an unpaired voucher can redeem it; verify the customer number before issuing.' : 'The voucher stays bound to the paired customer account.'}</small></label>}
       </fieldset>{capabilities?.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { invoiceChoiceExplicit.current = true; setInvoiceDelivery(value); setConfirmed(false); }} disabled={busy || !capabilities.staffSales || (!siteCashApproved && !pending) || pending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}{pending && <p className="notice">This checks the original sale. Do not collect cash again. The recovered receipt will show its recorded amount and confirmation.</p>}<label className="check-label"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />{pending ? `I will retry this ${capabilities?.demo ? 'simulated sale' : 'saved sale'} without collecting payment again.` : capabilities?.demo ? `I confirm this simulated sale records ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash. No real money was received.` : `I have received ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash from this customer.`}</label>
+        {message && <p className="feedback" role="status">{message}</p>}
         {delivery === 'paper' && !pending && autoPrinter?.siteId === siteId
           && <label className="check-label"><input type="checkbox" checked={printOnConfirmation} disabled={busy}
             onChange={event => setPrintOnConfirmation(event.target.checked)} />Queue receipt print after this sale</label>}
@@ -363,9 +412,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     </section><section className="workspace-card"><h3>Available inventory</h3>{stock.length === 0 ? <p>No stock is assigned. Ask an administrator to allocate bundles to you.</p> : <><p>Your stock can be sold at any active site. Choose the site you are at for each sale.</p><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><div><strong>{planName(item.bundleId)}</strong></div><strong>{item.quantity}</strong></li>)}</ul></>}</section></div>}
     {/* These sections stay loaded while hidden, so a half-filled shift, refund or
         payment link form is still there when the agent comes back to it. */}
-    {loaded && <div hidden={tab !== 'digital'}><AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory} /></div>}
-    <div hidden={tab !== 'shifts'}><CashShifts staff={staff} selling={!!capabilities?.staffSales} /></div>
-    <div hidden={tab !== 'refunds'}><CashRefunds staff={staff} /></div>
+    {loaded && <div hidden={tab !== 'digital'}><AgentDigitalSales staff={staff} capabilities={capabilities} sites={sites} products={products} stock={stock} onInventoryChanged={refreshDigitalInventory}
+      showing={tab === 'digital'} selectedSiteId={selectedSiteId} openShiftSites={openShiftSites} onSite={chooseSite} /></div>}
+    <div hidden={tab !== 'shifts'}><CashShifts staff={staff} selling={!!capabilities?.staffSales} active={tab === 'shifts'} salesVersion={salesVersion}
+      openRequest={shiftRequest} selectedSiteId={selectedSiteId} onSite={chooseSite} onShifts={setOpenShifts} /></div>
+    <div hidden={tab !== 'refunds'}><CashRefunds staff={staff} active={tab === 'refunds'} sale={refundSale} onChanged={() => setSalesVersion(value => value + 1)} /></div>
     {printNotice && <p className="feedback" role="status">{printNotice}</p>}
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Private customer receipt</h3><button className="secondary" onClick={() => { hideReceipt(); setPrintNotice(''); }}>Hide receipt</button></div>
@@ -392,7 +443,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         verify={verify} refreshVersion={printVersion} onChanged={printChanged}
         nativeEnabled={nativeReceiptRoute(capabilities)} />
     </div>}
-    {tab === 'sales' && <section className="workspace-card">{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td>{sale.siteName}</td><td>{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td>{money(sale.commissionMinor, sale.currency)}</td><td>{sale.delivery === 'card' ? 'printed card' : sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>}
+    {loaded && tab === 'sales' && <section className="workspace-card">{sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Sale</th><th>Site</th><th>Amount</th><th>Commission</th><th>Delivery</th><th>Receipt</th></tr></thead><tbody>{sales.map(sale => <tr key={sale.id}><td data-label="Sale"><strong>{planName(sale.bundleId)}</strong><small>{localDate(sale.soldAt)}{sale.simulation ? ' · Demo' : ''}</small><small>Sale reference: {sale.id}</small></td><td data-label="Site">{sale.siteName}</td><td data-label="Amount">{money(sale.priceMinor, sale.currency)}<small>{cashDescription(sale.payment, sale.simulation)}</small></td><td data-label="Commission">{money(sale.commissionMinor, sale.currency)}</td><td data-label="Delivery">{sale.delivery === 'card' ? 'printed card' : sale.delivery}<button className="secondary" disabled={busy} onClick={() => setDeliverySale(sale)}>Delivery status</button></td><td data-label="Receipt"><button className="secondary" disabled={busy} onClick={() => reveal(sale)}>View private receipt</button>{sale.payment?.method === 'cash' && <button className="secondary" disabled={busy} onClick={() => requestRefund(sale)}>Request refund</button>}{capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={sale.id} disabled={busy} />}</td></tr>)}</tbody></table></div>}{nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>}
     {scanning && <CardScanner onCode={code => { setScanning(false); setCardCode(formatVoucherCode(code)); void lookupCard(code); }}
       onClose={problem => { setScanning(false); if (problem) setMessage(problem); }} />}
     {deliverySale && <DeliveryStatus key={deliverySale.id} staff={staff} sale={deliverySale} enabled={!!capabilities?.deliverySms} close={() => setDeliverySale(null)} />}

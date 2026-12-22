@@ -50,6 +50,8 @@ final class CustomerApiPolicy {
     static boolean validUuid(String value) { return value != null && UUID_PATTERN.matcher(value).matches(); }
     static boolean validToken(String value) { return value != null && TOKEN.matcher(value).matches(); }
     static String browserSignInUrl(String origin) { return validOrigin(origin) ? origin + "/#account" : null; }
+    /** The web address Android opens in this app once the site vouches for it. */
+    static String signInReturnUrl(String origin) { return validOrigin(origin) ? origin + "/native/onesa-callback.html" : null; }
     static boolean allowedStatus(Options options, int status) {
         if (status < 200 || status > 599 || (status >= 300 && status < 400)) return false;
         if (status >= 400) return true;

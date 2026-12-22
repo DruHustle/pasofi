@@ -2,7 +2,12 @@ package onesa.pasofi;
 
 import android.util.Base64;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.verify.domain.DomainVerificationManager;
+import android.content.pm.verify.domain.DomainVerificationUserState;
 import android.net.Uri;
+import android.os.Build;
 import android.webkit.WebView;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -23,7 +28,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -42,7 +46,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
     private static final Object ACTIVE_LOCK = new Object();
     private static PasoFiCustomerApiPlugin active;
     private final Object gate = new Object();
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final CustomerRequestExecutors workers = new CustomerRequestExecutors();
     private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor();
     private final CustomerRequestFence fence = new CustomerRequestFence();
     private final Map<String, Pending> tasks = new HashMap<>();
@@ -154,7 +158,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         // Capacitor installs a process-global CookieHandler even when its fetch
         // patch is off. This client never reads or writes that shared cookie jar.
         client = CustomerHttpTransport.client();
-        worker.execute(() -> {
+        workers.ordered(() -> {
             CustomerSessionStore loadedStore = null; CustomerSessionState loadedState = null; boolean failed = false;
             if (origin != null) {
                 try { loadedStore = new CustomerSessionStore(getContext(), origin); loadedState = loadedStore.load(); }
@@ -174,7 +178,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         synchronized (gate) {
             if (destroyed) return;
             final long page = pageGeneration;
-            worker.execute(() -> {
+            workers.ordered(() -> {
                 synchronized (gate) {
                     if (destroyed || page != pageGeneration) return;
                     JSObject result = new JSObject(); result.put("requestId", requestId); result.put("configured", origin != null); result.put("protocol", 1);
@@ -183,6 +187,33 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
                 }
             });
         }
+    }
+
+    /** Tells sign-in whether its web return would open this app or stay in the browser. */
+    @PluginMethod
+    public void signInReturn(PluginCall call) {
+        final String requestId = call.getString("requestId");
+        if (call.getData().length() != 1 || !CustomerApiPolicy.validUuid(requestId)) { reject(call, "native_request_rejected"); return; }
+        boolean verified = false;
+        try { verified = opensSignInReturn(CustomerApiPolicy.signInReturnUrl(origin)); }
+        catch (Exception ignored) { /* An unknown state uses the app's own return address. */ }
+        JSObject result = new JSObject(); result.put("requestId", requestId); result.put("verified", verified);
+        call.resolve(result);
+    }
+
+    private boolean opensSignInReturn(String address) throws Exception {
+        if (address == null) return false;
+        final Uri link = Uri.parse(address);
+        final String app = getContext().getPackageName();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            DomainVerificationManager manager = getContext().getSystemService(DomainVerificationManager.class);
+            DomainVerificationUserState links = manager == null ? null : manager.getDomainVerificationUserState(app);
+            Integer host = links == null || !links.isLinkHandlingAllowed() ? null : links.getHostToStateMap().get(link.getHost());
+            return host != null && host != DomainVerificationUserState.DOMAIN_STATE_NONE;
+        }
+        Intent open = new Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo target = getContext().getPackageManager().resolveActivity(open, PackageManager.MATCH_DEFAULT_ONLY);
+        return target != null && target.activityInfo != null && app.equals(target.activityInfo.packageName);
     }
 
     @PluginMethod
@@ -240,7 +271,10 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
             pending.timeout = deadlines.schedule(() -> {
                 synchronized (gate) { cancelLocked(pending, pending.logoutRecovery ? "logout_pending" : "request_timeout"); }
             }, outgoing.timeoutSeconds(), TimeUnit.SECONDS);
-            worker.execute(() -> perform(pending));
+            // Every check and session commit in perform/receive holds the gate, and
+            // the fence rejects work accepted before an identity change, so
+            // ordinary requests can share the network without sharing a thread.
+            workers.request(outgoing, ticket.changesIdentity, () -> perform(pending));
         }
     }
 
@@ -424,7 +458,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
             for (Pending pending : new ArrayList<>(tasks.values())) {
                 pending.finished.set(true); if (pending.http != null) pending.http.cancel();
             }
-            tasks.clear(); worker.shutdownNow(); deadlines.shutdownNow();
+            tasks.clear(); workers.shutdownNow(); deadlines.shutdownNow();
             if (client != null) { client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
         }
     }

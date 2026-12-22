@@ -226,8 +226,8 @@ export default function PrinterCenter({ staff, sites, preferredSiteId, verify, r
   staff: Staff; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void; nativeEnabled?: boolean;
 }) {
   const [selected, setSelected] = useState('');
-  // Receipts print at physical sites only; the Online location has no counter.
-  const choices = (staff.role === 'admin' ? sites : sites.filter(site => staff.siteIds.includes(site.id))).filter(site => site.kind !== 'online');
+  // Agents may sell and print at any physical site; the Online location has no counter.
+  const choices = sites.filter(site => site.kind !== 'online');
   const site = choices.find(item => item.id === (selected || preferredSiteId))
     ?? (choices.length === 1 ? choices[0] : undefined);
   return <div className="printer-center">
@@ -237,7 +237,7 @@ export default function PrinterCenter({ staff, sites, preferredSiteId, verify, r
         <option value="" disabled>Choose a site</option>
         {choices.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
       </select></label>
-      {!site && <p>{choices.length ? 'Choose a site to manage its printers and see print history.' : 'No sites are assigned.'}</p>}
+      {!site && <p>{choices.length ? 'Choose a site to manage its printers and see print history.' : 'No sites are available.'}</p>}
     </section>
     {site && <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff}
       verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />}

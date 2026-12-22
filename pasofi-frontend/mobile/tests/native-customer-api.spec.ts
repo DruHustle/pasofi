@@ -64,11 +64,12 @@ async function afterLaunchReads<T>(records: T[], path: (record: T) => string | u
 const requestPath = (request: NativeRequest) => request.path;
 const callPath = (call: { method: string; options: Record<string, unknown> }) => call.method === 'request' ? String(call.options.path) : undefined;
 async function nativeBridge(page: Page, handler: (request: NativeRequest) => NativeReply | NativeFailure | Promise<NativeReply | NativeFailure>,
-  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: NativeAuthentication; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
+  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; signInReturnVerified?: boolean; authenticate?: NativeAuthentication; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   await page.exposeFunction('__syntheticCustomerApi', async (method: string, input: Record<string, unknown>) => {
     calls.push({ method, options: input });
     if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1, ...options.availability };
+    if (method === 'signInReturn' && options.signInReturnVerified !== undefined) return { requestId: input.requestId, verified: options.signInReturnVerified };
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
     if (method === 'authenticate' && options.authenticate) {
       const result = await options.authenticate(String(input.authorizationUrl), input.browserMode);
@@ -97,7 +98,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     };
     runtime.CapacitorCustomPlatform = { name: platform };
     runtime.Capacitor = {
-      PluginHeaders: absent ? [] : [{ name: 'PasoFiCustomerApi', methods: [...['availability', 'request', 'cancel', 'openSignIn', 'authenticate', 'accountHandoffReturnState', 'acknowledgeAccountHandoffReturn', 'removeListener'].map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
+      PluginHeaders: absent ? [] : [{ name: 'PasoFiCustomerApi', methods: [...['availability', 'request', 'cancel', 'openSignIn', 'signInReturn', 'authenticate', 'accountHandoffReturnState', 'acknowledgeAccountHandoffReturn', 'removeListener'].map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
       nativeCallback: (plugin: string, method: string, options: Record<string, unknown>, callback: (event: object)=>void) => {
         // Match Capacitor's multiple subscriptions and per-handle removal.
         // StrictMode can overlap asynchronous mount/unmount registrations;
@@ -326,6 +327,36 @@ test('iOS offers an explicit verified system-browser retry after cancellation wi
   expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).not.toBeNull();
   expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
 });
+
+// The service offers the web return to every install. Android opens it in this
+// app only once the site names the installed package, so it must be checked.
+for (const [state, verified, redirect] of [
+  ['verified for the site', true, verifiedCallback],
+  ['not verified for the site', false, 'com.onesa.pasofi.identity://login/callback'],
+  ['without a verification answer', undefined, 'com.onesa.pasofi.identity://login/callback'],
+] as const) {
+  test(`Android ${state} signs in with a return that opens the app`, async ({ page, configuredBaseURL }) => {
+    const issuer = 'https://id.pasofi.test/', starts: URL[] = [];
+    await page.route(issuer + '.well-known/openid-configuration', route => route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
+        response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] },
+    }));
+    await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+      : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: null, android: 'pasofi_android_test_client', verifiedCallback } })
+      : reply({ error: 'not_authenticated' }, 401), {
+      platform: 'android', signInReturnVerified: verified,
+      authenticate: async url => { starts.push(new URL(url)); return 'https://unrelated.example.test/'; },
+    });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'Sign in', exact: true }).getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect.poll(() => starts.length).toBe(1);
+    expect(starts[0].searchParams.get('redirect_uri')).toBe(redirect);
+    expect(starts[0].searchParams.get('code_challenge_method')).toBe('S256');
+  });
+}
 
 for (const platform of ['ios', 'android'] as const) {
   test(`${platform} managed browser callback returns to protected history and the verified account email`, async ({page,configuredBaseURL})=>{
@@ -613,8 +644,7 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
   await expect(page.getByText('Provider limits:', { exact: false })).toBeVisible();
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -736,7 +766,6 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
-    await expect(page.getByRole('checkbox')).not.toBeChecked();
     await stableHeader();
     await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
@@ -1325,8 +1354,7 @@ test('native payment-method read failure offers an explicit retry and distinguis
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -1365,7 +1393,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
   await expect(method.getByRole('option', { name: 'Card', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -1429,7 +1457,7 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
     await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
     await expect(page.getByRole('combobox', { name: /^(Cash location|Purchase site)$/ })).toHaveCount(0);
     expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -1478,7 +1506,7 @@ test('native empty card offer explains the authoritative minimum without creatin
   await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -2347,7 +2375,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} member wit
 });
 
 for (const platform of ['ios', 'android'] as const) {
-  test(platform + ' clears the reviewed price when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
+  test(platform + ' names the new price on the pay button when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
     const requests: NativeRequest[] = [];
     await nativeBridge(page, request => {
       requests.push(request);
@@ -2358,17 +2386,16 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
-    const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
-    const submit = page.getByRole('button', { name: 'Prepare checkout' });
+    const submit = page.getByRole('button', { name: /^Continue to pay/ });
     await expect(method).toHaveValue('STRIPE_CARD');
-    await review.check();
     await expect(submit).toBeEnabled();
+    const firstPrice = await submit.textContent();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await bundle.selectOption('week');
     await expect(bundle).toHaveValue('week');
     await expect(method).toHaveValue('STRIPE_CARD');
-    await expect(review).not.toBeChecked();
-    await expect(submit).toBeDisabled();
+    await expect(submit).toBeEnabled();
+    await expect(submit).not.toHaveText(firstPrice!);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }

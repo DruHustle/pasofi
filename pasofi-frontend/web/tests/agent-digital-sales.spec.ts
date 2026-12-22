@@ -84,7 +84,10 @@ test('multi-site agents choose the location for shifts, cash sales and payment l
   await cash.selectOption(goromonzi.id);
   await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
   await expect(cash).toHaveValue(goromonzi.id);
+  // One choice covers selling, shifts and payment links.
   await openAgentSection(page, 'Cash shifts');
+  await expect(shift).toHaveValue(goromonzi.id);
+  await shift.selectOption('');
   await unchosen(shift);
   await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check();
   await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
@@ -92,7 +95,8 @@ test('multi-site agents choose the location for shifts, cash sales and payment l
   await page.getByRole('button', { name: 'Refresh shifts' }).click();
   await expect(shift).toHaveValue(goromonzi.id);
   await openPaymentLinks(page);
-  await unchosen(digital);
+  await expect(digital).toHaveValue(goromonzi.id);
+  await digital.selectOption('');
   await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
   await digital.selectOption(goromonzi.id);
   await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();

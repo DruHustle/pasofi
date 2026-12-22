@@ -1,5 +1,6 @@
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test as base, expect, type Page } from '@playwright/test';
+import { confirmPayment } from './confirm-payment';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -113,8 +114,8 @@ async function openOffer(page: Page, origin: string) {
   await expect(page.locator('.purchase-location')).toHaveCount(0);
 }
 async function prepare(page: Page) {
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout', exact: true }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
 }
 
 test('agent offer is read-only on entry, private in the address, and fixes the Stripe purchase source', async ({ page, checkoutBaseURL }, info) => {
@@ -128,15 +129,15 @@ test('agent offer is read-only on entry, private in the address, and fixes the S
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(code);
   await page.screenshot({ path: info.outputPath('agent-offer.png'), fullPage: true });
   await prepare(page);
-  await expect(page.getByRole('button', { name: 'Check verified payment status' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.orders[0].body).toEqual({ bundleId: 'flex', mode: 'checkout', agentCheckout: { id: offerId, code } });
   expect(f.calls.checkouts).toHaveLength(1); expect(f.calls.checkouts[0].body).toEqual({ siteId, methodCode: 'STRIPE_CARD' });
-  await expect(page.getByText('Agent checkout · ' + source.siteName, { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Check verified payment status' }).click();
-  await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Agent checkout · ' + source.siteName)).toBeVisible();
+  await page.getByRole('button', { name: 'Check payment now' }).click();
+  await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
   f.state.verified = true;
-  await page.getByRole('button', { name: 'Check verified payment status' }).click();
-  await expect(page.getByText('Bundle queued', { exact: true })).toBeVisible();
+  await confirmPayment(page);
+  await expect(page.getByText('Ready to connect', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
   expect(f.calls.checkouts).toHaveLength(1);
 });
@@ -145,14 +146,14 @@ for (const lost of ['order', 'checkout']) test(`lost ${lost} reply survives relo
   const f = await fixture(page, checkoutBaseURL);
   f.state.loseOrderReply = lost === 'order'; f.state.loseCheckoutReply = lost === 'checkout';
   await openOffer(page, checkoutBaseURL); await prepare(page);
-  await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible();
   const orderKey = f.calls.orders[0].key, checkoutKey = f.calls.checkouts[0]?.key;
   await page.reload();
-  await expect(page.getByText('Your saved order was found.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your saved checkout is open again.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.lookups).toContain(orderKey);
   expect(f.calls.checkouts).toHaveLength(lost === 'order' ? 0 : 1);
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(2); expect(new Set(f.calls.orders.map(call => call.key)).size).toBe(1);
   expect(f.calls.orders[1].body).toEqual(f.calls.orders[0].body);
@@ -169,18 +170,18 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
     expect(f.calls.checkouts).toHaveLength(0);
   } else if (kind === 'lookup') {
-    await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible(); await page.reload();
+    await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible(); await page.reload();
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
     expect(f.calls.checkouts).toHaveLength(0); expect(f.calls.orders).toHaveLength(1);
   } else {
-    await expect(page.getByRole('button', { name: 'Check verified payment status' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
     f.state.statusSource = wrong; f.state.verified = true;
-    await page.getByRole('button', { name: 'Check verified payment status' }).click();
+    await confirmPayment(page);
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
-    await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
   }
   const saved = await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`), customerId);
   expect(saved).toContain(offerId); expect(saved).not.toContain(otherOffer);
@@ -190,10 +191,10 @@ for (const previous of ['agent', 'direct']) test(`a new agent link cannot overwr
   const f = await fixture(page, checkoutBaseURL);
   if (previous === 'agent') await openOffer(page, checkoutBaseURL);
   else { await page.goto(checkoutBaseURL + '/#checkout?bundle=flex'); await page.getByLabel('Payment method').selectOption('STRIPE_CARD'); }
-  await prepare(page); await expect(page.getByRole('button', { name: 'Check verified payment status' })).toBeVisible();
+  await prepare(page); await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
   await page.evaluate(hash => { location.hash = hash; }, link(otherOffer, otherCode));
   await expect(page.getByText('Your earlier purchase is still saved.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect.poll(() => f.calls.orders.length).toBe(2);
   expect(f.calls.orders[1]).toEqual(f.calls.orders[0]);
   expect(f.calls.previews.some(call => call.id === otherOffer)).toBe(false);
@@ -202,8 +203,8 @@ for (const previous of ['agent', 'direct']) test(`a new agent link cannot overwr
 
 for (const status of ['claimed', 'expired', 'disabled']) test(`${status} agent offers do not start payment`, async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL); f.state.status = status === 'disabled' ? 'unclaimed' : status; f.state.available = false; f.state.expired = status === 'expired';
-  await openOffer(page, checkoutBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await openOffer(page, checkoutBaseURL);
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
 });
 
@@ -212,8 +213,8 @@ test('malformed checkout links fail closed without exposing their token in a req
   await page.goto(checkoutBaseURL + '/' + link() + '&agentCheckout=' + otherOffer + '.' + otherCode);
   await expect(page.getByText('This agent checkout link is invalid.', { exact: false })).toBeVisible();
   expect(page.url()).not.toContain(code); expect(f.calls.previews).toHaveLength(0);
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   await page.getByRole('button', { name: 'Remove agent link', exact: true }).click();
   await expect(page.getByLabel('Paste agent checkout link')).toHaveCount(0);
   expect(f.calls.previews).toHaveLength(0); expect(f.calls.orders).toHaveLength(0);
@@ -278,20 +279,20 @@ for (const platform of ['ios', 'android']) test(`${platform} agent checkout uses
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   await page.evaluate(() => { (window as any).agentWalletOutcome = 'completed'; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
-  await expect(page.getByText('Payment not confirmed.', { exact: false })).toBeVisible();
-  await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))).not.toContain('pi_SyntheticAgent123_secret_SYNTHETIC');
-  f.state.verified = true; await page.getByRole('button', { name: 'Check verified payment status' }).click();
-  await expect(page.getByText('Bundle queued', { exact: true })).toBeVisible();
+  f.state.verified = true; await confirmPayment(page);
+  await expect(page.getByText('Ready to connect', { exact: true })).toBeVisible();
 });
 
 
 test('a retry cannot accept another order even with the same agent attribution', async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL); await openOffer(page, checkoutBaseURL); await prepare(page);
-  await expect(page.getByRole('button', { name: 'Check verified payment status' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
   f.state.replayOrderId = otherOffer;
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(2); expect(f.calls.orders[1].key).toBe(f.calls.orders[0].key);
   expect(f.calls.checkouts).toHaveLength(1);

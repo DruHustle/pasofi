@@ -194,17 +194,15 @@ test('checkout preserves the chosen invoice recipient through an unresolved orde
   await customer(page, 'Online payment');
   await page.getByRole('combobox', { name: 'Invoice copy', exact: true }).selectOption('sms');
   await page.getByLabel('Invoice mobile number', { exact: true }).fill('+263 77 123 4567');
-  await page.getByRole('checkbox', { name: /I have reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout', exact: true }).click();
-  await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel('Invoice mobile number', { exact: true })).toHaveValue('263771234567');
-  const copy = page.getByRole('combobox', { name: 'Invoice copy', exact: true });
-  await expect(copy).toBeDisabled();
-  await expect(copy).toHaveValue('sms');
-  await expect(copy.locator('option:checked')).toHaveText('SMS link · unavailable');
-  await page.getByRole('checkbox', { name: /I have reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+  // The found order owns the checkout now, so its invoice choice can no longer be edited.
+  await expect(page.getByText('Your saved checkout is open again.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
   expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].body).toEqual({ bundleId: product.id, mode: 'checkout', invoiceDelivery: { channel: 'sms', recipient: '263771234567' } });

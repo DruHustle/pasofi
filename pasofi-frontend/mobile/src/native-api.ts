@@ -11,6 +11,7 @@ interface CustomerApiPlugin {
   cancel(options: { requestId: string }): Promise<{ requestId: string }>;
   authenticate(options: { authorizationUrl: string; browserMode?: 'system' }): Promise<{ callback?: string; opened?: boolean; cancelled?: boolean }>;
   openSignIn(options: { requestId: string }): Promise<{ requestId: string; opened: boolean }>;
+  signInReturn(options: { requestId: string }): Promise<{ requestId: string; verified: boolean }>;
 }
 const bridge = registerPlugin<CustomerApiPlugin>('PasoFiCustomerApi');
 export const usesNativeCustomerApi = Capacitor.isNativePlatform();
@@ -67,6 +68,16 @@ export async function openNativeOnesaSignIn(origin: string): Promise<void> {
     const result = await bridge.openSignIn({ requestId });
     if (result.requestId !== requestId || result.opened !== true) throw Error();
   } catch { throw new NativeApiError('request_failed'); }
+}
+
+// Android opens the web return in this app only after the site vouches for the
+// installed package. Otherwise it stays in the browser and sign-in never ends.
+export async function androidSignInReturnVerified(origin: string): Promise<boolean> {
+  try {
+    await configured(origin);
+    const requestId = crypto.randomUUID(), result = await bridge.signInReturn({ requestId });
+    return result.requestId === requestId && result.verified === true;
+  } catch { return false; }
 }
 
 type AppleBrowserResult = { status: 'returned'; callback: string } | { status: 'opened' } | { status: 'cancelled' };

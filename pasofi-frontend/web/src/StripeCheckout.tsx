@@ -6,9 +6,12 @@ import {savedCheckoutFormMessage,stripeFormReachable} from './stripe-reachabilit
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
 export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
- verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>};
+ verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
+ // The payment may have gone through although its reply was lost.
+ onUncertain:()=>void};
 
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted}:StripeCheckoutProps){
+const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
+export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain}:StripeCheckoutProps){
  const host=useRef<HTMLDivElement>(null),walletHost=useRef<HTMLDivElement>(null);
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const stripe=useRef<Stripe|null>(null),elements=useRef<StripeElements|null>(null);
@@ -46,7 +49,7 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
  },[payment.clientSecret,payment.publishableKey,owner]);
  async function pay(wallet?:StripeExpressCheckoutElementConfirmEvent){
   if(operation.current||busy||disabled||(!wallet&&!ready)||!stripe.current||!elements.current){wallet?.paymentFailed({reason:'fail'});return;}
-  const revision=generation.current,client=stripe.current,form=elements.current,token={};operation.current=token;
+  let sent=false;const revision=generation.current,client=stripe.current,form=elements.current,token={};operation.current=token;
   const current=()=>mounted.current&&generation.current===revision;
   setBusy(true);onBusy(true);setMessage('');
   try{
@@ -62,14 +65,16 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
    }
    // Stripe owns card collection, wallet authorization and 3DS.
    // Client completion never grants access; read the authoritative order next.
-   const result=await client.confirmPayment({elements:form,redirect:'if_required'});
+   sent=true;const result=await client.confirmPayment({elements:form,redirect:'if_required'});
    if(!current())return;
-   if(result.error){wallet?.paymentFailed({reason:'fail'});setMessage(result.error.type==='card_error'||result.error.type==='validation_error'
-    ?result.error.message??'The payment was not completed. Please check the secure form.'
-    :'The payment response could not be confirmed. Check the saved order before trying again.');return;}
+   if(result.error){
+    wallet?.paymentFailed({reason:'fail'});
+    if(result.error.type==='card_error'||result.error.type==='validation_error'){setMessage(result.error.message??'The payment was not completed. Please check the secure form.');return;}
+    setMessage(uncertain);onUncertain();return;
+   }
    setMessage('Payment submitted. Checking the verified order status…');
    await onSubmitted();
-  }catch{wallet?.paymentFailed({reason:'fail'});if(current())setMessage('The payment response could not be confirmed. Check the saved order before trying again.');}
+  }catch{wallet?.paymentFailed({reason:'fail'});if(current()){setMessage(uncertain);if(sent)onUncertain();}}
   finally{if(operation.current===token){operation.current=null;if(mounted.current)setBusy(false);onBusy(false);}}
  }
  return <form className="form-grid stripe-checkout" onSubmit={event=>{event.preventDefault();void pay();}} aria-label="Secure payment">

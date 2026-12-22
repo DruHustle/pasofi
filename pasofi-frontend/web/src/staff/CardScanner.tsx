@@ -34,7 +34,7 @@ async function createDecoder(): Promise<Decoder> {
 
 /** Full-screen camera view that returns the first PasoFi card code it reads. */
 export default function CardScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: (problem?: string) => void }) {
-  const video = useRef<HTMLVideoElement>(null), callbacks = useRef({ onCode, onClose });
+  const video = useRef<HTMLVideoElement>(null), closeButton = useRef<HTMLButtonElement>(null), callbacks = useRef({ onCode, onClose });
   callbacks.current = { onCode, onClose };
   const [status, setStatus] = useState('Starting the camera…');
   useEffect(() => {
@@ -74,12 +74,26 @@ export default function CardScanner({ onCode, onClose }: { onCode: (code: string
     void start();
     return stop;
   }, []);
+  useEffect(() => {
+    const opener = document.activeElement;
+    closeButton.current?.focus();
+    // Closing is the only control here, so Tab has nowhere else to go.
+    const keys = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); callbacks.current.onClose(); }
+      if (event.key === 'Tab') { event.preventDefault(); closeButton.current?.focus(); }
+    };
+    document.addEventListener('keydown', keys);
+    return () => {
+      document.removeEventListener('keydown', keys);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
   return <div className="card-scanner" role="dialog" aria-modal="true" aria-label="Scan a voucher card">
     <div className="card-scanner-view">
       <video ref={video} muted playsInline autoPlay />
       <div className="card-scanner-target" aria-hidden="true" />
     </div>
     <p role="status">{status}</p>
-    <button type="button" className="secondary" onClick={() => callbacks.current.onClose()}>Close camera</button>
+    <button ref={closeButton} type="button" className="secondary" onClick={() => callbacks.current.onClose()}>Close camera</button>
   </div>;
 }

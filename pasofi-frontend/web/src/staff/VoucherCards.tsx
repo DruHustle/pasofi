@@ -68,7 +68,9 @@ export default function VoucherCards({ staff, products, agents, verify }: {
       if (!live.current) return;
       setPending(false); setReason(''); setBatches(previous => [result.batch, ...previous.filter(item => item.id !== result.batch.id)]);
       setMessage(`Batch ${result.batch.label} is ready with ${result.batch.quantity} cards. Opening the print dialog…`);
-      await print(result.batch);
+      // The batch exists from here on. A retry of this form would create a second one.
+      try { await print(result.batch); }
+      catch { if (live.current) setMessage(`Batch ${result.batch.label} was created, but its cards could not be opened for printing. Choose Print unsold cards next to it. Don’t create another batch.`); }
     } catch (error) {
       const rolledBack = error instanceof ApiError && (error.status === 400 || (error.status === 409 && rejected.includes(error.code)));
       if (rolledBack) { finishMutation(owner, operation); if (live.current) setPending(false); }
