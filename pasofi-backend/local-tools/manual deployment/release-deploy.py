@@ -166,10 +166,23 @@ def extract_source(archive, destination, commit):
     return source
 
 
+def inspect_compose_containers(attempts=5):
+    """List, then inspect. Another project's short-lived container can vanish in
+    between, which fails the whole inspect, so take a fresh list and look again.
+    Every caller still compares what it finds; only this read is repeated."""
+    for attempt in range(attempts):
+        ids = run(["docker", "ps", "-aq", "--filter", "label=" + LABEL + "project"]).split()
+        require(ids, "No existing Compose containers were found; this tool cannot install a new stack.")
+        try:
+            return json.loads(run(["docker", "inspect", *ids]))
+        except Refusal:
+            if attempt + 1 == attempts:
+                raise
+            time.sleep(1)
+
+
 def inspect_project(project=None):
-    ids = run(["docker", "ps", "-aq", "--filter", "label=" + LABEL + "project"]).split()
-    require(ids, "No existing Compose containers were found; this tool cannot install a new stack.")
-    containers = [container for container in json.loads(run(["docker", "inspect", *ids]))
+    containers = [container for container in inspect_compose_containers()
                   if container["Config"]["Labels"].get(LABEL + "oneoff", "False").lower() != "true"]
     if project is None:
         candidates = {c["Config"]["Labels"].get(LABEL + "project") for c in containers

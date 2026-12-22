@@ -704,6 +704,32 @@ process.stdout.write(JSON.stringify(results));
         self.assertEqual(project, "existing")
         self.assertEqual(set(containers), set(self.containers))
 
+    def test_project_discovery_reads_again_when_a_short_lived_container_vanishes(self):
+        rows, commands = json.dumps(list(self.containers.values())), []
+        def vanishing(argv, **kwargs):
+            commands.append(argv)
+            if argv[:2] == ["docker", "ps"]:
+                return "kept gone" if len(commands) == 1 else "kept"
+            if "gone" in argv:
+                raise DEPLOY.Refusal("A required command failed")
+            return rows
+        with patch.object(DEPLOY, "run", side_effect=vanishing), patch.object(DEPLOY.time, "sleep"):
+            project, containers = DEPLOY.inspect_project()
+        self.assertEqual((project, set(containers)), ("existing", set(self.containers)))
+        self.assertEqual([command[1] for command in commands], ["ps", "inspect", "ps", "inspect"])
+
+    def test_project_discovery_still_stops_when_docker_keeps_failing(self):
+        commands = []
+        def failing(argv, **kwargs):
+            commands.append(argv[1])
+            if argv[1] == "ps":
+                return "kept"
+            raise DEPLOY.Refusal("A required command failed")
+        with patch.object(DEPLOY, "run", side_effect=failing), patch.object(DEPLOY.time, "sleep"), \
+                self.assertRaisesRegex(DEPLOY.Refusal, "required command failed"):
+            DEPLOY.inspect_project()
+        self.assertEqual(commands, ["ps", "inspect"] * 5)
+
     def test_remote_discovery_uses_strict_ssh_and_no_manual_database_value(self):
         self.automatic_args()
         self.args.host = "existing-oracle"
