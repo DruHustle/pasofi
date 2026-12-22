@@ -58,11 +58,11 @@ test('lab authority requires a scoped network token and durably binds accounting
   await assertReplayUnavailable();
   const duplicate=await post('/internal/v1/radius/accounting',event,accountToken);assert.equal(duplicate.json().chargedBytes,'4294967306');
   assert.equal((await pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0].consumed_bytes,'4294967306');
-  assert.deepEqual(await counters(),{upload:'10',download:'4294967296',reversed:false},'new grants store the customer direction');
+  assert.deepEqual(await counters(),{upload:'4294967296',download:'10',reversed:true},'new grants keep the labels the previous release reads');
   // A network service from before the direction fix sends Acct-Output as upload.
   const legacy=await post('/internal/v1/radius/accounting',{...context,kind:'interim',upload:'4294967300',download:'12'},accountToken);
   assert.equal(legacy.statusCode,200);assert.equal(legacy.json().chargedBytes,'4294967312');
-  assert.deepEqual(await counters(),{upload:'12',download:'4294967300',reversed:false});
+  assert.deepEqual(await counters(),{upload:'4294967300',download:'12',reversed:true});
   assert.equal((await pool.query('SELECT accounting_anomaly FROM access_grants WHERE id=$1',[grant.grantId])).rows[0].accounting_anomaly,false);
   const queued = async () => {
    const pending = await post('/internal/v1/radius/reconcile/pending', {}, await token('radius:reconcile'));

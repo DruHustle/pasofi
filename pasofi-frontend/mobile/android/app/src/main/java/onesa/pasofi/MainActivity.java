@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PasoFiStripePlugin.class);
         registerPlugin(PasoFiCustomerApiPlugin.class);
         super.onCreate(savedInstanceState);
+        if (getBridge() != null) getBridge().setWebViewClient(new PasoFiWebViewClient(getBridge()));
         // A recreated activity never reopens a link that was already handled.
         if (receiptLink && savedInstanceState == null) openReceiptPrint(ticket);
     }

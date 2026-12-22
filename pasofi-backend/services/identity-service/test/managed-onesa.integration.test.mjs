@@ -399,6 +399,31 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal(mergedGuest.json().customerId,guestId);
   assert.equal((await request('GET','session',undefined,guestCookie)).statusCode,401);
   assert.deepEqual((await request('GET','session',undefined,cookie(mergedGuest,'demo_session'))).json(),{customerId:guestId,guest:false,email:profileEmail});
+  // The app keeps its guest purchases the same way, but only when it asks to.
+  const newGuest = async () => {
+    const created=await app.inject({method:'POST',url:'/v1/session',headers:{origin,'idempotency-key':randomBytes(32).toString('base64url')}});
+    assert.equal(created.statusCode,201,created.body);
+    return {cookie:cookie(created,'demo_session'),id:created.json().customerId};
+  };
+  for(const platform of ['ios','android']) {
+    const client=platform==='ios'?'pasofi_synthetic_ios':'pasofi_synthetic_android', guest=await newGuest();
+    const claim=async(presented,claimGuest=true)=>request('POST','onesa/native-session',{platform,accessToken:await nativeToken(client),claimGuest},presented);
+    accountId=stable;
+    const review=await claim(guest.cookie);
+    assert.equal(review.statusCode,409,review.body); assert.equal(review.json().error,'guest_transfer_requires_review');
+    assert.equal((await claim(guest.cookie,false)).json().error,'session_already_exists');
+    assert.equal((await claim(undefined)).json().error,'guest_session_changed');
+    assert.equal((await claim('demo_session='+randomBytes(32).toString('base64url'))).json().error,'guest_session_changed');
+    assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true},'a refused claim keeps the guest session');
+    accountId=randomUUID();
+    const kept=await claim(guest.cookie);
+    assert.equal(kept.statusCode,200,kept.body); assert.equal(kept.json().customerId,guest.id);
+    assert.equal((await request('GET','session',undefined,guest.cookie)).statusCode,401,'the guest session ends once it is an account');
+    const member=cookie(kept,'demo_session');
+    assert.equal((await request('GET','session',undefined,member)).json().guest,false);
+    accountId=randomUUID();
+    assert.equal((await claim(member)).json().error,'guest_session_changed','a signed-in account cannot be claimed as a guest');
+  }
   const applicantId = randomUUID();
   accountId = applicantId;
   role = 'agent';

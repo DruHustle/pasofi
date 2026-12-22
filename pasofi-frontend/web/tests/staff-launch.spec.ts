@@ -274,3 +274,20 @@ test('a refused paired receipt with SMS falls back to the paired receipt and kee
   await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
   await expect(code).toHaveValue(/ABCDE-?FGHJK/); await expect(cashTick(page)).not.toBeChecked();
 });
+
+test('an agent whose phone clock runs ahead can still look up and sell against a customer code', async ({ page }) => {
+  let sales = 0;
+  await agentPage(page, (route, path, method) => {
+    if (path === '/api/staff/cash-references/lookup') return answer(route, { status: 'pending', expiresAt: new Date(Date.now() - 120_000).toISOString(),
+      quote: { siteId: goromonzi.id, siteName: 'Goromonzi', bundleId: 'flex', priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800 } });
+    if (path === '/api/staff/sales' && method === 'POST') { sales++; return answer(route, { error: 'pairing_expired' }, 409); }
+    return false;
+  }, { shifts: [shift(goromonzi.id)] });
+  await expect(page.getByLabel('Sale site')).toHaveValue(goromonzi.id);
+  await page.getByLabel('Customer delivery').selectOption('receipt');
+  await page.getByLabel(/customer.*(reference|code)/i).first().fill('ABCDEFGHJK');
+  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await expect(page.getByText('Reference verified.', { exact: false })).toBeVisible();
+  await cashTick(page).check(); await confirmSale(page).click();
+  await expect.poll(() => sales).toBe(1);
+});

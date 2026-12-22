@@ -11,7 +11,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 /* Header: navy bar like the website, help and account as round icon buttons. */
 .mobile-app .mobile-header{position:sticky;top:0;z-index:20;max-width:none;background:var(--pf-navy);border-bottom:3px solid var(--pf-blue);min-height:calc(72px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left))}
 .mobile-app .mobile-brand{color:#fff;font-size:24px}
-.mobile-app .mobile-brandmark{background:#16704f;color:#fff;transform:none;border-radius:12px;width:42px;height:42px}
+.mobile-app .mobile-brandmark{background:var(--pf-blue);color:#fff;transform:none;border-radius:12px;width:42px;height:42px}
 .mobile-app .mobile-brandmark .mobile-icon{transform:none}
 .mobile-app .mobile-brand small{color:#c7f5b5}
 .mobile-app .mobile-icon-button{border:0;background:transparent;color:#fff;width:44px;height:44px}

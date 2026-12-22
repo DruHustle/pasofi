@@ -1,7 +1,7 @@
 import Stripe from 'stripe';
 import type {FastifyInstance} from 'fastify';
 import type {Pool} from 'pg';
-import type {InitiationResult,PaymentAdapter,PaymentInput,PaymentTerms,UnpaidCancelOptions,VerifiedStatus} from './payment-provider.js';
+import type {InitiationResult,PaymentAdapter,PaymentInput,PaymentIdentity,PaymentTerms,UnpaidCancelOptions,VerifiedStatus} from './payment-provider.js';
 import {requestPaymentReconciliation} from './reconciliation-jobs.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -83,8 +83,15 @@ export class StripeAdapter implements PaymentAdapter {
   // Charge acceptance can change independently of account identity. Always
   // recheck it for a live creation, while preserving read-only settlement and
   // refund verification when Stripe temporarily restricts new charges.
-  if(this.config.live){if((await this.account()).charges_enabled!==true)throw Error('stripe_account_not_qualified');}
-  else await this.verifyAccount();
+  // Nothing has been sent to create a payment yet, so any failure here is final
+  // for this attempt and the order stays payable with a new one.
+  try{
+   if(this.config.live){if((await this.account()).charges_enabled!==true)throw Error('stripe_account_not_qualified');}
+   else await this.verifyAccount();
+  }catch(error){
+   console.error(error instanceof Error&&error.message==='stripe_account_not_qualified'?'Stripe account is not qualified for new payments':'Stripe account check unavailable');
+   return {state:'not_created'};
+  }
   let intent:Stripe.PaymentIntent;
   try{intent=await this.client.paymentIntents.create({amount:input.amountMinor,currency:input.currency.toLowerCase(),
    // Endive rejects combining an explicit allowlist with automatic_payment_methods.
@@ -103,6 +110,20 @@ export class StripeAdapter implements PaymentAdapter {
   }
   if(!this.matches(intent,input))throw Error('stripe_intent_mismatch');
   return {state:'initiated' as const,referenceNumber:intent.id,redirectUrl:''};
+ }
+ async findInitiated(identity:PaymentIdentity,from:Date,to:Date):Promise<string|null> {
+  await this.verifyAccount();
+  const created={gte:Math.floor(from.getTime()/1000),lte:Math.ceil(to.getTime()/1000)};
+  let after:string|undefined;
+  for(let page=0;page<20;page++){
+   const listed=await this.client.paymentIntents.list({limit:100,created,...(after?{starting_after:after}:{})});
+   const found=listed.data.find(intent=>intent.metadata.pasofi_attempt_id===identity.attemptId);
+   if(found){if(!this.matches(found,{...identity,referenceNumber:found.id}))throw Error('stripe_intent_mismatch');return found.id;}
+   if(!listed.has_more)return null;
+   after=listed.data.at(-1)?.id;
+   if(!after)break;
+  }
+  throw Error('stripe_listing_incomplete');
  }
  async retrieve(reference:string) {
   if(!intentId.test(reference))throw Error('invalid_stripe_reference');

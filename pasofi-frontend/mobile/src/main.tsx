@@ -1,6 +1,15 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { Capacitor, SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
 import { InvoiceLink } from './InvoiceActions';
 import MobileApp from './MobileApp';
+
+// The header is always navy and the bottom navigation always white, whatever the
+// phone's own theme. Without this, a light-mode phone draws a black clock and
+// battery on navy. iOS has only the status bar and ignores the bar's name.
+if (Capacitor.isNativePlatform()) {
+  void SystemBars.setStyle({ style: SystemBarsStyle.Dark, bar: SystemBarType.StatusBar }).catch(() => {});
+  if (Capacitor.getPlatform() === 'android') void SystemBars.setStyle({ style: SystemBarsStyle.Light, bar: SystemBarType.NavigationBar }).catch(() => {});
+}
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><MobileApp/></React.StrictMode>);

@@ -290,11 +290,13 @@ paths:
               properties:
                 platform: {type: string, enum: [ios, android]}
                 accessToken: {type: string, minLength: 100, maxLength: 12000, writeOnly: true}
+                refreshToken: {type: string, minLength: 1, maxLength: 3000, writeOnly: true}
+                claimGuest: {type: boolean, description: Keep the presented guest session's purchases by linking that guest to this new account}
       responses:
         '200': {description: Original customer ID and a separate host-only native session cookie}
         '401': {description: Token, platform client or customer access rejected}
         '403': {description: Origin rejected}
-        '409': {description: Existing session requires explicit sign-out}
+        '409': {description: 'Existing session requires explicit sign-out, or the guest cannot be claimed (guest_session_changed, guest_transfer_requires_review)'}
         '503': {description: Managed client or database unavailable}
   /v1/onesa/start:
     post:

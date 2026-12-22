@@ -29,7 +29,7 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const config={nasId:'test',url:`https://router.invalid:${server.address().port}/rest/`,username:'operator',password:'test-only-secret',caFile:join(dir,'cert')};
-  const testResolution={resolveHost:async()=>[{address:'127.0.0.1',family:4}],isPrivateAddress:address=>address==='127.0.0.1',allowNonstandardPort:true};
+  const testResolution={resolveHost:async()=>[{address:'127.0.0.1',family:4}],isPrivateAddress:address=>address==='127.0.0.1',allowNonstandardPort:true,timeoutMs:5000};
   const router=new RouterOS(config,testResolution);
   const publicRouter=new RouterOS(config,{resolveHost:async()=>[{address:'8.8.8.8',family:4}],allowNonstandardPort:true});
   const requestsBeforePublic=requests;
@@ -50,6 +50,7 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
   assert.throws(()=>new RouterOS({...config,caFile:privateCA},testResolution),{message:'router_unavailable'});
   t.mock.method(https.globalAgent,'addRequest',()=>assert.fail('Private RouterOS traffic must bypass the shared HTTPS agent'));
   assert.equal((await router.disconnect(username)).absent,true);assert.equal(deletes,1);assert.equal(requests,3);
+  assert.equal((await router.disconnect(username)).absent,true);assert.equal(deletes,1);assert.equal(requests,4,'a session that is already gone is confirmed by one read');
   active=true;mode='retained';assert.equal((await router.disconnect(username)).absent,false);
   mode='foreign';const before=deletes;await assert.rejects(router.disconnect(username),{message:'router_unavailable'});assert.equal(deletes,before);
   mode='redirect';await assert.rejects(router.disconnect(username),{message:'router_unavailable'});

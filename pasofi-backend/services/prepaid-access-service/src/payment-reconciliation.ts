@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import {SETTLEMENT_PROVIDERS,type PaymentAdapter,type PaymentProvider} from './payment-provider.js';
-import { reconcileProviderPayment, markStaleInitiationsUnknown, sweepAbandonedAgentCheckouts, retryDeferredInvoices } from './payments.js';
+import { reconcileProviderPayment, markStaleInitiationsUnknown, sweepAbandonedAgentCheckouts, retryDeferredInvoices, settleLostInitiations } from './payments.js';
 
 type CallbackAdapter = {callbackAuthorized(header:unknown):boolean};
 const referencePattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -86,6 +86,8 @@ export async function processPaymentReconciliation(pool: Pool, adapter: PaymentA
 // Periodic payment housekeeping, run beside the reconciliation worker:
 // - an attempt left 'initiating' by a crashed request becomes 'unknown' after
 //   five minutes, far beyond any provider request timeout;
+// - a card attempt whose create response was lost is found at Stripe, or closed
+//   when Stripe proves it was never created, so its order is not stuck;
 // - abandoned agent card links are cancelled at Stripe so the worker releases
 //   their reserved stock; intents still in progress are rechecked later;
 // - invoices deferred during fulfillment are issued.
@@ -99,6 +101,11 @@ export function createPaymentMaintenance(pool:Pool,adapters:readonly PaymentAdap
   catch{console.error('Stale payment initiation check unavailable');}
   for(const [id,at] of recheckAfter)if(at<=now)recheckAfter.delete(id);
   for(const adapter of adapters){
+   try{
+    const settled=await settleLostInitiations(pool,adapter,{skip:[...recheckAfter.keys()]});
+    for(const id of settled.unavailable)recheckAfter.set(id,now+AGENT_SWEEP_RECHECK_MS);
+    if(settled.unavailable.length)console.error('Lost payment initiation check unavailable');
+   }catch{console.error('Lost payment initiation check unavailable');}
    try{
     const swept=await sweepAbandonedAgentCheckouts(pool,adapter,{skip:[...recheckAfter.keys()]});
     for(const id of [...swept.inProgress,...swept.unavailable])recheckAfter.set(id,now+AGENT_SWEEP_RECHECK_MS);
