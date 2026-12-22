@@ -66,3 +66,9 @@
 @media (forced-colors: active) {
   .pf-onesa-sign-in-prominent, .pf-purchase-availability { border-color: CanvasText; }
 }
+
+/* Once an order exists its card replaces the form that created it. */
+.customer-workspace fieldset[hidden] { display: none; }
+.customer-workspace p.customer-connection-guide { padding: 12px 16px; }
+.customer-workspace .network-iphone-hint { font-size: 13px; margin: 0; }
+.customer-workspace .customer-payment-status .primary { width: 100%; justify-content: center; }

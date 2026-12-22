@@ -76,7 +76,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toBe(saved);
   await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
   await notice.locator(':scope > summary').click();
-  await page.getByRole('button', { name: 'Retry private pairing', exact: false }).click();
+  await page.getByRole('button', { name: 'Get my code again', exact: false }).click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
