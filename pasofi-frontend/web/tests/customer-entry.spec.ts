@@ -363,7 +363,8 @@ for (const signal of ['service', 'sign-in page'] as const) test(`a staff account
   const calls: string[] = [];
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
-    calls.push(path);
+    // Count only what the callback page asks for, not the staff page it opens.
+    if (new URL(route.request().frame().url()).pathname === '/onesa-callback.html') calls.push(path);
     if (path === '/api/onesa/complete') return route.fulfill({ status: 403, json: { error: 'staff_sign_in_required' } });
     return route.fulfill({ status: 503, json: { error: 'unavailable' } });
   });

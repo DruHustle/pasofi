@@ -427,6 +427,25 @@ test('a release installs over whichever dated folder is live, whole or in small 
   assert.match((await buildRelease({ release: '20261221b', site })).full, /"-pasofi-20261221b"/);
 });
 
+test('a release names its site and router, so one site never gets the other site’s pages', async () => {
+  const site = { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' };
+  for (const [incomplete, field] of [[undefined, 'siteLabel'], [{}, 'siteLabel'], [{ nasId: site.nasId }, 'siteLabel'], [{ siteLabel: site.siteLabel }, 'nasId'], [{ ...site, nasId: null }, 'nasId']]) {
+    await assert.rejects(buildRelease({ release: '20261221', site: incomplete }), new RegExp(`names this router's ${field}`));
+  }
+  const { full } = await buildRelease({ release: '20261221', site });
+  assert.match(full, /Lawfield Farm/); assert.doesNotMatch(full, /Kuwadzana/);
+  const dir = await mkdtemp(join(tmpdir(), 'pasofi-release-site-'));
+  try {
+    const cli = fileURLToPath(new URL('./build-install.mjs', import.meta.url)), out = join(dir, 'out'), config = join(dir, 'site.json');
+    const missing = spawnSync(process.execPath, [cli, '--release', '20261221', out], { encoding: 'utf8' });
+    assert.notEqual(missing.status, 0); assert.match(missing.stderr, /OUTPUT_DIRECTORY SITE_CONFIG\.json/);
+    await writeFile(config, JSON.stringify({ siteLabel: 'Lawfield Farm' }));
+    const unnamed = spawnSync(process.execPath, [cli, '--release', '20261221', out, config], { encoding: 'utf8' });
+    assert.notEqual(unnamed.status, 0); assert.match(unnamed.stderr, /nasId/);
+    await assert.rejects(stat(out));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('CLI release mode writes private, new installer files and never overwrites them', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pasofi-release-'));
   try {

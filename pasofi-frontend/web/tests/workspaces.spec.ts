@@ -130,8 +130,9 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
     return false;
   });
   await page.setViewportSize({ width: 320, height: 844 }); await openStaff(page);
-  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
-  await page.getByLabel('Customer delivery').selectOption('paper');
+  // Where walk-in vouchers are enabled they are the starting choice; the cash tick is still deliberate.
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
+  await expect(page.getByRole('button', { name: 'Confirm demo sale', exact: true })).toBeDisabled();
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('download');
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveCount(0);
   await expect(page.getByText('No customer app, pairing code or phone is needed.', { exact: false })).toBeVisible();
@@ -383,7 +384,7 @@ test('administrator reviews exact over-quota router counters while the customer 
   await page.goto('/admin');
   await page.getByRole('button',{name:'Wi-Fi sessions',exact:true}).click();
   await page.getByRole('button',{name:'Review final accounting'}).click();
-  await expect(page.getByText(/maximum customer charge is 8388608 bytes/)).toBeVisible();
+  await expect(page.getByText(/maximum customer charge is 8\.3 MB \(8388608 bytes\)/)).toBeVisible();
   await expect(page.getByText(/bytes-in and Acct-Input are the customer's upload\. bytes-out and Acct-Output are their download/)).toBeVisible();
   await page.getByLabel('Verified final upload bytes').fill('1000000');
   await page.getByLabel('Verified final download bytes').fill('7388896');
@@ -391,7 +392,7 @@ test('administrator reviews exact over-quota router counters while the customer 
   await page.getByLabel('Resolution reason').fill('Compared both final counters.');
   await page.getByRole('checkbox').check();
   await page.getByRole('button',{name:'Resolve using verified final counts'}).click();
-  await expect(page.getByText(/Review closed with 8388608 cumulative bytes charged/)).toBeVisible();
+  await expect(page.getByText(/Session closed\. 8\.3 MB \(8388608 bytes\) charged/)).toBeVisible();
   expect(submissions).toBe(1);
 });
 
@@ -429,7 +430,7 @@ test('private pairing delivers a receipt and voucher redemption queues access wi
   expect(saved[`pamofi.operation:customer:${customerId}:paid-receipt`]).toBe(saleId);
   await page.reload();
   await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code);
-  await page.getByRole('button', { name: "Redeem this receipt's voucher" }).click(); await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible(); await expect(page.getByLabel('Private voucher')).toHaveCount(0);
+  await page.getByRole('button', { name: "Redeem this receipt's voucher" }).click(); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible(); await expect(page.getByLabel('Private voucher')).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => /:(receipt-pairing|paid-receipt)$/.test(key)))).toEqual([]);
 });
 
@@ -443,10 +444,10 @@ test('checkout survives a lost response and only authoritative fulfillment unloc
     if (path === `/api/orders/${orderId}/mock-payment`) { paid = true; await json(route, { state: 'fulfilled', simulation: true }); return true; }
     return false;
   });
-  await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Checkout could not be confirmed.', { exact: false })).toBeVisible();
-  await page.reload(); await page.goto('/#usage'); await expect(page.getByText('Your checkout is still saved. Its order could not be loaded.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(1); await expect(page.getByRole('button', { name: 'Check saved checkout status' })).toBeVisible(); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Retry this checkout safely' }).click(); await expect(page.getByRole('link', { name: /Continue to payment provider/ })).toHaveAttribute('href', 'https://payments.example.test/checkout');
-  expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); await page.getByRole('button', { name: 'Check verified payment status' }).click(); await expect(page.getByText('Payment not confirmed.', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Review another bundle' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Simulate successful payment' }).click(); await expect(page.getByText('Simulated payment verified.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Review another bundle' }).click(); await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
+  await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('button', { name: /^Continue to pay/ }).click(); await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible();
+  await page.reload(); await page.goto('/#usage'); await expect(page.getByText('Your checkout is still saved. Its order could not be loaded.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(1); await expect(page.getByRole('button', { name: 'Check saved checkout status' })).toBeVisible(); await page.getByRole('button', { name: 'Continue saved checkout' }).click(); await expect(page.getByRole('link', { name: /Continue to payment provider/ })).toHaveAttribute('href', 'https://payments.example.test/checkout');
+  expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1); await page.getByRole('button', { name: 'Check payment now' }).click(); await expect(page.getByText('We have not received this payment yet.', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Buy another bundle' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Simulate successful payment' }).click(); await expect(page.getByText('Simulated payment received.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Buy another bundle' }).click(); await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
 });
 
 test('network credentials are private and prepared access stays unconnected until accounting confirms it', async ({ page }) => {
@@ -460,13 +461,13 @@ test('network credentials are private and prepared access stays unconnected unti
     if (path === '/api/network/disconnect') { disconnect = true; await json(route, { state: 'disconnect_pending' }, 202); return true; }
     return false;
   });
-  await openCustomer(page); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible(); await page.getByText('Manual connection details', { exact: true }).click(); await expect(page.getByRole('link', { name: /Open registered hotspot sign-in/ })).toHaveAttribute('href', 'https://hotspot.example.test/login'); await expect(page.getByRole('button', { name: 'Connect now →' })).toHaveCount(0);
+  await openCustomer(page); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible(); await page.getByText('Manual connection details', { exact: true }).click(); await expect(page.getByRole('link', { name: /Open registered hotspot sign-in/ })).toHaveAttribute('href', 'https://hotspot.example.test/login'); await expect(page.getByRole('button', { name: 'Connect now →' })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify({ local: localStorage, session: sessionStorage })) ).not.toContain('short-lived-password');
   connected = true;
   await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-  await expect(page.getByText('Connected · recent router report', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-connection-status')).toHaveText('Connected');
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Disconnect this hotspot session' }).click(); await expect(page.getByText('Disconnect awaiting confirmation', { exact: true })).toBeVisible(); await expect(page.getByText('No active hotspot session', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Disconnect' }).click(); await expect(page.getByRole('status').filter({ hasText: 'Disconnecting…' })).toBeVisible(); await expect(page.getByText('Not connected', { exact: true })).toHaveCount(0);
 });
 
 test('the customer account omits device transfer but keeps the explicit app sign-in fallback', async ({ page }) => {
@@ -592,11 +593,11 @@ test('an expired unused quote clears retry state only after verified idempotent 
     }
     return false;
   });
-  await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('This order cannot begin payment.', { exact: false })).toBeVisible();
+  await openCustomer(page); await page.goto('/#checkout'); await page.getByRole('button', { name: /^Continue to pay/ }).click(); await expect(page.getByText('This order cannot begin payment.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('Quote closure could not be verified.', { exact: false })).toBeVisible(); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0);
   await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('Your unpaid checkout was cancelled.', { exact: false })).toBeVisible(); expect(closeCalls).toBe(2); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('purchase-details') || key.includes(':checkout:') || key.includes(':order:')))).toEqual([]);
   await expect(page.locator('.purchase-location')).toHaveCount(0);
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(keys[0]);
+ await page.getByRole('button', { name: /^Continue to pay/ }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(keys[0]);
 });
 
 test('published cash-only bundles open private pairing and require the exact agent cash confirmation', async ({ page }) => {
@@ -612,7 +613,7 @@ test('published cash-only bundles open private pairing and require the exact age
     if (path === '/api/staff/sales') { if (method === 'POST') { received = route.request().postDataJSON(); await json(route, { sale: { ...sale(), simulation: false, payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD', confirmedAt: new Date().toISOString(), confirmedBy: staffId } }, replayed: false }); } else await json(route, { sales: [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
-  await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click(); await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible(); const summary = page.getByRole('complementary').filter({ has: page.getByRole('heading', { name: 'Data bundle', exact: true }) }); await expect(summary.getByText('$1.00', { exact: true })).toBeVisible(); await expect(summary).not.toContainText('FLEX'); await expect(page.getByRole('button', { name: 'Prepare checkout' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toBeEnabled();
+  await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click(); await expect(page.getByRole('heading', { name: 'Pay an agent in cash' })).toBeVisible(); const summary = page.getByRole('complementary').filter({ has: page.getByRole('heading', { name: 'Data bundle', exact: true }) }); await expect(summary.getByText('$1.00', { exact: true })).toBeVisible(); await expect(summary).not.toContainText('FLEX'); await expect(page.getByRole('button', { name: /^Continue to pay/ })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toBeEnabled();
   await page.getByRole('button', { name: 'Back to bundles', exact: true }).click(); await page.getByRole('button', { name: 'Staff', exact: true }).click(); await page.getByLabel('Customer pairing code').fill('ABCD234567'); await page.getByRole('button', { name: 'Look up cash reference' }).click(); await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeDisabled(); await page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true }).check(); await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
   await expect(page.getByText('Sale confirmed: $1.00.', { exact: false })).toBeVisible(); await openAgentSection(page, 'Recent sales');
   await expect(page.getByText('Cash received: $1.00 · confirmed by agent', { exact: true })).toBeVisible(); expect(received).toEqual({ siteId, bundleId: 'flex', delivery: 'receipt', pairingCode: 'ABCD234567', payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' } });
@@ -1032,12 +1033,11 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
   });
   await openCustomer(page);
   await expect(page.getByRole('combobox', { name: /location|Hotspot site/ })).toHaveCount(0);
-  await expect(page.getByRole('list', { name: 'How to connect' })).toContainText('On an iPhone, also turn off Limit IP Address Tracking for that network in Settings › Wi-Fi › ⓘ, or tap Use Without Private Relay if asked.');
-  await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+  // Private Relay sends the router-only sign-in name to Apple's resolver, so iPhones need this setting.
+  await expect(page.getByText('iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in manually instead' }).click();
   await expect(page.getByLabel('Hotspot username', { exact: true })).not.toBeVisible();
   await expect(page.getByLabel('Hotspot password', { exact: true })).not.toBeVisible();
-  // Private Relay sends the router-only sign-in name to Apple's resolver, so iPhones need this setting.
-  await expect(page.getByText('On an iPhone, if Connect now does not open, open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect now →' }).click();
   await expect(page.getByRole('heading', { name: 'Hotspot confirmed' })).toBeVisible();
   expect(posted).toBe(true);

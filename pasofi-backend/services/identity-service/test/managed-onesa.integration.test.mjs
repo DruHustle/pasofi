@@ -300,7 +300,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const expiredStaffFlow=await request('POST','staff/onesa/complete',{code:'unused',state:expiredState},cookie(expiring,'onesa_flow'));
   assert.equal(expiredStaffFlow.statusCode,401);
   assert.equal(expiredStaffFlow.json().error,'staff_sign_in_expired');
-  const approvedAdmin=await login(true);assert.equal(approvedAdmin.statusCode,200,approvedAdmin.body);
+  offerRefresh=true;const approvedAdmin=await login(true);offerRefresh=false;assert.equal(approvedAdmin.statusCode,200,approvedAdmin.body);
   const adminCookie=cookie(approvedAdmin,'staff_session');
   const adminSession=await request('GET','staff/session',undefined,adminCookie);
   assert.equal(adminSession.json().staffId,operator);
@@ -308,6 +308,23 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.deepEqual((await request('GET','staff/administration',undefined,adminCookie)).json(), { requests: [] });
   assert.equal((await request('POST','staff/administration',{action:'invite',email:'new-seller@example.invalid'},adminCookie)).statusCode, 200);
   assert.equal(administrationWrites, 1);
+  // A refused write must keep the refresh token it rotated: the next request
+  // still signs in instead of presenting an already used token.
+  const renewalsBefore=refreshCalls;
+  const expireAccess=()=>db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second',staff_mfa_at=now()-interval '6 minutes' WHERE id=(SELECT renewal_id FROM staff_onesa_sessions WHERE token_hash=$1)",[createHash('sha256').update(adminCookie.split('=')[1]).digest()]);
+  for(const [path,body] of [['staff/administration',{action:'invite',email:'new-seller@example.invalid'}],
+    [`staff/users/${randomUUID()}/decision`,{expectedVersion:1,status:'disabled',reason:'Refused without fresh MFA'}],
+    [`staff/users/${randomUUID()}/revoke-sessions`,{expectedVersion:1,reason:'Refused without fresh MFA'}],
+    [`staff/users/${randomUUID()}/recover-mfa`,{expectedVersion:1,reason:'Refused without fresh MFA'}]]){
+    assert.equal((await expireAccess()).rowCount,1);
+    const refused=await request('POST',path,body,adminCookie);
+    assert.equal(refused.statusCode,428,refused.body);assert.equal(refused.json().error,'staff_mfa_required');
+    await expireAccess();
+    const next=await request('GET','staff/session',undefined,adminCookie);
+    assert.equal(next.statusCode,200,`${path} lost the rotated token: ${next.body}`);
+  }
+  assert.equal(refreshCalls-renewalsBefore,8);assert.equal(administrationWrites, 1);
+  refreshCalls=renewalsBefore;
   await db.query("UPDATE staff_users SET role='agent',site_ids=$2,version=version+1 WHERE id=$1",[operator,[site]]);
   assert.equal((await request('GET','staff/session',undefined,adminCookie)).statusCode,401,'a changed local approval retires the managed administrator session');
   role='customer';products=['pasofi','smart-farmer'];

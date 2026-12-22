@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { localDate } from './business';
-
+import { dataAmount, validityLabel } from './usage-format';
+export { dataAmount } from './usage-format';
 import { allowanceContractVersion } from './allowance-contract';
 import { validUsageSnapshot, type UsageSnapshot } from './usage-contract';
 export type { UsageSnapshot } from './usage-contract';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-// Decimal GB, exact integer arithmetic even when an account exceeds Number.MAX_SAFE_INTEGER.
-export function dataAmount(value: string) {
-  const amount = BigInt(value);
-  if (amount > 0n && amount < 1_000_000n) return '<0.001 GB';
-  return `${new Intl.NumberFormat().format(amount / 1_000_000_000n)}.${String(amount % 1_000_000_000n / 1_000_000n).padStart(3, '0')} GB`;
-}
 const elapsedLabel = (seconds: number) => seconds < 5 ? 'just now' : seconds < 60 ? `${Math.floor(seconds)} seconds ago` : seconds < 3600 ? `${Math.floor(seconds / 60)} minutes ago` : `${Math.floor(seconds / 3600)} hours ago`;
 
 export function useLiveUsage(customerId: string | null, active: boolean, entitlementIds: string[], onSnapshot: (snapshot: UsageSnapshot) => void, onSessionInvalid: (customerId: string) => void, blockedByUpgrade = false) {
@@ -87,19 +82,15 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   return { snapshot: currentSnapshot, refreshing, refresh, upgradeRequired, status, fresh: status === 'ready', ageSeconds };
 }
 
-function validityLabel(milliseconds: number) {
-  const minutes = Math.max(0, Math.ceil(milliseconds / 60_000));
-  const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60), remainder = minutes % 60;
-  return days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${remainder}m` : `${remainder}m`;
-}
 
-export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: ReturnType<typeof useLiveUsage>; onBuyData?: () => void; onConnect?: () => void }) {
+export default function LiveUsage({ usage, onBuyData, onConnect, connectLabel }: { usage: ReturnType<typeof useLiveUsage>; onBuyData?: () => void; onConnect?: () => void; connectLabel?: string }) {
   const { snapshot, refreshing, refresh, status, ageSeconds, fresh } = usage;
   const total = snapshot ? BigInt(snapshot.totals.allowanceBytes) : 0n;
   const percent = snapshot && total > 0n ? Number(BigInt(snapshot.totals.usedBytes) * 1000n / total) / 10 : 0;
   const remainingPercent = total > 0n ? Math.max(0, 100 - percent) : 0;
   const routerAge = snapshot?.lastAccountingAt ? Math.max(0, (Date.parse(snapshot.asOf) - Date.parse(snapshot.lastAccountingAt)) / 1000 + (ageSeconds ?? 0)) : null;
-  const statusText = status === 'upgrade' ? 'Update PasoFi to view these bundles. Your purchases are safe.' : status === 'offline' ? 'Offline · showing the last confirmed balance' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? 'Update delayed · showing the last confirmed balance' : status === 'ready' ? 'Updates automatically every 5 seconds' : 'Checking your data balance…';
+  // Only claim a "last confirmed balance" when one is on screen.
+  const statusText = status === 'upgrade' ? 'Update PasoFi to view these bundles. Your purchases are safe.' : status === 'offline' ? snapshot ? 'Offline · showing the last confirmed balance' : 'Offline · balance not checked yet' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? snapshot ? 'Update delayed · showing the last confirmed balance' : 'Balance check delayed · retrying automatically' : status === 'ready' ? 'Updates automatically every 5 seconds' : 'Checking your data balance…';
   const session = snapshot?.session;
   const connected = fresh && snapshot?.connectivity === 'recent_accounting' && session?.state === 'active' && session.connected && !session.disconnectRequested && !snapshot.hold.active;
   // Bundle validity comes from the entitlement, never the shorter session-grant deadline.
@@ -116,15 +107,17 @@ export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: Retu
   const hasQueued = (snapshot?.queued.bundleCount ?? 0) + queuedTimed.length > 0;
   const queuedOnly = activeCount === 0 && hasQueued;
   const usable = snapshot?.contractVersion === 2 ? snapshot.hasUsableAllowance : snapshot && BigInt(snapshot.totals.remainingBytes) > 0n;
-  const connectNext = onConnect && hasQueued && usable && fresh && snapshot?.connectivity === 'none' && !session && !snapshot.hold.active;
+  const connectNext = onConnect && usable && fresh && snapshot?.connectivity === 'none' && !session && !snapshot.hold.active;
   const primaryAction = connectNext ? onConnect : onBuyData;
-  const connectionText = !fresh ? 'Status unverified' : snapshot?.hold.active || snapshot?.connectivity === 'uncertain' || snapshot?.connectivity === 'held' ? 'Needs review' : session?.disconnectRequested ? 'Disconnect pending' : connected ? 'Connected' : snapshot?.connectivity === 'stale' ? 'Router update delayed' : session ? 'Sign-in pending' : connectNext ? 'Ready to connect' : 'Not connected';
-  const showMetered = !!snapshot && (!hasTimed || snapshot.totals.bundleCount > 0);
+  const connectionText = !fresh ? 'Checking…' : snapshot?.hold.active || snapshot?.connectivity === 'uncertain' || snapshot?.connectivity === 'held' ? 'Needs review' : session?.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : snapshot?.connectivity === 'stale' ? 'Not confirmed' : session ? 'Finish connecting' : connectNext ? 'Ready to connect' : 'Not connected';
+  // No bundle at all: a ring, meter and breakdown of zeros says nothing a new customer can use.
+  const empty = !!snapshot && !hasTimed && snapshot.totals.bundleCount === 0 && BigInt(snapshot.totals.usedBytes) === 0n;
+  const showMetered = !!snapshot && !empty && (!hasTimed || snapshot.totals.bundleCount > 0);
   const validityTitle = !sessionEntitlement && activeCount > 1 ? 'Shown bundle time' : 'Bundle time left';
   return <section className="workspace-card live-usage premium-usage" aria-labelledby="usage-heading" data-testid="live-usage">
     <div className="usage-card-top"><span className="eyebrow">YOUR DATA</span><span className={`usage-connection-pill ${connected ? 'is-connected' : ''}`} data-testid="usage-connection-status"><i aria-hidden="true" />{connectionText}</span></div>
-    <div className="usage-primary-grid"><div><h3 id="usage-heading">{hasTimed ? 'Data allowance' : 'Remaining data'}</h3>{snapshot ? <p className="usage-remaining" data-testid="usage-remaining">{hasTimed ? activeTimed.length ? 'Unlimited data' : 'Unlimited data queued' : dataAmount(snapshot.totals.remainingBytes)}</p> : <div className="usage-loading-amount" aria-hidden="true">—<small>GB</small></div>}<p className={`usage-freshness ${status}`} role="status">{statusText}</p></div>
-      {snapshot && !hasTimed && <div className="usage-ring" aria-hidden="true"><svg width="120" height="120" viewBox="0 0 120 120">
+    <div className="usage-primary-grid"><div><h3 id="usage-heading">{hasTimed ? 'Data allowance' : 'Remaining data'}</h3>{snapshot ? <p className="usage-remaining" data-testid="usage-remaining">{hasTimed ? activeTimed.length ? 'Unlimited data' : 'Unlimited data ready' : empty ? '0 GB' : dataAmount(snapshot.totals.remainingBytes)}</p> : <div className="usage-loading-amount" aria-hidden="true">—<small>GB</small></div>}<p className={`usage-freshness ${status}`} role="status">{statusText}</p></div>
+      {snapshot && !hasTimed && !empty && <div className="usage-ring" aria-hidden="true"><svg width="120" height="120" viewBox="0 0 120 120">
         <circle cx="60" cy="60" r="51" className="usage-ring-track" />
         <circle cx="60" cy="60" r="51" className="usage-ring-fill" pathLength="100" strokeDasharray={`${remainingPercent} 100`} transform="rotate(-90 60 60)" />
         <text x="60" y="62" textAnchor="middle" className="usage-ring-percent">{Math.round(remainingPercent)}%</text>
@@ -138,9 +131,9 @@ export default function LiveUsage({ usage, onBuyData, onConnect }: { usage: Retu
       {showMetered && <>{hasTimed && <h4>Fixed bundles · {dataAmount(snapshot.totals.remainingBytes)} remaining</h4>}
       <div className="usage-meter-label"><span><strong data-testid="usage-used">{dataAmount(snapshot.totals.usedBytes)}</strong> used</span><span>of {dataAmount(snapshot.totals.allowanceBytes)}</span></div>
       <progress max={100} value={percent} aria-label="Data allowance used" aria-valuetext={`${dataAmount(snapshot.totals.usedBytes)} used of ${dataAmount(snapshot.totals.allowanceBytes)} (${percent}%)`} /></>}
-      <dl className="usage-validity"><div><dt>{validityTitle}</dt><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts with your first connection' : 'See individual bundle validity below'}</small></dd></div></dl>
-      {primaryAction && <button className="primary usage-top-up" onClick={primaryAction}>{connectNext ? 'Connect to a hotspot' : 'Buy more data'}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></button>}
-      {showMetered && <dl className="usage-breakdown usage-allowances"><div><dt>Activated bundles remaining</dt><dd data-testid="usage-active">{dataAmount(snapshot.active.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.active.bundleCount} {snapshot.active.bundleCount === 1 ? 'bundle' : 'bundles'} within validity</small></dd></div><div><dt>Queued for your next connection</dt><dd data-testid="usage-queued">{dataAmount(snapshot.queued.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.queued.bundleCount} {snapshot.queued.bundleCount === 1 ? 'bundle' : 'bundles'} · validity has not started</small></dd></div></dl>}
+      {primaryAction && <button className="primary usage-top-up" onClick={primaryAction}>{connectNext ? connectLabel ?? 'Connect to a hotspot' : 'Buy more data'}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></button>}
+      <dl className="usage-validity"><div><dt>{validityTitle}</dt><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts with your first connection' : empty ? 'Buy a bundle or redeem a voucher to get started' : 'See individual bundle validity below'}</small></dd></div></dl>
+      {showMetered && <dl className="usage-breakdown usage-allowances"><div><dt>In use now</dt><dd data-testid="usage-active">{dataAmount(snapshot.active.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.active.bundleCount} {snapshot.active.bundleCount === 1 ? 'bundle' : 'bundles'} in use</small></dd></div><div><dt>Ready for your next connection</dt><dd data-testid="usage-queued">{dataAmount(snapshot.queued.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.queued.bundleCount} {snapshot.queued.bundleCount === 1 ? 'bundle' : 'bundles'} · time not started</small></dd></div></dl>}
       {snapshot.hold.active || snapshot.connectivity === 'uncertain' ? <p className="notice">Your remaining data is shown above. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p> : snapshot.connectivity === 'stale' ? <p className="notice">Router reports are delayed. The balance includes recorded usage; more recent usage may not have arrived yet.</p> : snapshot.connectivity === 'pending' ? <p className="usage-note">Hotspot sign-in is pending. Prepared sign-in details do not confirm a connection.</p> : null}
       <details className="usage-explanation"><summary>Balance details</summary><div className="usage-timestamps"><p>Balance checked <span>{ageSeconds === null ? '—' : elapsedLabel(ageSeconds)}</span> · <time dateTime={snapshot.asOf}>{localDate(snapshot.asOf)}</time></p><p>Last router report received: {snapshot.lastAccountingAt ? <><time dateTime={snapshot.lastAccountingAt}>{localDate(snapshot.lastAccountingAt)}</time> <span>({elapsedLabel(routerAge!)})</span></> : 'No report yet'}</p></div><p className="usage-note">Usage reflects verified router reports, normally received about every {snapshot.accounting.expectedIntervalSeconds} seconds. Fixed data totals exclude unlimited bundles. Queued bundle validity starts after a successful hotspot connection.</p>{BigInt(snapshot.reservationOutstandingBytes) > 0n && <p className="usage-note">Current connection reservation: {dataAmount(snapshot.reservationOutstandingBytes)}. This is shown separately from recorded usage and is not deducted again from the balance above. A reservation may remain under review after its bundle expires or is reversed.</p>}</details>
     </> : <p className="usage-note">{status === 'upgrade' ? 'Install the latest PasoFi app, or reload PasoFi on the web. Account recovery and disconnect remain available.' : status === 'offline' ? 'Reconnect to check your balance. No previously confirmed balance is available in this view.' : status === 'stale' ? 'Your balance could not be verified. Retry when the service is available.' : 'Your recorded allowance will appear here when the account check completes.'}</p>}

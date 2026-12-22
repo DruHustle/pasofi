@@ -145,8 +145,13 @@ const switchProfile = [
 // also written as pieces of at most maxBytes, imported one at a time. Part 1
 // copies the live folder; every part rewrites and verifies its own pages; the
 // last part switches only after every page and copied file is present.
-export async function buildRelease({ release, site = {}, maxBytes = 6144 }) {
+export async function buildRelease({ release, site, maxBytes = 6144 }) {
   if (typeof release !== 'string' || !/^[0-9]{8}[a-z]?$/.test(release)) throw Error('release must be a date such as 20261221, optionally with one letter');
+  // The routers share one login name, so an installer cannot notice that it was
+  // built for the other site. Never let a release fall back to a default label.
+  for (const field of ['siteLabel', 'nasId']) if (!site || typeof site !== 'object' || typeof site[field] !== 'string') {
+    throw Error(`A release needs a site configuration that names this router's ${field}`);
+  }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 2048 || maxBytes > 65536) throw Error('maxBytes must be 2048–65536');
   const config = siteConfig(site), pages = await renderPages(config);
   const find = findLiveProfile(new URL(config.hotspotOrigin).hostname, release);
@@ -189,7 +194,7 @@ async function main() {
   const args = process.argv.slice(2);
   if (args[0] === '--release') {
     const [, release, directory, siteFile, extra] = args;
-    if (!directory || extra) throw Error('Usage: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY [SITE_CONFIG.json]');
+    if (!directory || !siteFile || extra) throw Error('Usage: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
     const { full, pieces } = await buildRelease({ release, site: await readSite(siteFile) });
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const files = [[`pasofi-pages-${release}-full.rsc`, full], ...pieces.map((piece, index) =>
@@ -199,7 +204,7 @@ async function main() {
     return;
   }
   const [source, target, profile, output, siteFile, extra] = args;
-  if (!output || extra) throw Error('Usage: node build-install.mjs SOURCE_DIRECTORY NEW_DIRECTORY PROFILE OUTPUT.rsc [SITE_CONFIG.json]\n   or: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY [SITE_CONFIG.json]');
+  if (!output || extra) throw Error('Usage: node build-install.mjs SOURCE_DIRECTORY NEW_DIRECTORY PROFILE OUTPUT.rsc [SITE_CONFIG.json]\n   or: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
   await writeFile(output, await buildInstall({ source, target, profile, site: await readSite(siteFile) }), { mode: 0o600, flag: 'wx' });
   console.log('Prepared a site-specific welcome installer; no router settings changed.');
 }

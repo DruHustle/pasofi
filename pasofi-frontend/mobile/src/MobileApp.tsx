@@ -1,6 +1,7 @@
 import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { pendingNativeDestination } from './native-oidc';
 import { api, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
@@ -83,11 +84,11 @@ export default function MobileApp() {
   }, [service.ensureFresh]);
   const [bundles, setBundles] = useState<Product[] | null>(mobileApiConfigured ? null : examples), [catalogueError, setCatalogueError] = useState(false);
   const [catalogueChecking, setCatalogueChecking] = useState(mobileApiConfigured), [catalogueAttempt, setCatalogueAttempt] = useState(0);
-  const capabilities = service.capabilities, checking = service.loading || catalogueChecking;
+  const capabilities = service.capabilities, serviceChecking = service.loading || !!service.rechecking, checking = serviceChecking || catalogueChecking;
   useEffect(() => {
     // The public service check is shared with Account. Switching screens may
     // cancel catalogue work, but must not restart that in-flight service check.
-    if (!mobileApiConfigured || accountOpen || service.loading) return;
+    if (!mobileApiConfigured || accountOpen || serviceChecking) return;
     const controller = new AbortController(); catalogueRequest.current = controller;
     // Service freshness belongs to mount, navigation and explicit retry. A
     // failed check must still allow browsing, without restarting itself here.
@@ -98,7 +99,7 @@ export default function MobileApp() {
       }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
       .finally(() => { if (!controller.signal.aborted) setCatalogueChecking(false); });
     return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
-  }, [catalogueAttempt, accountOpen, service.loading, capabilities?.allowanceContractVersion]);
+  }, [catalogueAttempt, accountOpen, serviceChecking, capabilities?.allowanceContractVersion]);
   const refreshCatalogue = (refreshService = true) => {
     if (!mobileApiConfigured) return;
     // Buy remains disabled until the new catalogue and a current service check
@@ -142,6 +143,19 @@ export default function MobileApp() {
   const go = (next: MainTab) => next === 'history' && mobileApiConfigured ? openAccount('history') : next === 'account' && mobileApiConfigured ? openAccount('recovery') : choose(next);
   const chooseBundle = (bundle: Product) => { clearAgentCheckout(); if (purchasable) openAccount(capabilities!.staffSales && capabilities!.receiptPairing ? 'receipt' : 'purchase', { bundleId: bundle.id }); };
   const leaveAccount = (next: Tab) => { refreshCatalogue(false); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
+  // Screens here are React state, not browser history, so Android's Back button
+  // needs its own route: account screen → the tab beneath → Home → leave the app.
+  const accountBack = useRef<() => boolean>(() => false);
+  const back = useRef(() => {}); back.current = () => {
+    if (accountOpen) { if (!accountBack.current()) leaveAccount(tab); }
+    else if (tab !== 'home') choose('home');
+    else void App.minimizeApp().catch(() => {});
+  };
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== 'android' || !Capacitor.isPluginAvailable('App')) return;
+    const listener = App.addListener('backButton', () => back.current()).catch(() => undefined);
+    return () => { void listener.then(handle => handle?.remove()).catch(() => undefined); };
+  }, []);
   const shownQuestions = questions.filter(item => helpQuery.trim().toLowerCase().split(/\s+/).every(word => `${item.q} ${item.a}`.toLowerCase().includes(word)));
 
   return <div className={accountOpen ? 'mobile-app mobile-live-shell' : `mobile-app${tab === 'locations' ? ' mobile-locations-shell' : ''}`}>
@@ -150,7 +164,7 @@ export default function MobileApp() {
       <button className="mobile-brand" aria-label="PasoFi home" aria-describedby="pasofi-product-family" onClick={() => accountOpen ? leaveAccount('home') : choose('home')}><span className="mobile-brandmark"><Icon name="wifi" /></span><span>PasoFi<small id="pasofi-product-family" aria-hidden="true">An Onesa Mobile product</small></span></button>
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount() : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer service={service} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}><MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} /></AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
       {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
 

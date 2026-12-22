@@ -226,7 +226,17 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({ error: 'origin_rejected' });
     try {
       const existing = await current(request);
-      if (existing) return { customerId: existing };
+      if (existing) {
+        // A guest's purchases are reachable only through this browser's session,
+        // so an active guest keeps it: extend this exact unrevoked session and
+        // resend the same cookie. Members renew through their own sign-in.
+        const token = request.cookies[cookieName]!;
+        const renewed = await pool.query(`UPDATE customer_sessions s SET expires_at=now()+interval '30 days'
+          WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
+            AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [tokenHash(token), existing]);
+        if (renewed.rowCount) reply.setCookie(cookieName, token, { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax', maxAge: 30 * 86400 });
+        return { customerId: existing };
+      }
       if (await previousOnesaSession(request.cookies[cookieName])) return reply.code(401).send({error:'onesa_sign_in_required'});
       // An expired Portal session must not silently become a new guest account.
       const key = request.headers['idempotency-key'];

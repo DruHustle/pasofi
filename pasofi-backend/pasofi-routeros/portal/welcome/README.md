@@ -105,6 +105,10 @@ For a dated update of an installed site, generate a release instead:
 node build-install.mjs --release 20261221 OUTPUT_DIRECTORY /protected/site-welcome.json
 ```
 
+The site configuration is required and must name this router's `siteLabel` and
+`nasId`: the routers share a login name, so a script cannot tell that it was
+built for the other site.
+
 Each script finds the one HotSpot profile whose DNS name is the site's HotSpot
 host and reads its live folder. The new folder is the live folder's base name
 plus `-pasofi-20261221` (a second release on one day adds a letter, such as
@@ -145,10 +149,10 @@ placeholders with the inspected values. Only these four fields are accepted:
 
 | Field | Required value |
 | --- | --- |
-| `siteLabel` | The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
+| `siteLabel` | Required for `--release`. The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
-| `nasId` | Optional, recommended: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
+| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

@@ -78,9 +78,10 @@ export async function startNativeSignIn(
   // appSession: the return is captured by the in-app authentication sheet
   // itself (iOS ASWebAuthenticationSession), so the private-scheme callback is
   // used. It needs no associated-domain verification, which a fresh install,
-  // an unverified Apple CDN copy or a simulator build cannot guarantee. The
+  // an unverified Apple CDN copy or a simulator build cannot guarantee. Android
+  // uses the same return while this install is not verified for the site. The
   // verified HTTPS return stays for routes that leave the app (system browser,
-  // Android App Links).
+  // verified Android App Links).
   options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean } = {},
 ) {
   if (!destinations.has(destination)) throw Error('Invalid customer destination');

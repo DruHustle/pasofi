@@ -1,5 +1,6 @@
 import {purchaseContext} from './customer-contract-fixture';
 import {test,expect,type Page} from '@playwright/test';
+import { confirmPayment } from './confirm-payment';
 import {usageSnapshot} from './usage-fixture';
 
 // EcoCash checkout is only offered when the server advertises it. The browser
@@ -40,19 +41,19 @@ test('EcoCash checkout sends the normalized payer number once and waits for serv
  await expect(page.getByText('PasoFi never asks for your EcoCash PIN',{exact:false})).toBeVisible();
  await expect(page.getByLabel(/pin/i)).toHaveCount(0);
  await expect(page.getByRole('region',{name:'Two ways to pay with EcoCash'}).getByText('Available: choose EcoCash',{exact:false})).toBeVisible();
- await page.getByRole('checkbox',{name:/reviewed the price/}).check();
- await number.fill('12345');await page.getByRole('button',{name:'Prepare checkout'}).click();
+
+ await number.fill('12345');await page.getByRole('button',{ name: /^Continue to pay/ }).click();
  await expect(page.getByText('Enter the EcoCash number that will approve this payment',{exact:false})).toBeVisible();
  expect(f.bodies).toHaveLength(0);
- await number.fill('077 304 7653');await page.getByRole('button',{name:'Prepare checkout'}).click();
+ await number.fill('077 304 7653');await page.getByRole('button',{ name: /^Continue to pay/ }).click();
  await expect(page.getByRole('heading',{name:'Approve on your phone'})).toBeVisible();
  await expect(page.getByText('number ending 653',{exact:false})).toBeVisible();
  expect(f.bodies).toEqual([{siteId,methodCode:'ECOCASH',payerMsisdn:'0773047653'}]);
- await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'Check verified payment status'}).click();
+ await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Check payment now'}).click();
  await expect(page.getByRole('heading',{name:'Approve on your phone'})).toBeVisible();
- f.verify();await page.getByRole('button',{name:'Check verified payment status'}).click();
- await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+ f.verify();await confirmPayment(page);
+ await expect(page.getByText('Simulated payment received.',{exact:false})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Approve on your phone'})).toHaveCount(0);
  expect(f.bodies).toHaveLength(1);
 });
@@ -60,12 +61,12 @@ test('EcoCash checkout sends the normalized payer number once and waits for serv
 test('EcoCash offers a status check when the current attempt needs no phone approval',async({page})=>{
  const f=await fixture(page,false);
  await page.getByLabel('EcoCash number').fill('077 304 7653');
- await page.getByRole('checkbox',{name:/reviewed the price/}).check();
- await page.getByRole('button',{name:'Prepare checkout'}).click();
- await expect(page.getByRole('button',{name:'Check verified payment status'})).toBeVisible();
- await expect(page.getByText('Check the verified EcoCash payment status before paying again.')).toBeVisible();
+
+ await page.getByRole('button',{ name: /^Continue to pay/ }).click();
+ await expect(page.getByRole('button',{name:'Check payment now'})).toBeVisible();
+ await expect(page.getByText('PasoFi is checking your EcoCash payment. Do not pay again.')).toBeVisible();
  await expect(page.getByRole('heading',{name:'Approve on your phone'})).toHaveCount(0);
- await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
  expect(f.bodies).toHaveLength(1);
 });
 
@@ -73,12 +74,12 @@ test('An expired account session clears the EcoCash checkout form', async ({ pag
   const checkouts = await fixture(page);
   const walletNumber = page.getByLabel('EcoCash number');
   await walletNumber.fill('077 304 7653');
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toBeVisible();
 
   await page.route('**/api/session', route => route.fulfill({ status: 401, json: { error: 'session_required' } }));
-  await page.getByRole('button', { name: 'Check verified payment status' }).click();
+  await page.getByRole('button', { name: 'Check payment now' }).click();
   await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
   await expect(walletNumber).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toHaveCount(0);

@@ -61,7 +61,7 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   // The id leaves the address bar at once, so Back and sharing never repeat it.
   await expect(page).toHaveURL(/\/connect#bundles$/);
   await page.goto('/#wifi');
-  const choice = page.getByLabel('Choose your PasoFi hotspot');
+  const choice = page.getByLabel('Where are you?');
   await expect(choice).toHaveValue(lawfield.nasId, { timeout: 15_000 });
   await expect(page.getByText('Chosen from the PasoFi Wi-Fi this phone joined.', { exact: false })).toBeVisible();
   // Preselecting prepares nothing; the customer still decides to connect.
@@ -92,7 +92,7 @@ test('without a hint, Usage still leads to choosing a hotspot and prepares nothi
   const state = await setup(page);
   await page.goto('/#usage');
   await page.getByRole('button', { name: 'Connect to a hotspot', exact: true }).click({ timeout: 15_000 });
-  await expect(page.getByLabel('Choose your PasoFi hotspot')).toHaveValue('', { timeout: 15_000 });
+  await expect(page.getByLabel('Where are you?')).toHaveValue('', { timeout: 15_000 });
   await page.waitForTimeout(500);
   expect(state.credentials).toEqual([]);
   await context.close();
@@ -105,7 +105,7 @@ test('an unknown, malformed or old hotspot id is never used', async ({ browser }
   await page.goto('/connect#bundles?nas=99999999-9999-4999-8999-999999999999');
   await expect(page).toHaveURL(/\/connect#bundles$/);
   await page.goto('/#wifi');
-  await expect(page.getByLabel('Choose your PasoFi hotspot')).toHaveValue('', { timeout: 15_000 });
+  await expect(page.getByLabel('Where are you?')).toHaveValue('', { timeout: 15_000 });
   // Malformed: removed from the address bar, nothing remembered.
   await page.goto('/connect#voucher?nas=not-a-hotspot');
   await expect(page).toHaveURL(/\/connect#voucher$/);
@@ -113,7 +113,7 @@ test('an unknown, malformed or old hotspot id is never used', async ({ browser }
   // Expired: older than 48 hours.
   await page.evaluate(nas => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - 49 * 3600_000 })), lawfield.nasId);
   await page.goto('/#wifi');
-  await expect(page.getByLabel('Choose your PasoFi hotspot')).toHaveValue('', { timeout: 15_000 });
+  await expect(page.getByLabel('Where are you?')).toHaveValue('', { timeout: 15_000 });
   expect(await page.evaluate(() => localStorage.getItem('pasofi.hotspotHint.v1'))).toBeNull();
   // Tampered contents are discarded too.
   await page.evaluate(() => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas: '22222222-2222-4222-8222-222222222222', at: Date.now(), extra: 'x' })));
@@ -127,7 +127,7 @@ test('a confirmed connection is remembered as the phone’s hotspot', async ({ b
   const { context, page } = await phone(browser, safari);
   await setup(page, { connectedAt: kuwadzana.nasId });
   await page.goto('/#wifi');
-  await expect(page.getByText('Connected · recent router report')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas)).toBe(kuwadzana.nasId);
   await context.close();
 });

@@ -45,6 +45,17 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
     }
   }
 
+  // The phone's own share sheet reaches WhatsApp, SMS and email in one step.
+  // It opens only from this tap, and the agent still picks the customer.
+  const canShare = typeof navigator.share === 'function';
+  async function shareVoucher() {
+    setNote('');
+    try { await navigator.share({ title: 'PasoFi voucher', text: message }); }
+    catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setNote('Sharing didn’t open. Copy the voucher message or choose another option below.');
+    }
+  }
+
   function downloadVoucher() {
     const url = URL.createObjectURL(new Blob([message], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
@@ -60,6 +71,7 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
 
   return <fieldset className="voucher-share-controls">
     <legend>Voucher delivery</legend>
+    {canShare && <div><button type="button" className="primary" onClick={() => void shareVoucher()}>Share voucher</button><p>Check the recipient before you send it.</p></div>}
     <div className="voucher-share-options">
       {options.map(({ channel, label }) => <label className="check-label" key={channel}>
         <input type="checkbox" checked={selected[channel]} onChange={event => select(channel, event.target.checked)} />
