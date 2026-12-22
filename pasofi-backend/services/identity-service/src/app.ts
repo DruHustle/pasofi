@@ -210,6 +210,11 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
         const supplied=tokenHash(request.body.recoveryKey), stored=found.rowCount?found.rows[0].key_hash:Buffer.alloc(32);
         if(!timingSafeEqual(supplied,stored) || !found.rowCount){await client.query('ROLLBACK');return reply.code(401).send({error:'invalid_recovery'});}
         const token=randomBytes(32).toString('base64url'), customerId=found.rows[0].customer_id as string;
+        // Once linked to an account, only that sign-in opens this customer. A guest
+        // session would be refused by every later request.
+        if((await client.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[customerId])).rowCount){
+          await client.query('ROLLBACK');return reply.code(409).send({error:'onesa_sign_in_required'});
+        }
         await client.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '30 days')",[tokenHash(token),customerId]);
         await client.query('COMMIT');
         reply.setCookie(cookieName,token,{path:'/',httpOnly:true,secure:!demo,sameSite:'lax',maxAge:30*86400});

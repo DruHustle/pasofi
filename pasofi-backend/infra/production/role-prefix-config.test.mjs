@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,7 +19,7 @@ const settings = [
 ];
 
 test('PostgreSQL and secret generation agree on validated role prefixes', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'pasofi-role-prefix-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'pasofi-role-prefix-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const resolvePrefix = env => spawnSync('sh', ['-eu', '-c', '. "$1"; resolve_role_prefix', 'sh', postgresHelper], { env, encoding: 'utf8' });
   const generate = (path, env) => spawnSync(process.execPath, [generator, '--directory', path, '--new-install-only'], { env, encoding: 'utf8' });

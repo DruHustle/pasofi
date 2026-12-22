@@ -1,5 +1,6 @@
 import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError, usesNativeCustomerApi } from './api';
+import { forgetCashReference } from './cash-reference';
 import { clearNetworkRequest } from './network-request';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
@@ -30,6 +31,31 @@ function retryKey(): string {
 function clearCreationKey() { try { sessionStorage.removeItem(storageKey); } catch { /* An existing cookie still works without storage. */ } }
 
 export async function readCustomerSession(): Promise<CustomerSession> { return validSession(await api<CustomerSession>('/api/session')); }
+
+// A guest's purchases are reachable only through this app's private session, so
+// opening the account extends that session once a day. The native transport treats
+// the request as an identity change: it stops every other request, and it keeps
+// the creation key until a session read confirms the same customer.
+const renewalKey = 'pamofi.guestSessionRenewedAt', renewalInterval = 86_400_000, renewalTimeout = 8_000;
+export function guestRenewalDue(session: CustomerSession): boolean {
+  if (!usesNativeCustomerApi || session.guest !== true) return false;
+  try {
+    const age = Date.now() - Number(localStorage.getItem(renewalKey) ?? NaN);
+    return !(age >= 0 && age < renewalInterval);
+  } catch { return false; }
+}
+export async function renewGuestSession(session: CustomerSession): Promise<void> {
+  // Record the attempt first, so a failing service is still asked only daily.
+  try { localStorage.setItem(renewalKey, String(Date.now())); } catch { return; }
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), renewalTimeout);
+  let confirmed: CustomerSession;
+  try {
+    await api('/api/session', { method: 'POST', signal: controller.signal });
+    confirmed = validSession(await api<CustomerSession>('/api/session', { signal: controller.signal }));
+  } catch { return; /* Renewal is optional; the session that was just read still works. */ }
+  finally { clearTimeout(timer); }
+  if (confirmed.customerId !== session.customerId) throw new ApiError(401, 'session_changed');
+}
 export async function currentSession(): Promise<string> { return (await readCustomerSession()).customerId; }
 let creating: Promise<CustomerSession> | null = null;
 export function ensureCustomerSession(): Promise<CustomerSession> {
@@ -55,6 +81,8 @@ const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? 
 export function clearSessionSecrets() {
   clearAgentCheckout();
   clearNetworkRequest();
+  forgetCashReference();
+  try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);

@@ -50,6 +50,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_expired: 'This agent checkout link has expired. Ask your agent for a new link.',
     agent_checkout_claimed: 'This agent checkout is already in use. Resume the saved checkout in the account and browser that started it.',
     agent_checkout_unavailable: 'This agent checkout is not available for a new payment. Ask your agent to check its status.',
+    agent_checkout_terms_mismatch: 'This offer no longer matches your agent’s checkout. Ask your agent for a new link.',
     agent_checkout_storage_unavailable: 'This device could not save the agent checkout safely. Enable session storage, then reopen the link.',
     agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',

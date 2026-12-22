@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 const url=process.env.PAMOFI_TEST_DATABASE_URL, origin='http://localhost:5173';
@@ -25,5 +25,12 @@ test('recovery requires reference and key, restores ownership, and rotates witho
   assert.equal((await recover(accountReference,replacement.recoveryKey)).json().customerId,customer);
   const stored=(await pool.query('SELECT encode(key_hash,\'hex\') AS hash FROM customer_recovery WHERE customer_id=$1',[customer])).rows[0].hash;
   assert.notEqual(stored,replacement.recoveryKey);
- }finally{if(customer){await pool.query('DELETE FROM customer_sessions WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM customer_recovery WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM customers WHERE id=$1',[customer]);}await pool.end();await app.close();}
+  // A guest session for an account that now signs in would only look like success.
+  await pool.query('INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES($1,$2,$3)',['https://issuer.invalid/',randomUUID(),customer]);
+  const sessions=async()=>(await pool.query('SELECT 1 FROM customer_sessions WHERE customer_id=$1',[customer])).rowCount;
+  const before=await sessions(),linked=await recover(accountReference,replacement.recoveryKey);
+  assert.equal(linked.statusCode,409);assert.deepEqual(linked.json(),{error:'onesa_sign_in_required'});
+  assert.equal(linked.headers['set-cookie'],undefined);assert.equal(await sessions(),before);
+  assert.equal((await recover(accountReference,recoveryKey)).statusCode,401,'a wrong key learns nothing about the account');
+ }finally{if(customer){await pool.query('DELETE FROM customer_onesa_identities WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM customer_sessions WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM customer_recovery WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM customers WHERE id=$1',[customer]);}await pool.end();await app.close();}
 });

@@ -21,8 +21,8 @@ test('a grant recorded before the direction fix settles without an anomaly and r
   await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'flex',100,'USD',5000000000,604800,'payment_confirmed',now()+interval '15 minutes')",[order,customer,randomUUID()]);
   await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES($1,$2,$3,'flex',5000000000,604800,now()+interval '1 day')",[entitlement,order,customer]);
   const grant=await issueGrant(pool,customer,site,nas,randomUUID(),`cutover-${randomUUID()}`);
-  assert.equal((await pool.query('SELECT octet_labels_reversed FROM access_grants WHERE id=$1',[grant.id])).rows[0].octet_labels_reversed,false);
-  await pool.query('UPDATE access_grants SET octet_labels_reversed=true WHERE id=$1',[grant.id]);
+  assert.equal((await pool.query('SELECT octet_labels_reversed FROM access_grants WHERE id=$1',[grant.id])).rows[0].octet_labels_reversed,true,
+   'new grants keep the labels the previous release reads, so a rollback cannot charge an open session twice');
   const sessionId=(await pool.query('SELECT accounting_session_id FROM access_grants WHERE id=$1',[grant.id])).rows[0].accounting_session_id;
   const event={grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId};
   await recordAccounting(pool,{...event,kind:'start',upload:0n,download:0n});

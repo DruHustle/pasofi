@@ -24,7 +24,9 @@ type Stock = { agentId: string; bundleId: string; quantity: number };
 export type Sale = { id: string; agentId: string; siteId: string; siteName: string; bundleId: string; priceMinor: number; commissionMinor: number; commissionBps: number; currency: string; validitySeconds: number; soldAt: string; startBy: string; delivery: string; simulation: boolean; payment?: CashEvidence } & CamelAllowanceTerms;
 type SalePayload = { siteId: string; bundleId: string; delivery: 'receipt' | 'sms' | 'both' | 'paper' | 'card'; pairingCode?: string; phone?: string; cardCode?: string; invoiceDelivery?: InvoiceDelivery; payment?: { method: 'cash'; confirmed: true; amountMinor: number; currency: string } };
 type VoucherCard = { serial: string; state: 'printed' | 'sold' | 'void'; bundleId: string; priceMinor: number; currency: string; validitySeconds: number; published: boolean } & CamelAllowanceTerms;
-type CashReference = { code: string; status: string; expiresAt: string; quote: { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms };
+// A customer's code works for five minutes, counted here from its lookup.
+const cashReferenceLifetimeMs = 5 * 60_000;
+type CashReference = { code: string; status: string; expiresAt: string; openUntil: number; quote: { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms };
 export type Receipt = { sale: Sale; voucher: { id: string; code: string; state: string } };
 const pairedDelivery = (delivery: string) => delivery === 'receipt' || delivery === 'both';
 const smsDelivery = (delivery: string) => delivery === 'sms' || delivery === 'both';
@@ -171,11 +173,12 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     setBusy(true); setConfirmed(false); setCashReference(null); setMessage('');
     try {
       await verify();
-      const result = await api<Omit<CashReference, 'code'>>('/api/staff/cash-references/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, siteId }) });
+      const result = await api<Omit<CashReference, 'code' | 'openUntil'>>('/api/staff/cash-references/lookup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, siteId }) });
       if (!live.current) return;
-      if (result.status !== 'pending' || !result.quote || Date.parse(result.expiresAt) <= Date.now()) { setMessage('This reference is no longer awaiting payment. Ask the customer to check its receipt or create a new reference.'); return; }
+      if (result.status !== 'pending' || !result.quote) { setMessage('This reference is no longer awaiting payment. Ask the customer to check its receipt or create a new reference.'); return; }
       if (result.quote.siteId !== siteId) { setMessage('The reference could not be verified for this selling location. Refresh and try again.'); return; }
-      setCashReference({ ...result, code }); setBundleId(result.quote.bundleId);
+      // The server decides whether a code is open; this phone's clock may be wrong.
+      setCashReference({ ...result, code, openUntil: performance.now() + cashReferenceLifetimeMs }); setBundleId(result.quote.bundleId);
       setMessage('Reference verified. Confirm the bundle and exact amount with the customer before receiving cash.');
     } catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
@@ -204,7 +207,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   async function sell(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed || !saleAvailable || (!pending && !product)) return;
     if (!pending && delivery === 'card' && !cardReady) { setConfirmed(false); setMessage('Scan the card and check its bundle before receiving payment.'); return; }
-    if (!pending && pairedDelivery(delivery) && (!cashReference || cashReference.code !== normalizedPairing(pairingCode) || cashReference.quote.siteId !== siteId || cashReference.quote.bundleId !== bundleId || Date.parse(cashReference.expiresAt) <= Date.now())) { setConfirmed(false); setMessage('Look up the current cash reference before receiving payment.'); return; }
+    if (!pending && pairedDelivery(delivery) && (!cashReference || cashReference.code !== normalizedPairing(pairingCode) || cashReference.quote.siteId !== siteId || cashReference.quote.bundleId !== bundleId || cashReference.openUntil <= performance.now())) { setConfirmed(false); setMessage('Look up the current cash reference before receiving payment.'); return; }
     if (!pending && capabilities?.invoices) {
       const error = invoiceDeliveryError(invoiceDelivery);
       if (error) { setMessage(error); setConfirmed(false); return; }

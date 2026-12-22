@@ -98,8 +98,21 @@ test('official Stripe SDK sends one bound card intent with a stable server attem
 
 test('wrong merchant identity prevents any PaymentIntent creation',async()=>{
  const c=config(),t=terms(),requests=[],client=clientFor({...c,accountId:'acct_DifferentMerchant123'},t,()=>({}),requests);
- const adapter=new StripeAdapter(c,client);await assert.rejects(adapter.initiate({...t,eligibility:{}}),/stripe_account_not_qualified/);
+ const adapter=new StripeAdapter(c,client);assert.deepEqual(await adapter.initiate({...t,eligibility:{}}),{state:'not_created'});
  assert.equal(requests.some(r=>r.options.method==='POST'),false);
+});
+
+test('a lost creation is found or ruled out only from a complete Stripe listing',async()=>{
+ const c=config(),t=terms(),{referenceNumber:_reference,...identity}=t,asked=[];let pages;
+ const client={accounts:{retrieve:async()=>({id:c.accountId,country:c.country})},paymentIntents:{list:async query=>{asked.push(query);return pages.shift();}}};
+ const adapter=new StripeAdapter(c,client),from=new Date(1_000_000_000_000),to=new Date(1_000_000_900_000);
+ const other=intent(t,{id:'pi_Unrelated1234567890',metadata:{}});
+ pages=[{data:[other],has_more:true},{data:[intent(t)],has_more:false}];
+ assert.equal(await adapter.findInitiated(identity,from,to),t.referenceNumber);
+ assert.deepEqual(asked,[{limit:100,created:{gte:1_000_000_000,lte:1_000_000_900}},{limit:100,created:{gte:1_000_000_000,lte:1_000_000_900},starting_after:other.id}]);
+ pages=[{data:[other],has_more:false}];assert.equal(await adapter.findInitiated(identity,from,to),null);
+ pages=[{data:[intent(t,{amount:499})],has_more:false}];await assert.rejects(adapter.findInitiated(identity,from,to),/stripe_intent_mismatch/);
+ pages=Array.from({length:30},()=>({data:[other],has_more:true}));await assert.rejects(adapter.findInitiated(identity,from,to),/stripe_listing_incomplete/);
 });
 
 test('only a definite official Stripe amount validation rejection is classified as a failed creation',async t=>{
@@ -138,7 +151,7 @@ test('merchant charge restrictions preserve captured-payment and refund reconcil
  const adapter=new StripeAdapter(c,client);
  assert.equal((await adapter.check(t)).state,'verified_success','a restriction after restart cannot hide already captured money');
  refunded=true;assert.equal((await adapter.check(t)).state,'reversed');
- await assert.rejects(adapter.initiate({...t,eligibility:{}}),/stripe_account_not_qualified/);assert.equal(created,0);
+ assert.deepEqual(await adapter.initiate({...t,eligibility:{}}),{state:'not_created'});assert.equal(created,0);
  enabled=true;refunded=false;
  assert.equal((await adapter.initiate({...t,eligibility:{}})).referenceNumber,t.referenceNumber,'lifting the restriction is not trapped by a cached denial');
  assert.equal(created,1);

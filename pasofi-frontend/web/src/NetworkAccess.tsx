@@ -5,7 +5,7 @@ import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, save
 import { type Capabilities, localDate, messageFor } from './business';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
 import { captiveBrowser, claimAutomaticReconnect, type ReconnectRequest } from './reconnect';
-import { readHotspotHint, rememberHotspot } from './hotspot-hint';
+import { chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
 
 type NetworkPoint = { nasId: string; siteId: string; siteName: string; name: string; loginUrl: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,6 +26,7 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // the earlier connection's confirmed end; the ledger still decides when that is.
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
+const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 export type SuggestedHotspot = { nasId: string; siteName: string };
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
@@ -77,10 +78,14 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         if (current()) {
           const saved = request.current;
           const removed = !!saved && !result.accessPoints.some(site => site.nasId === saved.nasId && site.siteId === saved.siteId);
-          if (removed) clearRequest();
+          // A router link for another hotspot means the phone has moved since this
+          // sign-in was prepared; the router it is on now would refuse it.
+          const linked = linkedHotspot();
+          const moved = !!saved && !!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked);
+          if (removed || moved) clearRequest();
           const hinted = hintedPoint(result.accessPoints);
           setSites(result.accessPoints); setHintedNas(hinted?.nasId ?? null);
-          setNasId(value => !removed && result.accessPoints.some(site => site.nasId === value) ? value : hinted ? hinted.nasId : result.accessPoints.length === 1 ? result.accessPoints[0].nasId : '');
+          setNasId(value => !removed && !moved && result.accessPoints.some(site => site.nasId === value) ? value : hinted ? hinted.nasId : result.accessPoints.length === 1 ? result.accessPoints[0].nasId : '');
         }
       }).catch(() => { if (current()) setSitesError(true); }).finally(() => { if (current()) setSitesLoading(false); });
     }
@@ -117,6 +122,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   async function prepareFor(selected: NetworkPoint) {
     if (busy || sitesLoading || sitesError || !capabilities.networkAccess || !canShowCredentials || (session && !retryPending)) return;
     const revision = generation.current, verifiedRevision = validity.current.revision;
+    chooseHotspot(selected.nasId);
     setBusy(true); setMessage(''); setCredentials(null); setShowPassword(false);
     try {
       await verifyOwner();
@@ -161,9 +167,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       if (isCurrent(revision)) {
         setCredentials(null); clearRequest();
         if (move) {
-          setAutomatic({ customerId, kind: 'move', via: null, nasId: site?.nasId ?? null, deadline: Date.now() + moveWaitMs });
+          // The earlier connection may be at another hotspot. The router link this
+          // phone just opened names the one it is on.
+          setAutomatic({ customerId, kind: 'move', via: null, nasId: linkedHotspot() ?? site?.nasId ?? null, deadline: Date.now() + moveWaitMs });
           setMessage('Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.');
-        } else setMessage('Disconnecting. This usually takes under a minute.');
+        } else setMessage(disconnectingMessage);
         await refresh();
       }
     } catch (error) { if (isCurrent(revision)) { setAutomatic(null); setMessage(messageFor(error)); } }
@@ -171,8 +179,14 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;
   const connected = fresh && session?.connected === true && session.state === 'active';
-  // A connection the router has confirmed is the best record of where this phone is.
-  useEffect(() => { if (connected && session?.nasId) rememberHotspot(session.nasId); }, [connected, session?.nasId]);
+  // A connection the router has confirmed is the best record of where this phone is,
+  // unless the phone has just opened a link from another router.
+  useEffect(() => {
+    const linked = linkedHotspot();
+    if (connected && session?.nasId && (!linked || linked === session.nasId.toLowerCase())) rememberHotspot(session.nasId);
+  }, [connected, session?.nasId]);
+  // Once the connection has ended, "Disconnecting" is no longer true.
+  useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
   const suggested = sites.find(site => site.nasId === hintedNas);
   useEffect(() => { onHotspotSuggested?.(suggested ? { nasId: suggested.nasId, siteName: suggested.siteName } : null); }, [suggested?.nasId, suggested?.siteName]);
   const active = automatic?.customerId === customerId ? automatic : null;

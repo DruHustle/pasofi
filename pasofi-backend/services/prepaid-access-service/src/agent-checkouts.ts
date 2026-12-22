@@ -200,12 +200,13 @@ export async function fulfillAgentCheckout(client:PoolClient,orderId:string,char
 }
 
 // The caller holds the order lock and supplies either a freshly retrieved,
-// fully bound canceled intent or a persisted first-request validation rejection.
+// fully bound canceled intent, a persisted first-request validation rejection or
+// Stripe's complete list showing that the attempt was never created.
 // A sheet close, decline, timeout, overlapping retry or dispute cannot release.
 async function releaseAgentCheckout(client:PoolClient,orderId:string,rejectedAttemptId:string|null){
  const row=await lockAgentCheckoutForOrder(client,orderId);if(!row||row.stock_state!=='reserved'||row.closed_at)return;
  const unsafe=(await client.query(
-  "SELECT EXISTS(SELECT 1 FROM purchase_orders WHERE id=$1 AND status<>'awaiting_payment') OR EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1) OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) OR EXISTS(SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL) OR EXISTS(SELECT 1 FROM provider_payment_attempts WHERE order_id=$1 AND (state<>'failed' OR provider<>$2 OR method_code<>'STRIPE_CARD' OR site_id<>$3 OR (provider_reference IS NULL AND (id IS DISTINCT FROM $4::uuid OR initiation_failure_code IS DISTINCT FROM 'amount_too_small' OR initiation_provider_request_id IS NULL)))) AS unsafe",
+  "SELECT EXISTS(SELECT 1 FROM purchase_orders WHERE id=$1 AND status<>'awaiting_payment') OR EXISTS(SELECT 1 FROM verified_charges WHERE order_id=$1) OR EXISTS(SELECT 1 FROM purchase_entitlements WHERE order_id=$1) OR EXISTS(SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL) OR EXISTS(SELECT 1 FROM provider_payment_attempts WHERE order_id=$1 AND (state<>'failed' OR provider<>$2 OR method_code<>'STRIPE_CARD' OR site_id<>$3 OR (provider_reference IS NULL AND (id IS DISTINCT FROM $4::uuid OR (initiation_failure_code IS NOT NULL AND (initiation_failure_code<>'amount_too_small' OR initiation_provider_request_id IS NULL)))))) AS unsafe",
   [orderId,row.simulation?'stripe_test':'stripe',row.site_id,rejectedAttemptId],
  )).rows[0].unsafe;
  if(unsafe)return;
@@ -219,7 +220,7 @@ export async function releaseCanceledAgentCheckout(client:PoolClient,orderId:str
 export async function releaseRejectedAgentCheckout(client:PoolClient,orderId:string,attemptId:string){
  const evidence=await client.query(`SELECT id FROM provider_payment_attempts WHERE id=$1 AND order_id=$2
   AND provider IN ('stripe','stripe_test') AND state='failed' AND provider_reference IS NULL
-  AND initiation_failure_code='amount_too_small' AND initiation_provider_request_id IS NOT NULL`,[attemptId,orderId]);
+  AND ((initiation_failure_code='amount_too_small' AND initiation_provider_request_id IS NOT NULL) OR initiation_failure_code IS NULL)`,[attemptId,orderId]);
  if(!evidence.rowCount)throw new AgentCheckoutError('agent_checkout_rejection_unverified');
  return releaseAgentCheckout(client,orderId,attemptId);
 }

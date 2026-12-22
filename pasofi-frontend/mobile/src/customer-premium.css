@@ -1,5 +1,5 @@
 /* Independent customer UI; the native build maintains its own copy. */
-.customer-workspace{--customer-forest:#103c35;--customer-mint:#c7f5b5;--customer-muted:#5c716a;--customer-line:#dae3da;--customer-wash:#f8f9f5;width:100%;max-width:1120px;margin:0 auto;padding:0;border:0;border-radius:0;background:transparent;color:var(--customer-forest);font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.5}
+.customer-workspace{--customer-forest:#103c35;--customer-mint:#c7f5b5;--customer-muted:#5c716a;--customer-line:#dae3da;--customer-wash:#f8f9f5;width:100%;max-width:1120px;margin:0 auto;padding:0;border:0;border-radius:0;background:transparent;color:var(--customer-forest);font-family:var(--pf-font,Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif);line-height:1.5}
 .customer-workspace *,.customer-workspace *::before,.customer-workspace *::after{box-sizing:border-box}
 .customer-workspace button,.customer-workspace input,.customer-workspace select{font-family:inherit}
 .customer-workspace button{touch-action:manipulation}
@@ -146,6 +146,7 @@
 .customer-workspace .pairing-card>span{color:#a9cdbd;font-size:9px;letter-spacing:1.6px}
 .customer-workspace .pairing-card>strong{font-size:34px;color:#fff;letter-spacing:5px;line-height:1.4}
 .customer-workspace .pairing-card>small{color:#c6ddcf;font-size:11px}
+.customer-workspace .pairing-card>p{color:#d7e8df;font-size:12px;line-height:1.5;margin:0}
 .customer-workspace .customer-history-summary{display:flex;align-items:flex-start;gap:16px;margin:2px 0 25px}
 .customer-workspace .customer-history-summary h3{font-size:16px;margin:0 0 5px}
 .customer-workspace .customer-history-summary p{font-size:12px;margin:0;max-width:630px}

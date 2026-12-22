@@ -123,7 +123,11 @@ struct CustomerApiPolicyTests {
         }
         check(try request("/api/v2/bundles").isPublicRead, "Versioned catalogue remains public")
         check(try request("/api/v2/agent-checkouts/preview", "POST").isPublicRead, "Versioned agent preview remains public")
-        for path in ["/api/v2/access", "/api/v2/usage", "/api/v2/orders", "/api/v2/payments/methods"] {
+        for path in ["/api/payments/methods", "/api/v2/payments/methods"] {
+            let methods = try request(path + "?siteId=" + id + "&bundleId=flex")
+            check(methods.isPublicRead && !methods.changesIdentity, "Payment methods describe an offer, so they are read without the customer session")
+        }
+        for path in ["/api/v2/access", "/api/v2/usage", "/api/v2/orders"] {
             let value = try request(path)
             check(!value.isPublicRead, "Versioned private read retains cookie/owner fences")
         }

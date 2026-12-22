@@ -55,7 +55,8 @@ test('running out of data within the router tolerance closes at the reservation 
   assert.deepEqual(interim,{state:'active',chargedBytes:(8n*MiB).toString()});
   let g=await f.grantRow(grant.id);
   assert.equal(g.accounting_anomaly,false);assert.ok(g.disconnect_requested_at,'an exhausted grant is cut off');
-  assert.equal(g.up,(1n*MiB).toString());assert.equal(g.down,(7n*MiB+300000n).toString(),'raw counters are kept as evidence');
+  // Stored under the ledger's own labels, see migration 052.
+  assert.equal(g.down,(1n*MiB).toString());assert.equal(g.up,(7n*MiB+300000n).toString(),'raw counters are kept as evidence');
   assert.equal((await recordAccounting(f.pool,{...over,kind:'stop'})).state,'uncertain');
   assert.equal((await f.absent(event,0)).closed,true);
   assert.equal((await f.entitlementRow(f.entitlement)).consumed,(8n*MiB).toString(),'the excess is never debited');
@@ -160,5 +161,27 @@ test('a queued bundle keeps its full start window while an earlier bundle is run
   assert.equal(q.start_by.getTime()-q.earlier_ends.getTime(),30*86400*1000,'30 days to start after the earlier bundle ends');
   const l=await row(lapsed);
   assert.ok(l.start_by.getTime()<Date.now(),'a bundle that had already lapsed is not revived');
+  // Every later session of the same bundle used to push the date out again.
+  await recordAccounting(f.pool,{...event,kind:'stop',upload:10n,download:10n});
+  assert.equal((await f.absent(event,0)).closed,true);
+  const next=await f.connect();
+  assert.equal((await f.pool.query('SELECT entitlement_id FROM access_grants WHERE id=$1',[next.grant.id])).rows[0].entitlement_id,f.entitlement);
+  await recordAccounting(f.pool,{...next.event,kind:'start',upload:0n,download:0n});
+  assert.equal((await row(queued)).start_by.getTime(),q.start_by.getTime(),'a second session does not extend it further');
+ }finally{await f.cleanup();}
+});
+
+test('an Interim overtaken by its Stop is ignored, and one beyond the Stop still needs review',{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {grant,event}=await f.connect();
+  await recordAccounting(f.pool,{...event,kind:'start',upload:0n,download:0n});
+  await recordAccounting(f.pool,{...event,kind:'stop',upload:300n,download:700n});
+  const before=await f.grantRow(grant.id);
+  assert.equal((await recordAccounting(f.pool,{...event,kind:'interim',upload:200n,download:600n})).chargedBytes,'1000');
+  assert.deepEqual(await f.grantRow(grant.id),before);
+  assert.equal(before.accounting_anomaly,false);
+  await recordAccounting(f.pool,{...event,kind:'interim',upload:301n,download:700n});
+  assert.equal((await f.grantRow(grant.id)).accounting_anomaly,true);
  }finally{await f.cleanup();}
 });
