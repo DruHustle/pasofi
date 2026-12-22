@@ -179,6 +179,16 @@ async function main() {
       }
     }
   };
+  // A closed connection's server process can outlive the close by a moment. The
+  // rename itself never waits: it must refuse while anything is connected.
+  const drained = async (client, namespace) => {
+    const databases = Object.values(namespace).map(item => item.database);
+    for (let waited = 0; waited < 5_000; waited += 50) {
+      const { rows } = await client.query('SELECT count(*)::int AS total FROM pg_stat_activity WHERE datname=ANY($1::name[])', [databases]);
+      if (!rows[0].total) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
   const rename = async (client, before, after, bootstrapBefore, bootstrapAfter) => {
     const databases = Object.values(before).map(item => item.database);
     const busy = await client.query(`SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname=ANY($1::name[]))
@@ -251,6 +261,7 @@ async function main() {
       await withRole(source.identity, 'runtime', 'identity', () => assert.rejects(
         rename(admin, source, destination, bootstrap.old, bootstrap.next), /Drain target sessions/));
       for (const phase of phases) {
+        await drained(admin, phase.prior);
         await rename(admin, phase.prior, phase.namespace, phase.before, phase.after);
         await absent(admin, Object.values(phase.prior).map(item => item.database),
           Object.values(phase.prior).flatMap(({ owner, migrate, runtime }) => [owner, migrate, runtime]).concat(phase.before));
