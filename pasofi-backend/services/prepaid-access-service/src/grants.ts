@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
+import {rowCounters} from './accounting.js';
 
 export type AccessContractVersion=1|2;
 export type AllowanceType='metered'|'time_only';
@@ -114,10 +115,10 @@ export async function issueGrant(pool:Pool, customerId:string, siteId:string, na
     // Recheck on a fresh statement clock after acquiring the entitlement lock.
     // An expiring bundle must not leave a reservation the router cannot accept.
     const result=await client.query(`INSERT INTO access_grants
-      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version)
+      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version,octet_labels_reversed)
       SELECT $1,e.customer_id,e.id,$3,$4,$5,$6,'pending',CASE WHEN e.allowance_type='time_only' THEN NULL ELSE e.byte_limit-e.consumed_bytes END,statement_timestamp(),
         LEAST(COALESCE(e.activated_at,statement_timestamp())+make_interval(secs=>e.validity_seconds),
-          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9
+          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9,false
       FROM purchase_entitlements e WHERE e.id=$2 AND ${networkSource} AND ${canStartSession}
       RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version`,
       [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version]);
@@ -144,17 +145,21 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     const grant=rows.rows[0];
     if(grant.site_id!==event.siteId || grant.nas_id!==event.nasId || grant.generation!==event.generation) throw new GrantError('grant_context_mismatch');
     if(!grant.accounting_session_id || grant.accounting_session_id!==event.sessionId) throw new GrantError('session_mismatch');
+    // Compare and store in this grant's own labels so an open session keeps
+    // monotonic per-direction high-water marks across the direction fix.
+    if(typeof grant.octet_labels_reversed!=='boolean') throw new Error('grant_direction_labels_missing');
+    const seen=rowCounters({upload:event.upload,download:event.download},grant.octet_labels_reversed);
     // A lost Accounting-Start must not leave a live session unbilled: the first
     // Interim or Stop for this exact grant context starts it at the issue time.
     const implicitStart=!grant.accounting_started_at && event.kind!=='start';
     // The RADIUS adapter sends zero counters on Start. A retransmission for
     // this same session is no new usage or evidence that it is still online.
-    if(grant.accounting_started_at && event.kind==='start' && event.upload===0n && event.download===0n) {
+    if(grant.accounting_started_at && event.kind==='start' && seen.upload===0n && seen.download===0n) {
       return {state:grant.state,chargedBytes:grant.charged};
     }
     const oldUp=BigInt(grant.upload), oldDown=BigInt(grant.download);
     if(grant.state==='closed') {
-      if(event.upload>oldUp || event.download>oldDown) {
+      if(seen.upload>oldUp || seen.download>oldDown) {
         // Contradictory traffic after final settlement is an incident, never an
         // ignored packet or a second debit against a newly reserved allowance.
         await client.query(`INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'usage_after_final_stop') ON CONFLICT(customer_id) DO NOTHING`,[grant.customer_id,grant.id]);
@@ -166,16 +171,16 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
         await client.query(`UPDATE access_grants SET state='uncertain',accounting_anomaly=true,
           disconnect_requested_at=COALESCE(disconnect_requested_at,now()),absent_verified_at=NULL,closed_at=NULL,last_accounting_at=now()
           WHERE id=$1`,[grant.id]);
-        await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'late_usage',now(),$3)",[randomUUID(),grant.id,JSON.stringify({upload:event.upload.toString(),download:event.download.toString()})]);
+        await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'late_usage',now(),$3)",[randomUUID(),grant.id,JSON.stringify({upload:seen.upload.toString(),download:seen.download.toString()})]);
         return {state:'uncertain',chargedBytes:grant.charged};
       }
       return {state:'closed',chargedBytes:grant.charged};
     }
-    const up=event.upload>oldUp?event.upload:oldUp, down=event.download>oldDown?event.download:oldDown;
+    const up=seen.upload>oldUp?seen.upload:oldUp, down=seen.download>oldDown?seen.download:oldDown;
     const delta=(up-oldUp)+(down-oldDown),available=grant.allowance_type==='time_only'?null:BigInt(grant.reserved)-BigInt(grant.charged);
     const toCharge=available!==null&&delta>available?available:delta;
     const overrun=grant.allowance_type==='time_only'?0n:up+down-BigInt(grant.reserved);
-    const anomaly=event.upload<oldUp || event.download<oldDown || (available!==null&&delta>available&&overrun>quotaOverrunToleranceBytes) || (grant.stop_received_at && (event.upload>BigInt(grant.stop_upload) || event.download>BigInt(grant.stop_download)));
+    const anomaly=seen.upload<oldUp || seen.download<oldDown || (available!==null&&delta>available&&overrun>quotaOverrunToleranceBytes) || (grant.stop_received_at && (seen.upload>BigInt(grant.stop_upload) || seen.download>BigInt(grant.stop_download)));
     const uncertain=grant.state==='uncertain' || anomaly;
     if(event.kind==='start' || implicitStart) {
       if(!grant.accounting_started_at) await client.query('UPDATE access_grants SET accounting_started_at=now() WHERE id=$1',[grant.id]);

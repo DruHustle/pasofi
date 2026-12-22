@@ -65,6 +65,8 @@ test('mutual TLS and two registered NASes share one authoritative reservation', 
   assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,interim,'nas_0')).status,204);
   assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,interim,'nas_0')).status,204);
   assert.equal((await prepaid.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0].consumed_bytes,'4294967306');
+  assert.deepEqual((await prepaid.query('SELECT upload_high::text,download_high::text,octet_labels_reversed FROM access_grants WHERE customer_id=$1',[customer])).rows,
+   [{upload_high:'10',download_high:'4294967296',octet_labels_reversed:false}],'Acct-Input is stored as upload and Acct-Output as download');
   assert.equal((await post(`${base}/radius/authorize`,c['ca.crt'],radius,access(0),'nas_0')).status,401);
   const missing={...interim};delete missing['Acct-Output-Gigawords'];assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,missing,'nas_0')).status,401);
   assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,{...interim,'Acct-Status-Type':attr('Stop')},'nas_0')).status,204);
@@ -127,6 +129,37 @@ test('stored v2 capability authorizes a time-only TLS session without byte caps 
   await network.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customer]);await network.query('DELETE FROM radius_nas WHERE id=$1',[nas]);
   await prepaid.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await prepaid.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await prepaid.query('DELETE FROM purchase_orders WHERE id=$1',[order]);
   await Promise.all([network.end(),prepaid.end()]);rmSync(dir,{recursive:true,force:true});
+  for(const[key,value]of Object.entries(old)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+ }
+});
+
+test('accounting reaches a ledger from before the direction fix with the counters it has always stored',{skip:!networkUrl,timeout:60000},async()=>{
+ const env={APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true'};
+ const old=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+ const dir=mkdtempSync(join(tmpdir(),'pamofi-radius-legacy-ledger-')),c=certs(dir),network=new pg.Pool({connectionString:networkUrl});
+ const radius={cert:c['radius.crt'],key:c['radius.key']},nas=randomUUID(),clientName=`legacy_${randomUUID().replaceAll('-','')}`,grantId=randomUUID(),generation=randomUUID();
+ // The pre-fix ledger schema, verbatim: Fastify strips unknown fields, so the
+ // fixed adapter's clientUpload/clientDownload body fails its required list.
+ const id={type:'string',pattern:'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'},counter={type:'string',pattern:'^(0|[1-9][0-9]{0,19})$'};
+ const ledger=Fastify(),attempts=[],stored=[];
+ ledger.addHook('onRequest',async request=>{attempts.push(request.url);});
+ ledger.post('/internal/v1/radius/accounting',{schema:{body:{type:'object',additionalProperties:false,required:['grantId','siteId','nasId','generation','sessionId','kind','upload','download'],properties:{grantId:id,siteId:id,nasId:id,generation:id,sessionId:{type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'},kind:{type:'string',enum:['start','interim','stop']},upload:counter,download:counter}}}},async request=>{stored.push(request.body);return {state:'active',chargedBytes:'0'};});
+ let app;
+ try{
+  const ledgerUrl=await ledger.listen({host:'127.0.0.1',port:0});
+  app=buildRadiusApp({pool:network,tls:{ca:c['ca.crt'],cert:c['server.crt'],key:c['server.key']},clientFingerprint:new X509Certificate(c['radius.crt']).fingerprint256,prepaidUrl:ledgerUrl,networkSecret:secret});
+  await network.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nas,randomUUID(),clientName]);
+  const base=await app.listen({host:'127.0.0.1',port:0});
+  const interim={'Class':attr(`pasofi:${grantId}:${generation}`),'Acct-Session-Id':attr('LEGACY-LEDGER'),'Acct-Status-Type':attr('Interim-Update'),
+   'Acct-Input-Octets':attr(588523),'Acct-Input-Gigawords':attr(0),'Acct-Output-Octets':attr(11708394),'Acct-Output-Gigawords':attr(0)};
+  assert.equal((await post(`${base}/radius/accounting`,c['ca.crt'],radius,interim,clientName)).status,204);
+  assert.equal(attempts.length,2,'one rejected body, then the legacy pair');
+  assert.equal(stored.length,1);
+  assert.equal(stored[0].upload,'11708394','that ledger keeps Acct-Output under upload');
+  assert.equal(stored[0].download,'588523');
+ }finally{
+  if(app)await app.close();await ledger.close();
+  await network.query('DELETE FROM radius_nas WHERE id=$1',[nas]);await network.end();rmSync(dir,{recursive:true,force:true});
   for(const[key,value]of Object.entries(old)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
  }
 });
