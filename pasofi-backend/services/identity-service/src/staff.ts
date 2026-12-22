@@ -96,6 +96,14 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     }
     return actor;
   }
+  // An expired access token is renewed, and its rotated refresh token saved, in
+  // its own transaction before an administrator write opens. A renewal inside
+  // the write would lose the rotated token whenever the write is refused, and
+  // the next renewal would then sign the administrator out.
+  async function administratorWrite<T>(request: FastifyRequest, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    await current(request);
+    return transaction(run);
+  }
   async function challenge(request: FastifyRequest, client: pg.PoolClient) {
     const token = request.cookies[challengeCookie];
     if (!isOpaque(token)) return fail(401, 'challenge_expired');
@@ -341,7 +349,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
         properties: { action: { const: 'review' }, kind: { enum: ['staff', 'administrator'] }, id: uuid,
           revision: expectedVersion, status: { enum: ['active', 'rejected', 'revoked'] } } },
     ] } },
-  }, async (request, reply) => execute(reply, () => transaction(async client => {
+  }, async (request, reply) => execute(reply, () => administratorWrite(request, async client => {
     await administrator(request, client, true);
     if (!onesa) return fail(503, 'staff_administration_unavailable');
     return onesa.administerStaff(client, request.cookies[sessionCookie], request.body);
@@ -363,7 +371,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'status', 'reason'], properties: {
       expectedVersion, status: { enum: ['approved', 'rejected', 'disabled'] }, role: { enum: ['admin', 'agent', 'support'] }, siteIds: { type: 'array', maxItems: 100, uniqueItems: true, items: uuid }, reason
     } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_decision_rejected');
@@ -397,7 +405,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   app.post<{ Params: { id: string }; Body: { expectedVersion: number; reason: string } }>('/v1/staff/users/:id/revoke-sessions', {
     onRequest: staffLimit(30), preHandler: publicGuard,
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     const found = await client.query(`SELECT ${PUBLIC_COLUMNS.join(',')} FROM staff_users WHERE id=$1 FOR UPDATE`, [request.params.id]);
@@ -416,7 +424,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   app.post<{ Params: { id: string }; Body: { expectedVersion: number; reason: string } }>('/v1/staff/users/:id/recover-mfa', {
     onRequest: staffLimit(10), preHandler: publicGuard,
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_recovery_rejected');

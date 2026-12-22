@@ -42,6 +42,41 @@ test('lost first responses and concurrent retries recover one opaque session', {
   await pool.end();await app.close();
  }
 });
+test('an active guest keeps the same session for another 30 days, and nothing else is extended or created', {skip:!url}, async()=>{
+ process.env.DATABASE_URL=url;process.env.APP_ENV='demo';process.env.NODE_ENV='development';process.env.PUBLIC_ORIGIN=origin;
+ process.env.SESSION_CREATION_SECRET='DEMO_ONLY_insecure_local_session_creation_secret_123456789';
+ const pool=new pg.Pool({connectionString:url}),app=buildApp();let customer;
+ const post=(cookie,from=origin)=>app.inject({method:'POST',url:'/v1/session',headers:{origin:from,cookie}});
+ const days=async()=>(await pool.query('SELECT extract(epoch FROM expires_at-now())::float/86400 AS days FROM customer_sessions WHERE customer_id=$1',[customer])).rows.map(row=>row.days);
+ const set=assignment=>pool.query(`UPDATE customer_sessions SET ${assignment} WHERE customer_id=$1`,[customer]);
+ try{
+  const created=await app.inject({method:'POST',url:'/v1/session',headers:{origin,'idempotency-key':randomBytes(32).toString('base64url')}});
+  assert.equal(created.statusCode,201);customer=created.json().customerId;const cookie=created.headers['set-cookie'].split(';')[0];
+  await set("expires_at=now()+interval '1 day'");
+  // Reading never extends, and neither does a request from another origin.
+  const read=await app.inject({method:'GET',url:'/v1/session',headers:{cookie}});assert.equal(read.statusCode,200);assert.equal(read.headers['set-cookie'],undefined);
+  assert.equal((await post(cookie,'https://untrusted.example.test')).statusCode,403);assert.ok((await days())[0]<=1);
+  const renewed=await post(cookie);
+  assert.equal(renewed.statusCode,200);assert.deepEqual(renewed.json(),{customerId:customer});
+  assert.equal(renewed.headers['set-cookie'].split(';')[0],cookie,'the same opaque session is resent');
+  assert.match(renewed.headers['set-cookie'],/Max-Age=2592000/);assert.match(renewed.headers['set-cookie'],/HttpOnly/);assert.match(renewed.headers['set-cookie'],/SameSite=Lax/);
+  let remaining=await days();assert.equal(remaining.length,1);assert.ok(remaining[0]>29.9&&remaining[0]<=30);
+  await set("expires_at=now()-interval '1 second'");
+  const expired=await post(cookie);assert.equal(expired.statusCode,400);assert.equal(expired.headers['set-cookie'],undefined);
+  assert.ok((await days())[0]<0,'an expired session is not revived');
+  await set("expires_at=now()+interval '1 day',revoked_at=now()");
+  const revoked=await post(cookie);assert.equal(revoked.statusCode,400);assert.equal(revoked.headers['set-cookie'],undefined);
+  remaining=await days();assert.equal(remaining.length,1,'no session was created');assert.ok(remaining[0]<=1);
+  // A guest who has since joined an account renews only by signing in.
+  await set('revoked_at=NULL');
+  await pool.query("INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES('https://issuer.example.test/',gen_random_uuid(),$1)",[customer]);
+  const member=await post(cookie);assert.equal(member.headers['set-cookie'],undefined);assert.ok((await days())[0]<=1);
+ }finally{
+  if(customer)for(const table of ['customer_onesa_identities','customer_sessions'])await pool.query(`DELETE FROM ${table} WHERE customer_id=$1`,[customer]);
+  if(customer)await pool.query('DELETE FROM customers WHERE id=$1',[customer]);
+  await pool.end();await app.close();
+ }
+});
 test('demo session secrets cannot be used outside demo', {skip:!url}, async()=>{
  process.env.DATABASE_URL=url;process.env.APP_ENV='production';process.env.NODE_ENV='production';process.env.PUBLIC_ORIGIN='https://example.test';
  process.env.SESSION_CREATION_SECRET='DEMO_ONLY_insecure_local_session_creation_secret_123456789';

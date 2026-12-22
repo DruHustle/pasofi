@@ -42,8 +42,18 @@ test('outbox retries and duplicate deliveries create one durable inbox job', {sk
   assert.equal((await send({...event,correlationId:randomUUID()})).status,409);
   assert.equal((await send({...event,id:randomUUID()})).status,409);
   assert.equal((await send({...event,aggregateVersion:2})).status,400);
+  // Ten failures (about 17 minutes) are an outage, not a dead letter: keep
+  // retrying at the five-minute cap for about a day.
+  const unreachable={endpoint:'http://127.0.0.1:1',secret,demo:true};
   await prepaid.query("UPDATE event_outbox SET status='pending',attempts=9,next_at=now() WHERE id=$1",[id]);
-  assert.equal(await dispatchOnce(prepaid,{endpoint:'http://127.0.0.1:1',secret,demo:true}),'dead');
+  assert.equal(await dispatchOnce(prepaid,unreachable),'retry');
+  const waiting=(await prepaid.query('SELECT status,attempts,extract(epoch FROM next_at-now())::float AS seconds FROM event_outbox WHERE id=$1',[id])).rows[0];
+  assert.equal(waiting.status,'pending');assert.equal(waiting.attempts,10);
+  assert.ok(waiting.seconds>290&&waiting.seconds<=304,`capped retry delay, got ${waiting.seconds}`);
+  await prepaid.query("UPDATE event_outbox SET attempts=293,next_at=now() WHERE id=$1",[id]);
+  assert.equal(await dispatchOnce(prepaid,unreachable),'retry');
+  await prepaid.query("UPDATE event_outbox SET attempts=294,next_at=now() WHERE id=$1",[id]);
+  assert.equal(await dispatchOnce(prepaid,unreachable),'dead');
   await assert.rejects(replayDeadLetter(prepaid,id,actor,'short'));
   assert.equal(await replayDeadLetter(prepaid,id,actor,'Retry after investigating delivery failure'),true);
   assert.equal((await prepaid.query('SELECT * FROM outbox_replay_audit WHERE event_id=$1',[id])).rowCount,1);
