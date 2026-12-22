@@ -50,8 +50,8 @@ async function cardCheckout(page: Page, checkoutRefusal?: string) {
 }
 async function prepareCardCheckout(page: Page) {
   await page.goto('/#checkout?bundle=flex');
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
 }
 const savedPurchase = (page: Page) => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')));
 const notCreated = 'The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.';
@@ -74,7 +74,7 @@ test('card checkout creates no order when Stripe cannot load', async ({ page }) 
   expect(await savedPurchase(page)).toEqual([]);
   await expect(page.getByRole('form', { name: 'Secure payment' })).toHaveCount(0);
   // A second tap within a few seconds uses the remembered result instead of waiting again.
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
   await expect(page.getByText(notCreated, { exact: true })).toBeVisible();
   expect(requested).toHaveLength(1);
   expect(calls.orders).toBe(0);
@@ -88,7 +88,7 @@ test('card checkout gives up on a Stripe host that never answers', async ({ page
   await expect(page.getByText(notCreated, { exact: true })).toBeVisible({ timeout: 8_000 });
   expect(Date.now() - started).toBeLessThan(8_000);
   expect(calls.orders).toBe(0);
-  await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeEnabled();
 });
 
 test('card checkout continues normally once Stripe loads', async ({ page }) => {
@@ -114,8 +114,8 @@ test('a saved card checkout stays saved when Stripe cannot load', async ({ page 
   expect(calls.orders).toBe(1);
   reachable = false;
   await page.reload();
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect(page.getByText('The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. Your saved checkout is unchanged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(1);
   expect((await savedPurchase(page)).some(key => key.endsWith(':purchase-details'))).toBe(true);
@@ -230,7 +230,9 @@ for (const refusal of [{ status: 409, error: 'sms_delivery_disabled', text: 'SMS
     await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
     await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
     await expect(page.getByText(`${refusal.text} ${notRecorded}`, { exact: true })).toBeVisible();
-    await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
+    // The customer has no paired account, so the walk-in voucher is the choice that still works.
+    await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
+    await expect(page.getByRole('checkbox', { name: /received .*1\.00 in cash/i })).not.toBeChecked();
     await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
     expect(await savedSale(page)).toBeNull();
   });

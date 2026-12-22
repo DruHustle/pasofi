@@ -139,5 +139,6 @@ final class PasoFiBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(PasoFiCustomerApiPlugin())
         bridge?.registerPluginInstance(PasoFiStripePlugin())
+        bridge?.registerPluginInstance(PasoFiRouterLoginPlugin())
     }
 }

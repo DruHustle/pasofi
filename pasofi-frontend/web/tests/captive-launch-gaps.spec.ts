@@ -158,8 +158,8 @@ test('card checkout on the hotspot explains it needs internet and creates no ord
   const calls = await portal(page, { signedIn: true });
   await page.route('https://js.stripe.com/**', route => route.abort('failed'));
   await page.goto(origin + '/connect#checkout?bundle=flex');
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
   await expect(page.getByText('Card payment needs internet access. Pay during your free welcome time, switch to mobile data, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')))).toEqual([]);

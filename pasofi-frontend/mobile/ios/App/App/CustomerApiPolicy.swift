@@ -54,6 +54,28 @@ enum CustomerApiPolicy {
         return URL(string: approved + "/#account")
     }
 
+    /// The router sign-in the installed build allows: a form POST to `/login` on
+    /// one exact compiled origin. Details travel only in the body, never the URL.
+    static func routerSignIn(_ raw: String, username: String, password: String, origins: [String]) -> URLRequest? {
+        guard origins.count <= 20,
+              let approved = origins.first(where: { origin($0) == $0 && raw == $0 + "/login" }),
+              matches(username, "[\\x20-\\x7e]{1,256}"), matches(password, "[\\x20-\\x7e]{1,256}"),
+              let url = URL(string: approved + "/login") else { return nil }
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let name = username.addingPercentEncoding(withAllowedCharacters: unreserved),
+              let secret = password.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(("username=" + name + "&password=" + secret).utf8)
+        return request
+    }
+
+    /// The sign-in sheet shows this router's own pages and nothing else.
+    static func isRouterPage(_ url: URL, of signIn: URL) -> Bool {
+        url.scheme == "https" && url.host == signIn.host && url.port == nil && url.user == nil && url.password == nil
+    }
+
     static func request(id: String, path: String, method: String, responseType: String, data: String?, key: String?) throws -> CustomerApiRequest {
         guard matches(id, uuid), path.utf8.count <= 4096,
               path.range(of: "[\\x00-\\x20\\x7f\\\\#]", options: .regularExpression) == nil,

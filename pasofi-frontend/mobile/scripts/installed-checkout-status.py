@@ -284,11 +284,17 @@ def tap_content(label):
         adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + distance), "600")
 
 
+# The button names the exact price. Pressing it creates an order, which replaces
+# the form with these controls; the observer never presses it.
+PAY_BUTTON = "Continue to pay "
+SUBMITTED_CONTROLS = ("Continue saved checkout", "Check payment now", "Cancel this unpaid checkout")
+
+
 def review_frames(nodes):
     method = next((node for node in nodes if node.get("enabled") == "true" and node.get("clickable") == "true"
                    and labelled_node("Payment method", [node]) is not None), None)
     controls = [method, labelled_node("Provider limits:", nodes, exact=False),
-                labelled_node("I have reviewed the price", nodes, exact=False), labelled_node("Prepare checkout", nodes)]
+                labelled_node(PAY_BUTTON, nodes, exact=False)]
     return [node_bounds(node) for node in controls] if all(node is not None for node in controls) else None
 
 
@@ -333,10 +339,8 @@ def native_payment_options(nodes):
 def checkout_review_untouched(nodes):
     return (payment_method_control(nodes) is not None
             and locate("Provider limits:", nodes=nodes) is not None
-            and any(node.get("class") == "android.widget.CheckBox" and node.get("checked") == "false"
-                    and locate("I have reviewed the price", nodes=[node]) is not None for node in nodes)
-            and any(node.get("enabled") == "false"
-                    and locate("Prepare checkout", exact=True, nodes=[node]) is not None for node in nodes))
+            and locate(PAY_BUTTON, nodes=nodes) is not None
+            and all(locate(label, exact=True, nodes=nodes) is None for label in SUBMITTED_CONTROLS))
 
 
 def inspect_payment_method(nodes):
@@ -357,7 +361,7 @@ def inspect_payment_method(nodes):
         if attempt == 2:
             raise RuntimeError("The payment selector remains behind fixed app chrome after bounded positioning")
         viewport, frames = review_viewport(nodes), review_frames(nodes)
-        # Drag only the blank side gutter, away from consent and action controls.
+        # Drag only the blank side gutter, away from the action controls.
         x = (viewport[0] + min(frame[0] for frame in frames)) // 2
         y = (viewport[1] + viewport[3]) // 2
         distance = (1 if shift > 0 else -1) * max(8, min(abs(shift), (viewport[3] - viewport[1]) // 4))
@@ -367,7 +371,7 @@ def inspect_payment_method(nodes):
         nodes = screen()
     point = payment_method_control(nodes)
     capture_payment_view("payment-method-before-tap")
-    print("Inspecting the offered payment method options once without changing selection or consent", flush=True)
+    print("Inspecting the offered payment method options once without changing the selection", flush=True)
     offered = False
     try:
         adb("shell", "input", "tap", str(point[0]), str(point[1]))

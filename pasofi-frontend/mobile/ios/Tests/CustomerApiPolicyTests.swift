@@ -40,6 +40,26 @@ struct CustomerApiPolicyTests {
         }
         rejects("AI Help cannot request a PDF") { _ = try request("/api/help/chat", "POST", type: "pdf", data: "{}") }
         check(CustomerApiPolicy.browserSignInURL(origin)?.absoluteString == origin + "/#account", "Only fixed public sign-in destination")
+        let routers = ["https://login.pasofi.mobile.onesa.eu", "https://wifi.pasofi.mobile.onesa.eu"]
+        let details = "fixture&name=x+y %", hidden = "test only/pass?#"
+        let signIn = CustomerApiPolicy.routerSignIn(routers[0] + "/login", username: details, password: hidden, origins: routers)
+        check(signIn?.url?.absoluteString == routers[0] + "/login" && signIn?.httpMethod == "POST", "Hotspot sign-in posts to the exact router page without details in its URL")
+        check(signIn?.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded", "Hotspot sign-in is an ordinary form")
+        check(signIn?.httpBody.map { String(decoding: $0, as: UTF8.self) } == "username=fixture%26name%3Dx%2By%20%25&password=test%20only%2Fpass%3F%23", "Hotspot details cannot add or alter form fields")
+        for destination in [routers[0], routers[0] + "/login/", routers[0] + "/login?dst=x", routers[0] + "/login#x", routers[0] + ":8443/login", "http://login.pasofi.mobile.onesa.eu/login",
+                            "https://login.pasofi.mobile.onesa.eu.evil.example/login", "https://user@login.pasofi.mobile.onesa.eu/login", "https://hotspot.pasofi.mobile.onesa.eu/login"] {
+            check(CustomerApiPolicy.routerSignIn(destination, username: "u", password: "p", origins: routers) == nil, "Hotspot details never go to " + destination)
+        }
+        check(CustomerApiPolicy.routerSignIn(routers[0] + "/login", username: "u", password: "p", origins: []) == nil, "No compiled router means no native sign-in")
+        check(CustomerApiPolicy.routerSignIn("http://router.example/login", username: "u", password: "p", origins: ["http://router.example"]) == nil, "An unsafe compiled router is ignored")
+        for value in ["", "line\nbreak", String(repeating: "a", count: 257)] {
+            check(CustomerApiPolicy.routerSignIn(routers[0] + "/login", username: value, password: "p", origins: routers) == nil && CustomerApiPolicy.routerSignIn(routers[0] + "/login", username: "u", password: value, origins: routers) == nil, "Malformed hotspot details are rejected")
+        }
+        let routerPage = URL(string: routers[0] + "/login")!
+        check(CustomerApiPolicy.isRouterPage(URL(string: routers[0] + "/status")!, of: routerPage), "The router's own status page stays in the sheet")
+        for outside in ["https://hotspot.pasofi.mobile.onesa.eu/connect", "http://login.pasofi.mobile.onesa.eu/status", "https://login.pasofi.mobile.onesa.eu:8443/status", "about:blank", "tel:+263000000000"] {
+            check(!CustomerApiPolicy.isRouterPage(URL(string: outside)!, of: routerPage), "The sign-in sheet never opens " + outside)
+        }
         _ = try request("/api/onesa/availability"); checks += 1
         rejects("Availability cannot mutate") { _ = try request("/api/onesa/availability", "POST") }
         rejects("Availability does not accept private query") { _ = try request("/api/onesa/availability?code=private") }

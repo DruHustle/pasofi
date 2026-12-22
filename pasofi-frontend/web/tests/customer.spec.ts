@@ -11,12 +11,12 @@ for (const width of [320, 360, 1280]) {
     await page.getByRole('button',{name:'Confirm simulation'}).click();
     await expect(page.getByRole('heading',{name:'Simulated payment confirmed'})).toBeVisible();
     await page.getByRole('button',{name:'View demo access'}).click();
-    await expect(page.getByText('Queued · not connected')).toBeVisible();
+    await expect(page.getByText('Ready · time starts when you connect')).toBeVisible();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath(`pamofi-demo-${width}.png`),fullPage:true});
     await page.reload();
     await page.getByRole('button',{name:'My demo access'}).click();
-    await expect(page.getByText('Queued · not connected')).toBeVisible();
+    await expect(page.getByText('Ready · time starts when you connect')).toBeVisible();
   });
 }
 test('recovery key restores a demo purchase in a separate browser context', async ({browser, baseURL}) => {
@@ -35,7 +35,7 @@ test('recovery key restores a demo purchase in a separate browser context', asyn
   await recovered.getByLabel('Account reference').fill(reference);
   await recovered.getByLabel('Recovery key').fill(key);
   await recovered.getByRole('button',{name:'Recover access'}).click();
-  await expect(recovered.getByText('Queued · not connected')).toBeVisible();
+  await expect(recovered.getByText('Ready · time starts when you connect')).toBeVisible();
   await first.close();await second.close();
 });
 test('a lost first response retries the same customer session', async ({page}, testInfo) => {
@@ -110,5 +110,5 @@ test('signing out revokes this browser session and saved recovery restores its p
   await page.getByLabel('Account reference').fill(reference);
   await page.getByLabel('Recovery key').fill(key);
   await page.getByRole('button', { name: 'Recover access' }).click();
-  await expect(page.getByText('Queued · not connected')).toBeVisible();
+  await expect(page.getByText('Ready · time starts when you connect')).toBeVisible();
 });

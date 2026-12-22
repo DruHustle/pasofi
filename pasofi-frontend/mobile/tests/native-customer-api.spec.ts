@@ -613,8 +613,7 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
   await expect(page.getByText('Provider limits:', { exact: false })).toBeVisible();
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -736,7 +735,6 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
-    await expect(page.getByRole('checkbox')).not.toBeChecked();
     await stableHeader();
     await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
@@ -1325,8 +1323,7 @@ test('native payment-method read failure offers an explicit retry and distinguis
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
@@ -1365,7 +1362,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
   await expect(method.getByRole('option', { name: 'Card', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -1429,7 +1426,7 @@ for (const reason of ['no_qualified_site', 'ambiguous_sites', 'ambiguous_session
     await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
     await expect(page.getByRole('combobox', { name: /^(Cash location|Purchase site)$/ })).toHaveCount(0);
     expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -1478,7 +1475,7 @@ test('native empty card offer explains the authoritative minimum without creatin
   await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -2347,7 +2344,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} member wit
 });
 
 for (const platform of ['ios', 'android'] as const) {
-  test(platform + ' clears the reviewed price when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
+  test(platform + ' names the new price on the pay button when the buyer changes bundle', async ({ page, configuredBaseURL }) => {
     const requests: NativeRequest[] = [];
     await nativeBridge(page, request => {
       requests.push(request);
@@ -2358,17 +2355,16 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
     const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
-    const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
-    const submit = page.getByRole('button', { name: 'Prepare checkout' });
+    const submit = page.getByRole('button', { name: /^Continue to pay/ });
     await expect(method).toHaveValue('STRIPE_CARD');
-    await review.check();
     await expect(submit).toBeEnabled();
+    const firstPrice = await submit.textContent();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await bundle.selectOption('week');
     await expect(bundle).toHaveValue('week');
     await expect(method).toHaveValue('STRIPE_CARD');
-    await expect(review).not.toBeChecked();
-    await expect(submit).toBeDisabled();
+    await expect(submit).toBeEnabled();
+    await expect(submit).not.toHaveText(firstPrice!);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }

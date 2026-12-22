@@ -1,14 +1,15 @@
 import {purchaseContext} from './customer-contract-fixture';
 import {test,expect,type Page} from '@playwright/test';
+import { confirmPayment } from './confirm-payment';
 import {usageSnapshot} from './usage-fixture';
 
 const customerId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const orderId='ffffffff-ffff-4fff-8fff-ffffffffffff',attemptId='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const secret='pi_SyntheticPayment123_secret_SYNTHETIC';
-async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
+async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed',orderPrice?:number){
  let verified=false,owner=customerId,retired=false;const checkoutKeys:string[]=[];
  const bundleId=minimumRejection?'mini':'flex',priceMinor=minimumRejection?50:500;
- const order={id:orderId,bundle_id:bundleId,price_minor:priceMinor,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString(),purchase_mode:'checkout'};
+ const order={id:orderId,bundle_id:bundleId,price_minor:orderPrice??priceMinor,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString(),purchase_mode:'checkout'};
  await page.addInitScript(()=>{
   const runtime=window as any;runtime.stripeConfirmCount=0;runtime.stripeDecline=false;
   runtime.stripeWalletSubmits=0;
@@ -69,8 +70,8 @@ async function fixture(page:Page,minimumRejection?:'failed'|'unknown'|'mixed'){
   return json({error:'unexpected_request'},500);
  });
  await page.goto('/#checkout?bundle='+bundleId);
- await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
- if(!minimumRejection)await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
+ await page.getByRole('button',{name:/^Continue to pay/}).click();
+ if(!minimumRejection&&!orderPrice)await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
  return {order,checkoutKeys,retire:()=>{retired=true;},verify:()=>{verified=true;},changeOwner:()=>{owner='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';}};
 }
 
@@ -79,13 +80,13 @@ test('Stripe completion cannot grant access until the server verifies the saved 
  expect(await page.evaluate(()=>(window as any).stripeWallets)).toEqual({applePay:'never',googlePay:'never',link:'never'});
  expect(await page.evaluate(()=>(window as any).stripeExpressMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
- await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Check verified payment status'})).toBeEnabled();
- await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Check payment now'})).toBeEnabled();
+ await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(secret);
- f.verify();await page.getByRole('button',{name:'Check verified payment status'}).click();
- await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+ f.verify();await confirmPayment(page);
+ await expect(page.getByText('Simulated payment received.',{exact:false})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(1);expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(1);
 });
 
@@ -94,8 +95,8 @@ test('a confirmed minimum-charge rejection explains that no payment started and 
  await expect(page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.',{exact:true})).toBeVisible();
  await expect(page.getByText('Payment not started',{exact:true})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Retry this checkout safely'})).toBeDisabled();
- await page.getByRole('button',{name:'Review another bundle'}).click();
+ await expect(page.getByRole('button',{name:'Continue saved checkout'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Buy another bundle'}).click();
  await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeEnabled();
  expect(f.checkoutKeys).toHaveLength(1);
  expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(0);
@@ -104,11 +105,11 @@ test('a confirmed minimum-charge rejection explains that no payment started and 
 
 for(const state of ['unknown','mixed'] as const)test(`${state} payment status retains safe retry without claiming no payment was created`,async({page})=>{
  const f=await fixture(page,state);
- await page.getByRole('button',{name:'Check verified payment status'}).click();
- await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'Check payment now'}).click();
+ await expect(page.getByText('We have not received this payment yet.',{exact:true})).toBeVisible();
  await expect(page.getByText('No payment was created.',{exact:false})).toHaveCount(0);
- await expect(page.getByRole('button',{name:'Review another bundle'})).toHaveCount(0);
- await page.getByRole('button',{name:'Retry this checkout safely'}).click();
+ await expect(page.getByRole('button',{name:'Buy another bundle'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Continue saved checkout'}).click();
  await expect.poll(()=>f.checkoutKeys.length).toBe(2);
  expect(new Set(f.checkoutKeys).size).toBe(1);
  expect(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.endsWith(':purchase-details')))).toBe(true);
@@ -118,7 +119,7 @@ test('card decline and reload preserve the original checkout key without persist
  const f=await fixture(page);await page.evaluate(()=>{(window as any).stripeDecline=true;});
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();await expect(page.getByText('Your card was declined.',{exact:true})).toBeVisible();
  expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(secret);
- await page.reload();await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Retry this checkout safely'}).click();
+ await page.reload();await page.getByRole('button',{name:'Continue saved checkout'}).click();
  await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();expect(f.checkoutKeys).toHaveLength(2);expect(new Set(f.checkoutKeys).size).toBe(1);
 });
 
@@ -132,20 +133,20 @@ test('a wallet is separate from the card and still requires server verification'
  const f=await fixture(page);
  await expect(page.getByRole('heading',{name:'Pay by card'})).toBeVisible();
  await page.getByRole('button',{name:'Apple Pay',exact:true}).click();
- await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
- await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);
+ await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>(window as any).stripeWalletSubmits)).toBe(1);
  expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(1);
- f.verify();await page.getByRole('button',{name:'Check verified payment status'}).click();
- await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+ f.verify();await confirmPayment(page);
+ await expect(page.getByText('Simulated payment received.',{exact:false})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(1);
 });
 
 test('checkout can recover its original Stripe attempt after the offer is retired',async({page})=>{
  const f=await fixture(page);f.retire();
  await page.reload();
- await page.getByRole('checkbox',{name:/reviewed the price/}).check();
- await page.getByRole('button',{name:'Retry this checkout safely'}).click();
+
+ await page.getByRole('button',{name:'Continue saved checkout'}).click();
  await expect(page.getByRole('form',{name:'Secure payment'})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(2);expect(new Set(f.checkoutKeys).size).toBe(1);
 });
@@ -158,22 +159,54 @@ for (const outcome of ['failed', 'reversed', 'pending_review'] as const) {
    entitlementId: null, entitlementRevokedAt: null, simulation: true,
    fulfillmentState: outcome === 'pending_review' ? 'pending_review' : 'unconfirmed',
   }}));
-  await page.getByRole('button', { name: 'Check verified payment status' }).click();
-  await expect(page.getByText(outcome === 'pending_review' ? 'Review in progress' : 'Payment failed', { exact: true })).toBeVisible();
-  const retry = page.getByRole('button', { name: 'Retry this checkout safely' });
-  await expect(retry).toBeDisabled();
+  await page.getByRole('button', { name: 'Check payment now' }).click();
+  await expect(page.getByText(outcome === 'pending_review' ? 'Being reviewed' : 'Payment failed', { exact: true })).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Continue saved checkout' });
+  await expect(retry).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0);
-  await retry.evaluate(button => button.closest('form')!.requestSubmit());
-  const review = page.getByRole('button', { name: 'Review another bundle' });
+  // The remaining form must stay inert even if something submits it.
+  await page.locator('form.form-grid').first().evaluate(form => (form as HTMLFormElement).requestSubmit());
+  const review = page.getByRole('button', { name: 'Buy another bundle' });
   if (outcome === 'pending_review') {
    await expect(review).toHaveCount(0);
    expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':purchase-details')))).toBe(true);
   } else {
    await review.click();
-   await expect(page.getByRole('checkbox', { name: /reviewed the price/ })).not.toBeChecked();
-   await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeDisabled();
+   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
    expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':purchase-details')))).toBe(false);
   }
   expect(f.checkoutKeys).toHaveLength(1);
  });
 }
+
+test('a submitted payment confirms by itself and leads straight to connecting',async({page})=>{
+ const f=await fixture(page);
+ await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
+ await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ f.verify();
+ // No tap: the page reads the authoritative order until the payment is confirmed.
+ await expect(page.getByText('Ready to connect',{exact:true})).toBeVisible({timeout:15_000});
+ await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'View my bundle',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Your internet',exact:true})).toBeVisible();
+ expect(f.checkoutKeys).toHaveLength(1);
+});
+
+test('status reads stop while the page is offline and do not start before a payment is submitted',async({page,context})=>{
+ let reads=0;const f=await fixture(page);
+ page.on('request',request=>{if(request.url().endsWith(`/api/orders/${orderId}/status`))reads++;});
+ await page.waitForTimeout(6_000);expect(reads).toBe(0);
+ await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();await expect.poll(()=>reads).toBeGreaterThan(0);
+ await context.setOffline(true);const before=reads;await page.waitForTimeout(6_000);expect(reads).toBe(before);
+ expect(f.checkoutKeys).toHaveLength(1);
+});
+
+test('a price that changed since it was shown stops before any payment is prepared',async({page})=>{
+ const f=await fixture(page,undefined,700);
+ await expect(page.getByText('The price of this bundle is now $7.00. Nothing has been charged.',{exact:false})).toBeVisible();
+ await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);expect(f.checkoutKeys).toHaveLength(0);
+ await expect(page.getByRole('button',{name:'Cancel this unpaid checkout'})).toBeEnabled();
+ // Continuing is a second, informed choice at the new price.
+ await page.getByRole('button',{name:'Continue saved checkout'}).click();
+ await expect(page.getByRole('button',{name:'Pay $7.00',exact:true})).toBeVisible();expect(f.checkoutKeys).toHaveLength(1);
+});
