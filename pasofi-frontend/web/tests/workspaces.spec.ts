@@ -384,6 +384,7 @@ test('administrator reviews exact over-quota router counters while the customer 
   await page.getByRole('button',{name:'Wi-Fi sessions',exact:true}).click();
   await page.getByRole('button',{name:'Review final accounting'}).click();
   await expect(page.getByText(/maximum customer charge is 8388608 bytes/)).toBeVisible();
+  await expect(page.getByText(/bytes-in and Acct-Input are the customer's upload\. bytes-out and Acct-Output are their download/)).toBeVisible();
   await page.getByLabel('Verified final upload bytes').fill('1000000');
   await page.getByLabel('Verified final download bytes').fill('7388896');
   await page.getByLabel('Evidence reference',{exact:true}).fill('Local test evidence');

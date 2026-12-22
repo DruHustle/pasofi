@@ -215,13 +215,16 @@ try{
   checkAccounting(await packet('nas-b',1812,'acct',secretB,accounting), 'unapproved NAS', {denied: true});
   stage = 'published UDP time-only accounting';
   const readEvents = async () => (await readFile(join(directory, 'events/events.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  // Download-heavy like the G0 App Store test on 21 Dec 2026 (bytes-in
+  // 588,523, bytes-out 11,708,394). FreeRADIUS must pass Acct-Input (the
+  // customer's upload) and Acct-Output (their download) through unchanged.
   const timedFrames = [
-    {status: 'Start', inputOctets: 0, outputOctets: 0},
-    {status: 'Interim-Update', inputOctets: 12345, outputOctets: 67890},
-    {status: 'Stop', inputOctets: 20000, outputOctets: 90000},
+    {status: 'Start', upload: 0, download: 0},
+    {status: 'Interim-Update', upload: 588523, download: 11708394},
+    {status: 'Stop', upload: 600000, download: 11800000},
   ];
-  for (const {status, inputOctets, outputOctets} of timedFrames) {
-    const input = `Acct-Status-Type = ${status}\nAcct-Session-Id = "${timedSession}"\nClass = ${timedClass}\nAcct-Input-Octets = ${inputOctets}\nAcct-Output-Octets = ${outputOctets}\n`;
+  for (const {status, upload, download} of timedFrames) {
+    const input = `Acct-Status-Type = ${status}\nAcct-Session-Id = "${timedSession}"\nClass = ${timedClass}\nAcct-Input-Octets = ${upload}\nAcct-Output-Octets = ${download}\n`;
     const result = await packet('nas-a', 1812, 'acct', secretA, input, serverIp, 5);
     const recorded = (await readEvents()).filter(event => event.result === 'timed-accounting' && event.status === status).length;
     checkAccounting(result, `time-only ${status}`, {recorded});
