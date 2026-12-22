@@ -20,13 +20,16 @@ export type CustomerShortcut = keyof typeof webShortcuts;
 
 export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void; accountBack?: RefObject<() => boolean> }) {
   const [localMessage, setMessage] = useState('');
+  // A failed sign-in return can arrive while the app is still starting. It stays
+  // until the customer acts, not until the service check that is under way ends.
+  const [signInMessage, setSignInMessage] = useState('');
   // A recheck may keep only an account this screen has already shown. Opening
   // the account while one is running waits for its answer.
   const confirmed = useRef(false);
   const waiting = !!service.rechecking && !confirmed.current;
   const capabilities = service.qualified && !waiting ? service.capabilities : null, loading = service.loading || waiting;
   useEffect(() => { confirmed.current = !!capabilities; }, [capabilities]);
-  const message = localMessage || service.message;
+  const message = signInMessage || localMessage || service.message;
   const accountDisabled = !mobileApiOrigin || (!!service.capabilities && !service.qualified);
   const [screen, setScreen] = useState<'account' | 'recover' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
   const [signUp, setSignUp] = useState(false);
@@ -39,10 +42,12 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(()=>{
     let mounted=true;
     const listener=watchNativeReturn(destination=>{
-      if(mounted){setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
-    },reason=>{if(mounted)setMessage(reason==='staff'
+      if(mounted){setSignInMessage('');setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
+    },reason=>{if(mounted)setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
-      : 'Sign-in could not finish. Please try again.');})
+      : reason==='existing'
+        ? 'You already have a PasoFi account, so the purchases in this app were not added to it. They are still here. To open your account, save the recovery details in Account, sign out of this app, then sign in.'
+        : 'Sign-in could not finish. Please try again.');})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
@@ -56,7 +61,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     return onSessionChange(() => { setMessage('Your account changed. Refreshing the current account…'); setAttempt(value => value + 1); });
   }, [service.ensureFresh]);
   useEffect(() => { if (loading || capabilities) setMessage(''); }, [loading, capabilities]);
-  const retryService = () => { setMessage(''); service.refresh(); };
+  useEffect(() => { if (screen === 'onesa') setSignInMessage(''); }, [screen]);
+  const retryService = () => { setSignInMessage(''); setMessage(''); service.refresh(); };
   const webShortcut = shortcut && webShortcuts[shortcut];
   const showShortcutFallback = webShortcut && !loading && !capabilities;
   const navigate = (destination: CustomerTab) => { service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };

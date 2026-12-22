@@ -2,11 +2,12 @@
    change the offline preview, global navigation, or the independent web app. */
 .mobile-customer {
   color: #103c35;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--pf-font, Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   line-height: 1.6;
 }
 .mobile-customer :where(button, input, select, textarea) { font: inherit; }
 .mobile-customer :where(button, a, summary, input, select, textarea):focus-visible { outline: 3px solid #bc780c; outline-offset: 4px; }
+.mobile-customer :where(.purchase-actions p a) { color: #003a99; font-weight: 700; }
 .mobile-customer :where(button:disabled) { opacity: .55; cursor: not-allowed; }
 .mobile-customer :where(h2, h3, h4) { color: #103c35; font-family: inherit; line-height: 1.3; }
 .mobile-customer :where(h2) { margin: 0 0 15px; font-size: 27px; font-weight: 750; letter-spacing: -.9px; }

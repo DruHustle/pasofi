@@ -67,7 +67,10 @@ export default function MobileApp() {
   const [checkoutEntry] = useState(() => { captureAgentCheckoutLocation(); return location.hash.split('?')[0] === '#checkout'; });
   const [checkoutEntryVersion, setCheckoutEntryVersion] = useState(checkoutEntry ? 1 : 0);
   const [pending] = useState(() => Capacitor.isNativePlatform() ? pendingNativeDestination(sessionStorage) : null);
-  const [accountOpen, setAccountOpen] = useState(Boolean(pending) || checkoutEntry), [accountTab, setAccountTab] = useState<CustomerTab>(checkoutEntry ? 'purchase' : pending ?? 'access');
+  // The bundled page shown when the router cannot open returns here to try again.
+  const [wifiEntry] = useState(() => location.hash === '#wifi');
+  useEffect(() => { if (wifiEntry) history.replaceState(null, '', location.pathname); }, [wifiEntry]);
+  const [accountOpen, setAccountOpen] = useState(Boolean(pending) || checkoutEntry || wifiEntry), [accountTab, setAccountTab] = useState<CustomerTab>(checkoutEntry ? 'purchase' : pending ?? (wifiEntry ? 'wifi' : 'access'));
   const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut }>({});
   const [accountNavigationVersion, setAccountNavigationVersion] = useState(0);
   const service = useMobileService(accountOpen);

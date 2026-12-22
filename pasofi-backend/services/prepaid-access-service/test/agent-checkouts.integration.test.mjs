@@ -6,7 +6,7 @@ import {jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {StripeAdapter,stripeConfiguration} from '../dist/stripe.js';
-import {reconcileProviderPayment,sweepAbandonedAgentCheckouts,AGENT_CHECKOUT_RELEASE_GRACE_SECONDS} from '../dist/payments.js';
+import {reconcileProviderPayment,sweepAbandonedAgentCheckouts,AGENT_CHECKOUT_RELEASE_GRACE_SECONDS,settleLostInitiations} from '../dist/payments.js';
 import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {createAgentStripeFixture} from './fixtures/agent-stripe.mjs';
 import {cleanupAgentPaymentEvidence} from './fixtures/agent-checkouts.mjs';
@@ -185,6 +185,31 @@ for(const attributed of [false,true])test(`first definite Stripe minimum rejecti
    assert.equal(f.expectCode(await f.start(order),409).error,'agent_checkout_closed');assert.equal(f.stripe.createCalls.length,1);
   }
  }finally{await f.cleanup();}
+});
+
+test('an agent checkout caught by a Stripe outage can be retried, or gives its stock back once Stripe rules it out',{skip:!database},async()=>{
+ const f=await fixture({stock:2}),{accounts,paymentIntents}=f.stripe.client,retrieve=accounts.retrieve,list=paymentIntents.list;try{
+  const outage=async()=>{throw Error('synthetic Stripe outage');};
+  const begin=async()=>{
+   const offer=await f.offer(),order=await f.claim(offer),key=randomUUID();accounts.retrieve=outage;
+   // A restarted service has not verified the account yet.
+   const restarted=buildApp(f.stripe.client);f.extraApps.push(restarted);
+   const result=f.expectCode(await f.start(order,'customer',key,restarted),200);accounts.retrieve=retrieve;
+   assert.equal(result.state,'unknown');assert.equal((await f.status(offer)).stockState,'reserved');
+   return {offer,order,key,attemptId:result.attemptId};
+  };
+  const retried=await begin();
+  assert.equal(f.expectCode(await f.start(retried.order,'customer',retried.key),200).state,'pending');
+  assert.equal(f.stripe.createCalls.length,1);
+  const left=await begin();assert.equal(await f.quantity(),0);
+  await f.pool.query("UPDATE purchase_orders SET quote_expires_at=now()-interval '11 minutes' WHERE id=$1",[left.order.id]);
+  await f.pool.query("UPDATE provider_payment_attempts SET updated_at=now()-interval '11 minutes' WHERE id=$1",[left.attemptId]);
+  paymentIntents.list=async()=>({data:[],has_more:false});
+  assert.deepEqual((await settleLostInitiations(f.paymentPool,f.adapter)).closed,[left.attemptId]);
+  assert.deepEqual((await settleLostInitiations(f.paymentPool,f.adapter)).closed,[]);
+  assert.equal(await f.quantity(),1);
+  const status=await f.status(left.offer);assert.equal(status.stockState,'released');assert.equal(status.status,'cancelled');
+ }finally{accounts.retrieve=retrieve;paymentIntents.list=list;await f.cleanup();}
 });
 
 test('a minimum rejection of an unknown retry cannot discard an original intent or release its reserved stock',{skip:!database},async()=>{

@@ -25,7 +25,7 @@ struct CustomerApiRequest {
             (method == "POST" && ["/api/recovery", "/api/handoff/redeem", "/api/onesa/native-session"].contains(path))
     }
     var isPublicRead: Bool {
-        (method == "GET" && ["/api/capabilities", "/api/bundles", "/api/v2/bundles", "/api/sites", "/api/help", "/api/help/chat/availability"].contains(pathname)) ||
+        (method == "GET" && ["/api/capabilities", "/api/bundles", "/api/v2/bundles", "/api/sites", "/api/help", "/api/help/chat/availability", "/api/payments/methods", "/api/v2/payments/methods"].contains(pathname)) ||
             (method == "POST" && ["/api/agent-checkouts/preview", "/api/v2/agent-checkouts/preview", "/api/help/chat"].contains(pathname))
     }
     func resumingLogout() -> CustomerApiRequest {

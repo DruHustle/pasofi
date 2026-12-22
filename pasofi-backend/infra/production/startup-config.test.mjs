@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,7 +30,7 @@ function canonical(settings) {
 }
 
 async function fixture(t, prefix = 'pamofi') {
-  const directory = await mkdtemp(join(tmpdir(), 'pasofi-startup-config-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'pasofi-startup-config-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const dist = join(directory, 'dist');
   await mkdir(dist);

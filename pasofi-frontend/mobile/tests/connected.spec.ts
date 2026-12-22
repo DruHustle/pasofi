@@ -45,6 +45,7 @@ async function mock(page: Page, handle?: (route: Route, path: string, method: st
     if (path === '/api/usage' && new URL(request.url()).searchParams.get('view') === 'activity') return reply(accountActivity(customerId));
     if (path === '/api/usage') return reply(usageSnapshot('0', { allowanceBytes: '0' }));
     if (path === '/api/access') return reply({ entitlements: [], hasMore: false, nextOffset: null });
+    if (path === '/api/orders' && request.method() === 'GET') return reply({ customerId, orders: [] });
     return reply({ error: 'unexpected_request' }, 500);
   });
 }

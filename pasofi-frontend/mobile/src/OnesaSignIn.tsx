@@ -4,7 +4,10 @@ import { flowKey, staffSignInUrl, startNativeSignIn, verifiedCallback, type Nati
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
+import { readCustomerSession } from './session';
 import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './native-api';
+
+const keptPurchases = ' Purchases already in this app are added to your account.';
 
 export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean }) {
   const [available, setAvailable] = useState(false), [loading, setLoading] = useState(true);
@@ -13,14 +16,20 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const direct=Boolean(managedReturnReady && native && platform && native[platform]);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [attempt, setAttempt] = useState(0);
   const [browserFailed, setBrowserFailed] = useState(false);
+  // Purchases made in this app before signing in stay with the customer.
+  const [guest, setGuest] = useState<string>();
+  const keepsPurchases = !!guest && native?.claimGuest === true;
   const [browserRetry, setBrowserRetry] = useState(false);
   const canUseSystemBrowser = platform === 'ios' && native?.verifiedCallback === verifiedCallback;
   const staffUrl = staffSignInUrl(mobileApiOrigin);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
-    api<{ origin: string | null; handoff?: boolean; native?: NativeRegistration }>('/api/onesa/availability', { signal: controller.signal }).then(value => {
+    Promise.all([
+      api<{ origin: string | null; handoff?: boolean; native?: NativeRegistration }>('/api/onesa/availability', { signal: controller.signal }),
+      readCustomerSession().catch(() => null),
+    ]).then(([value, session]) => {
       if (!controller.signal.aborted) {
-        setAvailable(value.origin === mobileApiOrigin);
+        setAvailable(value.origin === mobileApiOrigin); setGuest(session?.guest === true ? session.customerId : undefined);
         setNative(value.origin === mobileApiOrigin ? value.native ?? null : null);
       }
     }).catch(() => { if (!controller.signal.aborted) setMessage('Sign-in availability could not be checked. Please try again.'); })
@@ -46,7 +55,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     };
     try {
       const appSession = platform === 'ios' ? browserMode !== 'system' : !await androidSignInReturnVerified(mobileApiOrigin);
-      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, signUp: create, appSession});
+      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, signUp: create, appSession, guest});
       transaction = sessionStorage.getItem(flowKey);
       if (platform === 'ios') {
         const result = await authenticateWithAppleBrowser(mobileApiOrigin, url, browserMode);
@@ -72,10 +81,10 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>Retry app sign-in</button></>
       : creating && ownLogin
-        ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.</p>
+        ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.{keepsPurchases && keptPurchases}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{busy ? 'Opening sign-up…' : 'Create account'}</button>
           <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(false); setMessage(''); }}>Sign in</button></p></>
-        : <><p>PasoFi will reopen this screen when you sign in.</p>
+        : <><p>PasoFi will reopen this screen when you sign in.{keepsPurchases && keptPurchases}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{busy ? 'Opening sign-in…' : 'Sign in'}</button>
           {ownLogin && <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Create an account</button></p>}
           {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}

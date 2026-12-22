@@ -1034,7 +1034,7 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('hotspot-locations.png'), fullPage: true });
   await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
-  await expect(page.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Need a hand?', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   await expect(map.getByRole('button', { name: 'Kuwadzana', exact: true })).toBeVisible();
@@ -2397,5 +2397,55 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(submit).toBeEnabled();
     await expect(submit).not.toHaveText(firstPrice!);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
+  });
+}
+
+for (const outcome of ['kept', 'existing'] as const) {
+  test(`a guest signs in from Account and their purchases are ${outcome === 'kept' ? 'kept' : 'left in the app when the account already exists'}`, async ({ page, configuredBaseURL }) => {
+    const issuer = 'https://id.pasofi.test/', callback = 'com.onesa.pasofi.identity://login/callback';
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    let authorization: URLSearchParams | undefined, member = false;
+    const exchanges: unknown[] = [], signOuts: string[] = [];
+    await page.route(issuer + '**', route => {
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS', 'access-control-allow-headers': '*' };
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      if (path === '/.well-known/openid-configuration') return route.fulfill({ headers, json: {
+        issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
+        response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] } });
+      if (path === '/keys') return route.fulfill({ headers, json: { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256', use: 'sig' }] } });
+      const now = Math.floor(Date.now() / 1000), signable = encode({ alg: 'RS256', kid: 'fixture' }) + '.' + encode({
+        iss: issuer, sub: 'account', aud: 'pasofi_android_test_client', iat: now, exp: now + 300, nonce: authorization!.get('nonce') });
+      return route.fulfill({ headers, json: { token_type: 'Bearer', access_token: 'fixture-customer-token',
+        id_token: signable + '.' + sign('sha256', Buffer.from(signable), privateKey).toString('base64url') } });
+    });
+    await nativeBridge(page, request => {
+      if (request.path === '/api/capabilities') return reply(capabilities);
+      if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: null, android: 'pasofi_android_test_client', claimGuest: true } });
+      if (request.path === '/api/session' && request.method === 'DELETE') { signOuts.push(request.path); return reply(null, 204); }
+      if (request.path === '/api/session') return reply({ customerId, guest: !member });
+      if (request.path === '/api/onesa/native-session') {
+        exchanges.push(JSON.parse(request.data!));
+        if (outcome === 'existing') return reply({ error: 'guest_transfer_requires_review' }, 409);
+        member = true; return reply({ customerId });
+      }
+      return reply({ error: 'unavailable' }, 503);
+    }, { platform: 'android', authenticate: async url => {
+      authorization = new URL(url).searchParams;
+      return callback + '?code=sample&state=' + authorization.get('state');
+    } });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('region', { name: 'Sign in and keep your purchases' }).getByRole('button', { name: 'Sign in', exact: true }).click();
+    const form = page.getByRole('region', { name: 'Sign in', exact: true });
+    await expect(form.getByText('Purchases already in this app are added to your account.', { exact: false })).toBeVisible();
+    await form.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect.poll(() => exchanges).toEqual([{ accessToken: 'fixture-customer-token', platform: 'android', claimGuest: true }]);
+    if (outcome === 'kept') {
+      await expect(page.locator('.customer-profile-card').getByText('Signed in', { exact: true })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Sign in and keep your purchases' })).toHaveCount(0);
+    } else await expect(page.getByText('You already have a PasoFi account', { exact: false })).toBeVisible();
+    expect(signOuts).toEqual([]);
   });
 }

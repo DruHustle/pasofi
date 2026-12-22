@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {StripeAdapter,enqueueStripeEvent,stripePresentation} from '../dist/stripe.js';
-import {beginProviderPayment,reconcileProviderPayment,retryDeferredInvoices} from '../dist/payments.js';
+import {beginProviderPayment,expireUnusedOrder,reconcileProviderPayment,retryDeferredInvoices} from '../dist/payments.js';
 import {saveOrderInvoiceIntent} from '../dist/invoices.js';
-import {processPaymentReconciliation} from '../dist/payment-reconciliation.js';
+import {createPaymentMaintenance,processPaymentReconciliation} from '../dist/payment-reconciliation.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
@@ -304,4 +304,48 @@ test('invoice failure never blocks fulfillment and a durable retry issues exactl
   if(saved.id===undefined)delete process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID;else process.env.VOUCHER_DELIVERY_ACTIVE_KEY_ID=saved.id;
   await f.cleanup();
  }
+});
+
+const attemptRow=async(f,id)=>(await f.pool.query('SELECT state,provider_reference FROM provider_payment_attempts WHERE id=$1',[id])).rows[0];
+test('an account check that fails before creation leaves the order payable and cancellable',{skip:!url},async()=>{
+ const f=await fixture();try{
+  const {accounts}=f.adapter.client;f.adapter.client.accounts={retrieve:async()=>{throw Error('synthetic Stripe outage');}};
+  const refused=await f.start();
+  assert.equal(refused.state,'failed');assert.equal(refused.failureCode,undefined);assert.equal(f.calls.length,0);
+  assert.deepEqual(await attemptRow(f,refused.attemptId),{state:'failed',provider_reference:null});
+  f.adapter.client.accounts=accounts;
+  const paid=await beginProviderPayment(f.pool,f.customer,f.order,randomUUID(),f.site,'STRIPE_CARD',eligibility,f.adapter);
+  assert.equal(paid.state,'pending');assert.equal(f.intents.size,1);
+ }finally{await f.cleanup();}
+});
+
+test('a failed account check on a retry never closes an attempt that may exist at Stripe',{skip:!url},async()=>{
+ const f=await fixture();try{
+  f.loseResponse(true);const first=await f.start();assert.equal(first.state,'unknown');
+  f.adapter.client.accounts={retrieve:async()=>{throw Error('synthetic Stripe outage');}};
+  const fresh=new StripeAdapter(f.adapter.config,f.adapter.client);
+  const retry=await beginProviderPayment(f.pool,f.customer,f.order,f.key,f.site,'STRIPE_CARD',eligibility,fresh);
+  assert.equal(retry.state,'unknown');assert.equal((await attemptRow(f,first.attemptId)).state,'unknown');
+ }finally{await f.cleanup();}
+});
+
+for(const existed of [true,false])test(`a lost creation is ${existed?'recovered from':'closed by'} Stripe's list after the quote ends`,{skip:!url},async()=>{
+ const f=await fixture();try{
+  f.loseResponse(true);const {attemptId}=await f.start();
+  let listing=async()=>{throw Error('synthetic Stripe outage');};
+  f.adapter.client.paymentIntents.list=query=>listing(query);
+  const cancel=()=>expireUnusedOrder(f.pool,f.customer,f.order,1,{providers:[f.adapter],beforeExpiry:true});
+  const run=()=>createPaymentMaintenance(f.pool,[f.adapter])();
+  listing=async()=>assert.fail('a quote that can still be retried is left alone');await run();
+  assert.equal((await attemptRow(f,attemptId)).state,'unknown');
+  await f.pool.query("UPDATE purchase_orders SET quote_expires_at=now()-interval '11 minutes' WHERE id=$1",[f.order]);
+  await f.pool.query("UPDATE provider_payment_attempts SET created_at=now()-interval '26 minutes',updated_at=now()-interval '26 minutes' WHERE id=$1",[attemptId]);
+  listing=async()=>{throw Error('synthetic Stripe outage');};await run();
+  assert.equal((await attemptRow(f,attemptId)).state,'unknown','no answer proves nothing');
+  await assert.rejects(cancel());
+  listing=async()=>({data:existed?[...f.intents.values()]:[],has_more:false});await run();
+  const reference=[...f.intents.values()][0].id;
+  assert.deepEqual(await attemptRow(f,attemptId),existed?{state:'pending',provider_reference:reference}:{state:'failed',provider_reference:null});
+  assert.equal((await cancel()).state,'expired_unused');assert.equal(f.calls.length,1);
+ }finally{await f.cleanup();}
 });

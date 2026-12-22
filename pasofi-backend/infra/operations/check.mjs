@@ -136,9 +136,11 @@ export const queueQueries={
   (SELECT count(*)::int FROM invoice_jobs WHERE state IN ('queued','submitting','submitted') AND created_at<now()-interval '15 minutes') AS invoice_delayed`,
  // $1 is the list of NAS IDs that have a RouterOS reconciler entry. Without a
  // reconciler entry the disconnect/absence cycle cannot close that NAS's grants.
+ // The reconciler refreshes a row on every pass while its grant is unsettled. An
+ // older row describes a session that has since recovered or been resolved.
  network:`SELECT
-  (SELECT count(*)::int FROM router_reconciliation_status WHERE result='unavailable') AS router_unavailable,
-  (SELECT count(*)::int FROM router_reconciliation_status WHERE result='present') AS router_absence_unconfirmed,
+  (SELECT count(*)::int FROM router_reconciliation_status WHERE result='unavailable' AND observed_at>now()-interval '10 minutes') AS router_unavailable,
+  (SELECT count(*)::int FROM router_reconciliation_status WHERE result='present' AND observed_at>now()-interval '10 minutes') AS router_absence_unconfirmed,
   (SELECT count(*)::int FROM radius_nas WHERE enabled) AS nas_enabled,
   (SELECT count(*)::int FROM radius_nas WHERE enabled AND NOT (id=ANY($1::uuid[]))) AS nas_enabled_without_router_control`
 };

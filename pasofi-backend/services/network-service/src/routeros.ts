@@ -5,7 +5,10 @@ import {isIP,type LookupFunction} from 'node:net';
 import {isAbsolute,join} from 'node:path';
 
 type ResolvedAddress={address:string;family:number};
-type RouterResolution={resolveHost?:(hostname:string)=>Promise<ResolvedAddress[]>;isPrivateAddress?:(address:string)=>boolean;allowNonstandardPort?:boolean};
+type RouterResolution={resolveHost?:(hostname:string)=>Promise<ResolvedAddress[]>;isPrivateAddress?:(address:string)=>boolean;allowNonstandardPort?:boolean;timeoutMs?:number};
+// The hAP lite at Lawfield Farm can take 10-25 s to finish one TLS request while
+// it is busy. The ledger accepts an observation for 60 s after the last answer.
+const routerRequestMs=30_000;
 const privateIpv4=(address:string)=>{
  if(isIP(address)!==4)return false;
  const [a,b]=address.split('.').map(Number);
@@ -44,9 +47,11 @@ export class RouterOS {
  private ca?:Buffer;
  private resolveHost:(hostname:string)=>Promise<ResolvedAddress[]>;
  private isPrivateAddress:(address:string)=>boolean;
+ private timeoutMs:number;
  constructor(private config:RouterConfig,resolution:RouterResolution={}){
   this.resolveHost=resolution.resolveHost??(async hostname=>dnsLookup(hostname,{all:true,verbatim:true}));
   this.isPrivateAddress=resolution.isPrivateAddress??privateIpv4;
+  this.timeoutMs=resolution.timeoutMs??routerRequestMs;
   try {
    if(typeof config.url!=='string'||config.url.length>512||typeof config.username!=='string'||!config.username||config.username.length>128||/[:\x00-\x20\x7f]/.test(config.username)||
       typeof config.password!=='string'||!config.password||config.password.length>4096||/[\x00\r\n]/.test(config.password)||
@@ -73,12 +78,12 @@ export class RouterOS {
    else callback(null,addresses[0].address,4);
   };
   return new Promise((resolve,reject)=>{
-   const deadline=AbortSignal.timeout(5000);
+   const deadline=AbortSignal.timeout(this.timeoutMs);
    // Keep the connection on the validated private route, including when Node enables a global proxy.
    const req=httpsRequest(new URL(path,this.base),{
     method,agent:false,ca:this.ca,rejectUnauthorized:true,
     auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json'},
-    lookup:pinnedLookup,timeout:5000,signal:signal?AbortSignal.any([signal,deadline]):deadline,
+    lookup:pinnedLookup,timeout:this.timeoutMs,signal:signal?AbortSignal.any([signal,deadline]):deadline,
    },response=>{
     if(!response.statusCode||response.statusCode<200||response.statusCode>=300){response.resume();reject(new RouterUnavailable());return;}
     let length=0;const chunks:Buffer[]=[];
@@ -100,6 +105,10 @@ export class RouterOS {
  }
  async disconnect(username:string,signal?:AbortSignal) {
   const sessions=await this.active(username,signal);
+  // The caller has already revoked the credential, so a router that reports no
+  // session has answered the question. Asking again only costs a slow router
+  // another TLS handshake.
+  if(!sessions.length)return {absent:true,observedAt:new Date().toISOString()};
   for(const session of sessions)await this.call(`ip/hotspot/active/${encodeURIComponent(session.id)}`,'DELETE',signal);
   // A successful DELETE response alone does not prove termination.
   return {absent:(await this.active(username,signal)).length===0,observedAt:new Date().toISOString()};

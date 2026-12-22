@@ -159,8 +159,8 @@ for (const width of [320, 390]) test('native guest AI keeps bounded conversation
 });
 
 test('native unavailable chat offers an explicit check and never manufactures an answer', async ({ page, configuredBaseURL }) => {
-  let available = false;
-  const state = await nativeBridge(page, request => request.path === '/api/help/chat/availability' ? reply({ version: 1, available })
+  let available: boolean | null = null;
+  const state = await nativeBridge(page, request => request.path === '/api/help/chat/availability' ? available === null ? reply({ error: 'unavailable' }, 503) : reply({ version: 1, available })
     : request.path === '/api/help/chat' ? reply({ error: 'help_chat_unavailable' }, 503) : defaultReply(request));
   const chat = await openHelp(page, configuredBaseURL);
   await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();

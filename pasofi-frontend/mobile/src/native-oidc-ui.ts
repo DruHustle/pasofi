@@ -1,9 +1,9 @@
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
-import { api, mobileApiOrigin } from './api';
+import { api, ApiError, mobileApiOrigin } from './api';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
-import { finishNativeSignIn, isNativeCallback, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
+import { finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
@@ -16,14 +16,31 @@ export function nativePlatform() {
   const platform = Capacitor.getPlatform();
   return platform === 'ios' || platform === 'android' ? platform : null;
 }
-export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff') => void) {
+// The system keeps returning the address that opened the app for as long as it
+// runs, and again when it is reopened from the recent apps. Each return is
+// handled once; only its one-use state is kept, never its sign-in code.
+const handledKey = 'pasofi-native-return-handled';
+let handledReturn = '';
+const returnState = (value: string) => { try { return new URL(value).searchParams.get('state') ?? ''; } catch { return ''; } };
+function returnHandled(value: string) {
+  if (handledReturn === value) return true;
+  const state = returnState(value);
+  try { return !!state && localStorage.getItem(handledKey) === state; } catch { return false; }
+}
+function markReturnHandled(value: string) {
+  handledReturn = value;
+  const state = returnState(value);
+  try { if (state) localStorage.setItem(handledKey, state); } catch { /* This page still remembers it. */ }
+}
+export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing') => void) {
   const platform = nativePlatform();
   if (!platform) return () => {};
   let active = true,
     completing = false;
   async function finish(value: string) {
-    if (!active || completing || !isNativeCallback(value) || !platform) return;
+    if (!active || completing || !isNativeCallback(value) || !platform || returnHandled(value)) return;
     completing = true;
+    const waiting = !!pendingNativeDestination(sessionStorage);
     try {
       const { native } = await api<{ native?: NativeRegistration }>('/api/onesa/availability');
       if (!active || !native) throw Error();
@@ -32,12 +49,14 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
         platform,
         value,
         sessionStorage,
-        async (accessToken, platform, refreshToken) => {
+        async (accessToken, platform, refreshToken, guest) => {
           if (!active) throw Error('Sign-in screen closed');
+          // Keep only the guest this sign-in started from, never one created since.
+          if (guest && (await currentSession()) !== guest) throw Error('Guest session changed');
           const { customerId } = await api<{ customerId: string }>('/api/onesa/native-session', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accessToken, platform, refreshToken }),
+            body: JSON.stringify({ accessToken, platform, refreshToken, ...(guest ? { claimGuest: true } : {}) }),
           });
           if (!customerId || (await currentSession()) !== customerId) throw Error('Unconfirmed native session');
           clearSessionSecrets();
@@ -55,9 +74,12 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
         const url = staffSignInUrl(mobileApiOrigin);
         if (url) await Browser.open({ url }).catch(() => {});
         onFailure('staff');
-      } else if (active) onFailure();
+      } else if (active) onFailure(error instanceof ApiError && error.code === 'guest_transfer_requires_review' ? 'existing' : undefined);
     } finally {
       completing = false;
+      // A sign-in that is still waiting can use this return again, for example
+      // after a failed service check. Any other return is finished with.
+      if ((active || waiting) && !pendingNativeDestination(sessionStorage)) markReturnHandled(value);
     }
   }
   const appleListener = (event: Event) => {

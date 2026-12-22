@@ -109,8 +109,9 @@ test('an operator can settle a final quota overrun beyond the router tolerance w
    assert.deepEqual(again,{...result,replayed:true});
    const g = await details();
    assert.equal(g.accounting_anomaly,true);
-   assert.equal(g.upload_high,'1000000');
-   assert.equal(g.download_high,'74497760');
+   // Stored under the ledger's own labels (migration 052); the audit below is not.
+   assert.equal(g.upload_high,'74497760');
+   assert.equal(g.download_high,'1000000');
    assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,'8388608');
    const audit = (await f.pool.query('SELECT final_upload::text,final_download::text,additional_bytes::text FROM network_operator_resolutions WHERE grant_id=$1',[f.grant.id])).rows;
    assert.deepEqual(audit,[{final_upload:'1000000',final_download:'74497760',additional_bytes:'0'}]);
@@ -124,4 +125,62 @@ test('an operator can settle a final quota overrun beyond the router tolerance w
    await f.pool.query('DELETE FROM purchase_orders WHERE id=$1',[laterOrder]);
    await f.cleanup();
  }
+});
+
+// Every review below used to be refused for any counters an operator could
+// enter, which left the customer unable to connect again.
+const settle=async(f,upload,download)=>{
+ const version=(await f.pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[f.grant.id])).rows[0].version;
+ return resolveNetworkReview(f.pool,f.grant.id,randomUUID(),randomUUID(),{...evidence(version),finalUpload:String(upload),finalDownload:String(download)});
+};
+const consumed=async f=>(await f.pool.query('SELECT consumed_bytes::text AS used FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].used;
+const databaseNow=async f=>(await f.pool.query('SELECT clock_timestamp() AS now')).rows[0].now.toISOString();
+
+test('an operator can settle a held grant whose last packets passed its reservation',{skip:!url},async()=>{
+ const f=await fixture(false,5000);
+ try{
+  await recordAccounting(f.pool,{...f.event,kind:'stop',upload:1000n,download:4500n});
+  await f.pool.query("INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'counter_review')",[f.customer,f.grant.id]);
+  await f.fresh();
+  await assert.rejects(settle(f,1000,4501),{code:'final_usage_not_bounded'},'only the recorded counters are accepted');
+  const result=await settle(f,1000,4500);
+  assert.equal(result.chargedBytes,'5000');assert.equal(await consumed(f),'5000');
+  assert.equal((await f.pool.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[f.customer])).rowCount,0);
+ }finally{await f.cleanup();}
+});
+
+test('a lost Stop with an overrun can be settled only after accounting has been quiet',{skip:!url},async()=>{
+ const f=await fixture(false,8388608);
+ try{
+  await recordAccounting(f.pool,{...f.event,kind:'interim',upload:1000000n,download:90000000n});
+  await f.pool.query("UPDATE access_grants SET state='uncertain',accounting_anomaly=true WHERE id=$1",[f.grant.id]);
+  await f.fresh();
+  await assert.rejects(settle(f,1000000,90000000),{code:'final_usage_not_bounded'},'more usage may still arrive');
+  await f.pool.query("UPDATE access_grants SET issued_at=now()-interval '10 minutes',accounting_started_at=now()-interval '10 minutes',last_accounting_at=now()-interval '3 minutes' WHERE id=$1",[f.grant.id]);
+  await f.fresh();
+  await assert.rejects(settle(f,1000000,89999999),{code:'final_usage_not_bounded'});
+  assert.equal((await settle(f,1000000,90000000)).chargedBytes,'8388608');
+  assert.equal(await consumed(f),'8388608');
+ }finally{await f.cleanup();}
+});
+
+test('late usage on a bundle a later session finished charges only what is left',{skip:!url},async()=>{
+ const f=await fixture(false,5000);
+ try{
+  await recordAccounting(f.pool,{...f.event,kind:'stop',upload:120n,download:240n});
+  const now=await databaseNow(f);
+  assert.equal((await reconcileGrant(f.pool,{...f.event,observationId:randomUUID(),observedAt:now,credentialRevokedAt:now,absent:true})).closed,true);
+  const sessionId=`later-${randomUUID()}`,later=await issueGrant(f.pool,f.customer,f.site,f.nas,randomUUID(),sessionId);
+  assert.equal(later.reserved_bytes,'4640');
+  const context={grantId:later.id,siteId:f.site,nasId:f.nas,generation:later.generation,sessionId};
+  await recordAccounting(f.pool,{...context,kind:'start',upload:0n,download:0n});
+  await recordAccounting(f.pool,{...context,kind:'stop',upload:0n,download:4600n});
+  const then=await databaseNow(f);
+  assert.equal((await reconcileGrant(f.pool,{...context,observationId:randomUUID(),observedAt:then,credentialRevokedAt:then,absent:true})).closed,true);
+  assert.equal(await consumed(f),'4960');
+  assert.equal((await recordAccounting(f.pool,{...f.event,kind:'interim',upload:200n,download:400n})).state,'uncertain');
+  await f.fresh();
+  const result=await settle(f,200,400);
+  assert.equal(result.additionalBytes,'40');assert.equal(await consumed(f),'5000','never past the bundle');
+ }finally{await f.cleanup();}
 });

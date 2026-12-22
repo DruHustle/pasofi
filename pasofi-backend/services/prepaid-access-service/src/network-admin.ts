@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import type {ClientRateLimits} from './client-rate-limits.js';
-import {extendQueuedStartBy} from './grants.js';
+import {extendQueuedStartBy,settlementQuietMs} from './grants.js';
 import {rowCounters} from './accounting.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const counter=/^(0|[1-9][0-9]{0,19})$/;
@@ -16,7 +16,7 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   await client.query('BEGIN');const owner=(await client.query('SELECT customer_id FROM access_grants WHERE id=$1',[grantId])).rows[0];if(!owner)throw new NetworkReviewError('not_found');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[owner.customer_id]);
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`network-resolution:${actorId}:${key}`]);
-  const previous=(await client.query('SELECT r.*,LEAST(r.final_upload::numeric+r.final_download::numeric,g.reserved_bytes::numeric)::text AS charged FROM network_operator_resolutions r JOIN access_grants g ON g.id=r.grant_id WHERE r.actor_id=$1 AND r.request_key=$2',[actorId,key])).rows[0];
+  const previous=(await client.query('SELECT r.*,g.charged_bytes::text AS charged FROM network_operator_resolutions r JOIN access_grants g ON g.id=r.grant_id WHERE r.actor_id=$1 AND r.request_key=$2',[actorId,key])).rows[0];
   if(previous){if(!previous.request_hash.equals(hash))throw new NetworkReviewError('idempotency_conflict');await client.query('COMMIT');return {state:'closed',grantId:previous.grant_id,chargedBytes:previous.charged,additionalBytes:String(previous.additional_bytes),version:String(previous.resolved_version),replayed:true};}
   const g=(await client.query(`SELECT *,review_version::text AS version,absent_verified_at>=clock_timestamp()-interval '60 seconds' AND absent_verified_at<=clock_timestamp()+interval '5 seconds' AS fresh FROM access_grants WHERE id=$1 FOR UPDATE`,[grantId])).rows[0];
   if(g.version!==input.expectedVersion)throw new NetworkReviewError('stale_review');
@@ -35,20 +35,28 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   const {upload:up,download:down}=rowCounters({upload:finalUpload,download:finalDownload},g.octet_labels_reversed),observedUp=BigInt(g.upload_high)>BigInt(late.upload??0)?BigInt(g.upload_high):BigInt(late.upload??0),observedDown=BigInt(g.download_high)>BigInt(late.download??0)?BigInt(g.download_high):BigInt(late.download??0),total=up+down;
   const timeOnly=g.allowance_type==='time_only';
   if(up<observedUp||down<observedDown||total<BigInt(g.charged_bytes))throw new NetworkReviewError('final_usage_not_bounded');
+  const entitlement=(await client.query('SELECT consumed_bytes::text,byte_limit::text,allowance_type,activated_at FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[g.entitlement_id])).rows[0];
+  if(!entitlement||entitlement.allowance_type!==g.allowance_type)throw new NetworkReviewError('final_usage_not_bounded');
   let charge = total;
-  if(!timeOnly && total>BigInt(g.reserved_bytes)){
-   // Only an operator may accept a fully charged quota overrun. Keep the raw
-   // Stop counts as evidence and never debit the excess to a later bundle.
-   if(hold || late.observed_at || !g.accounting_anomaly || !g.accounting_started_at || !g.stop_received_at ||
-      BigInt(g.charged_bytes)!==BigInt(g.reserved_bytes) || up!==observedUp || down!==observedDown ||
-      g.stop_upload===null || g.stop_download===null || up!==BigInt(g.stop_upload) || down!==BigInt(g.stop_download))
-     throw new NetworkReviewError('final_usage_not_bounded');
-   charge=BigInt(g.reserved_bytes);
+  if(!timeOnly){
+   // The most this session can still debit: its own reservation, and what the
+   // bundle has left if a later session has used it since.
+   const reserved=BigInt(g.reserved_bytes),left=BigInt(g.charged_bytes)+BigInt(entitlement.byte_limit)-BigInt(entitlement.consumed_bytes);
+   const limit=reserved<left?reserved:left;
+   if(total>limit){
+    // An operator may accept usage beyond that limit only at exactly the
+    // counters PasoFi recorded, and only when no more can arrive: the router
+    // sent its Stop, or accounting has been quiet for the settlement period.
+    // The raw counts stay in the audit and the excess is never debited to a
+    // later bundle. Without this, the customer could never connect again.
+    const settled=g.stop_received_at||g.absent_verified_at.getTime()-requiredAt>=settlementQuietMs;
+    if(!g.accounting_started_at||!settled||up!==observedUp||down!==observedDown)throw new NetworkReviewError('final_usage_not_bounded');
+    charge=limit;
+   }
   }
-  const delta=charge-BigInt(g.charged_bytes),entitlement=(await client.query('SELECT consumed_bytes::text,byte_limit::text,allowance_type FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[g.entitlement_id])).rows[0];
-  if(!entitlement||entitlement.allowance_type!==g.allowance_type||(!timeOnly&&BigInt(entitlement.consumed_bytes)+delta>BigInt(entitlement.byte_limit)))throw new NetworkReviewError('final_usage_not_bounded');
+  const delta=charge-BigInt(g.charged_bytes);
   await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2,activated_at=CASE WHEN $3::boolean THEN COALESCE(activated_at,$4) ELSE activated_at END WHERE id=$1',[g.entitlement_id,delta.toString(),total>0n,g.issued_at]);
-  if(total>0n)await extendQueuedStartBy(client,g.entitlement_id);
+  if(total>0n&&!entitlement.activated_at)await extendQueuedStartBy(client,g.entitlement_id);
   const closed=(await client.query("UPDATE access_grants SET state='closed',closed_at=COALESCE(closed_at,now()),upload_high=$2,download_high=$3,charged_bytes=$4 WHERE id=$1 RETURNING review_version::text AS version",[grantId,up.toString(),down.toString(),charge.toString()])).rows[0];
   await client.query('DELETE FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,grantId]);
   await client.query('INSERT INTO network_operator_resolutions(id,actor_id,request_key,grant_id,request_hash,previous_version,resolved_version,final_upload,final_download,additional_bytes,reason,evidence_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[randomUUID(),actorId,key,grantId,hash,input.expectedVersion,closed.version,finalUpload.toString(),finalDownload.toString(),delta.toString(),input.reason.trim(),input.evidenceReference.trim()]);
