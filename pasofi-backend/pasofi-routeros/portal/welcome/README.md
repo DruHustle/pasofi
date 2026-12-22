@@ -12,6 +12,10 @@ opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
 generator substitutes the selected HotSpot hostname and customer-app origin.
 The page itself never redirects, so a refused login cannot loop. See
 [phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
+With a configured `nasId`, every link into the app also names the hotspot
+(`#bundles?nas=…`, `#voucher?nas=…`, `…&nas=…` on Reconnect). An iPhone opens
+these links in Safari during welcome time, and Safari then preselects this
+hotspot. See [iPhone Wi-Fi flows](../../../../docs/IPHONE_WIFI.md).
 
 `status.html` displays the remaining welcome time reported by RouterOS. Its
 countdown is the static `status.js`, served from the same portal folder; the
