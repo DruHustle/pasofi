@@ -137,7 +137,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     await expect.poll(()=>page.evaluate(()=>(window as any).expressOptions?.paymentMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
     const before=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(before.entitlements).toHaveLength(0);
     await page.getByRole('button',{name:choice==='card'?'Pay $1.00':choice==='apple_pay'?'Apple Pay':'Google Pay',exact:true}).click();
-    await expect(page.getByText('We have not received this payment yet.',{exact:false})).toBeVisible();
+    await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>[(window as any).paymentTransport,(window as any).paymentConfirmations])).toEqual([choice,1]);
     expect((await (await page.request.get(new URL('/api/access',baseURL).href)).json()).entitlements).toHaveLength(0);
     if(checkoutId){
@@ -146,8 +146,8 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     }
     await provider('/event',{reference,outcome:'succeed',...(choice==='card'?{}:{wallet:choice})});
     await expect.poll(async()=>{const status=await (await page.request.get(new URL('/api/orders/'+orderId+'/status',baseURL).href)).json();return status.fulfillmentState;}).toBe('fulfilled');
-    await page.getByRole('button',{name:'Check payment now'}).click();
-    await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+    // No tap: the page reads the authoritative order until the payment is confirmed.
+    await expect(page.getByText('Simulated payment received.',{exact:false})).toBeVisible({timeout:20_000});
     await provider('/event',{reference,outcome:'replay'});
     const access=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(access.entitlements).toHaveLength(1);expect(access.entitlements[0].activated_at).toBeNull();
     const status=await (await page.request.get(new URL('/api/orders/'+orderId+'/status',baseURL).href)).json();expect(status.attempts).toHaveLength(1);
