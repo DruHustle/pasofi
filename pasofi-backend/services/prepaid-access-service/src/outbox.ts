@@ -1,6 +1,9 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import type { Pool } from 'pg';
+// Backoff doubles to a five-minute cap. Together these attempts cover about 24
+// hours, so an outage or long deployment never drops a customer's receipt.
+const maximumAttempts=295,maximumDelaySeconds=300;
 type Config = { endpoint:string; secret:string; demo:boolean };
 export async function dispatchOnce(pool:Pool, config:Config):Promise<'idle'|'delivered'|'retry'|'dead'|'lease_lost'> {
  const target=new URL(config.endpoint);
@@ -31,8 +34,8 @@ export async function dispatchOnce(pool:Pool, config:Config):Promise<'idle'|'del
   const updated=await pool.query("UPDATE event_outbox SET status='delivered',dispatched_at=now(),lease_until=NULL,lease_token=NULL,last_error=NULL WHERE id=$1 AND lease_token=$2 RETURNING id",[row.id,lease]);
   return updated.rowCount?'delivered':'lease_lost';
  }
- const dead=row.attempts>=10;
- const delay=Math.min(300,2**Math.min(row.attempts,8))+randomInt(0,4);
+ const dead=row.attempts>=maximumAttempts;
+ const delay=Math.min(maximumDelaySeconds,2**Math.min(row.attempts,9))+randomInt(0,4);
  const updated=await pool.query("UPDATE event_outbox SET status=$3,next_at=now()+make_interval(secs=>$4),lease_until=NULL,lease_token=NULL,last_error='delivery_failed' WHERE id=$1 AND lease_token=$2 RETURNING id",[row.id,lease,dead?'dead':'pending',delay]);
  return updated.rowCount?(dead?'dead':'retry'):'lease_lost';
 }

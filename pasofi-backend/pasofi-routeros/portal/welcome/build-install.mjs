@@ -1,11 +1,13 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const defaults = Object.freeze({
   siteLabel: 'Kuwadzana',
   hotspotOrigin: 'https://login.pasofi.mobile.onesa.eu',
   appOrigin: 'https://hotspot.pasofi.mobile.onesa.eu',
+  nasId: null,
 });
 
 function httpsOrigin(value, field) {
@@ -24,13 +26,17 @@ function httpsOrigin(value, field) {
 function siteConfig(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       Object.keys(input).some(key => !Object.hasOwn(defaults, key))) {
-    throw Error('Site configuration accepts only siteLabel, hotspotOrigin and appOrigin');
+    throw Error('Site configuration accepts only siteLabel, hotspotOrigin, appOrigin and nasId');
   }
   const config = { ...defaults, ...input };
   if (typeof config.siteLabel !== 'string' || !config.siteLabel.length ||
       [...config.siteLabel].length > 80 || config.siteLabel !== config.siteLabel.trim() ||
       /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(config.siteLabel)) {
     throw Error('siteLabel must contain 1–80 printable characters without surrounding whitespace');
+  }
+  if (config.nasId !== null && (typeof config.nasId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(config.nasId))) {
+    throw Error('nasId must be the lowercase UUID of this router in PasoFi network access');
   }
   config.hotspotOrigin = httpsOrigin(config.hotspotOrigin, 'hotspotOrigin');
   config.appOrigin = httpsOrigin(config.appOrigin, 'appOrigin');
@@ -44,12 +50,21 @@ const htmlText = value => value.replace(/[&<>"'$]/g, char => ({ '&': '&amp;', '<
 
 async function renderPages(config) {
   const pages = {};
-  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin };
-  for (const name of ['pasofi.css', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
+  // The reconnect link names the router's sign-in host and, when configured, its
+  // PasoFi hotspot id (never a device address), so the customer app picks the
+  // matching hotspot without asking, even where sites share one sign-in host.
+  // The bundle and voucher links carry the same id: on an iPhone they open in
+  // Safari, which then knows where this phone joined (see docs/IPHONE_WIFI.md).
+  const nas = config.nasId ? `?nas=${config.nasId}` : '';
+  const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin,
+    [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}${config.nasId ? `&amp;nas=${config.nasId}` : ''}`,
+    'connect#bundles"': `connect#bundles${nas}"`, 'connect#voucher"': `connect#voucher${nas}"` };
+  // status.js is a static countdown script; status.html passes it the time left.
+  for (const name of ['pasofi.css', 'login.html', 'status.html', 'status.js', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.
-    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu/g, origin => origins[origin])
+    const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu|connect#(?:bundles|voucher)"/g, origin => origins[origin])
       .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`);
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;
@@ -67,6 +82,13 @@ export async function buildPages(site = {}) {
 // Keep HTML template dollars literal when RouterOS imports the file.
 export function routerString(value) {
   return '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('$', '\\$').replaceAll('\r', '\\r').replaceAll('\n', '\\n').replace(/[^\x00-\x7f]/gu, char => encodeURIComponent(char).replaceAll('%', '\\')) + '"';
+}
+function writePage(name, contents) {
+  return [`:local page ${routerString(contents)}`,
+    `:local path ($target . "/${name}")`,
+    ':if ([:len [/file find where name=$path]] = 0) do={ /file add name=$path type=file }',
+    '/file set [find name=$path] contents=$page',
+    ':if ([/file get [find name=$path] contents] != $page) do={ :error "Portal file verification failed; profile unchanged" }'];
 }
 export async function buildInstall({ source, target, profile, site = {} }) {
   for (const value of [source, target, profile]) if (typeof value !== 'string' || !/^[A-Za-z0-9_./-]{1,100}$/.test(value)) throw Error('Invalid router name or directory');
@@ -86,29 +108,104 @@ export async function buildInstall({ source, target, profile, site = {} }) {
     ':if ([:len [/file find where name=$target]] != 0) do={ :error "Target exists; inspect before retrying" }',
     '/file copy $source name=$target',
   ];
-  for (const [name, contents] of Object.entries(pages)) {
-    commands.push(`:local page ${routerString(contents)}`,
-      `:local path ($target . "/${name}")`,
-      ':if ([:len [/file find where name=$path]] = 0) do={ /file add name=$path type=file }',
-      '/file set [find name=$path] contents=$page',
-      ':if ([/file get [find name=$path] contents] != $page) do={ :error "Portal file verification failed; profile unchanged" }');
-  }
+  for (const [name, contents] of Object.entries(pages)) commands.push(...writePage(name, contents));
   commands.push(
     '/ip hotspot profile set [find name=$profile] html-directory=$target',
     ':if ([/ip hotspot profile get [find name=$profile] html-directory] != $target) do={ :error "Portal directory did not switch" }',
     ':put "PasoFi voucher portal installed."', '}');
   return commands.join('\n') + '\n';
 }
-async function main() {
-  const [source, target, profile, output, siteFile, extra] = process.argv.slice(2);
-  if (!output || extra) throw Error('Usage: node build-install.mjs SOURCE_DIRECTORY NEW_DIRECTORY PROFILE OUTPUT.rsc [SITE_CONFIG.json]');
-  let site = {};
-  if (siteFile) {
-    const raw = await readFile(siteFile, 'utf8');
-    if (Buffer.byteLength(raw) > 16384) throw Error('Site configuration exceeds 16 KiB');
-    site = JSON.parse(raw);
+
+// A release installer finds the one HotSpot profile serving this site's login
+// name, so it works whichever dated PasoFi folder is live. The new folder is the
+// live folder's base name plus -pasofi-RELEASE; the live folder is never changed.
+function findLiveProfile(hostname, release) {
+  return [
+    `:local hosts [/ip hotspot profile find where dns-name=${routerString(hostname)}]`,
+    ':if ([:len $hosts] != 1) do={ :error "Expected exactly one HotSpot profile for the PasoFi login name; nothing changed" }',
+    ':local profile [/ip hotspot profile get [:pick $hosts 0] name]',
+    ':local source [/ip hotspot profile get [:pick $hosts 0] html-directory]',
+    ':if ([:len $source] = 0) do={ :error "The profile has no portal directory; nothing changed" }',
+    ':if ([:len [:tostr [/ip hotspot profile get [:pick $hosts 0] html-directory-override]]] != 0) do={ :error "A separate portal override is active; inspect it before installing" }',
+    ':local base $source',
+    ':local cut [:find $base "-pasofi-"]',
+    ':if ([:typeof $cut] = "num") do={ :set base [:pick $base 0 $cut] }',
+    `:local target ($base . ${routerString(`-pasofi-${release}`)})`,
+    ':if ($target = $source) do={ :error "These pages are already live; nothing changed" }',
+  ];
+}
+const rollbackNote = ':put ("Profile " . $profile . " uses " . $source . ". Roll back with: /ip hotspot profile set [find name=\\"" . $profile . "\\"] html-directory=\\"" . $source . "\\"")';
+const switchProfile = [
+  '/ip hotspot profile set [find name=$profile] html-directory=$target',
+  ':if ([/ip hotspot profile get [find name=$profile] html-directory] != $target) do={ :error "Portal directory did not switch" }',
+  ':put "PasoFi voucher portal installed."',
+];
+
+// Small routers (G0, a hAP lite) crash on one large import, so a release is
+// also written as pieces of at most maxBytes, imported one at a time. Part 1
+// copies the live folder; every part rewrites and verifies its own pages; the
+// last part switches only after every page and copied file is present.
+export async function buildRelease({ release, site, maxBytes = 6144 }) {
+  if (typeof release !== 'string' || !/^[0-9]{8}[a-z]?$/.test(release)) throw Error('release must be a date such as 20261221, optionally with one letter');
+  // The routers share one login name, so an installer cannot notice that it was
+  // built for the other site. Never let a release fall back to a default label.
+  for (const field of ['siteLabel', 'nasId']) if (!site || typeof site !== 'object' || typeof site[field] !== 'string') {
+    throw Error(`A release needs a site configuration that names this router's ${field}`);
   }
-  await writeFile(output, await buildInstall({ source, target, profile, site }), { mode: 0o600, flag: 'wx' });
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 2048 || maxBytes > 65536) throw Error('maxBytes must be 2048–65536');
+  const config = siteConfig(site), pages = await renderPages(config);
+  const find = findLiveProfile(new URL(config.hotspotOrigin).hostname, release);
+  const full = ['{', ...find, rollbackNote,
+    ':if ([:len [/file find where name=$target]] != 0) do={ :error "Target exists; inspect before retrying" }',
+    '/file copy $source name=$target',
+    ...Object.entries(pages).flatMap(([name, contents]) => writePage(name, contents)),
+    ...switchProfile, '}'].join('\n') + '\n';
+
+  const groups = [];
+  const size = lines => Buffer.byteLength(lines.join('\n')) + 400;
+  for (const [name, contents] of Object.entries(pages)) {
+    const lines = writePage(name, contents), last = groups.at(-1);
+    if (last && size([...find, ...last.lines, ...lines]) <= maxBytes) { last.names.push(name); last.lines.push(...lines); }
+    else groups.push({ names: [name], lines });
+  }
+  const total = groups.length + 1;
+  const pieces = groups.map(({ names, lines }, index) => ['{', ...find,
+    index === 0
+      ? ':if ([:len [/file find where name=$target]] = 0) do={ /file copy $source name=$target; :put ("Copied " . $source . " to " . $target) } else={ :put ("Reusing " . $target) }'
+      : ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run part 1 first; nothing changed" }',
+    ...lines,
+    `:put ${routerString(`PasoFi pages part ${index + 1} of ${total} written: ${names.join(', ')}`)}`, '}'].join('\n') + '\n');
+  pieces.push(['{', ...find,
+    ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run the earlier parts first; profile unchanged" }',
+    `:foreach n in={${Object.keys(pages).map(routerString).join(';')}} do={ :if ([:len [/file find where name=($target . "/" . $n)]] != 1) do={ :error ("Missing page " . $n . "; profile unchanged") } }`,
+    ':local prefix ($source . "/")',
+    ':foreach f in=[/file find] do={ :local n [/file get $f name]; :if ([:typeof [:find $n $prefix]] = "num") do={ :if ([:find $n $prefix] = 0) do={ :if ([:len [/file find where name=($target . "/" . [:pick $n [:len $prefix] [:len $n]])]] != 1) do={ :error ("Missing copied file " . $n . "; profile unchanged") } } } }',
+    rollbackNote, ...switchProfile, '}'].join('\n') + '\n');
+  for (const [index, piece] of pieces.entries()) if (Buffer.byteLength(piece) > maxBytes) throw Error(`Part ${index + 1} exceeds ${maxBytes} bytes`);
+  return { full, pieces };
+}
+async function readSite(siteFile) {
+  if (!siteFile) return {};
+  const raw = await readFile(siteFile, 'utf8');
+  if (Buffer.byteLength(raw) > 16384) throw Error('Site configuration exceeds 16 KiB');
+  return JSON.parse(raw);
+}
+async function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === '--release') {
+    const [, release, directory, siteFile, extra] = args;
+    if (!directory || !siteFile || extra) throw Error('Usage: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
+    const { full, pieces } = await buildRelease({ release, site: await readSite(siteFile) });
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const files = [[`pasofi-pages-${release}-full.rsc`, full], ...pieces.map((piece, index) =>
+      [`pasofi-pages-${release}-part${index + 1}-of-${pieces.length}${index === pieces.length - 1 ? '-switch' : ''}.rsc`, piece])];
+    for (const [name, contents] of files) await writeFile(join(directory, name), contents, { mode: 0o600, flag: 'wx' });
+    console.log(`Prepared one full installer and ${pieces.length} pieces in ${directory}; no router settings changed.`);
+    return;
+  }
+  const [source, target, profile, output, siteFile, extra] = args;
+  if (!output || extra) throw Error('Usage: node build-install.mjs SOURCE_DIRECTORY NEW_DIRECTORY PROFILE OUTPUT.rsc [SITE_CONFIG.json]\n   or: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
+  await writeFile(output, await buildInstall({ source, target, profile, site: await readSite(siteFile) }), { mode: 0o600, flag: 'wx' });
   console.log('Prepared a site-specific welcome installer; no router settings changed.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

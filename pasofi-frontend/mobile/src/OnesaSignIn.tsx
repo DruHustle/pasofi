@@ -4,7 +4,7 @@ import { flowKey, staffSignInUrl, startNativeSignIn, verifiedCallback, type Nati
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
-import { authenticateWithAppleBrowser } from './native-api';
+import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './native-api';
 
 export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean }) {
   const [available, setAvailable] = useState(false), [loading, setLoading] = useState(true);
@@ -45,7 +45,8 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       if (transaction && sessionStorage.getItem(flowKey) === transaction) sessionStorage.removeItem(flowKey);
     };
     try {
-      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, signUp: create, appSession: platform === 'ios' && browserMode !== 'system'});
+      const appSession = platform === 'ios' ? browserMode !== 'system' : !await androidSignInReturnVerified(mobileApiOrigin);
+      const url = await startNativeSignIn(native, platform, destination, sessionStorage, {reauthenticate, signUp: create, appSession});
       transaction = sessionStorage.getItem(flowKey);
       if (platform === 'ios') {
         const result = await authenticateWithAppleBrowser(mobileApiOrigin, url, browserMode);

@@ -71,7 +71,7 @@ test('hotspot preparation respects exhausted data and explains server-side eligi
   });
   await open(page, configuredBaseURL);
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
-  await expect(page.getByText('Your account has no remaining data for a new hotspot connection.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You have no data left.', { exact: false })).toBeVisible();
   await expect(connect).toBeDisabled();
   expect(attempts).toBe(0);
   used = '0';
@@ -109,12 +109,12 @@ test('an expired customer session clears the mobile EcoCash checkout form', asyn
   await openCheckout(page, configuredBaseURL);
   const walletNumber = page.getByLabel('EcoCash number');
   await walletNumber.fill('077 304 7653');
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toBeVisible();
 
   customerSessionExpired = true;
-  await page.getByRole('button', { name: 'Check verified payment status' }).click();
+  await page.getByRole('button', { name: 'Check payment now' }).click();
   await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
   await expect(walletNumber).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toHaveCount(0);
@@ -145,35 +145,34 @@ for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
       return false;
     });
     await openCheckout(page, configuredBaseURL);
-    await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-    await page.getByRole('button', { name: 'Prepare checkout' }).click();
-    if (outcome === 'unknown' || outcome === 'declined') await page.getByRole('button', { name: 'Check verified payment status' }).click();
+
+    await page.getByRole('button', { name: /^Continue to pay/ }).click();
+    if (outcome === 'unknown' || outcome === 'declined') await page.getByRole('button', { name: 'Check payment now' }).click();
     const assurance = page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.', { exact: true });
-    const retry = page.getByRole('button', { name: 'Retry this checkout safely' });
+    const retry = page.getByRole('button', { name: 'Continue saved checkout' });
     if (outcome === 'definite' || outcome === 'declined') {
       await expect(page.getByText(outcome === 'definite' ? 'Payment not started' : 'Payment failed', { exact: true })).toBeVisible();
       if (outcome === 'definite') await expect(assurance).toBeVisible();
       else await expect(assurance).toHaveCount(0);
-      await expect(retry).toBeDisabled();
+      await expect(retry).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0);
-      await retry.evaluate(button => button.closest('form')!.requestSubmit());
-      await page.getByRole('button', { name: 'Review another bundle' }).click();
-      await expect(page.getByRole('checkbox', { name: /reviewed the price/ })).not.toBeChecked();
-      await expect(page.getByRole('button', { name: 'Prepare checkout' })).toBeDisabled();
+      await page.locator('form.form-grid').first().evaluate(form => (form as HTMLFormElement).requestSubmit());
+      await page.getByRole('button', { name: 'Buy another bundle' }).click();
+      await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
       await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeEnabled();
     } else {
-      await expect(page.getByText('Payment not confirmed.', { exact: false })).toBeVisible();
+      await expect(page.getByText(/^(We have not received this payment yet\.|Confirming your payment\.)/).first()).toBeVisible();
       await expect(assurance).toHaveCount(0);
       await expect(retry).toBeEnabled();
-      await expect(page.getByRole('button', { name: 'Review another bundle' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Buy another bundle' })).toHaveCount(0);
       expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
     }
-    await expect(page.getByText('Bundle queued', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
     expect(checkoutRequests).toBe(1);
   });
 }
 
-for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled']){
+for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled','failed']){
   test(`${platform} payment sheet ${outcome} preserves server-only fulfillment and memory-only client secret`,async({page,configuredBaseURL})=>{
     const siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',orderId='ffffffff-ffff-4fff-8fff-ffffffffffff';
     const order={id:orderId,bundle_id:'flex',price_minor:100,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString()};
@@ -212,7 +211,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
       return false;
     });
     await openCheckout(page,configuredBaseURL);
-    await page.getByRole('checkbox',{name:/reviewed the price/}).check();await page.getByRole('button',{name:'Prepare checkout'}).click();
+    await page.getByRole('button',{ name: /^Continue to pay/ }).click();
     const methods = page.getByRole('list', { name: 'Available payment methods' });
     await expect(methods.getByRole('listitem')).toHaveText([platform === 'ios' ? 'Apple Pay' : 'Google Pay', 'Card']);
     const statusReadsBeforeSheet=verifiedStatusCalls;
@@ -224,9 +223,10 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     await expect(confirming).toBeVisible();await expect(confirming).toBeDisabled();
     await expect(page.getByText('Checking the configured PasoFi service…',{exact:true})).toHaveCount(0);
     await page.evaluate(()=>(window as any).finishPaymentSheet());
-    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':'Payment not confirmed.',{exact:outcome==='cancelled'})).toBeVisible();
-    expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet+(outcome==='completed'?1:0));
-    await expect(page.getByText('Bundle queued',{exact:true})).toHaveCount(0);expect(checkoutCalls).toBe(1);
+    if(outcome==='failed')await expect(page.getByText('Checking payment',{exact:true})).toBeVisible();
+    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':outcome==='failed'?'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+    if(outcome!=='cancelled')await expect.poll(()=>verifiedStatusCalls,{timeout:10_000}).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
+    await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
     const calls=await page.evaluate(()=>(window as any).paymentBridgeCalls) as {method:string;keys:string[]}[];
     // React StrictMode may replay readiness reads. Only the user's explicit
@@ -294,9 +294,9 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   }
   await voucher.fill('abcd-efgh 2345-6789');
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
-  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toContainText('Ask your PasoFi agent when service is available.');
-  await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Not connected' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: /^(Connect to Wi-Fi|Connect now →|Retry connection)$/ })).toHaveCount(0);
   await expect(page.getByLabel(/^Hotspot (username|password)$/)).toHaveCount(0);
@@ -348,7 +348,7 @@ test('mobile keeps a replayed redemption confirmed while bundle history recovers
   await expect(page.getByText('This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
   failBundleRead = false;
   await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
-  await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);
   expect(redemptionCalls).toBe(1);
 });
@@ -360,7 +360,7 @@ test('a gateway that cannot retain the mobile cookie never redeems a voucher', a
     if (path === '/api/vouchers/redeem') { redemptions++; await reply({ entitlementId, replayed: false }); return true; }
     return false;
   });
-  await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click(); await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Queued · not connected', { exact: true })).toHaveCount(0);
+  await open(page, configuredBaseURL); await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click(); await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toHaveCount(0);
 });
 
 for (const initial of ['hidden details', 'lost response'] as const) {
@@ -418,8 +418,8 @@ test('mobile refuses to discard a saved quote when a provider payment attempt ex
     if (path === `/api/orders/${orderId}/expire-unused`) { closures++; expect(method).toBe('POST'); expect(route.request().postDataJSON()).toEqual({}); await reply({ error: 'payment_attempt_exists' }, 409); return true; }
     return false;
   });
-  await openCheckout(page, configuredBaseURL); await page.getByRole('checkbox', { name: /reviewed the price/ }).check(); await page.getByRole('button', { name: 'Prepare checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0); await expect(page.getByRole('button', { name: 'Review a fresh quote' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(orderKeys).toHaveLength(2); expect(new Set(orderKeys).size).toBe(1);
+  await openCheckout(page, configuredBaseURL); await page.getByRole('button', { name: /^Continue to pay/ }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); await page.getByRole('button', { name: 'Cancel this unpaid checkout' }).click(); await expect(page.getByText('A payment attempt already exists for this order.', { exact: false })).toBeVisible(); expect(closures).toBe(1); expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1); await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0); await expect(page.getByRole('button', { name: 'Buy another bundle' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click(); await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible(); expect(orderKeys).toHaveLength(2); expect(new Set(orderKeys).size).toBe(1);
 });
 
 test('native bottom navigation preserves an unresolved checkout and its safe retry', async ({ page, configuredBaseURL }) => {
@@ -445,8 +445,8 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Prepare checkout' }).click();
+
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
   await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Account navigation' });
   await expect(nav.getByRole('button', { name: 'Bundles', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -466,8 +466,8 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   expect(orderKeys).toHaveLength(1);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
   // Returning from the app's screens remounts checkout, so the price is confirmed again.
-  await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-  await page.getByRole('button', { name: 'Retry this checkout safely' }).click();
+
+  await page.getByRole('button', { name: 'Continue saved checkout' }).click();
   await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
   expect(orderKeys).toHaveLength(2);
   expect(new Set(orderKeys).size).toBe(1);
@@ -611,16 +611,16 @@ for (const pendingContext of ['different', 'unknown'] as const) {
       return false;
     });
     await open(page, configuredBaseURL);
-    const choice = page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' });
+    const choice = page.getByRole('combobox', { name: 'Where are you?' });
     const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
     await expect(choice).toHaveValue(''); await expect(connect).toBeDisabled();
     await choice.selectOption(secondNas); await connect.click(); await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
     await expect(choice).toHaveValue(secondNas); await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('mobile-router-b-password');
     expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]); expect(requests[0]).toEqual({ siteId, nasId: secondNas, requestKey: expect.any(String) });
     pendingElsewhere = true;
-    await page.getByRole('button', { name: 'Check connection', exact: true }).click(); await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Check connection', exact: true }).click(); await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
-    await expect(choice).toBeDisabled(); await expect(connect).toBeDisabled(); await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Disconnect this hotspot session' })).toBeEnabled(); expect(requests).toHaveLength(2);
+    await expect(choice).toHaveCount(0); await expect(connect).toHaveCount(0); await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Disconnect' })).toBeEnabled(); expect(requests).toHaveLength(2);
   });
 }
 
@@ -635,7 +635,7 @@ test('mobile hides credentials returned for another router and keeps the selecte
     if (path === '/api/network/credentials') { requests.push(route.request().postDataJSON()); await reply({ siteId, nasId: firstNas, username: 'wrong-user', password: 'wrong-password', expiresAt: new Date(Date.now() + 120_000).toISOString(), loginUrl: points[1].loginUrl }); return true; }
     return false;
   });
-  await open(page, configuredBaseURL); await page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' }).selectOption(secondNas);
+  await open(page, configuredBaseURL); await page.getByRole('combobox', { name: 'Where are you?' }).selectOption(secondNas);
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }); await connect.click();
   await expect(page.getByText('Connection details could not be verified.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   await connect.click(); await expect(connect).toBeEnabled(); expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]);
@@ -675,7 +675,7 @@ async function mockNetworkRecovery(page: Page) {
   return state;
 }
 async function prepareRecoveryRequest(page: Page) {
-  await page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' }).selectOption(recoveryNasId);
+  await page.getByRole('combobox', { name: 'Where are you?' }).selectOption(recoveryNasId);
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
 }
@@ -683,11 +683,11 @@ for (const transition of ['page reload', 'workspace remount'] as const) {
   test('mobile pending hotspot preparation survives ' + transition + ' with its original router request', async ({ page, configuredBaseURL }) => {
     const state = await mockNetworkRecovery(page); await open(page, configuredBaseURL); await prepareRecoveryRequest(page);
     state.pending = true; await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-    await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
     if (transition === 'page reload') await page.reload();
     else await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
     await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' })).toHaveValue(recoveryNasId);
+    await expect(page.getByRole('combobox', { name: 'Where are you?' })).toHaveValue(recoveryNasId);
     const retry = page.getByRole('button', { name: 'Retry connection', exact: true }); await expect(retry).toBeEnabled(); await retry.click();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
     expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
@@ -705,10 +705,10 @@ test('a finished hotspot grant clears its prepared password and request key', as
   state.pending = true;
   const refresh = page.getByRole('button', { name: 'Check connection', exact: true });
   await refresh.click();
-  await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
   state.pending = false;
   await refresh.click();
-  await expect(page.getByText('No active hotspot session', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Not connected' })).toBeVisible();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   expect(await page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
   expect(state.requests).toHaveLength(1);
@@ -725,7 +725,8 @@ for (const invalid of ['malformed', 'expired', 'future expiry', 'different owner
     if (invalid === 'extra credential') saved.password = 'test-only-forbidden-field';
     await page.addInitScript(({ key, value }) => sessionStorage.setItem(key, value), { key: preparedRequestStorage, value: invalid === 'malformed' ? '{invalid-json' : JSON.stringify(saved) });
     await open(page, configuredBaseURL);
-    await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toHaveCount(0);
     await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
     expect(state.requests).toHaveLength(0);
@@ -739,10 +740,9 @@ for (const change of ['removed router', 'changed site', 'paused network'] as con
     if (change === 'changed site') state.points = state.points.map(point => point.nasId === recoveryNasId ? { ...point, siteId: '99999999-9999-4999-8999-999999999999' } : point);
     if (change === 'paused network') state.networkEnabled = false;
     await page.reload(); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toHaveCount(0);
-    if (change === 'paused network') await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
-    else await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
     await expect.poll(() => page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
     expect(state.requests).toHaveLength(1);
   });
@@ -757,7 +757,7 @@ for (const change of ['signed_out', 'recovered'] as const) {
     // The session-change listener remounts the customer workspace and clears
     // its selected router. The refresh message is intentionally transient:
     // the new capabilities request immediately replaces the old account view.
-    const hotspot = page.getByRole('combobox', { name: 'Choose your PasoFi hotspot' });
+    const hotspot = page.getByRole('combobox', { name: 'Where are you?' });
     await expect(hotspot).toBeVisible();
     await expect(hotspot).toHaveValue('');
     await prepareRecoveryRequest(page);
@@ -775,6 +775,23 @@ test('mobile hotspot preparation handles unavailable tab storage without issuing
   expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
   await page.reload(); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
   expect(state.requests).toHaveLength(2);
+});
+
+test('a mobile guest who already redeemed a voucher can view bundles or recover the earlier account', async ({ page, configuredBaseURL }) => {
+  const writes: string[] = [];
+  await mock(page, async (_route, path, method, reply) => {
+    if (method !== 'GET' && path !== '/api/session') writes.push(path); // A guest session may renew itself.
+    if (path !== '/api/session') return false;
+    await reply({ customerId, guest: true });
+    return true;
+  });
+  await open(page, configuredBaseURL);
+  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Recover an existing account', exact: true }).click();
+  await expect(page.getByLabel('Account reference')).toBeVisible();
+  await expect(page.getByLabel('Recovery key')).toBeVisible();
+  expect(writes).toEqual([]);
 });

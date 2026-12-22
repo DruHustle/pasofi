@@ -282,9 +282,7 @@
       const session = await fetch(apiPrefix + '/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
       if (!session.ok || (await session.json()).customerId !== data.customerId) throw Error();
     }
-    const staffTask = flow?.staff === true && !expired && typeof flow.staffTask === 'string' && /^[a-z]{1,12}$/.test(flow.staffTask)
-      ? '?staffTask=' + flow.staffTask : '';
-    location.replace(customer ? (knownCustomerDestination(data.returnTo) ? data.returnTo : customerDestination) : '/admin' + staffTask);
+    location.replace(customer ? (knownCustomerDestination(data.returnTo) ? data.returnTo : customerDestination) : '/admin');
   } catch {
     failure('Sign-in could not be confirmed', 'Return to PasoFi and check your session before trying again.');
   }

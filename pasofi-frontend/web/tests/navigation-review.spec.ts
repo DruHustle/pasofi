@@ -109,7 +109,7 @@ test('an unpublished checkout link never silently selects another bundle', async
   const mutations = await guest(page, { paymentCheckout: true });
   await page.goto('/#checkout?bundle=retired');
   await expect(page.getByText('The selected bundle is no longer published. Choose an available bundle before continuing.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('weekly');
   await expect(page.getByText('The selected bundle is no longer published.', { exact: false })).toHaveCount(0);
   await expect(page).toHaveURL(/#checkout\?bundle=weekly$/);
@@ -258,8 +258,8 @@ for (const checkoutEnabled of [true, false]) {
     await page.goto('/#checkout?bundle=weekly');
     await expect(page).toHaveURL(/#checkout\?bundle=retired$/);
     await expect(page.getByText('This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Check verified payment status', exact: true }).click();
-    await expect(page.getByText('Payment not confirmed. pending', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Check payment now', exact: true }).click();
+    await expect(page.locator('.customer-payment-status').getByRole('status')).toHaveText('Confirming your payment. This page updates by itself; do not pay again.');
     expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
     expect(mutations).toEqual([]);
   });
@@ -274,7 +274,7 @@ test('a saved checkout leaves an opened History screen in place and links back t
   await expect(page).toHaveURL(/#history$/);
   await resume.click();
   await expect(page).toHaveURL(/#checkout\?bundle=retired$/);
-  await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toBeVisible();
   expect(mutations).toEqual([]);
 });
 
@@ -283,7 +283,7 @@ test('a legacy or mismatched order-list response cannot restore an unrelated pur
   await page.goto('/#checkout');
   await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
   await expect(page.getByText('Your checkout is still saved. Its order could not be loaded.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Check verified payment status', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
   expect(mutations).toEqual([]);
 });
@@ -292,7 +292,7 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
   test(`a delayed ${delayedOperation} cannot replace or clear a newer checkout`, async ({ page }) => {
     const unexpected = await savedCheckout(page, true);
     const nextBundle = delayedOperation === 'lookup' ? 'weekly' : 'retired';
-    const nextOrder = { ...savedOrder, id: '81111111-1111-4111-8111-111111111111', bundle_id: nextBundle, quote_expires_at: '2099-01-01T00:00:00.000Z' };
+    const nextOrder = { ...savedOrder, id: '81111111-1111-4111-8111-111111111111', bundle_id: nextBundle, price_minor: (products.find(product => product.id === nextBundle) ?? products[0]).price_minor, quote_expires_at: '2099-01-01T00:00:00.000Z' };
     let release!: () => void, lookupCount = 0, delayedStarted = false;
     const delayed = new Promise<void>(resolve => { release = resolve; });
     const submitted: string[] = [];
@@ -305,8 +305,8 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
         return json(route, { customerId: owner, lookupKey: requestKey, orders: [savedOrder] });
       }
       if (request.method() === 'GET' && url.pathname === `/api/orders/${orderId}/status`) return json(route, {
-        order: { ...savedOrder, status: 'expired_unused' }, attempts: [], entitlementId: null,
-        fulfillmentState: 'unconfirmed', entitlementRevokedAt: null, safeToRequote: true, simulation: true,
+        order: delayedStarted ? { ...savedOrder, status: 'expired_unused' } : savedOrder, attempts: [], entitlementId: null,
+        fulfillmentState: 'unconfirmed', entitlementRevokedAt: null, safeToRequote: delayedStarted, simulation: true,
       });
       if (request.method() === 'POST' && url.pathname === `/api/orders/${orderId}/expire-unused`) {
         delayedStarted = true; await delayed;
@@ -332,20 +332,20 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
       await navigation.getByRole('button', { name: 'Account', exact: true }).click();
       await page.getByRole('button', { name: 'Resume checkout', exact: true }).click();
     }
-    await page.getByRole('button', { name: 'Check verified payment status', exact: true }).click();
-    await page.getByRole('button', { name: 'Review a fresh quote', exact: true }).click();
+    // The automatic check finds the closed checkout without another tap.
+    await page.getByRole('button', { name: 'Buy another bundle', exact: true }).click();
     await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption(nextBundle);
-    await page.getByRole('checkbox', { name: /reviewed the price/ }).check();
-    await page.getByRole('button', { name: 'Prepare checkout', exact: true }).click();
-    await expect(page.getByRole('heading', { name: `Order ${nextOrder.id.slice(0, 8)}`, exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Continue to pay/ }).click();
+    await expect(page.getByText(`Order ${nextOrder.id.slice(0, 8)}`, { exact: true })).toBeVisible();
     const oldResponse = page.waitForResponse(response => delayedOperation === 'lookup'
       ? new URL(response.url()).pathname === '/api/orders' && response.request().method() === 'GET'
       : response.url().endsWith(`/api/orders/${orderId}/expire-unused`));
     release(); await (await oldResponse).finished();
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expect(page.getByRole('heading', { name: `Order ${nextOrder.id.slice(0, 8)}`, exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Check verified payment status', exact: true }).click();
-    await expect(page.getByText('Payment not confirmed. pending', { exact: true })).toBeVisible();
+    await expect(page.getByText(`Order ${nextOrder.id.slice(0, 8)}`, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Check payment now', exact: true }).click();
+    await expect(page.locator('.customer-payment-status').getByRole('status')).toHaveText('We have not received this payment yet.');
     const saved = await page.evaluate(({ customerId, bundle }) => ({
       details: sessionStorage.getItem(`pamofi.operation:customer:${customerId}:purchase-details`),
       order: sessionStorage.getItem(`pamofi.operation:customer:${customerId}:order:${bundle}`),

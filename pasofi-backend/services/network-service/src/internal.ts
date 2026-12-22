@@ -13,7 +13,13 @@ function deliveryKeys() {
  if(!Number.isInteger(version)||!keys.has(version))throw new Error('credential_keys_unavailable');
  return {version,keys};
 }
-export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
+// controlled lists the NASes the running reconciler can reach, or null when no
+// reconciler runs here. A session on any other NAS could never be proven closed,
+// and its open grant would then block that customer at every site. Such a NAS is
+// not offered and gets no fresh credential; replays, status and disconnects of
+// what already exists are unaffected.
+export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null,controlled:ReadonlySet<string>|null=null) {
+ const offered=(nasId:string)=>controlled===null||controlled.has(nasId.toLowerCase());
  async function authorize(request:FastifyRequest,reply:FastifyReply,scope:string) {
   const demo=process.env.APP_ENV==='demo'&&process.env.NODE_ENV==='development';
   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||(demo?process.env.INTERNAL_RADIUS_ENABLED!=='true':process.env.PAMOFI_RADIUS_QUALIFIED!=='true')){await reply.code(404).send({error:'not_found'});return false;}
@@ -30,11 +36,11 @@ export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
  app.get('/internal/v1/network/sites',async(request,reply)=>{
   if(!await authorize(request,reply,'network:sites'))return;
   try {
-   const rows=await pool!.query('SELECT id,site_id,site_name,client_name,login_url FROM radius_nas WHERE enabled=true ORDER BY site_name,client_name,id');
+   const rows=(await pool!.query('SELECT id,site_id,site_name,client_name,login_url FROM radius_nas WHERE enabled=true ORDER BY site_name,client_name,id')).rows.filter(row=>offered(row.id));
    const counts=new Map<string,number>();
-   for(const row of rows.rows)counts.set(row.site_id,(counts.get(row.site_id)??0)+1);
+   for(const row of rows)counts.set(row.site_id,(counts.get(row.site_id)??0)+1);
    const sites:{id:string;name:string;loginUrl:string}[]=[],accessPoints:{nasId:string;siteId:string;siteName:string;name:string;loginUrl:string}[]=[];
-   for(const row of rows.rows){
+   for(const row of rows){
     const loginUrl=safeLoginUrl(row.login_url);if(!loginUrl)continue;
     accessPoints.push({nasId:row.id,siteId:row.site_id,siteName:row.site_name,name:row.client_name,loginUrl});
     // Older clients can select a site only when it identifies one gateway.
@@ -51,6 +57,7 @@ export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
   try {
    const {customerId,siteId,requestKey}=request.body;
    const prior=await pool!.query('SELECT c.nas_id,c.secret_key_version,n.site_id FROM radius_credentials c JOIN radius_nas n ON n.id=c.nas_id WHERE c.customer_id=$1 AND c.request_key=$2',[customerId,requestKey]);
+   const fresh=!prior.rowCount&&request.body.replayCredentialId===undefined;
    let nasId=request.body.nasId;
    if(!nasId&&prior.rowCount){
     // Recover the original owned request even if another gateway was enrolled
@@ -59,11 +66,15 @@ export function registerNetworkInternal(app:FastifyInstance,pool:Pool|null) {
     nasId=prior.rows[0].nas_id;
    }
    if(!nasId){
-    const candidates=await pool!.query('SELECT id FROM radius_nas WHERE site_id=$1 AND enabled=true ORDER BY id LIMIT 2',[siteId]);
-    if(!candidates.rowCount)return reply.code(409).send({error:'site_unavailable'});
-    if(candidates.rowCount!==1)return reply.code(409).send({error:'nas_selection_required'});
-    nasId=candidates.rows[0].id;
-   }
+    const candidates=(await pool!.query('SELECT id FROM radius_nas WHERE site_id=$1 AND enabled=true ORDER BY id',[siteId])).rows;
+    if(!candidates.length)return reply.code(409).send({error:'site_unavailable'});
+    const usable=fresh?candidates.filter(row=>offered(row.id)):candidates;
+    if(!usable.length)return reply.code(409).send({error:'nas_control_unavailable'});
+    if(usable.length!==1)return reply.code(409).send({error:'nas_selection_required'});
+    nasId=usable[0].id as string;
+   }else if(fresh&&!offered(nasId)&&
+    (await pool!.query('SELECT 1 FROM radius_nas WHERE id=$1 AND site_id=$2 AND enabled=true',[nasId,siteId])).rowCount)
+    return reply.code(409).send({error:'nas_control_unavailable'});
    const ring=deliveryKeys(),version=prior.rows[0]?.secret_key_version??ring.version,key=ring.keys.get(version);if(!key)throw new Error('credential_key_unavailable');
    return await issueRadiusCredential(pool!,{customerId,siteId,nasId:nasId!,requestKey,replayCredentialId:request.body.replayCredentialId,accessContractVersion},{version,key});
   }catch(error){return reply.code(error instanceof CredentialError?409:503).send({error:error instanceof CredentialError?error.code:'unavailable'});}

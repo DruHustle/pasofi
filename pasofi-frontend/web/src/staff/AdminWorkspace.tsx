@@ -11,6 +11,8 @@ import HotspotConnections from './HotspotConnections';
 import SalesHistory from './SalesHistory';
 import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
+import VoucherCards from './VoucherCards';
+import { useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
@@ -23,9 +25,9 @@ const sectionNames: Record<SetupSection, string> = { people: 'Team', sites: 'Sit
 const tabLabels = {
   overview: 'Overview',
   sales: 'Sales',
-  cash: 'Cash drawers',
-  refunds: 'Refunds',
+  cash: 'Cash and refunds',
   inventory: 'Agent stock',
+  cards: 'Voucher cards',
   catalogue: 'Bundles',
   sites: 'Sites',
   printers: 'Printers',
@@ -34,10 +36,12 @@ const tabLabels = {
   network: 'Wi-Fi sessions',
 } as const;
 type AdminTab = keyof typeof tabLabels;
-const tabPurpose: Record<Exclude<AdminTab, 'cash' | 'refunds'>, string> = {
+const tabPurpose: Record<AdminTab, string> = {
   overview: 'What needs your attention, and what customers can buy right now.',
   sales: 'Every sale with its receipt, voucher delivery and invoice.',
+  cash: 'Refund requests to settle and agent cash shifts to reconcile.',
   inventory: 'Give agents voucher stock to sell and see what each agent holds.',
+  cards: 'Print A4 sheets of voucher cards. Each card stays inactive until an agent scans it and records the cash.',
   catalogue: 'Bundle prices and terms, and which bundles are on sale.',
   sites: 'Open or pause new sales at each site, or add a site.',
   printers: 'Receipt printers at each site and their print history.',
@@ -49,7 +53,7 @@ const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.sli
 // Grouped by the owner's jobs: selling every day, setting the business up, and the network.
 const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
   { name: null, tabs: ['overview'] },
-  { name: 'Selling', tabs: ['sales', 'cash', 'refunds', 'inventory'] },
+  { name: 'Selling', tabs: ['sales', 'cash', 'inventory', 'cards'] },
   { name: 'Setup', tabs: ['catalogue', 'sites', 'printers', 'people'] },
   { name: 'Network', tabs: ['routers', 'network'] },
 ];
@@ -109,10 +113,10 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
   </section>;
 }
 export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
-  const [tab, setTab] = useState<AdminTab>('overview'), [menuOpen, setMenuOpen] = useState(false);
+  const [tab, openTab] = useStaffTab(staff.staffId, Object.keys(tabLabels) as AdminTab[], () => 'overview', () => { setMenuOpen(false); setMessage(''); setPublishingId(''); setPublicationReason(''); });
+  const [menuOpen, setMenuOpen] = useState(false);
   const [publishingId, setPublishingId] = useState(''), [historyShown, setHistoryShown] = useState(false);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
-  const pageHeading = useRef<HTMLHeadingElement>(null);
   const [users, setUsers] = useState<Staff[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<(Product & { published: boolean })[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [events, setEvents] = useState<Audit[]>([]), [auditCursor, setAuditCursor] = useState<string | null>(null);
@@ -126,13 +130,29 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<SetupSection, string>>>({});
   const live = useRef(false), owner = `staff:${staff.staffId}`;
+  // Many of these changes need a recent verification, which leaves the page.
+  // Bring the unsaved form back; its confirmation ticks must be given again.
+  const returned = useReturnedForm(staff.staffId, () => ({
+    selectedId, decision, role, assigned, reason, publishingId, publicationReason, siteName, siteRequestId,
+    newBundleId, newPrice, newCurrency, newData, newDays, catalogueReason, newAllowanceType, validityUnit,
+  }));
+  useEffect(() => {
+    if (!returned) return;
+    const { selectedId, decision, role, assigned, reason, publishingId, publicationReason, siteName, siteRequestId } = returned;
+    if (selectedId) { setSelectedId(selectedId); if (decision) setDecision(decision); if (role) setRole(role); if (Array.isArray(assigned)) setAssigned(assigned); setReason(reason ?? ''); }
+    if (publishingId) { setPublishingId(publishingId); setPublicationReason(publicationReason ?? ''); }
+    if (siteName && siteRequestId) { setSiteName(siteName); setSiteRequestId(siteRequestId); }
+    setNewBundleId(returned.newBundleId ?? ''); setNewPrice(returned.newPrice ?? ''); if (returned.newCurrency) setNewCurrency(returned.newCurrency);
+    setNewData(returned.newData ?? ''); setNewDays(returned.newDays ?? ''); setCatalogueReason(returned.catalogueReason ?? '');
+    if (returned.newAllowanceType) setNewAllowanceType(returned.newAllowanceType); if (returned.validityUnit) setValidityUnit(returned.validityUnit);
+  }, []);
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
   // The overview reports its own failures inside Needs attention.
-  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
-  const tabAvailable = (value: AdminTab) => value !== 'printers' || !!capabilities?.receiptPrinting;
+  const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
+  const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting);
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
-  async function verify() { try { const current = await api<Staff>('/api/staff/session'); if (current.staffId !== staff.staffId || current.version !== staff.version || current.status !== 'approved' || current.role !== 'admin') throw new ApiError(401, 'staff_changed'); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); } throw error; } }
+  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); } throw error; } }
   async function load() {
     setBusy(true); setMessage('');
     try {
@@ -165,10 +185,6 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   }
   useEffect(() => { live.current = true; void load(); return () => { live.current = false; }; }, [staff.staffId, staff.version]);
   useEffect(() => { if (selectedId) reviewHeading.current?.focus(); }, [selectedId]);
-  function openTab(value: AdminTab) {
-    if (menuOpen) requestAnimationFrame(() => pageHeading.current?.focus());
-    setTab(value); setMenuOpen(false); setMessage(''); setPublishingId(''); setPublicationReason('');
-  }
   async function moreUsers() {
     if (busy || !cursor) return; setBusy(true);
     try { await verify(); const result = await api<{ users: Staff[]; nextCursor: string | null }>(`/api/staff/users?after=${encodeURIComponent(cursor)}`); if (live.current) { setUsers(previous => [...new Map([...previous, ...result.users].map(user => [user.staffId, user])).values()]); setCursor(result.nextCursor); } }
@@ -269,19 +285,20 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
           {group.name && <span className="admin-nav-label" id={id}>{group.name}</span>}
           <div className="admin-nav-items">{group.tabs.map(value => <button key={value} type="button"
             className={tab === value ? 'selected' : ''} aria-current={tab === value ? 'page' : undefined}
-            onClick={() => openTab(value)}>{tabLabels[value]}</button>)}</div>
+            onClick={() => { setMenuOpen(false); openTab(value); }}>{tabLabels[value]}</button>)}</div>
         </div>;
       })}
     </nav>
     <div className="admin-panel">
-    {tab !== 'cash' && tab !== 'refunds' && <header className="admin-page-head"><div><h3 ref={pageHeading} tabIndex={-1}>{tabLabels[tab]}</h3><p>{tabPurpose[tab]}</p></div>
-      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>}
+    <header className="admin-page-head"><div><h3>{tabLabels[tab]}</h3><p>{tabPurpose[tab]}</p></div>
+      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
-    {tab === 'cash' && <CashShifts title={tabLabels.cash} headingRef={pageHeading} staff={staff} selling={!!capabilities?.staffSales} users={users} />}
-    {tab === 'refunds' && <CashRefunds title={tabLabels.refunds} headingRef={pageHeading} staff={staff} />}
+    {tab === 'cash' && <><CashRefunds staff={staff} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} /></>}
+    {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
+      agents={users.filter(user => user.role === 'agent' && user.status === 'approved')} />}
     {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Allocate bundle stock</h3><p>{capabilities?.demo ? 'Demo inventory is for verification only.' : 'Allocation changes what an agent is authorized to sell. It does not record payment from a customer.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can allocate stock to approved agents without collecting cash or issuing vouchers.' : 'Stock allocation is unavailable; sites, staff access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}><fieldset disabled={busy || pendingAllocation || !canAllocate}>
       <label>Agent<select required value={agentId} onChange={event => setAgentId(event.target.value)}><option value="">Choose an approved agent</option>{agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName && agent.displayName !== agent.email ? `${agent.displayName} · ${agent.email}` : agent.email}</option>)}</select></label>
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{planName(product.id)} · {money(product.price_minor, product.currency)}</option>)}</select></label>
@@ -309,7 +326,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
         {historyShown && auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older entries</button>}</section>
     </>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
-    {tab === 'network' && <><NetworkReviews staff={staff} /><HotspotConnections key={`${staff.staffId}:${staff.version}`} /></>}
+    {tab === 'network' && <><NetworkReviews staff={staff} sites={sites} /><HotspotConnections key={`${staff.staffId}:${staff.version}`} /></>}
     </div>
   </div></div>;
 }

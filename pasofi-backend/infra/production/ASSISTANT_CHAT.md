@@ -108,8 +108,8 @@ lists a 300-second Hobby limit with Fluid Compute as reviewed for this change;
 the 30-second declaration is within that published limit. No plan upgrade or paid activation is
 required for a 30-second declaration; actual deployment still needs verification.
 
-Each assistant process admits at most eight chats per IP per minute, one active
-chat per IP, two active chats globally and 30 chats globally per minute. The
+Each assistant process admits at most eight chats per IP per minute, two active
+chats per IP, two active chats globally and 30 chats globally per minute. The
 availability route permits 60 reads per IP per minute. Address state is capped
 at 2048 entries and expires after its minute window when idle. Only explicit
 private proxy CIDRs can supply the client IP. No prompt/user identifier is stored
@@ -118,7 +118,8 @@ attempts still count against the minute budget.
 
 These conservative, process-local limits protect a small deployment and are
 not capacity qualification or globally distributed quotas. Customers behind one
-hotspot/NAT share a budget and an active slot. Multiple replicas multiply the
+hotspot/NAT share a budget and the active slots; when only a slot
+is busy the refusal asks for a five-second wait, not a minute. Multiple replicas multiply the
 local budget; coordinate any scaling with the upstream database-backed admission
 limits. Adjust limits only after measured capacity, cost and shared-IP fairness
 review; never treat the native marker as an authenticated quota exemption.

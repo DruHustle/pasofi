@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from './api';
-import { announceSessionChange, clearSessionSecrets, currentSession, signOutCustomer } from './session';
+import { api, ApiError, hotspotPortal } from './api';
+import { announceSessionChange, cancelRenewal, clearSessionSecrets, currentSession, signOutCustomer } from './session';
 import type { LogoutResponse } from './onesa-browser-logout';
+import { OffsiteText, offsiteLink } from './offsite-link';
 
 type Status = { authentication?: 'onesa'; closure?: 'in-app' | 'onesa-account'; configured: boolean; accountReference?: string; version?: number };
 type Secret = { accountReference: string; recoveryKey: string };
@@ -42,7 +43,7 @@ export function AccountClosure({ inApp = false, onDeleted }: { inApp?: boolean; 
   if (!inApp) return <section className="customer-danger-zone" aria-labelledby="account-closure-heading">
     <h3 id="account-closure-heading">Delete your account</h3>
     <p>Deleting your account closes it straight away and removes your account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes. If you sign in to another Onesa app with the same email and password, that login closes too.</p>
-    <a className="customer-danger-link" href="https://account.onesa.eu/account/closure" target="_blank" rel="noopener noreferrer">Delete account<span className="customer-visually-hidden"> (opens in a new tab)</span></a>
+    <a className="customer-danger-link" href="https://account.onesa.eu/account/closure" {...offsiteLink}>{hotspotPortal ? <OffsiteText>Delete account</OffsiteText> : <>Delete account<span className="customer-visually-hidden"> (opens in a new tab)</span></>}</a>
   </section>;
   if (step === 'deleted') return <section className="customer-danger-zone" aria-labelledby="account-closure-heading" aria-live="polite">
     <h3 id="account-closure-heading" ref={heading} tabIndex={-1}>Your account has been deleted</h3>
@@ -130,6 +131,8 @@ export default function Recovery({ close, recovered }: { close: () => void; reco
     if (!/^[A-Za-z0-9_-]{14}$/.test(reference) || !/^[A-Za-z0-9_-]{43}$/.test(key)) { setError('Enter the complete account reference and recovery key you saved.'); return; }
     setBusy(true); setError('');
     try {
+      // A late guest renewal must not replace the recovered account's session.
+      cancelRenewal();
       const result = await api<{ customerId: string }>('/api/recovery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountReference: reference, recoveryKey: key }) });
       let verified: string;
       try { verified = await currentSession(); }

@@ -363,11 +363,8 @@ for (const signal of ['service', 'sign-in page'] as const) test(`a staff account
   const calls: string[] = [];
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
-    // The destination header can read its account badge immediately after navigation.
-    // The callback must never read a customer session, and neither page may create one.
-    const request = route.request();
-    const source = request.headers().referer;
-    if (path !== '/api/session' || request.method() !== 'GET' || !source || new URL(source).pathname !== '/admin') calls.push(path);
+    // Count only what the callback page asks for, not the staff page it opens.
+    if (new URL(route.request().frame().url()).pathname === '/onesa-callback.html') calls.push(path);
     if (path === '/api/onesa/complete') return route.fulfill({ status: 403, json: { error: 'staff_sign_in_required' } });
     return route.fulfill({ status: 503, json: { error: 'unavailable' } });
   });

@@ -5,6 +5,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleDuration, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
 import { sellingSiteId } from './selling-site';
+import { verifyStaff } from './staff-session';
 
 type Stock = { bundleId: string; quantity: number };
 type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
@@ -47,31 +48,31 @@ function checkedHandoff(value: Handoff | null | undefined, checkout: Checkout): 
   return value;
 }
 
-export default function AgentDigitalSales({ staff, capabilities, sites, products, stock, onInventoryChanged }: {
+export default function AgentDigitalSales({ staff, capabilities, sites, products, stock, onInventoryChanged, showing, selectedSiteId, openShiftSites, onSite }: {
   staff: Staff; capabilities: DigitalCapabilities | null; sites: Site[]; products: Product[]; stock: Stock[]; onInventoryChanged: () => void;
+  /** False while another section is showing; its payment is then not checked in the background. */
+  showing: boolean; selectedSiteId: string; openShiftSites: string[]; onSite: (siteId: string) => void;
 }) {
   const supported = capabilities?.agentCheckoutRecovery === true || capabilities?.agentDigitalSales === true;
   const selling = capabilities?.agentDigitalSales === true;
   const owner = 'staff:' + staff.staffId, boundary = owner + ':' + staff.version;
-  const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState(products[0]?.id ?? '');
+  const [bundleId, setBundleId] = useState(products[0]?.id ?? '');
   const [rows, setRows] = useState<Checkout[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [current, setCurrent] = useState<Checkout | null>(null), [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [busy, setBusy] = useState(false), [pending, setPending] = useState(false), [message, setMessage] = useState('');
   const mounted = useRef(false), ownerRef = useRef(boundary), selected = useRef<string | null>(null), savedDraft = useRef<Draft | null>(null);
-  const historyRevision = useRef(0), requestActive = useRef(false), currentRef = useRef<Checkout | null>(null);
+  const historyRevision = useRef(0), requestActive = useRef(false), queued = useRef<string | null>(null), currentRef = useRef<Checkout | null>(null);
   ownerRef.current = boundary; currentRef.current = current;
   const active = (expected: string) => mounted.current && ownerRef.current === expected;
-  const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId);
+  const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId, undefined, openShiftSites);
   const product = products.find(item => item.id === bundleId);
   const available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
   function clearPrivateView(error: unknown, expected: string) {
     if (!active(expected)) return;
     if (error instanceof ApiError && [401, 403].includes(error.status)) { selected.current = null; setCurrent(null); setHandoff(null); setRows([]); }
   }
-  async function verify() {
-    const session = await api<Staff>('/api/staff/session');
-    if (session.staffId !== staff.staffId || session.version !== staff.version || session.status !== 'approved' || session.role !== 'agent') throw new ApiError(401, 'staff_changed');
-  }
+  const verify = () => verifyStaff(staff);
   function accept(result: LinkResponse, expected: string) {
     const checkout = checked(result.checkout), link = checkedHandoff(result.handoff, checkout);
     if (!active(expected) || selected.current !== checkout.id) return;
@@ -81,7 +82,11 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     if (previous?.id === checkout.id && previous.stockState !== checkout.stockState) onInventoryChanged();
   }
   async function inspect(id: string, quiet = false) {
-    if (requestActive.current) return;
+    if (requestActive.current) {
+      // A tap during a background check must not be lost.
+      if (!quiet) { queued.current = id; setBusy(true); setMessage(''); }
+      return;
+    }
     const expected = boundary; requestActive.current = true;
     if (!quiet) { setBusy(true); setMessage(''); }
     try {
@@ -93,10 +98,15 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     } catch (error) {
       clearPrivateView(error, expected);
       if (active(expected) && !quiet) setMessage(messageFor(error, 'This payment status could not be checked. Do not collect a second payment.'));
-    } finally { requestActive.current = false; if (active(expected) && !quiet) setBusy(false); }
+    } finally {
+      requestActive.current = false;
+      const next = queued.current; queued.current = null;
+      if (active(expected) && next && selected.current === next) void inspect(next);
+      else if (active(expected) && (!quiet || next)) setBusy(false);
+    }
   }
   async function load(offset = 0) {
-    const expected = boundary, revision = ++historyRevision.current; setBusy(true); setMessage('');
+    const expected = boundary, revision = ++historyRevision.current; setBusy(true); setMessage(''); setReadState('loading');
     try {
       await verify();
       if (!active(expected) || revision !== historyRevision.current) return;
@@ -104,20 +114,20 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       const checkouts = result.checkouts.map(checked);
       if (!active(expected) || revision !== historyRevision.current) return;
       setRows(old => offset ? [...new Map([...old, ...checkouts].map(item => [item.id, item])).values()] : checkouts);
-      setNextOffset(result.hasMore ? result.nextOffset : null);
+      setNextOffset(result.hasMore ? result.nextOffset : null); setReadState('ready');
       if (!selected.current && checkouts[0]) { selected.current = checkouts[0].id; await inspect(checkouts[0].id, true); }
-    } catch (error) { clearPrivateView(error, expected); if (active(expected) && revision === historyRevision.current) setMessage(messageFor(error)); }
+    } catch (error) { clearPrivateView(error, expected); if (active(expected) && revision === historyRevision.current) { setReadState('failed'); setMessage(messageFor(error)); } }
     finally { if (active(expected) && revision === historyRevision.current) setBusy(false); }
   }
   useEffect(() => {
-    mounted.current = true; selected.current = null; savedDraft.current = null; setCurrent(null); setHandoff(null); setRows([]); setPending(false);
+    mounted.current = true; selected.current = null; savedDraft.current = null; queued.current = null; setCurrent(null); setHandoff(null); setRows([]); setPending(false);
     if (supported) {
       try {
         const raw = sessionStorage.getItem('pamofi.operation:' + owner + ':agent-checkout');
         if (raw) {
           const draft = JSON.parse(JSON.parse(raw).payload) as Draft;
           if (!uuid.test(draft.siteId) || !/^[a-z][a-z0-9-]{0,39}$/.test(draft.bundleId)) throw Error('invalid_saved_link');
-          savedDraft.current = draft; setSiteId(draft.siteId); setBundleId(draft.bundleId); setPending(true);
+          savedDraft.current = draft; setBundleId(draft.bundleId); setPending(true);
         }
       } catch { setMessage('The saved link request could not be read. Start another link to choose its details again.'); }
       void load();
@@ -125,11 +135,11 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     return () => { mounted.current = false; ++historyRevision.current; };
   }, [boundary, supported]);
   useEffect(() => {
-    if (!current || !['unclaimed', 'awaiting_payment', 'payment_pending'].includes(current.status)) return;
+    if (!showing || !current || !['unclaimed', 'awaiting_payment', 'payment_pending'].includes(current.status)) return;
     const id = current.id;
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && !busy && selected.current === id) void inspect(id, true); }, 5000);
     return () => clearInterval(timer);
-  }, [current?.id, current?.status, busy, boundary]);
+  }, [current?.id, current?.status, busy, boundary, showing]);
   async function create(event: React.FormEvent) {
     event.preventDefault(); if (busy || (!pending && (!selling || !product || available < 1 || !siteId))) return;
     const expected = boundary; setBusy(true); setMessage('');
@@ -170,7 +180,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     {message && <p className="feedback" role="status">{message}</p>}
     <div className="workspace-columns"><form className="form-grid" onSubmit={create} aria-label="Create customer payment link">
       <fieldset disabled={busy || pending || !selling}>
-        <label>Digital sale site<select required value={siteId} onChange={event => setSiteId(event.target.value)}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
+        <label>Digital sale site<select required value={siteId} onChange={event => onSite(event.target.value)}><option value="">Choose a site</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
         <label>Digital bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{planName(item.id)} · {money(item.price_minor, item.currency)}</option>)}</select></label>
         {product && <div className="summary-tile"><small>Customer’s bundle</small><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · {available} available</span></div>}
       </fieldset>
@@ -188,7 +198,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <span>Commission: {money(current.commission.amountMinor, current.commission.currency)} · {commissionLabels[current.commission.state]}</span>
       <button type="button" className="secondary" disabled={busy} onClick={() => void inspect(current.id)}>Check this payment</button>
     </div>}</div>
-    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>No card or wallet sales recorded yet.</p> : <div className="table-scroll"><table><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td>{planName(item.quote.bundleId)}<small>{localDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td>{item.quote.siteName}</td><td>{money(item.quote.priceMinor, item.quote.currency)}</td><td>{statusLabels[item.status]}</td><td>{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
+    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>{readState === 'loading' ? 'Loading card and wallet sales…' : readState === 'failed' ? 'Card and wallet sales could not be loaded. Choose Refresh to try again.' : 'No card or wallet sales recorded yet.'}</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td data-label="Bundle">{planName(item.quote.bundleId)}<small>{localDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td data-label="Site">{item.quote.siteName}</td><td data-label="Amount">{money(item.quote.priceMinor, item.quote.currency)}</td><td data-label="Status">{statusLabels[item.status]}</td><td data-label="Commission">{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td data-label="Details"><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => void load(nextOffset)}>Load more card and wallet sales</button>}
   </section>;
 }

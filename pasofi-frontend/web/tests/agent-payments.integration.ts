@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {openAgentSection} from './agent-menu';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
@@ -94,8 +95,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   await login(adminPage,admin,baseURL!);await expect(adminPage.getByRole('heading',{name:'Administration',exact:true})).toBeVisible();
   const allocation=await adminPage.request.post(new URL('/api/admin/inventory/allocations',baseURL).href,{headers:{origin:baseURL!,'Idempotency-Key':randomUUID()},data:{agentId:agent.staffId,siteId:site,bundleId:'flex',quantity:3,reason:'Owned isolated digital payment browser fixture'}});
   expect(allocation.status()).toBe(201);
-  await login(agentPage,agent,baseURL!);await expect(agentPage.getByRole('heading',{name:'Sales counter'})).toBeVisible();
-  await agentPage.getByRole('link', { name: 'Card & wallet', exact: true }).click();
+  await login(agentPage,agent,baseURL!);await expect(agentPage.locator('.admin-page-head h3')).toHaveText('Sell');await openAgentSection(agentPage,'Payment links');
   await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
   // A syntactically valid but unowned reference must still be refused.
   const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
@@ -115,7 +115,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
      const response=await created;expect(response.status()).toBe(201);const body=await response.json();checkoutId=body.checkout.id;
      const link=await agentPage.getByLabel('Customer payment link',{exact:true}).inputValue();expect(link).toBe(body.handoff.url);
      // The link survives an agent-page reload without issuing a second sale.
-     await agentPage.reload();await expect(agentPage.getByLabel('Customer payment link',{exact:true})).toHaveValue(link);
+     await agentPage.reload();await openAgentSection(agentPage,'Payment links');await expect(agentPage.getByLabel('Customer payment link',{exact:true})).toHaveValue(link);
      await page.goto(link);
      await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toHaveValue('flex');
      await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toBeDisabled();
@@ -126,9 +126,9 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
      await expect(page.locator('.purchase-location')).toHaveCount(0);
      await expect(page.getByRole('combobox',{name:'Purchase site',exact:true})).toHaveCount(0);
     }
-    await page.getByRole('checkbox',{name:/reviewed the price/}).check();
+
     const prepared=page.waitForResponse(r=>/^\/api\/orders\/[0-9a-f-]+\/checkout$/.test(new URL(r.url()).pathname)&&r.request().method()==='POST');
-    await page.getByRole('button',{name:'Prepare checkout',exact:true}).click();
+    await page.getByRole('button',{ name: /^Continue to pay/ }).click();
     const prepareResponse=await prepared;expect([200,201]).toContain(prepareResponse.status());const preparedBody=await prepareResponse.json();
     const orderId=new URL(prepareResponse.url()).pathname.split('/')[3];
     const reference=preparedBody.stripe.clientSecret.split('_secret_')[0];
@@ -137,7 +137,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     await expect.poll(()=>page.evaluate(()=>(window as any).expressOptions?.paymentMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
     const before=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(before.entitlements).toHaveLength(0);
     await page.getByRole('button',{name:choice==='card'?'Pay $1.00':choice==='apple_pay'?'Apple Pay':'Google Pay',exact:true}).click();
-    await expect(page.getByText('Payment not confirmed.',{exact:false})).toBeVisible();
+    await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>[(window as any).paymentTransport,(window as any).paymentConfirmations])).toEqual([choice,1]);
     expect((await (await page.request.get(new URL('/api/access',baseURL).href)).json()).entitlements).toHaveLength(0);
     if(checkoutId){
@@ -146,8 +146,8 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     }
     await provider('/event',{reference,outcome:'succeed',...(choice==='card'?{}:{wallet:choice})});
     await expect.poll(async()=>{const status=await (await page.request.get(new URL('/api/orders/'+orderId+'/status',baseURL).href)).json();return status.fulfillmentState;}).toBe('fulfilled');
-    await page.getByRole('button',{name:'Check verified payment status'}).click();
-    await expect(page.getByText('Simulated payment verified.',{exact:false})).toBeVisible();
+    // No tap: the page reads the authoritative order until the payment is confirmed.
+    await expect(page.getByText('Simulated payment received.',{exact:false})).toBeVisible({timeout:20_000});
     await provider('/event',{reference,outcome:'replay'});
     const access=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(access.entitlements).toHaveLength(1);expect(access.entitlements[0].activated_at).toBeNull();
     const status=await (await page.request.get(new URL('/api/orders/'+orderId+'/status',baseURL).href)).json();expect(status.attempts).toHaveLength(1);

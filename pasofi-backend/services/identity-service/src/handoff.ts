@@ -3,6 +3,7 @@ import type { OnesaCustomer } from './onesa-customer.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { freshOpaque, isOpaque, opaqueHash } from './staff-crypto.js';
+import { bodyField, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
 
 export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.Pool | null; onesa?: OnesaCustomer | null; demo: boolean; validOrigin: boolean; originAllowed: (value: string | undefined) => boolean }) {
   const { pool, demo, validOrigin, originAllowed, onesa } = options;
@@ -13,7 +14,8 @@ export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({ error: 'origin_rejected' });
   }
 
-  app.post('/v1/handoff', { preHandler: guard, config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { body: { type: 'object', additionalProperties: false } } }, async (request, reply) => {
+  app.post('/v1/handoff', { onRequest: siteRateLimit(app, { max: 10, ceiling: SITE_CEILING, key: request => opaqueKey('customer', request.cookies[cookieName]) }),
+    preHandler: guard, schema: { body: { type: 'object', additionalProperties: false } } }, async (request, reply) => {
     const token = request.cookies[cookieName];
     if (!isOpaque(token)) return reply.code(401).send({ error: 'not_authenticated' });
     if (onesa) {
@@ -40,7 +42,11 @@ export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.
     finally { client.release(); }
   });
 
-  app.post<{ Body: { handoffCode: string } }>('/v1/handoff/redeem', { preHandler: guard, config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { body: {
+  app.post<{ Body: { handoffCode: string } }>('/v1/handoff/redeem', {
+    // Attempts count per submitted code, so a code cannot be retried from many
+    // devices; the address ceiling bounds one caller trying many codes.
+    preValidation: siteRateLimit(app, { max: 10, ceiling: 300, key: request => opaqueKey('handoff', bodyField(request, 'handoffCode')) }),
+    preHandler: guard, schema: { body: {
     type: 'object', required: ['handoffCode'], additionalProperties: false, properties: { handoffCode: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$' } }
   } } }, async (request, reply) => {
     if (!isOpaque(request.body.handoffCode)) return reply.code(401).send({ error: 'invalid_handoff' });

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { jwtVerify } from 'jose';
 import { configuredStaffResetDelivery, type StaffResetDelivery } from './staff-reset-mail.js';
 import { strongStaffPassword } from './staff-password-policy.js';
+import { firstKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
 import { acceptedTotpCounter, decryptMfa, encryptMfa, freshOpaque, hashPassword, isOpaque, mfaKey, newTotpSecret, opaqueHash, totp, verifyPassword } from './staff-crypto.js';
 
 const uuid = { type: 'string', pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' };
@@ -38,6 +39,11 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   const sessionCookie = demo ? 'pamofi_demo_staff_session' : '__Host-pamofi_staff_session';
   const challengeCookie = demo ? 'pamofi_demo_staff_challenge' : '__Host-pamofi_staff_challenge';
   const attributes = { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax' as const };
+  // Agents sign in at the sites they serve, behind the same address as the
+  // customers there: count each staff browser by its own session or sign-in.
+  const staffKey = (request: FastifyRequest) => opaqueKey('staff', request.cookies[sessionCookie]);
+  const flowKey = (request: FastifyRequest) => opaqueKey('staff-flow', request.cookies[flowCookie]);
+  const staffLimit = (max: number, key = staffKey) => siteRateLimit(app, { max, ceiling: SITE_CEILING, key });
 
   async function publicGuard(request: FastifyRequest, reply: FastifyReply) {
     reply.header('Cache-Control', 'no-store');
@@ -89,6 +95,14 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
       if (!Number.isFinite(age) || age < -5000 || age >= 300000) return fail(428, 'staff_mfa_required');
     }
     return actor;
+  }
+  // An expired access token is renewed, and its rotated refresh token saved, in
+  // its own transaction before an administrator write opens. A renewal inside
+  // the write would lose the rotated token whenever the write is refused, and
+  // the next renewal would then sign the administrator out.
+  async function administratorWrite<T>(request: FastifyRequest, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    await current(request);
+    return transaction(run);
   }
   async function challenge(request: FastifyRequest, client: pg.PoolClient) {
     const token = request.cookies[challengeCookie];
@@ -266,7 +280,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
 
   app.get('/v1/staff/onesa/availability', { preHandler: publicGuard }, async () => ({ origin: onesa?.config.callback.origin ?? null }));
   app.post<{Body:{reauthenticate?:boolean}}>('/v1/staff/onesa/start', {
-    preHandler: publicGuard, config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+    onRequest: staffLimit(12, request => firstKey(staffKey(request), flowKey(request))), preHandler: publicGuard,
     schema: { body: { type:'object', additionalProperties:false, properties:{reauthenticate:{type:'boolean'}} } }
   }, (request, reply) => execute(reply, async () => {
     if (!onesa) return fail(503, 'onesa_unavailable');
@@ -276,7 +290,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     return { authorizationUrl: flow.authorizationUrl, expiresIn: staffFlowLifetime };
   }));
   app.post<{ Body: { state: string; code: string; iss?: string } }>('/v1/staff/onesa/complete', {
-    preHandler: publicGuard, config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    onRequest: staffLimit(15, flowKey), preHandler: publicGuard,
     schema: { body: { type: 'object', required: ['code','state'], additionalProperties: false, properties: {
       state: { type: 'string', minLength: 43, maxLength: 43 }, code: { type: 'string', minLength: 1, maxLength: 2048 }, iss: { type: 'string', maxLength: 1024 }
     } } }
@@ -291,7 +305,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   }));
 
   app.get('/v1/staff/session', { preHandler: publicGuard }, async (request, reply) => execute(reply, async () => ({ ...publicStaff(await current(request)), mfaVerified: true })));
-  app.delete('/v1/staff/session', { preHandler: publicGuard, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => execute(reply, async () => {
+  app.delete('/v1/staff/session', { onRequest: staffLimit(20), preHandler: publicGuard }, async (request, reply) => execute(reply, async () => {
     const revokedManagedSession = await transaction(async client => {
       const session = request.cookies[sessionCookie], pending = request.cookies[challengeCookie];
       let managed = false;
@@ -319,7 +333,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   }));
 
   app.get('/v1/staff/administration', {
-    preHandler: publicGuard, config: { rateLimit: { max: 40, timeWindow: '1 minute' } },
+    onRequest: staffLimit(40), preHandler: publicGuard,
   }, async (request, reply) => execute(reply, async () => {
     await administrator(request);
     if (!onesa) return fail(503, 'staff_administration_unavailable');
@@ -327,7 +341,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   }));
 
   app.post('/v1/staff/administration', {
-    preHandler: publicGuard, config: { rateLimit: { max: 15, timeWindow: '1 minute' } },
+    onRequest: staffLimit(15), preHandler: publicGuard,
     schema: { body: { oneOf: [
       { type: 'object', additionalProperties: false, required: ['action', 'email'],
         properties: { action: { const: 'invite' }, email } },
@@ -335,7 +349,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
         properties: { action: { const: 'review' }, kind: { enum: ['staff', 'administrator'] }, id: uuid,
           revision: expectedVersion, status: { enum: ['active', 'rejected', 'revoked'] } } },
     ] } },
-  }, async (request, reply) => execute(reply, () => transaction(async client => {
+  }, async (request, reply) => execute(reply, () => administratorWrite(request, async client => {
     await administrator(request, client, true);
     if (!onesa) return fail(503, 'staff_administration_unavailable');
     return onesa.administerStaff(client, request.cookies[sessionCookie], request.body);
@@ -353,11 +367,11 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
 
   type Decision = { expectedVersion: number; status: 'approved' | 'rejected' | 'disabled'; role?: 'admin' | 'agent' | 'support'; siteIds?: string[]; reason: string };
   app.post<{ Params: { id: string }; Body: Decision }>('/v1/staff/users/:id/decision', {
-    preHandler: publicGuard, config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    onRequest: staffLimit(30), preHandler: publicGuard,
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'status', 'reason'], properties: {
       expectedVersion, status: { enum: ['approved', 'rejected', 'disabled'] }, role: { enum: ['admin', 'agent', 'support'] }, siteIds: { type: 'array', maxItems: 100, uniqueItems: true, items: uuid }, reason
     } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_decision_rejected');
@@ -389,9 +403,9 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   })));
 
   app.post<{ Params: { id: string }; Body: { expectedVersion: number; reason: string } }>('/v1/staff/users/:id/revoke-sessions', {
-    preHandler: publicGuard, config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    onRequest: staffLimit(30), preHandler: publicGuard,
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     const found = await client.query(`SELECT ${PUBLIC_COLUMNS.join(',')} FROM staff_users WHERE id=$1 FOR UPDATE`, [request.params.id]);
@@ -408,9 +422,9 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   // Another approved administrator must verify identity out of band before
   // initiating this action. Re-enrollment does not itself restore approval.
   app.post<{ Params: { id: string }; Body: { expectedVersion: number; reason: string } }>('/v1/staff/users/:id/recover-mfa', {
-    preHandler: publicGuard, config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    onRequest: staffLimit(10), preHandler: publicGuard,
     schema: { params: { type: 'object', required: ['id'], properties: { id: uuid } }, body: { type: 'object', additionalProperties: false, required: ['expectedVersion', 'reason'], properties: { expectedVersion, reason } } }
-  }, async (request, reply) => execute(reply, async () => transaction(async client => {
+  }, async (request, reply) => execute(reply, async () => administratorWrite(request, async client => {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [ADMIN_LOCK]);
     const actor = await administrator(request, client, true);
     if (actor.id === request.params.id.toLowerCase()) return fail(409, 'self_recovery_rejected');

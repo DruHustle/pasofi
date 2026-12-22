@@ -5,7 +5,7 @@ import {GrantError,networkAccessEligible,requireNetworkAllowance,selectNetworkEn
 import {healthySessionSql,type readCustomerSites} from './customer-sites.js';
 
 const uuid={type:'string',pattern:'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'};
-class CredentialBoundaryError extends Error {constructor(readonly code:'credential_expired'|'credential_contract_conflict'|'nas_selection_required'|'accounting_review_required'|'session_pending_or_active'|'no_usable_entitlement'){super(code);}}
+class CredentialBoundaryError extends Error {constructor(readonly code:'credential_expired'|'credential_contract_conflict'|'nas_selection_required'|'nas_control_unavailable'|'accounting_review_required'|'session_pending_or_active'|'no_usable_entitlement'){super(code);}}
 type Selection={siteId:string;nasId?:string;requestKey:string};
 export function customerNetworkEnabled(demo:boolean) {
   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||Buffer.byteLength(process.env.INTERNAL_NETWORK_SECRET||'')<32)return false;
@@ -25,7 +25,7 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
       // the original credential intact; uncertain failures stay generic.
       if(/^network:credentials(?::replay)?(?::v2)?$/.test(scope)&&response.status===409){
         const failure:unknown=await response.json().catch(()=>null);
-        if(failure&&typeof failure==='object'&&!Array.isArray(failure)&&'error' in failure&&(failure.error==='credential_expired'||failure.error==='nas_selection_required'||failure.error==='credential_contract_conflict'))throw new CredentialBoundaryError(failure.error);
+        if(failure&&typeof failure==='object'&&!Array.isArray(failure)&&'error' in failure&&(failure.error==='credential_expired'||failure.error==='nas_selection_required'||failure.error==='nas_control_unavailable'||failure.error==='credential_contract_conflict'))throw new CredentialBoundaryError(failure.error);
       }
       throw new Error('network_unavailable');
     }

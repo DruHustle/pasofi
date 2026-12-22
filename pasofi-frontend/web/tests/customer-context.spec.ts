@@ -113,7 +113,7 @@ test('web payment-method failure has a deliberate retry and the provider minimum
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry payment methods' })).toHaveCount(0);
   await expect(page.getByText(/Choose another bundle/)).toHaveCount(1);
-  await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: 'Prepare checkout', exact: true })).toBeDisabled();
+  await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -174,7 +174,7 @@ test('a pending cash code does not supply or block the route for direct checkout
   expect(requests.some(request => request.path === `/api/payments/methods?siteId=${site.id}&bundleId=flex`)).toBe(true);
 });
 
-test('changing the price or switching back to an earlier bundle requires a fresh review', async ({ page }) => {
+test('the pay button always names the price of the bundle that is selected', async ({ page }) => {
   const requests = await fixture(page, async (route, path) => {
     if (path !== '/api/bundles') return false;
     await json(route, { products: [
@@ -184,23 +184,19 @@ test('changing the price or switching back to an earlier bundle requires a fresh
     return true;
   });
   await page.goto('/#checkout?bundle=flex');
-  const review = page.getByRole('checkbox', { name: /I have reviewed the price/ });
-  const submit = page.getByRole('button', { name: 'Prepare checkout' });
+  const submit = (price: string) => page.getByRole('button', { name: `Continue to pay ${price}`, exact: true });
   const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
   const method = page.getByRole('combobox', { name: 'Payment method' });
   await expect(bundle).toHaveValue('flex');
   await expect(method).toHaveValue('STRIPE_CARD');
-  await review.check();
-  await expect(submit).toBeEnabled();
-  for (const id of ['week', 'flex']) {
+  await expect(submit('$1.00')).toBeEnabled();
+  for (const [id, price] of [['week', '$3.00'], ['flex', '$1.00']]) {
     await bundle.selectOption(id);
     await expect(bundle).toHaveValue(id);
     await expect(method).toHaveValue('STRIPE_CARD');
-    await expect(review).not.toBeChecked();
-    await expect(submit).toBeDisabled();
+    await expect(submit(price)).toBeEnabled();
+    await expect(page.getByRole('button', { name: /^Continue to pay/ })).toHaveCount(1);
   }
-  await review.check();
-  await expect(submit).toBeEnabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -220,4 +216,25 @@ test('delayed public checkout shows a pending check until the site responds', as
   } finally { release(); }
   await expect(page.getByRole('combobox', { name: 'Payment method' })).toHaveValue('STRIPE_CARD');
   expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in customer'} who already redeemed a voucher finds the bundle without redeeming it again`, async ({ page }) => {
+  const requests = await fixture(page, async (route, path) => {
+    if (path !== '/api/session') return false;
+    await json(route, { customerId, guest }); return true;
+  });
+  await page.goto('/#voucher');
+  const recover = page.getByRole('button', { name: 'Recover an existing account', exact: true });
+  await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
+  await expect(recover).toHaveCount(guest ? 1 : 0);
+  if (guest) {
+    await recover.click();
+    await expect(page.getByLabel('Account reference')).toBeVisible();
+    await expect(page.getByLabel('Recovery key')).toBeVisible();
+  } else {
+    await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  }
+  // A guest session may renew itself; nothing else is written.
+  expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/session')).toEqual([]);
 });

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hotspots } from './hotspot-locations';
 import Icon from './Icon';
 import WhatsAppLink from './WhatsAppLink';
+import { OffsiteText, offsiteLabel, offsiteLink } from './offsite-link';
 import googleMapsPin from './assets/google-maps-pin.webp?no-inline';
 
 type Props = {
@@ -62,7 +63,7 @@ export function HotspotDetails({ hotspot, isActive, updateLayout, focusHeading }
     <div className="pasofi-location-actions">
       <WhatsAppLink className="pasofi-location-contact"/>
       <button type="button" aria-label={`Copy Address for ${hotspot.name}${hotspot.address ? '' : ' (map link)'}`} onClick={() => void copyLocation()}><Icon name="copy"/><span>Copy Address</span></button>
-      <a href={hotspot.url} target="_blank" rel="noopener noreferrer" aria-label={`Get Directions to ${hotspot.name} in Google Maps`}><img src={googleMapsPin} alt="" aria-hidden="true" width="16" height="16" draggable={false}/><span>Get Directions</span></a>
+      <a href={hotspot.url} {...offsiteLink} aria-label={offsiteLabel(`Get Directions to ${hotspot.name} in Google Maps`)}><img src={googleMapsPin} alt="" aria-hidden="true" width="16" height="16" draggable={false}/><OffsiteText>Get Directions</OffsiteText></a>
     </div>
     {copyResult && <div className="pasofi-location-copy-result">
       <p role="status">{copyResult.message}</p>

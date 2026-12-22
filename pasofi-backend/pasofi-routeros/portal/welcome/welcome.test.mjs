@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { buildInstall, buildPages, routerString } from './build-install.mjs';
+import { buildInstall, buildPages, buildRelease, routerString } from './build-install.mjs';
 const read = name => readFile(new URL(name, import.meta.url), 'utf8');
+const statusScript = await read('status.js');
+const dialogOf = page => /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(page)[1];
 function render(source, vars, response = {}) {
   source = source.replace(/^\$\(if http-(status|header) == (\d{3}|"[^"]+")\)([^\n]*)\$\(endif\)\n/gm,
     (_, kind, target, value) => {
@@ -55,10 +57,28 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(render(source, { trial: 'no' }), new RegExp(label));
   assert.doesNotMatch(source, /\$\((?:link-orig|error|username)\)/);
 });
+test('a returning customer reconnects with one tap that carries no device address or credential', async () => {
+  const source = await read('login.html');
+  for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
+    const page = render(source, vars);
+    const link = /<a class="button" href="([^"]+)">Reconnect my bundle<\/a>/.exec(page);
+    assert.ok(link, 'Reconnect is the first action for a returning customer');
+    assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
+    assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
+    // The customer app makes at most one automatic attempt; the router page never redirects itself.
+    assert.doesNotMatch(page, /<script>|http-equiv="refresh"/);
+  }
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Reconnect my bundle/);
+});
+// Runs the static status.js against the rendered page, as the router serves both.
 function statusPage(template, vars, supportsModal = true) {
   const source = render(template, vars);
-  const script = /<script>([\s\S]*?)<\/script>/.exec(source)[1];
-  const page = { now: 0, opened: 0, events: {}, elements: { 'connection-title': {}, 'connection-message': {}, expiry: {} } };
+  assert.match(source, /<script src="\/status\.js"><\/script><\/body>/);
+  assert.doesNotMatch(source, /<script>/);
+  const text = id => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(source)[1];
+  const page = { now: 0, opened: 0, events: {}, elements: { 'connection-title': {}, 'connection-message': {},
+    expiry: { dataset: { left: /<dialog id="expiry"[^>]*data-left="([^"]*)"/.exec(source)[1] } },
+    'expiry-title': { textContent: text('expiry-title') }, 'expiry-text': { textContent: text('expiry-text') } } };
   const { elements } = page;
   if (vars['login-by'] === 'trial') {
     elements.remaining = {};
@@ -67,7 +87,7 @@ function statusPage(template, vars, supportsModal = true) {
   if (supportsModal) elements.expiry.showModal = () => page.opened++;
   page.document = { getElementById: id => elements[id] ?? null,
     addEventListener: (event, callback) => { page.events[event] = callback; } };
-  vm.runInNewContext(script, {
+  vm.runInNewContext(statusScript, {
     Date: { now: () => page.now },
     document: page.document,
     window: { addEventListener: (event, callback) => { page.events[event] = callback; } },
@@ -110,7 +130,14 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   timed.now = 2000;
   timed.tick();
   assert.equal(timed.opened, 1);
-  assert.equal(timed.elements['connection-title'].textContent, 'Your PasoFi session has ended.');
+  assert.equal(timed.elements['connection-title'].textContent, 'This session has ended.');
+  // A paid session ends daily or at bundle expiry: lead with Reconnect, never imply the bundle is gone.
+  assert.match(timed.elements['connection-message'].textContent, /Reconnect to continue/);
+  const paidDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(timed.source)[1];
+  assert.match(paidDialog, /<a class="button" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu" autofocus>Reconnect my bundle/);
+  assert.doesNotMatch(paidDialog, /welcome time/);
+  const trialDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(render(template, { 'login-by': 'trial', 'session-time-left-secs': '5' }))[1];
+  assert.doesNotMatch(trialDialog, /Reconnect/);
   const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
   assert.match(fallback.elements['connection-message'].textContent, /redeem a voucher/);
   for (const duration of ['', '0', 'invalid']) {
@@ -164,6 +191,9 @@ test('site-specific pages keep every login, countdown and app link on its select
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#bundles"/);
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#voucher"/);
   }
+  for (const name of ['login.html', 'flogin.html']) {
+    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Reconnect my bundle/);
+  }
   assert.match(pages['alogin.html'], /content="0;url=https:\/\/hotspot-lawfield\.example\.com\/status"/);
   const installer = await buildInstall({ source: 'hotspot', target: 'flash/lawfield-welcome', profile: 'lawfield-https', site });
   assert.match(installer, /dns-name\] != "hotspot-lawfield\.example\.com"/);
@@ -172,6 +202,7 @@ test('site-specific pages keep every login, countdown and app link on its select
   const swapped = await buildPages({ hotspotOrigin: 'https://hotspot.pasofi.mobile.onesa.eu', appOrigin: 'https://login.pasofi.mobile.onesa.eu' });
   assert.match(swapped['login.html'], /action="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/login"/);
   assert.match(swapped['login.html'], /href="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/connect#voucher"/);
+  assert.match(swapped['login.html'], /connect#wifi\?reconnect=1&amp;via=hotspot\.pasofi\.mobile\.onesa\.eu"/);
 });
 
 test('captive network detection and status retries lead to the site’s trusted login after expiry', async () => {
@@ -255,5 +286,183 @@ test('CLI uses the public site config, writes a private new file and refuses ove
     assert.match(invalid.stderr, /Invalid site configuration JSON/);
     assert.doesNotMatch(invalid.stderr, /DO_NOT_ECHO/);
     await assert.rejects(stat(join(dir, 'bad.rsc')), { code: 'ENOENT' });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('logout leads with Reconnect and each site’s pages name their hotspot', async () => {
+  assert.match(await read('logout.html'), /<a class="button" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu">Reconnect my bundle<\/a>/);
+  const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c';
+  const pages = await buildPages({ siteLabel: 'L'.repeat(80), nasId, hotspotOrigin: 'https://login.goromonzi-site.pasofi.mobile.onesa.eu', appOrigin: 'https://hotspot.pasofi.mobile.onesa.eu' });
+  for (const name of ['login.html', 'status.html', 'logout.html']) {
+    const links = [...pages[name].matchAll(/href="([^"]*reconnect=1[^"]*)"/g)].map(match => match[1]);
+    assert.ok(links.length, name);
+    for (const link of links) assert.equal(link, `https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.goromonzi-site.pasofi.mobile.onesa.eu&amp;nas=${nasId}`);
+    assert.ok(Buffer.byteLength(pages[name]) <= 4000, `${name} fits the router upload limit with the longest label`);
+  }
+  // Every customer-app link names the hotspot, so Safari (where an iPhone opens
+  // these links during welcome time) can preselect it later.
+  for (const [name, page] of Object.entries(pages)) {
+    for (const [, link] of page.matchAll(/href="(https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/[^"]*)"/g)) assert.match(link, new RegExp(`[?&;]nas=${nasId}$`), `${name}: ${link}`);
+  }
+  assert.match(pages['status.html'], new RegExp(`href="https://hotspot\\.pasofi\\.mobile\\.onesa\\.eu/connect#bundles\\?nas=${nasId}"`));
+  assert.match(pages['rlogin.html'], new RegExp(`href="https://hotspot\\.pasofi\\.mobile\\.onesa\\.eu/connect#voucher\\?nas=${nasId}"`));
+  for (const page of Object.values(await buildPages({}))) assert.doesNotMatch(page, /nas=/);
+  for (const bad of ['', 'ABCDEF12-8f9e-4c71-9b0b-3c2f6f1a2b3c', 'not-a-uuid', 7]) await assert.rejects(buildPages({ nasId: bad }));
+});
+
+test('a bundle holder on welcome time can end it and reconnect their bundle', async () => {
+  const template = await read('status.html');
+  const trial = render(template, { 'login-by': 'trial', 'session-time-left-secs': '200' });
+  // RouterOS keeps the welcome session for this phone, so a bundle login needs it ended first.
+  assert.match(trial, /<a class="button secondary" href="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/logout">I already have a bundle<\/a>/);
+  assert.match(await read('logout.html'), /Reconnect my bundle/);
+  assert.doesNotMatch(render(template, { 'login-by': 'https', 'session-time-left-secs': '200' }), /I already have a bundle/);
+});
+
+test('status.js is served unchanged and reads the time left from the page', async () => {
+  const pages = await buildPages({ siteLabel: 'Lawfield Farm', hotspotOrigin: 'https://lawfield.example.com', appOrigin: 'https://portal.example.com' });
+  assert.equal(pages['status.js'], statusScript);
+  // No RouterOS tokens or addresses: the router serves this file as it is.
+  assert.doesNotMatch(statusScript, /\$|https?:|<\/?script/);
+  assert.match(pages['status.html'], /<dialog id="expiry" aria-labelledby="expiry-title" data-left="\$\(session-time-left-secs\)">/);
+  const script = await buildInstall({ source: 'old-portal', target: 'new-portal', profile: 'https-pilot' });
+  assert.ok(script.includes('/status.js"'));
+});
+
+test('welcome time warns once in its last minute; paid sessions never do', async () => {
+  const template = await read('status.html');
+  const trial = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '300' });
+  const message = trial.elements['connection-message'];
+  trial.now = 239_000; trial.tick();
+  assert.equal(message.textContent, undefined);
+  trial.now = 240_000; trial.tick();
+  assert.equal(message.textContent, 'Less than a minute left. Buy, redeem or reconnect now to stay online.');
+  message.textContent = 'unchanged';
+  trial.now = 250_000; trial.tick();
+  assert.equal(message.textContent, 'unchanged');
+  trial.now = 300_000; trial.tick();
+  assert.equal(message.textContent, 'View bundles or redeem a voucher to get back online.');
+  assert.equal(trial.opened, 1);
+  const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': '90' });
+  paid.now = 45_000; paid.tick();
+  assert.equal(paid.elements['connection-message'].textContent, undefined);
+});
+
+test('iPhone customers see how to turn off Private Relay and how to rejoin after welcome time', async () => {
+  const pages = await buildPages({ siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' });
+  const rejoin = /open Settings › Wi-Fi, tap ⓘ next to PasoFi, tap Forget This Network, then join PasoFi again\./;
+  // Only K0 blocks Apple's relay names, so only K0 iPhones get Apple's prompt;
+  // at G0 customers turn the per-network switch off themselves.
+  const relay = /If it asks about iCloud Private Relay, tap Use Without Private Relay\./;
+  const tracking = /If Connect or a PasoFi page does not open, open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking/;
+  const short = /iPhone not loading pages\? Forget PasoFi in Settings › Wi-Fi, then join again\./;
+  for (const name of ['login.html', 'flogin.html']) for (const vars of [{ trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }, { trial: 'no' }, { trial: 'no', error: 'failed' }]) {
+    const page = render(pages[name], vars);
+    assert.match(page, /<details><summary>Using an iPhone\?<\/summary>/);
+    assert.match(page, rejoin);
+    assert.match(page, tracking);
+    assert.match(page, relay);
+    assert.match(page, /Use Other Network takes you off PasoFi\./);
+    assert.match(page, /Buy, redeem or reconnect before the welcome time ends\./);
+  }
+  const trial = render(pages['status.html'], { 'login-by': 'trial', 'session-time-left-secs': '200' });
+  assert.match(trial, /Your five-minute welcome connection is active\. Buy, redeem or reconnect before it ends\./);
+  assert.match(trial, rejoin);
+  assert.match(trial, tracking);
+  assert.match(trial, relay);
+  // A paid session can end on an iPhone in the same way, so the dialog covers both.
+  const paid = render(pages['status.html'], { 'login-by': 'https', 'session-time-left-secs': '200' });
+  for (const page of [trial, paid]) assert.match(dialogOf(page), short);
+  assert.doesNotMatch(paid.replace(dialogOf(paid), ''), /iPhone|Private Relay|Forget/);
+  assert.match(pages['logout.html'], short);
+  // Help text stays plain: no exclamation marks.
+  for (const page of [render(pages['login.html'], { trial: 'no' }), trial, pages['logout.html']]) {
+    assert.doesNotMatch(page.replace(/<script[\s\S]*?<\/script>/g, ''), /!(?!doctype)/i);
+  }
+});
+
+test('a release installs over whichever dated folder is live, whole or in small verified pieces', async () => {
+  const site = { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c', hotspotOrigin: 'https://login.goromonzi-site.pasofi.mobile.onesa.eu' };
+  const pages = await buildPages(site);
+  const { full, pieces } = await buildRelease({ release: '20261221', site });
+  for (const script of [full, ...pieces]) {
+    assert.ok(script.startsWith('{\n:local hosts [/ip hotspot profile find where dns-name="login.goromonzi-site.pasofi.mobile.onesa.eu"]\n'));
+    assert.match(script, /:local cut \[:find \$base "-pasofi-"\]/);
+    assert.match(script, /:local target \(\$base \. "-pasofi-20261221"\)/);
+    assert.ok(script.indexOf('These pages are already live') < script.indexOf('/file'));
+    assert.match(script, /A separate portal override is active/);
+    assert.doesNotMatch(script, /\/file remove|\/ip firewall|walled-garden|\/radius|login-by=|password=/);
+    // G0 (hAP lite) ran out of memory with the Private Relay DNS block: a page
+    // release changes page files and the page folder, nothing else.
+    assert.doesNotMatch(script, /\/ip dns|mask(-h2)?\.icloud|\/certificate|\/ip service|\/system|\/interface|\/ip hotspot (?!profile )/);
+    for (const set of script.match(/^\/ip hotspot profile set [^\n]*/gm) ?? []) assert.equal(set, '/ip hotspot profile set [find name=$profile] html-directory=$target');
+    assert.ok(script.endsWith('}\n'));
+  }
+  const writes = (contents, name) => `:local page ${routerString(contents)}\n:local path ($target . "/${name}")`;
+  for (const [name, contents] of Object.entries(pages)) assert.ok(full.includes(writes(contents, name)), name);
+  assert.ok(full.indexOf('Target exists') < full.indexOf('/file copy'));
+  assert.ok(full.indexOf('Roll back with') < full.indexOf('html-directory=$target'));
+  assert.ok(full.lastIndexOf('Portal file verification failed') < full.indexOf('html-directory=$target'));
+
+  // G0 crashed on one 23 KB import; each piece stays small and every page is
+  // written exactly once, with its own read-back check.
+  assert.ok(pieces.length >= 3);
+  for (const piece of pieces) assert.ok(Buffer.byteLength(piece) <= 6144, `${Buffer.byteLength(piece)} bytes`);
+  const written = pieces.flatMap(piece => [...piece.matchAll(/:local path \(\$target \. "\/([^"]+)"\)/g)].map(match => match[1]));
+  assert.deepEqual([...written].sort(), Object.keys(pages).sort());
+  for (const [name, contents] of Object.entries(pages)) assert.equal(pieces.filter(piece => piece.includes(writes(contents, name))).length, 1, name);
+  assert.match(pieces[0], /:if \(\[:len \[\/file find where name=\$target\]\] = 0\) do=\{ \/file copy \$source name=\$target;/);
+  for (const piece of pieces.slice(1)) assert.doesNotMatch(piece, /\/file copy/);
+  for (const piece of pieces.slice(1, -1)) assert.match(piece, /Run part 1 first; nothing changed/);
+  for (const piece of pieces.slice(0, -1)) assert.doesNotMatch(piece, /html-directory=\$target/);
+  const last = pieces.at(-1);
+  assert.doesNotMatch(last, /:local page /);
+  for (const check of ['Run the earlier parts first', 'Missing page', 'Missing copied file', 'Roll back with']) {
+    assert.ok(last.indexOf(check) >= 0 && last.indexOf(check) < last.indexOf('html-directory=$target'), check);
+  }
+  for (const name of Object.keys(pages)) assert.ok(last.includes(`"${name}"`), name);
+
+  for (const release of ['2026122', '20261221-1', '20261221AB', '../x', '', null]) await assert.rejects(buildRelease({ release, site }), String(release));
+  for (const maxBytes of [1000, 3000, 70000, 4096.5]) await assert.rejects(buildRelease({ release: '20261221', site, maxBytes }), String(maxBytes));
+  assert.match((await buildRelease({ release: '20261221b', site })).full, /"-pasofi-20261221b"/);
+});
+
+test('a release names its site and router, so one site never gets the other site’s pages', async () => {
+  const site = { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' };
+  for (const [incomplete, field] of [[undefined, 'siteLabel'], [{}, 'siteLabel'], [{ nasId: site.nasId }, 'siteLabel'], [{ siteLabel: site.siteLabel }, 'nasId'], [{ ...site, nasId: null }, 'nasId']]) {
+    await assert.rejects(buildRelease({ release: '20261221', site: incomplete }), new RegExp(`names this router's ${field}`));
+  }
+  const { full } = await buildRelease({ release: '20261221', site });
+  assert.match(full, /Lawfield Farm/); assert.doesNotMatch(full, /Kuwadzana/);
+  const dir = await mkdtemp(join(tmpdir(), 'pasofi-release-site-'));
+  try {
+    const cli = fileURLToPath(new URL('./build-install.mjs', import.meta.url)), out = join(dir, 'out'), config = join(dir, 'site.json');
+    const missing = spawnSync(process.execPath, [cli, '--release', '20261221', out], { encoding: 'utf8' });
+    assert.notEqual(missing.status, 0); assert.match(missing.stderr, /OUTPUT_DIRECTORY SITE_CONFIG\.json/);
+    await writeFile(config, JSON.stringify({ siteLabel: 'Lawfield Farm' }));
+    const unnamed = spawnSync(process.execPath, [cli, '--release', '20261221', out, config], { encoding: 'utf8' });
+    assert.notEqual(unnamed.status, 0); assert.match(unnamed.stderr, /nasId/);
+    await assert.rejects(stat(out));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('CLI release mode writes private, new installer files and never overwrites them', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pasofi-release-'));
+  try {
+    const config = join(dir, 'site.json'), out = join(dir, 'g0');
+    await writeFile(config, JSON.stringify({ siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' }));
+    const cli = fileURLToPath(new URL('./build-install.mjs', import.meta.url));
+    const run = () => spawnSync(process.execPath, [cli, '--release', '20261221', out, config], { encoding: 'utf8' });
+    const first = run();
+    assert.equal(first.status, 0, first.stderr);
+    const { full, pieces } = await buildRelease({ release: '20261221', site: JSON.parse(await readFile(config, 'utf8')) });
+    assert.equal(await readFile(join(out, 'pasofi-pages-20261221-full.rsc'), 'utf8'), full);
+    for (const [index, piece] of pieces.entries()) {
+      const name = `pasofi-pages-20261221-part${index + 1}-of-${pieces.length}${index === pieces.length - 1 ? '-switch' : ''}.rsc`;
+      assert.equal(await readFile(join(out, name), 'utf8'), piece, name);
+      assert.equal((await stat(join(out, name))).mode & 0o777, 0o600);
+    }
+    assert.notEqual(run().status, 0);
+    assert.equal(await readFile(join(out, 'pasofi-pages-20261221-full.rsc'), 'utf8'), full);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

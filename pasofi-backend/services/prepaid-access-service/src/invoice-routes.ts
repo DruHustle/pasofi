@@ -4,6 +4,7 @@ import type {Pool} from 'pg';
 import {InvoiceError,invoiceDeliveryDetails,invoiceDto,invoiceTokenHash} from './invoices.js';
 import {loadDeliveryKeys} from './delivery-crypto.js';
 import {renderInvoicePdf} from './invoice-pdf.js';
+import {bodyField,clientRateLimits,opaqueKey,siteRateLimit} from './client-rate-limits.js';
 
 type Staff={staffId:string;role:'admin'|'agent'|'support';siteIds:string[]};
 type StaffGuard=(request:FastifyRequest,reply:FastifyReply)=>Promise<Staff|null>;
@@ -45,8 +46,11 @@ async function sendPdf(reply:FastifyReply,row:Record<string,any>){
 }
 export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:(request:FastifyRequest)=>Promise<string|null>,staff:StaffGuard,originAllowed:(request:FastifyRequest)=>boolean){
  const unavailable=(reply:FastifyReply)=>reply.code(503).send({error:'invoices_unavailable'});
+ const limits=clientRateLimits(app,demo);
  for(const audience of ['customer','staff'] as const){
   const base=`/v1/${audience}/invoices`;
+  // Counted per customer or staff session, not per shared site address.
+  const limit=(max:number)=>audience==='staff'?limits.staff(max):limits.customer(max);
   async function principal(request:FastifyRequest,reply:FastifyReply){
    if(!pool){unavailable(reply);return null;}
    if(audience==='staff'){const actor=await staff(request,reply);return actor?{id:actor.staffId,where:staffScope,values:[actor.role==='admin',actor.staffId,actor.siteIds]}:null;}
@@ -71,7 +75,7 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
     const hasMore=result.rows.length>limit;return {invoices:result.rows.slice(0,limit).map(row => ({...invoiceDto(row), ...(row.pairing_id ? {pairingId:row.pairing_id} : {})})),hasMore,nextOffset:hasMore?offset+limit:null};
    }catch{return unavailable(reply);}
   });
-  app.post<{Params:{id:string}}>(`${base}/:id/resend`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+  app.post<{Params:{id:string}}>(`${base}/:id/resend`,{onRequest:limit(30)},async(request,reply)=>{
    reply.header('Cache-Control','no-store');
    if(!originAllowed(request))return reply.code(403).send({error:'origin_rejected'});
    try{
@@ -90,7 +94,7 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
     return reply.code(202).send({state:'queued'});
    }catch(error){return error instanceof InvoiceError?reply.code(409).send({error:error.code}):unavailable(reply);}
   });
-  for(const pdf of [false,true])app.get<{Params:{id:string}}>(`${base}/:id${pdf?'/pdf':''}`,{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+  for(const pdf of [false,true])app.get<{Params:{id:string}}>(`${base}/:id${pdf?'/pdf':''}`,{onRequest:limit(30)},async(request,reply)=>{
    try{
     const actor=await principal(request,reply);if(!actor)return;if(!uuid.test(request.params.id))return reply.code(404).send({error:'not_found'});
     const row=(await pool!.query(`SELECT i.*,d.channel,d.token_expires_at FROM paid_invoices i JOIN invoice_deliveries d ON d.invoice_id=i.id WHERE ${actor.where} AND i.id=$${actor.values.length+1}`,[...actor.values,request.params.id])).rows[0];
@@ -121,7 +125,9 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
  // Only a 256-bit, expiring, invoice-scoped token authorizes this anonymous
  // download. It is delivered in a fragment and submitted in a POST body, never
  // in an access-log URL, and grants no voucher/account/network capability.
- app.post<{Body:{token:string}}>('/v1/invoice-downloads',{config:{rateLimit:{max:10,timeWindow:'1 minute'}},schema:{body:{type:'object',additionalProperties:false,required:['token'],properties:{token:{type:'string',pattern:'^[A-Za-z0-9_-]{43}$'}}}}},async(request,reply)=>{
+ app.post<{Body:{token:string}}>('/v1/invoice-downloads',{
+  // Counted per download token; the address ceiling bounds one caller trying many.
+  preValidation:siteRateLimit(app,{max:10,ceiling:300,key:request=>opaqueKey('invoice-download',bodyField(request,'token'))}),schema:{body:{type:'object',additionalProperties:false,required:['token'],properties:{token:{type:'string',pattern:'^[A-Za-z0-9_-]{43}$'}}}}},async(request,reply)=>{
   if(!pool)return unavailable(reply);if(!originAllowed(request))return reply.code(403).send({error:'origin_rejected'});
   try{const row=(await pool.query(`SELECT i.number,i.pdf_bytes,i.snapshot FROM invoice_deliveries d JOIN paid_invoices i ON i.id=d.invoice_id
    WHERE d.download_token_hash=$1 AND d.channel='sms' AND d.token_expires_at>clock_timestamp()`,[invoiceTokenHash(request.body.token)])).rows[0];

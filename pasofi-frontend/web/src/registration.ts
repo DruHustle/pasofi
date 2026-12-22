@@ -62,9 +62,7 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
   if (!hotspotPortal && state && /^[A-Za-z0-9_-]{43}$/.test(state)) {
     // Staff and customer sign-ins allow 15 minutes; an older service still answers with 5.
     const expiresIn = flow.expiresIn === 900 ? flow.expiresIn : 300;
-    const staffTask = staff ? new URLSearchParams(location.search).get('staffTask') : null;
     sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({
-      ...(staffTask && /^[a-z]{1,12}$/.test(staffTask) ? {staffTask} : {}),
       staff, returnTo: staff ? staffEntry : destination(returnTo), expires: Date.now() + expiresIn * 1000,
     }));
   }

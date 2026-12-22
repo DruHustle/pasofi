@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {object, privateIpv4, hostname} from '../remote-access/validation.mjs';
 
 const run=promisify(execFile), here=dirname(fileURLToPath(import.meta.url));
+export const CA_DAYS=3650,LEAF_DAYS=730;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function validateRegistry(value) {
   object(value,['serverTunnelIp','nases'],'RADIUS registry');
@@ -59,18 +60,20 @@ export async function prepare(registry,target){
   // Signing keys stay in this private host directory. Containers mount only
   // the individual files they need, never the directory or CA private key.
   const openssl=async args=>{await run('openssl',args,{cwd:directory,timeout:30000,maxBuffer:65536});};
-  await openssl(['req','-x509','-newkey','rsa:2048','-nodes','-keyout','radius_ca_key','-out','radius_ca','-days','90','-subj','/CN=PamoFi private RADIUS transport']);
+  // The CA lives ten years and leaves two; rotate-transport.py renews leaves
+  // in place with this same CA key, so no container path or pin moves.
+  await openssl(['req','-x509','-newkey','rsa:2048','-nodes','-keyout','radius_ca_key','-out','radius_ca','-days',String(CA_DAYS),'-subj','/CN=PamoFi private RADIUS transport']);
   await chmod(join(directory,'radius_ca_key'),0o600);
   for(const kind of ['server','client']){
     await openssl(['req','-newkey','rsa:2048','-nodes','-keyout',`radius_${kind}_key`,'-out',`${kind}.csr`,'-subj',`/CN=${kind==='server'?'radius-api':'pamofi-freeradius'}`]);
     await put(`${kind}.ext`,kind==='server'?'subjectAltName=DNS:radius-api\nextendedKeyUsage=serverAuth\n':'extendedKeyUsage=clientAuth\n',0o600);
-    await openssl(['x509','-req','-in',`${kind}.csr`,'-CA','radius_ca','-CAkey','radius_ca_key','-CAcreateserial','-out',`radius_${kind}_cert`,'-days','90','-extfile',`${kind}.ext`]);
+    await openssl(['x509','-req','-in',`${kind}.csr`,'-CA','radius_ca','-CAkey','radius_ca_key','-CAcreateserial','-out',`radius_${kind}_cert`,'-days',String(LEAF_DAYS),'-extfile',`${kind}.ext`]);
     await chmod(join(directory,`radius_${kind}_key`),0o444);await chmod(join(directory,`radius_${kind}_cert`),0o444);
   }
   await chmod(join(directory,'radius_ca'),0o444);
   const certificate=new X509Certificate(await readFile(join(directory,'radius_client_cert')));
   await put('radius_client_fingerprint',certificate.fingerprint256.replaceAll(':','').toLowerCase()+'\n');
-  await put('review.json',JSON.stringify({status:'prepared-only',nases:registry.nases.map(n=>({nasId:n.nasId,clientName:n.clientName,tunnelAddress:n.routerTunnelIp})),bindAddress:registry.serverTunnelIp,certificateValidTo:certificate.validTo,privateSigningKeyMounted:false,checks:['Keep this host directory mode0700; mount each listed runtime file individually. NAS secrets and the CA signing key stay0600.','Internal certificates expire in90days. Arrange monitored expiry and an explicit certificate/fingerprint rotation before activation.','Inspect the actual Oracle WG interface/address and Docker DNAT source preservation. Never publish RADIUS on a public or wildcard host address.','Review NAS/site identities and HTTPS login hosts; apply the SQL through the network owner only. Registry entries remain disabled.','Provide the existing production network_runtime_url, internal_network_secret and internal_ca. No database or live NAS was changed.','Do not set PAMOFI_RADIUS_QUALIFIED or enable customer network until the controlled acceptance plan and runtime material have been reviewed.']},null,2)+'\n',0o600);
+  await put('review.json',JSON.stringify({status:'prepared-only',nases:registry.nases.map(n=>({nasId:n.nasId,clientName:n.clientName,tunnelAddress:n.routerTunnelIp})),bindAddress:registry.serverTunnelIp,certificateValidTo:certificate.validTo,privateSigningKeyMounted:false,checks:['Keep this host directory mode0700; mount each listed runtime file individually. NAS secrets and the CA signing key stay0600.','Leaf certificates expire in 730 days and the CA in 3650. Enable the daily RADIUS certificate check and rotate with rotate-transport.py (see CERTIFICATE_ROTATION.md) before the 30-day ensure-job refusal.','Inspect the actual Oracle WG interface/address and Docker DNAT source preservation. Never publish RADIUS on a public or wildcard host address.','Review NAS/site identities and HTTPS login hosts; apply the SQL through the network owner only. Registry entries remain disabled.','Provide the existing production network_runtime_url, internal_network_secret and internal_ca. No database or live NAS was changed.','Do not set PAMOFI_RADIUS_QUALIFIED or enable customer network until the controlled acceptance plan and runtime material have been reviewed.']},null,2)+'\n',0o600);
   return directory;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

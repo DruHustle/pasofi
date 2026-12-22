@@ -76,11 +76,11 @@ for (const width of [320, 390, 430, 1280]) {
       expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
     }
     if (width === 390) {
-      const topUp = await page.getByRole('button', { name: 'Buy more data', exact: true }).boundingBox();
+      const topUp = await page.getByRole('button', { name: 'Connect to a hotspot', exact: true }).boundingBox();
       const bottomNavigation = await nav.boundingBox();
       expect(topUp).not.toBeNull(); expect(bottomNavigation).not.toBeNull();
       expect(topUp!.y).toBeGreaterThanOrEqual(0);
-      expect(topUp!.y + topUp!.height, 'Top-up must be available without scrolling past the first phone viewport').toBeLessThanOrEqual(bottomNavigation!.y);
+      expect(topUp!.y + topUp!.height, 'The next step must be available without scrolling past the first phone viewport').toBeLessThanOrEqual(bottomNavigation!.y);
     }
     await noOverflow(page);
     await page.screenshot({ path: testInfo.outputPath(`home-${width}.png`), fullPage: width > 600 });
@@ -184,7 +184,7 @@ test('fixed cards put the exact validity above the allowance and keep its unit w
 test('a one-day bundle reads as one day in the cash purchase summary', async ({ page }) => {
   await fixture(page, { guest: true }); await page.goto('/#bundles');
   await page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pay an agent in cash' })).toBeVisible();
   await expect(page.getByText('1 day after connection', { exact: true })).toBeVisible();
   await expect(page.getByText(/\b1 days\b/)).toHaveCount(0);
 });
@@ -193,13 +193,13 @@ test('guest cash purchase creates an account only after explicit receipt pairing
   const state = await fixture(page, { guest: true });
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/#bundles');
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Receive a private agent receipt' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pay an agent in cash' })).toBeVisible();
   expect(state.sessionCreates).toBe(0); expect(state.mutations).toEqual([]);
   await expect(page.getByRole('textbox', { name: /email|password/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(state.sessionCreates).toBe(1); expect(state.pairings).toBe(1);
-  await expect(page.getByText(/Waiting for your receipt/)).toBeVisible();
+  await expect(page.getByText(/Waiting for the agent/)).toBeVisible();
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
   const checkoutUrl = page.url(), mutationsBeforeSkip = [...state.mutations];
   const skipLink = page.getByRole('link', { name: 'Skip to main content', exact: true });
@@ -271,9 +271,9 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await voucher.fill('test-acde 2345-6789');
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
-  await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   expect(state.sessionCreates).toBe(1); expect(state.redemptions).toBe(1);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
 });
@@ -285,7 +285,7 @@ test('dashboard shows bundle validity independently of a shorter pending connect
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await expect(page.getByTestId('usage-bundle-time')).toContainText(/18h|18 h|18 hours/);
   await expect(page.getByTestId('usage-connection-status')).not.toHaveText(/^Connected/);
-  await expect(page.getByText('Sign-in pending · not confirmed connected', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
   await noOverflow(page); await page.screenshot({ path: testInfo.outputPath('dashboard-pending-390.png'), fullPage: true });
 });
 
@@ -296,7 +296,7 @@ test('offline dashboard retains its confirmed balance and visibly withdraws conn
   await context.setOffline(true);
   await expect(page.getByText('Offline · showing the last confirmed balance', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  await expect(page.getByText('Connection status not verified', { exact: true })).toBeVisible();
+  await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-connection-status')).not.toHaveText(/^Connected/);
 });
 
@@ -342,9 +342,9 @@ test('confirmed voucher redemption survives a failed bundle read and a read-only
   await page.getByLabel('Voucher code', { exact: true }).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
-  await expect(page.getByText('Voucher redeemed. Your bundle is queued;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
-  await expect(page.getByText('Queued · not connected', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);
   expect(state.redemptions).toBe(1);
 });
@@ -374,8 +374,8 @@ test('a cancelled cash reference cannot overwrite a replacement when its status 
   await json(oldPoll!, { status: 'cancelled' });
   await (await delivered).finished();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  await expect(page.getByText(/Waiting for your receipt/)).toBeVisible();
-  await expect(page.getByLabel('Cash bundle')).toBeDisabled();
+  await expect(page.getByText(/Waiting for the agent/)).toBeVisible();
+  await expect(page.getByLabel('Cash bundle')).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.endsWith(':receipt-pairing')))).toBe(true);
   expect(created).toBe(2);
 });

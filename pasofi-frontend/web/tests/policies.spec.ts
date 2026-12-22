@@ -76,7 +76,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).toBe(saved);
   await expect(page).toHaveURL(/#receipt\?bundle=flex$/);
   await notice.locator(':scope > summary').click();
-  await page.getByRole('button', { name: 'Retry private pairing', exact: false }).click();
+  await page.getByRole('button', { name: 'Get my code again', exact: false }).click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
@@ -94,6 +94,20 @@ test('help retains a local policy and complaint route when help articles fail', 
   await notice.getByText('Your requests and complaints', { exact: true }).click();
   await expect(notice.getByText('Requests are reviewed manually', { exact: false })).toBeVisible();
   await expect(notice.getByRole('link', { name: '+263 715 092 221', exact: true })).toHaveAttribute('href', 'tel:+263715092221');
+});
+
+test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page }) => {
+  await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
+  await page.goto('/#help');
+  await expect(page.getByText('Policy and iPhone Wi-Fi answers are available below.', { exact: true })).toBeVisible();
+  const faq = page.locator('.pf-faq');
+  await page.getByLabel('Find a quick answer').fill('private relay');
+  await faq.getByText('Connect now does not open on my iPhone, or it mentions iCloud Private Relay. What do I do?', { exact: true }).click();
+  await expect(faq.getByText('Turn off Private Relay for PasoFi: open Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking', { exact: false })).toBeVisible();
+  await expect(faq.getByText('tap Use Without Private Relay, which does the same', { exact: false })).toBeVisible();
+  await page.getByLabel('Find a quick answer').fill('forget');
+  await faq.getByText('My welcome time ended and my iPhone says it is not connected. What do I do?', { exact: true }).click();
+  await expect(faq.getByText('tap Forget This Network, then join PasoFi again', { exact: false })).toBeVisible();
 });
 
 test('frontend policy answers supersede older API copy and searches stay local', async ({ page }) => {
