@@ -2,7 +2,12 @@ package onesa.pasofi;
 
 import android.util.Base64;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.pm.verify.domain.DomainVerificationManager;
+import android.content.pm.verify.domain.DomainVerificationUserState;
 import android.net.Uri;
+import android.os.Build;
 import android.webkit.WebView;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -182,6 +187,33 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
                 }
             });
         }
+    }
+
+    /** Tells sign-in whether its web return would open this app or stay in the browser. */
+    @PluginMethod
+    public void signInReturn(PluginCall call) {
+        final String requestId = call.getString("requestId");
+        if (call.getData().length() != 1 || !CustomerApiPolicy.validUuid(requestId)) { reject(call, "native_request_rejected"); return; }
+        boolean verified = false;
+        try { verified = opensSignInReturn(CustomerApiPolicy.signInReturnUrl(origin)); }
+        catch (Exception ignored) { /* An unknown state uses the app's own return address. */ }
+        JSObject result = new JSObject(); result.put("requestId", requestId); result.put("verified", verified);
+        call.resolve(result);
+    }
+
+    private boolean opensSignInReturn(String address) throws Exception {
+        if (address == null) return false;
+        final Uri link = Uri.parse(address);
+        final String app = getContext().getPackageName();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            DomainVerificationManager manager = getContext().getSystemService(DomainVerificationManager.class);
+            DomainVerificationUserState links = manager == null ? null : manager.getDomainVerificationUserState(app);
+            Integer host = links == null || !links.isLinkHandlingAllowed() ? null : links.getHostToStateMap().get(link.getHost());
+            return host != null && host != DomainVerificationUserState.DOMAIN_STATE_NONE;
+        }
+        Intent open = new Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo target = getContext().getPackageManager().resolveActivity(open, PackageManager.MATCH_DEFAULT_ONLY);
+        return target != null && target.activityInfo != null && app.equals(target.activityInfo.packageName);
     }
 
     @PluginMethod

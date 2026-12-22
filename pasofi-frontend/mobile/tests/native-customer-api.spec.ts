@@ -64,11 +64,12 @@ async function afterLaunchReads<T>(records: T[], path: (record: T) => string | u
 const requestPath = (request: NativeRequest) => request.path;
 const callPath = (call: { method: string; options: Record<string, unknown> }) => call.method === 'request' ? String(call.options.path) : undefined;
 async function nativeBridge(page: Page, handler: (request: NativeRequest) => NativeReply | NativeFailure | Promise<NativeReply | NativeFailure>,
-  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; authenticate?: NativeAuthentication; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
+  options: { platform?: 'ios' | 'android'; availability?: Record<string, unknown>; absent?: boolean; handoffPending?: boolean; launchUrlFailure?: boolean; signInReturnVerified?: boolean; authenticate?: NativeAuthentication; openDirections?: (url: string) => Promise<void>; writeClipboard?: (value: string) => Promise<void>; cancel?: (requestId: string) => void } = {}) {
   const calls: { method: string; options: Record<string, unknown> }[] = [];
   await page.exposeFunction('__syntheticCustomerApi', async (method: string, input: Record<string, unknown>) => {
     calls.push({ method, options: input });
     if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1, ...options.availability };
+    if (method === 'signInReturn' && options.signInReturnVerified !== undefined) return { requestId: input.requestId, verified: options.signInReturnVerified };
     if (method === 'openSignIn') return { requestId: input.requestId, opened: true };
     if (method === 'authenticate' && options.authenticate) {
       const result = await options.authenticate(String(input.authorizationUrl), input.browserMode);
@@ -97,7 +98,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     };
     runtime.CapacitorCustomPlatform = { name: platform };
     runtime.Capacitor = {
-      PluginHeaders: absent ? [] : [{ name: 'PasoFiCustomerApi', methods: [...['availability', 'request', 'cancel', 'openSignIn', 'authenticate', 'accountHandoffReturnState', 'acknowledgeAccountHandoffReturn', 'removeListener'].map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
+      PluginHeaders: absent ? [] : [{ name: 'PasoFiCustomerApi', methods: [...['availability', 'request', 'cancel', 'openSignIn', 'signInReturn', 'authenticate', 'accountHandoffReturnState', 'acknowledgeAccountHandoffReturn', 'removeListener'].map(name => ({ name, rtype: 'promise' })), { name: 'addListener', rtype: 'callback' }] }],
       nativeCallback: (plugin: string, method: string, options: Record<string, unknown>, callback: (event: object)=>void) => {
         // Match Capacitor's multiple subscriptions and per-handle removal.
         // StrictMode can overlap asynchronous mount/unmount registrations;
@@ -326,6 +327,36 @@ test('iOS offers an explicit verified system-browser retry after cancellation wi
   expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).not.toBeNull();
   expect(calls.filter(call => callPath(call) === '/api/onesa/native-session')).toHaveLength(0);
 });
+
+// The service offers the web return to every install. Android opens it in this
+// app only once the site names the installed package, so it must be checked.
+for (const [state, verified, redirect] of [
+  ['verified for the site', true, verifiedCallback],
+  ['not verified for the site', false, 'com.onesa.pasofi.identity://login/callback'],
+  ['without a verification answer', undefined, 'com.onesa.pasofi.identity://login/callback'],
+] as const) {
+  test(`Android ${state} signs in with a return that opens the app`, async ({ page, configuredBaseURL }) => {
+    const issuer = 'https://id.pasofi.test/', starts: URL[] = [];
+    await page.route(issuer + '.well-known/openid-configuration', route => route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { issuer, authorization_endpoint: issuer + 'authorize', token_endpoint: issuer + 'token', jwks_uri: issuer + 'keys',
+        response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] },
+    }));
+    await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
+      : request.path === '/api/onesa/availability' ? reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: null, android: 'pasofi_android_test_client', verifiedCallback } })
+      : reply({ error: 'not_authenticated' }, 401), {
+      platform: 'android', signInReturnVerified: verified,
+      authenticate: async url => { starts.push(new URL(url)); return 'https://unrelated.example.test/'; },
+    });
+    await page.goto(configuredBaseURL);
+    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'Sign in', exact: true }).getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect.poll(() => starts.length).toBe(1);
+    expect(starts[0].searchParams.get('redirect_uri')).toBe(redirect);
+    expect(starts[0].searchParams.get('code_challenge_method')).toBe('S256');
+  });
+}
 
 for (const platform of ['ios', 'android'] as const) {
   test(`${platform} managed browser callback returns to protected history and the verified account email`, async ({page,configuredBaseURL})=>{
