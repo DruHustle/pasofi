@@ -38,7 +38,7 @@ function assertSessionRevision(revision: number) {
 // one. It is optional, and is dropped whenever this browser's account changes.
 const renewalKey = 'pamofi.guestSessionRenewedAt', renewalInterval = 86_400_000;
 let renewal: AbortController | null = null;
-function cancelRenewal() { renewal?.abort(); renewal = null; }
+export function cancelRenewal() { renewal?.abort(); renewal = null; }
 function markSessionRenewed() { try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* Renewal is optional. */ } }
 function renewGuestSession() {
   if (renewal) return;

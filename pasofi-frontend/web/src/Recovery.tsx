@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, hotspotPortal } from './api';
-import { announceSessionChange, clearSessionSecrets, currentSession, signOutCustomer } from './session';
+import { announceSessionChange, cancelRenewal, clearSessionSecrets, currentSession, signOutCustomer } from './session';
 import type { LogoutResponse } from './onesa-browser-logout';
 import { OffsiteText, offsiteLink } from './offsite-link';
 
@@ -131,6 +131,8 @@ export default function Recovery({ close, recovered }: { close: () => void; reco
     if (!/^[A-Za-z0-9_-]{14}$/.test(reference) || !/^[A-Za-z0-9_-]{43}$/.test(key)) { setError('Enter the complete account reference and recovery key you saved.'); return; }
     setBusy(true); setError('');
     try {
+      // A late guest renewal must not replace the recovered account's session.
+      cancelRenewal();
       const result = await api<{ customerId: string }>('/api/recovery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountReference: reference, recoveryKey: key }) });
       let verified: string;
       try { verified = await currentSession(); }

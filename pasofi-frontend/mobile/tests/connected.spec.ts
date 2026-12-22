@@ -172,7 +172,7 @@ for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
   });
 }
 
-for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled']){
+for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled','failed']){
   test(`${platform} payment sheet ${outcome} preserves server-only fulfillment and memory-only client secret`,async({page,configuredBaseURL})=>{
     const siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',orderId='ffffffff-ffff-4fff-8fff-ffffffffffff';
     const order={id:orderId,bundle_id:'flex',price_minor:100,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString()};
@@ -223,8 +223,9 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     await expect(confirming).toBeVisible();await expect(confirming).toBeDisabled();
     await expect(page.getByText('Checking the configured PasoFi service…',{exact:true})).toHaveCount(0);
     await page.evaluate(()=>(window as any).finishPaymentSheet());
-    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
-    if(outcome==='completed')await expect.poll(()=>verifiedStatusCalls).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
+    if(outcome==='failed')await expect(page.getByText('Checking payment',{exact:true})).toBeVisible();
+    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':outcome==='failed'?'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+    if(outcome!=='cancelled')await expect.poll(()=>verifiedStatusCalls,{timeout:10_000}).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
     await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
     const calls=await page.evaluate(()=>(window as any).paymentBridgeCalls) as {method:string;keys:string[]}[];
