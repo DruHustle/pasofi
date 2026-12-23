@@ -110,6 +110,18 @@ test('an ended staff session offers a sign-in button instead of only a message',
   await expect(page.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 });
 
+test('refreshing staff access after the sign-in ended explains it and keeps the open section', async ({ page }) => {
+  let ended = false;
+  await agentPage(page, (route, path) => ended && path === '/api/staff/session' ? answer(route, { error: 'not_authenticated' }, 401) : false);
+  await openAgentSection(page, 'Cash shifts');
+  await expect(page.getByRole('button', { name: 'Refresh shifts' })).toBeEnabled();
+  ended = true;
+  await page.getByRole('button', { name: 'Refresh staff access' }).click();
+  await expect(page.getByRole('alert')).toContainText('Your staff sign-in has ended');
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Refresh shifts' })).toBeVisible();
+});
+
 test('closing a shift prefills the note only for a matching count and still needs the count confirmed', async ({ page }) => {
   let body: unknown, reads = 0, failReads = false;
   await agentPage(page, async (route, path, method) => {
