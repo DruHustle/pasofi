@@ -42,6 +42,9 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
         setMessage('Your staff access could not be checked just now. Your work is still here; try again in a moment.');
         return;
       }
+      // An ended sign-in explains itself and keeps the open section and form,
+      // whether a page or "Refresh staff access" noticed it first.
+      if (staff && error instanceof ApiError && error.status === 401) { setReauthenticate('session'); return; }
       setStaff(null);
       if (error instanceof ApiError && error.status === 401) setStep(capabilities?.demo && new URLSearchParams(location.hash.split('?')[1] ?? '').get('apply') === '1' ? 'register' : 'login');
       else { setStep('unavailable'); setMessage(messageFor(error)); }
