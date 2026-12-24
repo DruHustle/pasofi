@@ -3,8 +3,9 @@
 # reviewed checkout as the operator account that installed the other jobs:
 #   bash 'pasofi-backend/local-tools/manual deployment/onesa/install-site-health.sh'
 # Every three minutes: K0 (site01) and G0 (site02) WireGuard handshake age and
-# ping, both sites' RADIUS containers and ensure timers, and the read-only
-# queue checker. Daily: RADIUS transport certificate expiry. Failures use the
+# ping, both sites' RADIUS containers and ensure timers, remote router access
+# (only where the owner tunnel guard is installed), and the read-only queue
+# checker. It also makes that guard wait for Tailscale when it starts. Daily: RADIUS transport certificate expiry. Failures use the
 # installed PasoFi alert unit, which sends at most one alert per unit per 6 h.
 # Re-running is safe: it replaces only files it installed, never edits
 # /etc/pasofi/site-health.env after creating it, and refuses foreign files.
@@ -22,7 +23,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/pasofi-site-health.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 die() { printf 'install-site-health: %s\n' "$*" >&2; exit 1; }
 
-for source in "$here/site-health-check.sh" "$here/site-health.env.example" "$checker_source"; do
+for source in "$here/site-health-check.sh" "$here/site-health.env.example" "$here/owner-hub-wait-for-tailscale.conf" "$checker_source"; do
     [[ -f "$source" ]] || die "Run from a complete checkout; missing $source"
 done
 if [[ -f "$units/pasofi-alert@.service" ]]; then
@@ -84,6 +85,7 @@ WantedBy=timers.target
 EOF
 sed "s#^PASOFI_NODE=.*#PASOFI_NODE=$node#" "$here/site-health.env.example" >"$tmp/site-health.env"
 bash -n "$tmp/pasofi-site-health"
+cp "$here/owner-hub-wait-for-tailscale.conf" "$tmp/"
 
 # name source destination mode
 targets=(
@@ -94,6 +96,12 @@ targets=(
     "unit|$tmp/pasofi-site-health@.timer|$units/pasofi-site-health@.timer|0644"
     "unit|$tmp/pasofi-radius-cert-expiry.timer|$units/pasofi-radius-cert-expiry.timer|0644"
 )
+guard_unit="$units/pasofi-owner-hub-guard.service"
+guard=0
+if [[ -f "$guard_unit" ]]; then
+    guard=1
+    targets+=("unit|$tmp/owner-hub-wait-for-tailscale.conf|$guard_unit.d/30-wait-for-tailscale.conf|0644")
+fi
 # Refuse before writing anything if a path belongs to someone else.
 if [[ -e "$lib" || -L "$lib" ]] && ! grep -qxF "$marker" "$lib/.managed-by-install-site-health" 2>/dev/null; then
     die "Existing $lib was not installed by this script; refusing overwrite."
@@ -108,6 +116,7 @@ done
 
 changed_units=0
 sudo -n install -d -o root -g root -m 0755 "$lib"
+(( ! guard )) || sudo -n install -d -o root -g root -m 0755 "$guard_unit.d"
 for entry in "${targets[@]}"; do
     IFS='|' read -r kind source destination mode <<<"$entry"
     if [[ -f "$destination" ]] && cmp -s "$source" "$destination"; then
@@ -128,7 +137,8 @@ fi
 sudo -n systemd-analyze verify "$units/pasofi-site-health@.service" "$units/pasofi-site-health@.timer" "$units/pasofi-radius-cert-expiry.timer"
 if (( changed_units )); then sudo -n systemctl daemon-reload </dev/null; fi
 instances=(site01 site02)
-(( queues )) && instances+=(queues)
+(( ! guard )) || instances+=(router-access)
+(( ! queues )) || instances+=(queues)
 for instance in "${instances[@]}"; do
     sudo -n systemctl enable --now "pasofi-site-health@$instance.timer" </dev/null
 done

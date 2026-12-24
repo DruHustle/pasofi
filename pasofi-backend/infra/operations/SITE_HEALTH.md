@@ -1,6 +1,6 @@
 # Site health alerts
 
-`local-tools/manual deployment/onesa/install-site-health.sh` installs four
+`local-tools/manual deployment/onesa/install-site-health.sh` installs five
 checks on the Onesa backend VM. Each is a `pasofi-site-health@<check>.service`
 oneshot whose failure starts the existing alert unit (`pasofi-alert@` on new
 installations, `pamofi-alert@` on hosts migrated from the old name). The alert
@@ -11,10 +11,15 @@ produces at most four messages a day, and each check alerts on its own.
 | --- | --- | --- |
 | `site01` (K0 Kuwadzana) | 3 min | `pfi-site01` peer `10.77.254.2` has no handshake within 180 s; no ping reply; `pamofi-production-radius-1` not running or `pamofi-production-radius-api-1` not healthy; `pamofi-radius-ensure.timer` inactive |
 | `site02` (G0 Goromonzi) | 3 min | `pfi-site02` peer `10.77.254.5`, same rules; `pasofi-radius-site02-radius-site02-1`, `pasofi-radius-site02-radius-api-site02-1`; `pasofi-radius-site02-ensure.timer` |
+| `router-access` | 3 min | Remote router access stopped: `pasofi-owner-hub-guard`, `wg-quick@pfi-owner-hub` or either controller-egress service inactive; `pfi-owner-hub` down; the K0 or G0 controller firewall rules missing; or a site is online but its owner tunnel (K0 `10.78.254.4`, K1 `10.78.254.5`, G0 `10.78.254.2`) has no handshake within 180 s |
 | `queues` | 3 min | `check.mjs --queues` reports any problem: grants `uncertain` for more than 15 min, pending/active grants without accounting for 5 min, unresolved `payment_reviews`, enabled NAS without a RouterOS reconciler entry, dead/delayed outbox, unknown payments, paid-but-unfulfilled orders, SMS/invoice failures, unavailable routers, unhealthy services, public HTTPS or signing-key drift |
 | `radius-certs` | daily 06:15 UTC | a RADIUS transport certificate mounted into any of the four RADIUS containers expires within 45 days |
 
-Site and queue checks alert only after **two consecutive** failed runs (about
+`router-access` is installed only on a host that has the owner tunnel guard. It
+skips a site that is offline, because `site01`/`site02` already report that.
+Until K0 is online, its silent owner tunnels therefore raise no second alert.
+
+Site, router-access and queue checks alert only after **two consecutive** failed runs (about
 six minutes), so a short Starlink drop does not page anyone; the first failure
 is logged as `failure 1 of 2`. The certificate check alerts on the first run.
 The `site01` peer is chosen by its allowed IP, because `pfi-site01` also holds
@@ -30,7 +35,7 @@ an optional host copy of `routers.json`, and the ping switch.
 ## Install (owner, on the VM)
 
 Requires the alert unit from `install-alerts.sh` and Node.js 20+ on the host
-for the queue check (without Node the other three are installed and the queue
+for the queue check (without Node the other checks are installed and the queue
 timer is left disabled, with a message).
 
 ```sh
@@ -52,6 +57,29 @@ Expected on the first run, until the matching work is done:
   [ROUTER_CONTROL.md](../production/ROUTER_CONTROL.md)). Fix that before
   opening G0 to the public: without it, G0 cannot fence a credential or
   confirm a customer has left, and its grants end up `uncertain`.
+
+## Remote access after automatic updates
+
+Ubuntu's automatic updates restart `tailscaled` when a shared library changes,
+and that restarts the owner tunnel guard with it. The guard checks once that
+Tailscale is `Running`, but systemd counts `tailscaled` as started slightly
+earlier. On 24 December 2026 (06:16 UTC) the guard lost that race, so the owner
+tunnel and both controller-egress services stayed down until started by hand.
+
+The installer adds `30-wait-for-tailscale.conf` to the guard: it waits up to
+five minutes for `tailscale wait` before the unchanged checks run. It does not
+restart the guard. If `router-access` still alerts, read why, then start the
+units in this order (nothing else needs to change):
+
+```sh
+journalctl -u pasofi-owner-hub-guard -u wg-quick@pfi-owner-hub -n 40 --no-pager
+sudo systemctl start wg-quick@pfi-owner-hub.service
+sudo systemctl start onesa-pasofi-k0-controller-egress.service
+sudo systemctl start onesa-pasofi-g0-controller-egress.service
+```
+
+Customers keep their service while this is down: the site tunnels and RADIUS
+do not use it. Router administration and PasoFi's control of the routers do.
 
 ## Prove an alert reaches the mailbox
 
