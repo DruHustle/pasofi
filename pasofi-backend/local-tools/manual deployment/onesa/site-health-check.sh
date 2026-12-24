@@ -3,6 +3,9 @@
 # Read-only PasoFi site checks for the Onesa backend VM. Modes:
 #   site01 | site02   WireGuard handshake age and ping for the site's router
 #                     peer, both RADIUS containers and the RADIUS ensure timer
+#   router-access     the owner tunnel hub, its guard and both router-control
+#                     services on this host, and a live owner tunnel to every
+#                     router whose site is online
 #   queues            infra/operations/check.mjs --queues (stuck grants, payment
 #                     reviews, NAS without router control, services, HTTPS)
 #   radius-certs      expiry of the transport certificates mounted into the
@@ -64,6 +67,53 @@ check_site() { # interface peer ensure-timer container...
     if [[ -n "$timer" ]]; then
         systemctl is-active --quiet "$timer" || fail "$timer is not active, so stopped RADIUS containers are not recovered"
     fi
+}
+
+handshake_age() { # interface peer; prints seconds, or nothing without a handshake
+    local key handshake
+    key=$(wg show "$1" allowed-ips 2>/dev/null | awk -v want="$2/32" '{for(i=2;i<=NF;i++) if($i==want) print $1}') || return 0
+    [[ -n "$key" ]] || return 0
+    handshake=$(wg show "$1" latest-handshakes 2>/dev/null | awk -v key="$key" '$1==key {print $2}') || return 0
+    [[ "$handshake" =~ ^[1-9][0-9]*$ ]] || return 0
+    echo $(( $(date +%s) - handshake ))
+}
+
+check_owner_tunnels() { # name site-interface site-peer owner-peer...
+    local name=$1 site_age age peer hub=$owner_interface
+    site_age=$(handshake_age "$2" "$3")
+    # An offline site already alerts on its own; do not report it twice.
+    [[ -n "$site_age" ]] && (( site_age <= max_age )) || return 0
+    shift 3
+    for peer in "$@"; do
+        age=$(handshake_age "$hub" "$peer")
+        if [[ -z "$age" ]]; then
+            fail "$name is online but its owner tunnel $peer has no handshake"
+        elif (( age > max_age )); then
+            fail "$name is online but its owner tunnel $peer was last seen ${age}s ago (limit ${max_age}s)"
+        fi
+    done
+}
+
+check_router_access() {
+    local unit rules tag
+    for unit in pasofi-owner-hub-guard.service "wg-quick@$owner_interface.service" \
+        onesa-pasofi-k0-controller-egress.service onesa-pasofi-g0-controller-egress.service; do
+        systemctl is-active --quiet "$unit" || fail "$unit is not active"
+    done
+    # These services stay "active" after they finish, so check what they set up.
+    # The guard can also close the tunnel by taking the link down.
+    if [[ -z "$(ip -o link show dev "$owner_interface" up 2>/dev/null)" ]]; then
+        fail "$owner_interface is not up"
+        return
+    fi
+    rules=$(nft list table inet pfi_owner_hub 2>/dev/null) || rules=''
+    for tag in pasofi-k0-controller-egress pasofi-g0-controller-egress; do
+        [[ "$rules" == *"comment \"$tag\""* ]] || fail "$tag firewall rules are missing"
+    done
+    check_owner_tunnels Kuwadzana "${PASOFI_SITE01_INTERFACE:-pfi-site01}" "${PASOFI_SITE01_PEER:-10.77.254.2}" \
+        ${PASOFI_SITE01_OWNER_PEERS:-10.78.254.4 10.78.254.5}
+    check_owner_tunnels Goromonzi "${PASOFI_SITE02_INTERFACE:-pfi-site02}" "${PASOFI_SITE02_PEER:-10.77.254.5}" \
+        ${PASOFI_SITE02_OWNER_PEERS:-10.78.254.2}
 }
 
 check_queues() {
@@ -144,6 +194,7 @@ max_age=$(positive PASOFI_HANDSHAKE_MAX_AGE_SECONDS "${PASOFI_HANDSHAKE_MAX_AGE_
 uncertain_minutes=$(positive PASOFI_UNCERTAIN_GRANT_MINUTES "${PASOFI_UNCERTAIN_GRANT_MINUTES:-}" 15)
 accounting_minutes=$(positive PASOFI_STALE_ACCOUNTING_MINUTES "${PASOFI_STALE_ACCOUNTING_MINUTES:-}" 5)
 warn_days=$(positive PASOFI_RADIUS_CERT_WARN_DAYS "${PASOFI_RADIUS_CERT_WARN_DAYS:-}" 45)
+owner_interface=${PASOFI_OWNER_INTERFACE:-pfi-owner-hub}
 case "$mode" in
     site01)
         check_site "${PASOFI_SITE01_INTERFACE:-pfi-site01}" "${PASOFI_SITE01_PEER:-10.77.254.2}" "${PASOFI_SITE01_ENSURE_TIMER-pamofi-radius-ensure.timer}" \
@@ -153,6 +204,9 @@ case "$mode" in
         check_site "${PASOFI_SITE02_INTERFACE:-pfi-site02}" "${PASOFI_SITE02_PEER:-10.77.254.5}" "${PASOFI_SITE02_ENSURE_TIMER-pasofi-radius-site02-ensure.timer}" \
             pasofi-radius-site02-radius-site02-1 pasofi-radius-site02-radius-api-site02-1
         finish "$site_failures" ;;
+    router-access)
+        check_router_access
+        finish "$site_failures" ;;
     queues)
         check_queues
         finish "$queue_failures" ;;
@@ -160,6 +214,6 @@ case "$mode" in
         check_certificates
         finish 1 ;;
     *)
-        echo 'Usage: pasofi-site-health site01|site02|queues|radius-certs' >&2
+        echo 'Usage: pasofi-site-health site01|site02|router-access|queues|radius-certs' >&2
         exit 2 ;;
 esac

@@ -22,10 +22,14 @@ STUBS = {
                'case "$3" in *Mounts*) f="$FAKE/docker/$name.mounts";; *) f="$FAKE/docker/$name.state";; esac\n'
                '[ -f "$f" ] || exit 1\ncat "$f"\n'),
     'systemctl': '#!/bin/sh\n[ "$1" = is-active ] || exit 9\n[ -f "$FAKE/active/$3" ]\n',
+    'ip': '#!/bin/sh\n[ -f "$FAKE/link/$5" ] || exit 1\ncat "$FAKE/link/$5"\n',
+    'nft': '#!/bin/sh\n[ -f "$FAKE/nft" ] || exit 1\ncat "$FAKE/nft"\n',
     'timeout': '#!/bin/sh\nshift\nexec "$@"\n',
     'fake-node': '#!/bin/sh\necho "$@" >"$FAKE/node-args"\ncat "$FAKE/node-output"\nexit "$(cat "$FAKE/node-status")"\n',
 }
 SITE01 = ('pamofi-production-radius-1', 'pamofi-production-radius-api-1')
+ROUTER_ACCESS = ('pasofi-owner-hub-guard.service', 'wg-quick@pfi-owner-hub.service',
+                 'onesa-pasofi-k0-controller-egress.service', 'onesa-pasofi-g0-controller-egress.service')
 SITE02 = ('pasofi-radius-site02-radius-site02-1', 'pasofi-radius-site02-radius-api-site02-1')
 
 
@@ -34,7 +38,7 @@ class SiteHealth(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix='pasofi-site-health-'))
         self.fake = self.root / 'fake'
         self.bin = self.root / 'bin'
-        for folder in ('wg', 'docker', 'active', 'certs'):
+        for folder in ('wg', 'docker', 'active', 'certs', 'link'):
             (self.fake / folder).mkdir(parents=True)
         self.bin.mkdir()
         for name, body in STUBS.items():
@@ -51,12 +55,24 @@ class SiteHealth(unittest.TestCase):
             self.state(name, 'running healthy' if 'api' in name else 'running none')
         for timer in ('pamofi-radius-ensure.timer', 'pasofi-radius-site02-ensure.timer'):
             (self.fake / 'active' / timer).write_text('')
+        for unit in ROUTER_ACCESS:
+            (self.fake / 'active' / unit).write_text('')
+        (self.fake / 'link' / 'pfi-owner-hub').write_text('7: pfi-owner-hub: <POINTOPOINT,NOARP,UP,LOWER_UP>\n')
+        (self.fake / 'nft').write_text('accept comment "pasofi-k0-controller-egress"\naccept comment "pasofi-g0-controller-egress"\n')
+        (self.fake / 'wg' / 'pfi-owner-hub.allowed-ips').write_text(
+            'OWNERG0=\t10.78.254.2/32\nOWNERK1=\t10.78.254.5/32\nOWNERK0=\t10.78.254.4/32\n')
+        self.owner_handshakes(OWNERG0=20, OWNERK1=80, OWNERK0=60)
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def state(self, name, value):
         (self.fake / 'docker' / f'{name}.state').write_text(value + '\n')
+
+    def owner_handshakes(self, **ages):
+        now = int(time.time())
+        (self.fake / 'wg' / 'pfi-owner-hub.latest-handshakes').write_text(
+            ''.join(f'{key}=\t{0 if age is None else now - age}\n' for key, age in ages.items()))
 
     def run_check(self, mode, **extra):
         env = {'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE': str(self.fake),
@@ -101,6 +117,38 @@ class SiteHealth(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
                 self.assertNotIn('KEYG0', result.stdout + result.stderr)
+
+    def test_router_access_passes_and_names_each_failure(self):
+        healthy = self.run_check('router-access')
+        self.assertEqual(healthy.returncode, 0, healthy.stderr)
+        self.assertIn('PasoFi router-access checks passed.', healthy.stdout)
+        cases = {f'{unit} is not active': (lambda unit=unit: (self.fake / 'active' / unit).unlink()) for unit in ROUTER_ACCESS}
+        cases.update({
+            'pfi-owner-hub is not up': lambda: (self.fake / 'link' / 'pfi-owner-hub').write_text(''),
+            'pasofi-k0-controller-egress firewall rules are missing': lambda: (self.fake / 'nft').write_text('comment "pasofi-g0-controller-egress"\n'),
+            'pasofi-g0-controller-egress firewall rules are missing': lambda: (self.fake / 'nft').unlink(),
+            'Goromonzi is online but its owner tunnel 10.78.254.2 was last seen': lambda: self.owner_handshakes(OWNERG0=900, OWNERK1=80, OWNERK0=60),
+            'Kuwadzana is online but its owner tunnel 10.78.254.5 has no handshake': lambda: self.owner_handshakes(OWNERG0=20, OWNERK1=None, OWNERK0=60),
+        })
+        for message, break_it in cases.items():
+            with self.subTest(message):
+                self.setUp()
+                break_it()
+                first = self.run_check('router-access')
+                self.assertEqual(first.returncode, 0)
+                self.assertIn('failure 1 of 2', first.stdout)
+                second = self.run_check('router-access')
+                self.assertEqual(second.returncode, 1)
+                self.assertIn(message, second.stderr)
+                self.assertNotIn('OWNER', second.stdout + second.stderr)
+
+    def test_router_access_leaves_an_offline_site_to_its_own_alert(self):
+        (self.fake / 'wg' / 'pfi-site01.latest-handshakes').write_text(f'KEYK0=\t{int(time.time()) - 90000}\nKEYK1=\t0\n')
+        self.owner_handshakes(OWNERG0=20, OWNERK1=None, OWNERK0=None)
+        result = self.run_check('router-access', PASOFI_SITE_FAILURES_BEFORE_ALERT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.fake / 'wg' / 'pfi-site01.allowed-ips').unlink()
+        self.assertEqual(self.run_check('router-access', PASOFI_SITE_FAILURES_BEFORE_ALERT='1').returncode, 0)
 
     def test_queue_check_passes_thresholds_and_reports_problem_codes(self):
         (self.fake / 'node-output').write_text(json.dumps({'ok': True, 'problems': []}))
@@ -188,6 +236,25 @@ class Installer(unittest.TestCase):
         unit = (self.root / 'etc/systemd/system/pasofi-site-health@.service').read_text()
         self.assertIn('OnFailure=pamofi-alert@%n.service', unit)
         self.assertIn('EnvironmentFile=-/etc/pasofi/site-health.env', unit)
+
+    def test_guard_wait_and_router_access_are_installed_only_beside_the_guard(self):
+        units = self.root / 'etc/systemd/system'
+        (units / 'pasofi-alert@.service').write_text('[Service]\n')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertFalse((units / 'pasofi-owner-hub-guard.service.d').exists())
+        self.assertNotIn('router-access', self.log.read_text())
+        (units / 'pasofi-owner-hub-guard.service').write_text('[Service]\n')
+        self.log.unlink()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        drop_in = (units / 'pasofi-owner-hub-guard.service.d/30-wait-for-tailscale.conf').read_text()
+        self.assertIn('\nExecStartPre=-/usr/bin/tailscale wait --timeout=5m\n', drop_in)
+        commands = self.log.read_text()
+        self.assertIn('daemon-reload', commands)
+        self.assertIn('enable --now pasofi-site-health@router-access.timer', commands)
+        # The running guard is never restarted; the wait applies at its next start.
+        self.assertNotRegex(commands, r'(re)?start [^\n]*owner-hub')
+        self.assertEqual((units / 'pasofi-owner-hub-guard.service').read_text(), '[Service]\n')
 
     def test_install_is_idempotent_keeps_operator_settings_and_refuses_foreign_files(self):
         (self.root / 'etc/systemd/system/pasofi-alert@.service').write_text('[Service]\n')

@@ -35,8 +35,9 @@ GNU `sed -i` writes a temporary copy and renames it, keeping owner and mode. The
 
 `install-site-health.sh` adds alerts for the two hotspot sites: WireGuard
 handshake age and ping for K0 and G0, both sites' RADIUS containers and ensure
-timers, the read-only queue checker (stuck grants, unresolved payment reviews,
+timers, remote router access (owner tunnel and router control), the read-only queue checker (stuck grants, unresolved payment reviews,
 NAS without router control) and a daily RADIUS certificate expiry check. It
+also makes the owner tunnel guard wait for Tailscale after a restart. It
 reuses the alert unit installed by `install-alerts.sh`. See
 [SITE_HEALTH.md](../../../infra/operations/SITE_HEALTH.md).
 
