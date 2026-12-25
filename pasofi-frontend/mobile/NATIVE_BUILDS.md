@@ -343,7 +343,8 @@ the same checkout and untouched-consent assertions still determine acceptance.
 
 `PASOFI_NATIVE_CASH_AND_ONLINE_CHOICES_CONFIRMED` records the actual two payment
 tabs. `PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED` requires the offered mobile
-method label `Card` and its provider limits to be visible. The
+method label `Card` to be visible and the pay button to be enabled, which the app
+allows only once the offered method accepts the bundle's price. The
 observer leaves consent unchecked and never submits an order, creates a pairing
 code, presents a payment sheet or authorizes a wallet. The provider's method name
 alone does not qualify wallet payments. Use the actual positive markers when

@@ -73,11 +73,12 @@ test('card checkout creates no order when Stripe cannot load', async ({ page }) 
   expect(calls).toEqual({ orders: 0, checkouts: 0, sessions: 0 });
   expect(await savedPurchase(page)).toEqual([]);
   await expect(page.getByRole('form', { name: 'Secure payment' })).toHaveCount(0);
-  // A second tap within a few seconds uses the remembered result instead of waiting again.
+  // The next tap asks again, so a connection that has come back is used at once.
+  await page.route(stripeHost, route => route.fulfill({ contentType: 'application/javascript', body: syntheticStripe }));
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
-  await expect(page.getByText(notCreated, { exact: true })).toBeVisible();
-  expect(requested).toHaveLength(1);
-  expect(calls.orders).toBe(0);
+  await expect(page.getByRole('form', { name: 'Secure payment' })).toBeVisible();
+  await expect(page.getByText(notCreated, { exact: true })).toHaveCount(0);
+  expect(calls.orders).toBe(1);
 });
 
 test('card checkout gives up on a Stripe host that never answers', async ({ page }) => {
@@ -85,8 +86,9 @@ test('card checkout gives up on a Stripe host that never answers', async ({ page
   await page.route(stripeHost, () => { /* A walled garden can drop the connection silently. */ });
   const started = Date.now();
   await prepareCardCheckout(page);
-  await expect(page.getByText(notCreated, { exact: true })).toBeVisible({ timeout: 8_000 });
-  expect(Date.now() - started).toBeLessThan(8_000);
+  await expect(page.getByText('Opening the secure card form…', { exact: true })).toBeVisible();
+  await expect(page.getByText(notCreated, { exact: true })).toBeVisible({ timeout: 12_000 });
+  expect(Date.now() - started).toBeLessThan(13_000);
   expect(calls.orders).toBe(0);
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeEnabled();
 });

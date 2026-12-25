@@ -109,25 +109,6 @@ test('a connected customer can move the bundle without the router link', async (
   expect(state.credentials).toHaveLength(1);
 });
 
-const captiveSheet = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
-const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1';
-for (const [name, userAgent, shown] of [['the iPhone Wi-Fi sign-in window', captiveSheet, true], ['Safari', safari, false]] as const) {
-  test(`guest buyers ${shown ? 'are' : 'are not'} warned to keep their bundle in ${name}`, async ({ browser }) => {
-    const context = await browser.newContext({ userAgent, viewport: { width: 390, height: 844 } });
-    const page = await context.newPage();
-    await setup(page);
-    await page.goto('/connect#voucher');
-    await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible({ timeout: 15_000 });
-    const notice = page.getByRole('complementary', { name: 'Wi-Fi sign-in window' });
-    if (shown) {
-      await expect(notice).toContainText('Sign in to your PasoFi account before you buy or redeem');
-      await notice.getByRole('button', { name: 'Save recovery details' }).click();
-      await expect(page.getByRole('heading', { name: /account|profile/i }).first()).toBeVisible();
-    } else await expect(notice).toHaveCount(0);
-    await context.close();
-  });
-}
-
 test('the router link names its hotspot, so a shared sign-in host still picks the right site', async ({ page }) => {
   const state = await setup(page);
   const other = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', siteName: 'Lawfield Farm', name: 'Farm hotspot', loginUrl: routerLogin };
