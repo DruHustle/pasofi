@@ -196,7 +196,7 @@ jobs:
 
   mac-deployment:
     name: Verify Mac deployment launcher
-    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-15"') }}
+    runs-on: ${{ fromJSON(!github.event.pull_request.head.repo.fork && vars.ONESA_MAC_RUNNER || '"macos-26-intel"') }}
     timeout-minutes: 10
     steps:
       - name: Check out source

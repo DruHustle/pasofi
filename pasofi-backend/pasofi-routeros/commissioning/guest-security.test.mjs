@@ -157,7 +157,7 @@ test('walled-garden allowance is exact approved IPv4 TCP443 only; wildcards, ran
 
 test('MAC trial, bypass bindings and local accounts remain visible policy exceptions, never silently removed or qualified', () => {
   const snapshot = fixture(); snapshot.tables.profiles[0]['login-by'] = 'https,trial';
-  snapshot.tables.profiles[0]['trial-uptime-limit'] = '5m'; snapshot.tables.profiles[0]['trial-uptime-reset'] = '1d';
+  snapshot.tables.profiles[0]['trial-uptime-limit'] = '10m'; snapshot.tables.profiles[0]['trial-uptime-reset'] = '1d';
   snapshot.tables.bindings = [row('server type disabled'.split(' '), { server: plan.hotspot.name, type: 'bypassed' })];
   snapshot.settings.localUsers.nondefault = 1;
   const before = structuredClone(snapshot), result = report(snapshot);

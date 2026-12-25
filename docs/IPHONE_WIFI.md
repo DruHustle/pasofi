@@ -9,7 +9,7 @@ An iPhone on PasoFi Wi-Fi uses two separate browsers. Each has its own cookies:
 
 Seen at G0 on 21 Dec 2026:
 
-1. During the free 5-minute welcome, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
+1. During the free 10-minute welcome, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
 2. The customer buys or redeems there. Their guest session cookie is saved in Safari.
 3. After the welcome ends, the router's **Reconnect my bundle** opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
 

@@ -31,7 +31,7 @@ Under **Inventory**, choose the approved agent, an active assigned location, a p
 
 SMS options remain unavailable when delivery is not configured. If SMS is later qualified, submitting a message remains distinct from verified handset delivery. Private paired receipt delivery does not depend on an SMS provider.
 
-Paper issuance does not require a data connection on the customer's device. Redeeming after the five-minute trial expires still requires that site's verified pre-login access to the hosted portal and its same-origin API. The paper-sale capability does not establish that network result; ask the agent for help if the portal cannot be opened. Paper delivery sends no SMS and defaults to a downloadable invoice.
+Paper issuance does not require a data connection on the customer's device. Redeeming after the ten-minute trial expires still requires that site's verified pre-login access to the hosted portal and its same-origin API. The paper-sale capability does not establish that network result; ask the agent for help if the portal cannot be opened. Paper delivery sends no SMS and defaults to a downloadable invoice.
 
 ## Pre-printed voucher cards
 

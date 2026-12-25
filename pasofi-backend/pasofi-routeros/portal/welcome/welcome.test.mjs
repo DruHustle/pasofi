@@ -44,10 +44,10 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   const source = await read('login.html');
   const eligible = render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' });
   assert.match(eligible, /name="username" value="T-AA:BB:CC:DD:EE:FF"/);
-  assert.match(eligible, /Your first<br>5 minutes are on us/);
-  assert.match(eligible, /Start my free 5 minutes/);
-  assert.match(eligible, /5 minutes per device every 24 hours/);
-  assert.doesNotMatch(render(source, { trial: 'no' }), /Start my free 5 minutes/);
+  assert.match(eligible, /Your first<br>10 minutes are on us/);
+  assert.match(eligible, /Start my free 10 minutes/);
+  assert.match(eligible, /10 minutes per device every 24 hours/);
+  assert.doesNotMatch(render(source, { trial: 'no' }), /Start my free 10 minutes/);
   assert.match(eligible, /id="welcome" action="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/login" method="post"/);
   assert.match(eligible, /getElementById\('welcome'\).submit/);
   for (const vars of [{ trial: 'no' }, { trial: 'yes', error: 'failed' }]) {
@@ -56,6 +56,19 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   assert.doesNotMatch(render(source, { trial: 'no' }), /id="welcome"/);
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(render(source, { trial: 'no' }), new RegExp(label));
   assert.doesNotMatch(source, /\$\((?:link-orig|error|username)\)/);
+});
+test('a device that has used its free time is told so, and the policy script grants the time the pages promise', async () => {
+  const page = render(await read('login.html'), { trial: 'no' });
+  assert.match(page, /<h1>You have used up your free 10 minutes for today\.<\/h1><p>Wait for tomorrow or buy a bundle to continue\.<\/p>/);
+  assert.match(page, /Free minutes return after 24 hours\./);
+  assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /used up your free/);
+  const policy = await read('trial-policy.rsc');
+  assert.match(policy, /trial-uptime-limit=10m trial-uptime-reset=1d/);
+  assert.match(policy, /trial-uptime-limit\] != 10m/);
+  // K0's trial user profile carried its own 5-minute session limit on 25 Dec 2026.
+  assert.match(policy, /user profile set \$trial rate-limit="1M\/3M" session-timeout=10m/);
+  assert.match(policy, /\$trial session-timeout\] != 10m/);
+  for (const name of ['login.html', 'status.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute/);
 });
 test('a returning customer reconnects with one tap that carries no device address or credential', async () => {
   const source = await read('login.html');
@@ -117,8 +130,8 @@ test('the expiry dialog opens once when the trial status page returns to the for
   state.document.hidden = false;
   state.events.visibilitychange();
   state.events.pageshow();
-  assert.equal(elements['connection-title'].textContent, 'Your welcome time has ended.');
-  assert.match(elements['connection-message'].textContent, /redeem a voucher/);
+  assert.equal(elements['connection-title'].textContent, 'You have used up your free 10 minutes for today.');
+  assert.equal(elements['connection-message'].textContent, 'Wait for tomorrow or buy a bundle to continue.');
   assert.equal(elements['trial-clock'].hidden, true);
   assert.equal(state.cancelled, 42);
   assert.equal(state.opened, 1);
@@ -139,7 +152,7 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   const trialDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(render(template, { 'login-by': 'trial', 'session-time-left-secs': '5' }))[1];
   assert.doesNotMatch(trialDialog, /Reconnect/);
   const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
-  assert.match(fallback.elements['connection-message'].textContent, /redeem a voucher/);
+  assert.equal(fallback.elements['connection-message'].textContent, 'Wait for tomorrow or buy a bundle to continue.');
   for (const duration of ['', '0', 'invalid']) {
     const untimed = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': duration });
     assert.equal(untimed.tick, undefined);
@@ -341,7 +354,7 @@ test('welcome time warns once in its last minute; paid sessions never do', async
   trial.now = 250_000; trial.tick();
   assert.equal(message.textContent, 'unchanged');
   trial.now = 300_000; trial.tick();
-  assert.equal(message.textContent, 'View bundles or redeem a voucher to get back online.');
+  assert.equal(message.textContent, 'Wait for tomorrow or buy a bundle to continue.');
   assert.equal(trial.opened, 1);
   const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': '90' });
   paid.now = 45_000; paid.tick();
@@ -366,7 +379,7 @@ test('iPhone customers see how to turn off Private Relay and how to rejoin after
     assert.match(page, /Buy, redeem or reconnect before the welcome time ends\./);
   }
   const trial = render(pages['status.html'], { 'login-by': 'trial', 'session-time-left-secs': '200' });
-  assert.match(trial, /Your five-minute welcome connection is active\. Buy, redeem or reconnect before it ends\./);
+  assert.match(trial, /Your free 10 minutes are active\. Buy, redeem or reconnect before they end\./);
   assert.match(trial, rejoin);
   assert.match(trial, tracking);
   assert.match(trial, relay);

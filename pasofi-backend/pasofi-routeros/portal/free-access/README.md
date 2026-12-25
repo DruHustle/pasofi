@@ -6,9 +6,9 @@ physical acceptance. No tool consumes it to enable traffic. Both K0 and G0 need
 their own inspected configuration and guest-device result before deployment.
 
 The intended behavior is to keep qualified Onesa websites and the customer
-purchase/recovery path reachable before a purchase and after the free five
+purchase/recovery path reachable before a purchase and after the free ten
 minutes expire. General Internet access must still end at expiry. Keep the
-existing five-minute/24-hour trial policy, trial rate limits, customer isolation,
+existing ten-minute/24-hour trial policy, trial rate limits, customer isolation,
 trusted HTTPS, RADIUS quotas and accounting separate from this allowance.
 
 ## Existing browser path
@@ -83,7 +83,7 @@ hashes; do not retain credentials or customer MAC addresses in public artifacts.
 | --- | --- |
 | Before first trial | Trusted local portal opens and selected approved Onesa pages/assets load without paid access. |
 | During welcome | Router-reported remaining time decreases; existing trial rate limits remain; no paid entitlement is created by the trial. |
-| After five minutes | Ordinary Internet is denied; local login and dedicated portal/catalogue/voucher screens still load. Repeat trial remains subject to the existing cooldown. |
+| After ten minutes | Ordinary Internet is denied; local login and dedicated portal/catalogue/voucher screens still load. Repeat trial remains subject to the existing cooldown. |
 | Customer account | Intended registration/sign-in/recovery works through the qualified dependency set, retaining normal identity/session controls. No synthetic account result stands in for the real browser path. |
 | Cash recovery | In a separately authorized supervised sale, the customer without an installed app can receive and redeem the issued voucher through the available portal. Purchase, redemption and actual network admission are recorded separately. |
 | Isolation | Unrelated sites, private/management addresses and ports, and any IPv6 bypass remain denied. Check the exact rule counters, not only a successful portal page. |

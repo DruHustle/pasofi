@@ -1,7 +1,7 @@
 $(if http-header == "Cache-Control")no-store$(endif)
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>PasoFi · Connection status</title><link rel="stylesheet" href="/pasofi.css"></head><body><header><a class="brand" href="https://login.pasofi.mobile.onesa.eu/status">Paso<b>Fi</b><small>An Onesa Mobile product</small></a><span class="place">Kuwadzana</span></header><main><section class="hero"><span class="eyebrow">PASOFI WI-FI</span><h1 id="connection-title">You’re online.</h1>
 $(if login-by == 'trial')
-<p id="connection-message" role="status">Your five-minute welcome connection is active. Buy, redeem or reconnect before it ends.</p><div id="trial-clock"><span class="eyebrow">WELCOME TIME REMAINING</span><div class="time" id="remaining" aria-label="Welcome time remaining">$(session-time-left)</div></div>
+<p id="connection-message" role="status">Your free 10 minutes are active. Buy, redeem or reconnect before they end.</p><div id="trial-clock"><span class="eyebrow">WELCOME TIME REMAINING</span><div class="time" id="remaining" aria-label="Welcome time remaining">$(session-time-left)</div></div>
 $(else)
 <p id="connection-message" role="status">Your hotspot connection is active.</p>
 $(endif)
@@ -11,7 +11,7 @@ $(if login-by == 'trial')
 $(endif)
 <p class="fine">To buy a voucher, ask your local PasoFi agent.</p><div class="row"><span>Time connected</span><strong>$(uptime)</strong></div><div class="row"><span>Data transferred</span><strong>$(bytes-in-nice) ↑ · $(bytes-out-nice) ↓</strong></div></section><footer><a href="https://login.pasofi.mobile.onesa.eu/logout">Disconnect</a><br>Need a hand? <a href="tel:+263715092221">Call PasoFi</a></footer></main><dialog id="expiry" aria-labelledby="expiry-title" data-left="$(session-time-left-secs)">
 $(if login-by == 'trial')
-<h2 id="expiry-title">Your welcome time has ended.</h2><p id="expiry-text">View bundles or redeem a voucher to get back online.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles" autofocus>View bundles</a>
+<h2 id="expiry-title">You have used up your free 10 minutes for today.</h2><p id="expiry-text">Wait for tomorrow or buy a bundle to continue.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles" autofocus>View bundles</a>
 $(else)
 <h2 id="expiry-title">This session has ended.</h2><p id="expiry-text">Bundle time or data left? Reconnect to continue.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu" autofocus>Reconnect my bundle</a><a class="button secondary" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles">View bundles</a>
 $(endif)
