@@ -291,6 +291,10 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         <form ref={loginForm} action={credentials.loginUrl} method="post" onSubmit={event => { if (usesNativeRouterLogin()) { event.preventDefault(); if (!busy) void nativeSignIn(credentials); } }}>
           <input type="hidden" name="username" value={credentials.username} />
           <input type="hidden" name="password" value={credentials.password} />
+          {/* RouterOS ignores a sign-in while free time is running. The router page then uses these
+              copies to end the free time and sign in again (portal/welcome/alogin.html). */}
+          <input type="hidden" name="var" value={credentials.username} />
+          <input type="hidden" name="session-id" value={credentials.password} />
           <button className="primary" type="submit">Connect now →</button>
         </form>
       </> : <p>This location needs a manual sign-in. Open the connection details below to continue.</p>}

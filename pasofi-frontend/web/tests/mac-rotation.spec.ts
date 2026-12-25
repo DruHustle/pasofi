@@ -56,7 +56,7 @@ test('the router welcome link reconnects a returning customer once, without a de
   await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu');
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
   expect(requested.filter(url => /private-hotspot|reconnect=|via=/.test(url))).toEqual([]);
 
   // A refused router login sends the phone back. The loop guard allows one attempt per two minutes.
@@ -94,7 +94,7 @@ test('a bundle still signed in under the old address moves to this phone with on
   await expect(page.getByText('Waiting for your earlier connection to end', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
   expect(state.credentials).toHaveLength(1);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
 });
 
 test('a connected customer can move the bundle without the router link', async ({ page }) => {
@@ -159,7 +159,7 @@ test('one tap on Connect to Wi-Fi prepares the sign-in and sends it to the regis
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toHaveLength(1);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
 });
 
 test('a manual sign-in shows the details without submitting them', async ({ page }) => {

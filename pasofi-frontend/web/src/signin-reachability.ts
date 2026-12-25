@@ -1,0 +1,44 @@
+import { hotspotPortal } from './api';
+
+// Customer sign-in opens on auth.onesa.eu. On the hotspot portal that host sits
+// outside the walled garden until the phone is online, so before login, or once
+// the free welcome time ends, Sign in would leave PasoFi for a page that cannot
+// load. Check it first and keep the customer here with a way forward.
+const signInOrigin = 'https://auth.onesa.eu';
+const checkTimeoutMs = 4000;
+
+export class SignInNeedsInternetError extends Error {
+  constructor() { super('sign_in_needs_internet'); this.name = 'SignInNeedsInternetError'; }
+}
+
+/**
+ * Resolves false only when the sign-in host definitely refuses the connection,
+ * which is how both routers answer before login. A slow link, or a page served
+ * with an older security policy, still goes on to the sign-in page as before.
+ */
+export async function signInPageReachable(): Promise<boolean> {
+  if (!hotspotPortal) return true;
+  const controller = new AbortController();
+  let undecided = false;
+  const timer = setTimeout(() => { undecided = true; controller.abort(); }, checkTimeoutMs);
+  const policyBlocked = (event: SecurityPolicyViolationEvent) => { if (event.blockedURI.startsWith(signInOrigin)) undecided = true; };
+  document.addEventListener('securitypolicyviolation', policyBlocked);
+  try {
+    await fetch(signInOrigin + '/test', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
+    return true;
+  } catch {
+    // The violation event is queued separately and can arrive just after the failure.
+    if (!undecided) await new Promise(resolve => setTimeout(resolve, 100));
+    return undecided;
+  } finally {
+    clearTimeout(timer);
+    document.removeEventListener('securitypolicyviolation', policyBlocked);
+  }
+}
+
+/** The message for a failed sign-in or sign-up; `fallback` covers every other failure. */
+export function signInProblem(error: unknown, fallback: string) {
+  return error instanceof SignInNeedsInternetError
+    ? `Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open ${location.host} in your browser with mobile data and sign in, then join PasoFi again. Vouchers and recovery keys work here without signing in.`
+    : fallback;
+}

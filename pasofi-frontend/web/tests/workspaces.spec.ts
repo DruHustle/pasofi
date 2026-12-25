@@ -1028,6 +1028,8 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
     const form = new URLSearchParams(route.request().postData()!);
     expect(form.get('username')).toBe('private-connection-user');
     expect(form.get('password')).toBe('private-connection-password');
+    // The router page needs these copies to switch a phone from free time to its bundle.
+    expect(form.get('var')).toBe(form.get('username')); expect(form.get('session-id')).toBe(form.get('password'));
     posted = true;
     await route.fulfill({ contentType: 'text/html', body: '<h1>Hotspot confirmed</h1>' });
   });

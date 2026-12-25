@@ -55,3 +55,11 @@ test('fonts are emitted as files because no PasoFi CSP allows data: fonts', () =
     assert.match(source, /assetsInlineLimit: \(file: string\) => \(\/\\\.\(\?:woff2\?\|ttf\|otf\)\$\/i\.test\(file\) \? false : undefined\)/, path);
   }
 });
+
+test('the hotspot portal policy lets the page check the sign-in host it opens', () => {
+  const captiveGateway = readFileSync(new URL('../../../pasofi-backend/infra/production/gateway/vercel.conf.template', import.meta.url), 'utf8');
+  const check = readFileSync(new URL('../src/signin-reachability.ts', import.meta.url), 'utf8');
+  const origin = /const signInOrigin = '([^']+)';/.exec(check)?.[1];
+  assert.equal(origin, 'https://auth.onesa.eu');
+  assert.deepEqual(captiveGateway.match(/\bconnect-src ([^";]+)/)?.[1].split(' '), ["'self'", 'https://api.stripe.com', origin]);
+});

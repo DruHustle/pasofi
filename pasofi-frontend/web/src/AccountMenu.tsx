@@ -5,6 +5,7 @@ import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
 import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, startProductSignIn } from './registration';
+import { signInProblem } from './signin-reachability';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
@@ -121,7 +122,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     try {
       if (!await signInAvailable(false)) throw Error('sign_in_unavailable');
       await startProductSignIn(false, currentCustomerScreen(), false, claimGuest);
-    } catch { setError('Sign-in is unavailable right now. Please try again.'); setBusy(''); }
+    } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.')); setBusy(''); }
   }
   async function signOut() {
     if (busy) return;
@@ -145,7 +146,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, false, true); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));
-    } catch { setError('Registration is unavailable right now. Please try again.'); setBusy(''); }
+    } catch (problem) { setError(signInProblem(problem, 'Registration is unavailable right now. Please try again.')); setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
   const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
