@@ -66,6 +66,13 @@ unauthenticated client: app, bundles and account flow work; unrelated Internet,
 private addresses and management ports remain blocked. The router policy
 activation and real-device acceptance are separate deployment steps.
 
+Customer sign-in (`auth.onesa.eu`) and card payment (`js.stripe.com`) are not in
+the walled garden, so neither opens before login or after the welcome time ends.
+The portal checks both before it leaves the page and tells the customer what to
+do instead. The sign-in check needs `https://auth.onesa.eu` in the gateway's
+`connect-src`. Do not add the sign-in host to the IP walled garden: its addresses
+are shared Cloudflare addresses, which would open unrelated sites before login.
+
 `run-vercel-lab.mjs` first qualifies the original split deployment, then builds
 and enables the portal against the same isolated real services. Its additional
 checks cover trusted TLS and assets, API privacy, CSRF, idempotent creation,

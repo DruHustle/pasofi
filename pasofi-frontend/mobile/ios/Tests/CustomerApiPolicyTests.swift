@@ -45,7 +45,7 @@ struct CustomerApiPolicyTests {
         let signIn = CustomerApiPolicy.routerSignIn(routers[0] + "/login", username: details, password: hidden, origins: routers)
         check(signIn?.url?.absoluteString == routers[0] + "/login" && signIn?.httpMethod == "POST", "Hotspot sign-in posts to the exact router page without details in its URL")
         check(signIn?.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded", "Hotspot sign-in is an ordinary form")
-        check(signIn?.httpBody.map { String(decoding: $0, as: UTF8.self) } == "username=fixture%26name%3Dx%2By%20%25&password=test%20only%2Fpass%3F%23", "Hotspot details cannot add or alter form fields")
+        check(signIn?.httpBody.map { String(decoding: $0, as: UTF8.self) } == "username=fixture%26name%3Dx%2By%20%25&password=test%20only%2Fpass%3F%23&var=fixture%26name%3Dx%2By%20%25&session-id=test%20only%2Fpass%3F%23", "Hotspot details cannot add or alter form fields")
         for destination in [routers[0], routers[0] + "/login/", routers[0] + "/login?dst=x", routers[0] + "/login#x", routers[0] + ":8443/login", "http://login.pasofi.mobile.onesa.eu/login",
                             "https://login.pasofi.mobile.onesa.eu.evil.example/login", "https://user@login.pasofi.mobile.onesa.eu/login", "https://hotspot.pasofi.mobile.onesa.eu/login"] {
             check(CustomerApiPolicy.routerSignIn(destination, username: "u", password: "p", origins: routers) == nil, "Hotspot details never go to " + destination)

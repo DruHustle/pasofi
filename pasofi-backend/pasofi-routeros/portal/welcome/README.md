@@ -30,6 +30,32 @@ expiry message and actions on the page. The login and logout pages offer the sam
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
 
+### Connecting a bundle during welcome time
+
+RouterOS ignores a sign-in from a device that is already online. It keeps the
+running session and serves `alogin.html` with an empty `login-by`, even for a
+wrong password. Without more, a customer who bought during their free time and
+tapped **Connect now** stayed on free time and was cut off when it ended.
+
+The website and the apps therefore send the sign-in details twice: as `username`
+and `password`, and as `var` and `session-id`, the only two request fields
+RouterOS passes to these pages. When `alogin.html` sees an empty `login-by` and a
+`var`, it posts them to `/logout`. `logout.html` then posts them to `/login` as
+the real sign-in, without the copies, so it cannot loop. RouterOS escapes both
+values, both pages are `no-store`, and each step has a button for a browser
+without JavaScript. An ordinary visit, first sign-in or log out is unchanged.
+
+**I already have a bundle** on the status page opens the customer portal and
+leaves the free time running, because signing in to PasoFi needs internet.
+
+Release the website before these pages. Either half alone behaves as before,
+except that **I already have a bundle** needs both.
+
+Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with
+local HotSpot users, in WebKit and Chromium: free time to bundle in about two
+seconds, a repeat sign-in, a sign-in after logging out, a wrong password, and each
+half without the other. RADIUS sign-in and real phones still need a check on site.
+
 ### iPhone customers
 
 Two iPhone behaviours, seen in the 20 December 2026 tests at K0 and G0, need

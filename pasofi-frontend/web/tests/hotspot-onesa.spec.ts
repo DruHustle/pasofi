@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ const captive = 'https://hotspot.pasofi.example.invalid';
 const canonical = 'https://pasofi.example.invalid';
 const state = 'h'.repeat(43);
 const authorize = 'https://auth.onesa.eu/authorize?state=' + state;
+const signInCheck = 'https://auth.onesa.eu/test';
 const customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true,
   receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -77,6 +78,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   });
   await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => route.fulfill({ contentType: 'text/html',
     body: '<a href="' + captive + '/onesa-callback.html?code=isolated-code&amp;state=' + state + '">Continue fixture sign-in</a>' }));
+  await page.route(signInCheck, route => route.fulfill({ json: {} }));
   let accountVisits = 0;
   await page.route(url => url.hostname === 'account.onesa.eu', route => { accountVisits++; return route.abort(); });
 
@@ -163,5 +165,68 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(completed).toBe(true);
   expect(accountVisits).toBe(0);
   // Static assets may still be in flight through the fixture route.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+// Before login, and once the free welcome time ends, the router refuses every
+// host except the portal. Sign in must then keep the customer on PasoFi.
+async function signedOutPortal(page: Page, headers: Record<string, string> = {}) {
+  const calls = { starts: 0, visits: 0 };
+  await page.route(captive + '/**', async route => {
+    const url = new URL(route.request().url());
+    switch (url.pathname) {
+      case '/portal-api/onesa/availability': return route.fulfill({ json: { origin: canonical, hotspotOrigin: captive, signup: true } });
+      case '/portal-api/onesa/start': calls.starts++; return route.fulfill({ json: { authorizationUrl: authorize } });
+      case '/portal-api/session': return route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
+      case '/portal-api/capabilities': return route.fulfill({ json: capabilities });
+      case '/portal-api/bundles': return route.fulfill({ json: { candidate: false, products: [] } });
+      case '/portal-api/help': return route.fulfill({ json: { articles: [] } });
+      default: {
+        if (url.pathname.startsWith('/portal-api/')) return route.fulfill({ status: 404, json: { error: 'not_found' } });
+        const response = await page.request.get(fixture + url.pathname);
+        return route.fulfill({ response, headers: { ...response.headers(), ...headers } });
+      }
+    }
+  });
+  await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => { calls.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
+  return calls;
+}
+const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers and recovery keys work here without signing in.';
+
+test('Sign in and Sign up stay on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const calls = await signedOutPortal(page);
+  let blocked = true;
+  await page.route(signInCheck, route => blocked ? route.abort('connectionrefused') : route.fulfill({ json: {} }));
+  await page.goto(captive + '/connect#wifi');
+  for (const name of ['Sign in', 'Sign up']) {
+    await page.getByRole('main').getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Sign-in needs internet' })).toHaveText(needsInternet);
+    await expect(page.getByRole('main').getByRole('button', { name, exact: true })).toBeEnabled();
+    await expect(page).toHaveURL(captive + '/connect#wifi');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(calls).toEqual({ starts: 0, visits: 0 });
+  // The same button works as soon as the phone is online.
+  blocked = false;
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
+  expect(calls).toEqual({ starts: 1, visits: 1 });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a slow sign-in host or an older security policy never stops sign-in', async ({ page }) => {
+  const slow = await signedOutPortal(page);
+  await page.route(signInCheck, () => { /* A slow link: no answer within the check. */ });
+  await page.goto(captive + '/connect#wifi');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible({ timeout: 10_000 });
+  expect(slow.starts).toBe(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  const older = await signedOutPortal(page, { 'content-security-policy': "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'" });
+  await page.goto(captive + '/connect#wifi');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible({ timeout: 10_000 });
+  expect(older.starts).toBe(1);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

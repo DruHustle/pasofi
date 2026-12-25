@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rememberRegistration, startProductSignIn } from './registration';
 import { hotspotPortal } from './api';
+import { signInProblem } from './signin-reachability';
 import { inspectBrowserSession, onSessionChange } from './session';
 import './onesa-customer-sign-in.css';
 
@@ -43,7 +44,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     setBusy(true); setError('');
     try {
       await startProductSignIn(false, currentCustomerScreen(), retryAccount, claimGuest, signup);
-    } catch { setError('Sign-in is temporarily unavailable. Please try again.'); setBusy(false); }
+    } catch (problem) { setError(signInProblem(problem, 'Sign-in is temporarily unavailable. Please try again.')); setBusy(false); }
   }
 
   if (account === 'member' && !retryAccount) return null;
