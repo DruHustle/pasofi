@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from './api';
+import { ApiError, apiRead } from './api';
 
 export type PurchaseSelection = { status: 'ready'; site: { id: string; name: string }; source: 'network_session' | 'sole_qualified_site' }
   | { status: 'unavailable'; reason: 'no_qualified_site' | 'ambiguous_sites' | 'ambiguous_session' };
@@ -30,7 +30,7 @@ export function usePurchaseContext({ owner, sessionLoading, active, publicContex
     const expectedOwner = owner, controller = new AbortController();
     const accepts = () => !controller.signal.aborted && current.current.owner === expectedOwner;
     setResult({ key, context: null, loading: true });
-    api<{ customerId?: unknown; purchaseContext?: unknown }>('/api/network/session', { signal: controller.signal }).then(value => {
+    apiRead<{ customerId?: unknown; purchaseContext?: unknown }>('/api/network/session', controller.signal).then(value => {
       if (typeof value.customerId !== 'string' || !uuid.test(value.customerId)) throw Error('invalid_purchase_context_owner');
       if (value.customerId !== expectedOwner) throw new ApiError(401, 'session_changed');
       if (!validPurchaseContext(value.purchaseContext)) throw Error('invalid_purchase_context');

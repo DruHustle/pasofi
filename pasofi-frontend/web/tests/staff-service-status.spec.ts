@@ -81,7 +81,8 @@ test('continued service failure remains visible while Staff sign-in is checked s
   const previousReads = state.capabilityReads;
   await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
   await expectStaffSignIn(page);
-  await expect.poll(() => state.capabilityReads).toBe(previousReads + 1);
+  // One check: a first read and two quiet repeats before the failure is shown.
+  await expect.poll(() => state.capabilityReads).toBe(previousReads + 3);
   const status = page.locator('.pf-service-status');
   await expect(status).toHaveAttribute('data-status', 'unavailable');
   await expect(status).toContainText('SERVICE STATUS UNAVAILABLE');
@@ -90,7 +91,7 @@ test('continued service failure remains visible while Staff sign-in is checked s
   await page.getByRole('button', { name: 'Close staff workspace', exact: true }).click();
   await expect(page).toHaveURL(/#home$/);
   await expect(status).toContainText('Purchases and connection status cannot be confirmed. Retry to check availability.');
-  expect(state.capabilityReads).toBe(previousReads + 1);
+  expect(state.capabilityReads).toBe(previousReads + 3);
   expect(state.mutations).toEqual([]);
 });
 

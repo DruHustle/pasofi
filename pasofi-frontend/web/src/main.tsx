@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { InvoiceLink } from './InvoiceActions';
 import type { Capabilities, Product } from './business';
 import type { CustomerTab } from './CustomerAccess';
-import { api, hotspotPortal } from './api';
+import { api, apiRead, hotspotPortal } from './api';
 import { onSessionChange, type CustomerSessionStatus } from './session';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import Icon, { type IconName } from './Icon';
@@ -140,7 +140,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     const revision = ++catalogueGeneration.current, controller = new AbortController();
     const current = () => !controller.signal.aborted && catalogueGeneration.current === revision;
     setCatalogueError(false);
-    api<{ products: Product[]; candidate: boolean }>('/api/bundles', { signal: controller.signal }).then(data => {
+    apiRead<{ products: Product[]; candidate: boolean }>('/api/bundles', controller.signal).then(data => {
       if (!Array.isArray(data.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
       if (current()) { setBundles(data.products); setDemoEnabled(data.candidate === true); }
     }).catch(() => { if (current()) setCatalogueError(true); })
@@ -159,7 +159,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     const revision = ++capabilityGeneration.current, controller = new AbortController();
     const current = () => !controller.signal.aborted && capabilityGeneration.current === revision;
     setCapabilitiesError(false);
-    api<Capabilities>('/api/capabilities', { signal: controller.signal }).then(value => {
+    apiRead<Capabilities>('/api/capabilities', controller.signal).then(value => {
       if (typeof value.demo !== 'boolean') throw Error('invalid_capabilities');
       if (current()) setCapabilities(value);
     }).catch(() => { if (current()) { setCapabilities(null); setCapabilitiesError(true); } })
