@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
+check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/service-health-check.sh"
+[[ -f "$check" ]] || { echo "Run from a complete checkout; missing $check" >&2; exit 1; }
 tmp=$(mktemp -d /tmp/pasofi-alert-units.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 for path in /etc/systemd/system/pamofi-health.timer /etc/systemd/system/pamofi-health.service; do
@@ -43,21 +45,7 @@ if [ -f "$stamp" ]; then last=$(cat "$stamp"); [[ "$last" =~ ^[0-9]+$ ]] && [ $(
 printf '%s\n' "$now" > "$stamp"
 echo 'PasoFi operational alert accepted by Oracle Notifications.'
 EOF
-cat > "$tmp/pasofi-health-check" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-for service in postgres identity prepaid-access network notification assistant web internal-gateway gateway; do
- container="pamofi-production-$service-1"
- state=$(docker inspect "$container" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}')
- case "$state" in healthy|running) ;; *) echo "PasoFi $service is $state" >&2; exit 1;; esac
-done
-curl -fsS --max-time 15 https://api.pasofi.mobile.onesa.eu/health/live | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status")=="ok" and d.get("service")=="gateway"'
-curl -fsS --max-time 20 https://pasofi.mobile.onesa.eu/api/capabilities | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d.get("networkAccess"),bool) and isinstance(d.get("staffSales"),bool)'
-openssl x509 -in /home/ubuntu/pamofi/production/secrets/public_tls_cert -noout -checkend 1209600 >/dev/null
-available=$(df -Pk / | awk 'NR==2 {print $4}')
-[ "$available" -ge 2097152 ] || { echo 'PasoFi host has less than 2 GiB free.' >&2; exit 1; }
-echo 'PasoFi service, public HTTPS, certificate and disk checks passed.'
-EOF
+cp "$check" "$tmp/pasofi-health-check"
 cat > "$tmp/pasofi-alert@.service" <<'EOF'
 [Unit]
 Description=Send a PasoFi failure alert for %i
