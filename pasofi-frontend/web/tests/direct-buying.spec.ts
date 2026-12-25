@@ -23,6 +23,7 @@ async function shop(page: Page, { guest = false, delay = 0, dropOnce = [] as str
     if (path === '/api/session') return guest ? json(route, { customerId, guest: true }) : json(route, { error: 'not_authenticated' }, 401);
     if (path === '/api/bundles') return json(route, { candidate: false, products: [{ id: 'flex', price_minor: 500, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
     if (path === '/api/help') return json(route, { articles: [] });
+    if (path === '/api/onesa/availability') return json(route, { origin: new URL(request.url()).origin });
     if (path === '/api/sites') return json(route, { sites: [site], purchaseContext: purchaseContext([site]) });
     if (path === '/api/network/session') return json(route, { customerId, session: null, purchaseContext: purchaseContext([site]) });
     if (path === '/api/payments/methods') return json(route, { enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 99999999 }] });
@@ -81,11 +82,12 @@ test('a guest in the Wi-Fi sign-in window is told to save the bundle once it exi
   await shop(page, { guest: true });
   await page.goto('/#voucher');
   await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
-  await expect(page.getByText('Keep access to your bundle.', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const reminder = page.locator('.customer-recovery-reminder');
-  await expect(reminder).toContainText('This Wi-Fi window can forget your bundle when it closes. Save your recovery details first.');
-  await reminder.getByRole('button', { name: 'Review recovery details', exact: true }).click();
+  await expect(reminder).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(reminder.getByText('Keep your bundle if this window closes.', { exact: true })).toBeVisible();
+  await expect(reminder.getByRole('button', { name: 'Sign in and keep purchases', exact: true })).toBeEnabled();
+  await reminder.getByRole('button', { name: 'Save a recovery key', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await context.close();
 });
