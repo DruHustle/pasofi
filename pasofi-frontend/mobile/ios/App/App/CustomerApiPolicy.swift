@@ -67,7 +67,9 @@ enum CustomerApiPolicy {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(("username=" + name + "&password=" + secret).utf8)
+        // RouterOS ignores a sign-in while free time is running. The router page then uses
+        // the copies to end the free time and sign in again (portal/welcome/alogin.html).
+        request.httpBody = Data(("username=" + name + "&password=" + secret + "&var=" + name + "&session-id=" + secret).utf8)
         return request
     }
 

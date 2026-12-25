@@ -322,13 +322,41 @@ test('logout leads with Reconnect and each site’s pages name their hotspot', a
   for (const bad of ['', 'ABCDEF12-8f9e-4c71-9b0b-3c2f6f1a2b3c', 'not-a-uuid', 7]) await assert.rejects(buildPages({ nasId: bad }));
 });
 
-test('a bundle holder on welcome time can end it and reconnect their bundle', async () => {
+test('a bundle holder on welcome time stays online until the bundle sign-in', async () => {
   const template = await read('status.html');
   const trial = render(template, { 'login-by': 'trial', 'session-time-left-secs': '200' });
-  // RouterOS keeps the welcome session for this phone, so a bundle login needs it ended first.
-  assert.match(trial, /<a class="button secondary" href="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/logout">I already have a bundle<\/a>/);
-  assert.match(await read('logout.html'), /Reconnect my bundle/);
+  // Signing in to PasoFi needs internet, so this link must not end the free time.
+  assert.match(trial, /<a class="button secondary" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu">I already have a bundle<\/a>/);
   assert.doesNotMatch(render(template, { 'login-by': 'https', 'session-time-left-secs': '200' }), /I already have a bundle/);
+});
+
+// RouterOS 7.25.1 keeps the running session when a phone that is already online
+// posts another sign-in: alogin.html is served with an empty login-by, even for a
+// wrong password. Only the page's own var and session-id fields come through.
+test('a bundle sign-in during welcome time ends the welcome and signs in once more', async () => {
+  const pages = await buildPages({ hotspotOrigin: 'https://hotspot-lawfield.example.com' });
+  const bundle = { var: 'synthetic-user', 'session-id': 'synthetic-pass' };
+  const ignored = render(pages['alogin.html'], { ...bundle, 'login-by': '' });
+  assert.match(ignored, /<form id="switch" action="https:\/\/hotspot-lawfield\.example\.com\/logout" method="post"><input type="hidden" name="var" value="synthetic-user"><input type="hidden" name="session-id" value="synthetic-pass"><button/);
+  assert.match(ignored, /getElementById\('switch'\)\.submit\(\)/);
+  assert.doesNotMatch(ignored, /http-equiv="refresh"|You’re connected/);
+  const ended = render(pages['logout.html'], { ...bundle, 'login-by': 'trial' });
+  assert.match(ended, /<form id="switch" action="https:\/\/hotspot-lawfield\.example\.com\/login" method="post"><input type="hidden" name="username" value="synthetic-user"><input type="hidden" name="password" value="synthetic-pass"><button/);
+  // The second sign-in carries no copies, so a router that ignores it again cannot loop.
+  assert.doesNotMatch(ended, /name="(?:var|session-id)"|A little pause/);
+  // Every ordinary visit is unchanged: a first sign-in, a bundle sign-in, a second look, a plain logout.
+  for (const vars of [{ 'login-by': 'trial' }, { ...bundle, 'login-by': 'https' }, {}]) {
+    const page = render(pages['alogin.html'], vars);
+    assert.match(page, /content="0;url=https:\/\/hotspot-lawfield\.example\.com\/status"/);
+    assert.match(page, /You’re connected\./);
+    assert.doesNotMatch(page, /<form|<script|synthetic/);
+  }
+  const plain = render(pages['logout.html'], { 'login-by': 'https' });
+  assert.match(plain, /Reconnect my bundle/); assert.doesNotMatch(plain, /<form|<script/);
+  for (const name of ['alogin.html', 'logout.html']) {
+    const response = {}; render(pages[name], bundle, response);
+    assert.equal(response.headers['Cache-Control'], 'no-store', name + ' can hold sign-in details');
+  }
 });
 
 test('status.js is served unchanged and reads the time left from the page', async () => {

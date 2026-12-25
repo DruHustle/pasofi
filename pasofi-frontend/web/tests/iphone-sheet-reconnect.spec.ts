@@ -83,7 +83,7 @@ test('Usage names the joined hotspot and connects there in one tap', async ({ br
   await connect.click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId: lawfield.siteId, nasId: lawfield.nasId }]);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password']);
+  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
   await context.close();
 });
 
