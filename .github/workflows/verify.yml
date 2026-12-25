@@ -132,6 +132,7 @@ jobs:
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_notification_startup.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/operations -p 'test_health_alert_name.py' -v
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh'
+          bash -n 'pasofi-backend/local-tools/manual deployment/onesa/service-health-check.sh'
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/install-site-health.sh'
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/site-health-check.sh'
           python3 -m unittest discover -s pasofi-backend/infra/remote-access/operator-mac -p 'test_*.py' -v
