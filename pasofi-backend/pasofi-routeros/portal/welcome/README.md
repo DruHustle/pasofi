@@ -161,13 +161,30 @@ Import them in order with `/import file-name=... verbose=no`, one per command:
 2. Import part 2. Go on only when it says every file is copied.
 3. Import each remaining part after the prompt returns.
 
-On G0's hAP lite (32 MB), do this before **every** part, part 2 included: open
-System > Resources, wait until the CPU load stays under 20% with at least 7.5 MB
-free, then open a fresh terminal. On 25 December 2026 the router ran out of
-memory and restarted twice: when a part was started without this, and on the
-first run of part 2, which then asked the router once per file. The check now asks once
-per folder: 0.18 instead of 1.5 seconds for 215 files on a virtual router. A
-restart before the last part changes nothing for customers: the old pages stay live.
+#### G0's hAP lite (32 MB): do not import the page parts
+
+On 25 December 2026 these imports used up G0's memory and restarted it three
+times: once in part 4 of an older set, once in part 2 (which then asked the
+router once per file) and once in part 5, right after it had been calm. The old
+pages stayed live each time. The check now asks once per folder (0.18 instead of
+1.5 seconds for 215 files on a virtual router), but the parts that write pages
+are still too heavy there. The switch below then worked without a restart, with
+at least 8 MB free throughout.
+
+Before each step, open System > Resources and wait until the CPU load stays
+under 20% with at least 7.5 MB free.
+
+1. Import parts 1 and 2 only, as above. In Files, compare the sizes in the new
+   folder with the live one.
+2. For each page this release changes, open the copy in the **new** folder under
+   Files and change its Name, for example to `.../alogin-before.html`. RouterOS
+   refuses a name that is already taken.
+3. Upload the new page in Files, one at a time, and wait until it is listed at
+   its full size. Then open it and change its Name to `NEW-FOLDER/alogin.html`.
+   An upload straight into a folder is refused (403).
+4. Compare the two folders again: only the changed pages may differ.
+5. Switch with one command, `/ip hotspot profile set PROFILE html-directory=NEW-FOLDER`,
+   and read it back. The same command with the old folder is the undo.
 
 **Never copy a portal folder and edit it in one script.** RouterOS 7.25.1 returns
 from `/file copy` before the new files are ready. Editing them straight away
