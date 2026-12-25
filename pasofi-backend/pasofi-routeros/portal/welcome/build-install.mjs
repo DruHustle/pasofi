@@ -96,7 +96,7 @@ function writePage(name, contents) {
 // 22 December and 25 December 2026, and twice left the copy one file short. So
 // one script copies, and a later one checks the result without writing.
 // Every /file query walks the whole file table, and G0 (32 MB, about 200 files)
-// restarted on 25 December 2026 while the check asked once per file. So the check
+// ran out of memory on 25 December 2026 while the check asked once per file. So the check
 // asks twice: once for each folder.
 // Pages this release rewrites may already differ in size on a repeated run.
 function checkCopy(pages, { written = false } = {}) {

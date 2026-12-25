@@ -164,8 +164,8 @@ Import them in order with `/import file-name=... verbose=no`, one per command:
 On G0's hAP lite (32 MB), do this before **every** part, part 2 included: open
 System > Resources, wait until the CPU load stays under 20% with at least 7.5 MB
 free, then open a fresh terminal. On 25 December 2026 the router ran out of
-memory and restarted when a part was started without this. It restarted again on
-the first run of part 2, which then asked the router once per file. The check now asks once
+memory and restarted twice: when a part was started without this, and on the
+first run of part 2, which then asked the router once per file. The check now asks once
 per folder: 0.18 instead of 1.5 seconds for 215 files on a virtual router. A
 restart before the last part changes nothing for customers: the old pages stay live.
 
