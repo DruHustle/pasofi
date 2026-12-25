@@ -7,7 +7,9 @@ POSTs the standard trial identity to the exact HTTPS hotspot origin. A button
 works without JavaScript. Login errors stop automatic retries. Device identity
 and paid credentials are never added to external URLs.
 
-When no trial is offered, `login.html` leads with **Reconnect my bundle**. It
+When no trial is offered, this device has used its free time, so `login.html`
+says "You have used up your free 10 minutes for today. Wait for tomorrow or buy
+a bundle to continue." and leads with **Reconnect my bundle**. It
 opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
 generator substitutes the selected HotSpot hostname and customer-app origin.
 The page itself never redirects, so a refused login cannot loop. See
@@ -77,8 +79,8 @@ the local login. The phone controls its system captive-portal window. If that
 window closes, reopen **Sign in to network** or open the site's local HTTPS
 `/login` from a normal browser.
 
-The intended owner-requested policy is 5 minutes per device every 24 hours,
-with 1 Mbps upload and 3 Mbps download. Verify each K0/G0 profile uses exactly `trial-uptime-limit=5m` and `trial-uptime-reset=1d` before publishing this copy. RouterOS trial eligibility is based on
+The intended owner-requested policy is 10 minutes per device every 24 hours,
+with 1 Mbps upload and 3 Mbps download. Verify each K0/G0 profile uses exactly `trial-uptime-limit=10m` and `trial-uptime-reset=1d` before publishing this copy. RouterOS trial eligibility is based on
 MAC address, not a verified person; it is a small welcome allowance, not paid
 entitlement or a stable hardware identifier. The hotspot sees the address the device presents to the access point. iOS may rotate this address on an open network. Keep the welcome trial anonymous, use the presented address for the 24-hour cooldown, and retain the separate trial rate limit. It must not create a cash sale
 or paid ledger entry. Paid RADIUS accounting needs its own commissioning.
