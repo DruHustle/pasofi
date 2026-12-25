@@ -67,9 +67,21 @@ def offered_catalogue_retry(nodes):
                  if locate(label, exact=True, nodes=nodes) is not None), None)
 
 
+# The button names the exact price. Pressing it creates an order, which replaces
+# the form with these controls; the observer never presses it.
+PAY_BUTTON = "Continue to pay "
+SUBMITTED_CONTROLS = ("Continue saved checkout", "Check payment now", "Cancel this unpaid checkout")
+
+
+def pay_button_ready(nodes):
+    # The app enables this button only after the service has offered a payment
+    # method that accepts this bundle's price. It is present but disabled before.
+    return any(node.get("enabled") == "true" and node.get("clickable") == "true"
+               and locate(PAY_BUTTON, nodes=[node]) is not None for node in nodes)
+
+
 def card_eligibility_ready(nodes):
-    return (locate("Card", exact=True, nodes=nodes) is not None
-            and locate("Provider limits:", nodes=nodes) is not None)
+    return locate("Card", exact=True, nodes=nodes) is not None and pay_button_ready(nodes)
 
 
 def payment_method_control(nodes):
@@ -284,17 +296,10 @@ def tap_content(label):
         adb("shell", "input", "swipe", str(x), str(y), str(x), str(y + distance), "600")
 
 
-# The button names the exact price. Pressing it creates an order, which replaces
-# the form with these controls; the observer never presses it.
-PAY_BUTTON = "Continue to pay "
-SUBMITTED_CONTROLS = ("Continue saved checkout", "Check payment now", "Cancel this unpaid checkout")
-
-
 def review_frames(nodes):
     method = next((node for node in nodes if node.get("enabled") == "true" and node.get("clickable") == "true"
                    and labelled_node("Payment method", [node]) is not None), None)
-    controls = [method, labelled_node("Provider limits:", nodes, exact=False),
-                labelled_node(PAY_BUTTON, nodes, exact=False)]
+    controls = [method, labelled_node(PAY_BUTTON, nodes, exact=False)]
     return [node_bounds(node) for node in controls] if all(node is not None for node in controls) else None
 
 
@@ -338,8 +343,7 @@ def native_payment_options(nodes):
 
 def checkout_review_untouched(nodes):
     return (payment_method_control(nodes) is not None
-            and locate("Provider limits:", nodes=nodes) is not None
-            and locate(PAY_BUTTON, nodes=nodes) is not None
+            and pay_button_ready(nodes)
             and all(locate(label, exact=True, nodes=nodes) is None for label in SUBMITTED_CONTROLS))
 
 
@@ -669,7 +673,7 @@ if __name__ == "__main__":
                 inspected_method_options = True
                 card_ready = inspect_payment_method(nodes)
             if opened_checkout and card_ready:
-                print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method and provider limits are visible; no order, pairing, payment or wallet authorization was attempted.", flush=True)
+                print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method accepts this bundle and the pay button is ready; no order, pairing, payment or wallet authorization was attempted.", flush=True)
                 break
             if not selected_online and (locate("Cash location", nodes=nodes) or locate("Cash bundle", nodes=nodes)):
                 print("Installed app displayed the configured cash purchase choices; no pairing or payment was created", flush=True)

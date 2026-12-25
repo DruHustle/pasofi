@@ -8,8 +8,10 @@ import { hotspotPortal } from './api';
 // Keep this URL in step with @stripe/stripe-js (STRIPE_JS_URL in dist/pure.mjs);
 // tests/launch-gaps.spec.ts fails when they differ.
 export const stripeScriptUrl = 'https://js.stripe.com/endive/stripe.js';
-const checkTimeoutMs = 3500, failureCacheMs = 10_000, marker = 'data-pasofi-stripe-check';
-let pending: Promise<boolean> | null = null, failedAt = 0;
+// Long enough for a slow phone connection. A failure is never remembered, so the
+// next tap tries again instead of repeating an answer that may be out of date.
+const checkTimeoutMs = 8_000, marker = 'data-pasofi-stripe-check';
+let pending: Promise<boolean> | null = null, prepared = false;
 
 const stripeLoaded = () => typeof (window as { Stripe?: unknown }).Stripe === 'function';
 
@@ -17,14 +19,18 @@ const stripeLoaded = () => typeof (window as { Stripe?: unknown }).Stripe === 'f
 export function stripeFormReachable(): Promise<boolean> {
   if (stripeLoaded()) return Promise.resolve(true);
   if (pending) return pending;
-  // A short memory of a failure keeps repeated taps from each waiting again.
-  if (Date.now() - failedAt < failureCacheMs) return Promise.resolve(false);
-  pending = check().then(loaded => {
-    pending = null;
-    if (!loaded) failedAt = Date.now();
-    return loaded;
-  });
+  pending = check().finally(() => { pending = null; });
   return pending;
+}
+
+/** Downloads Stripe.js early once card payment is selected. It does not run until the customer continues. */
+export function prepareStripeForm() {
+  if (prepared || stripeLoaded()) return;
+  prepared = true;
+  const link = document.createElement('link');
+  link.rel = 'preload'; link.as = 'script'; link.href = stripeScriptUrl;
+  link.addEventListener('error', () => { link.remove(); prepared = false; }, { once: true });
+  document.head.append(link);
 }
 
 function check() {

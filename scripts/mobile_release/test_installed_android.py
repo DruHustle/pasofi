@@ -145,7 +145,10 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         nodes = [ET.Element("node", {"text": label, "bounds": "[1,1][20,20]"})
                  for label in ("Purchase site", "Payment method", "Card")]
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
-        nodes.append(ET.Element("node", {"text": "Provider limits: ", "bounds": "[1,21][20,40]"}))
+        pay = ET.Element("node", {"text": "Continue to pay $1.00", "bounds": "[1,21][20,40]", "clickable": "true", "enabled": "false"})
+        nodes.append(pay)
+        self.assertFalse(HELPER["card_eligibility_ready"](nodes))
+        pay.set("enabled", "true")
         self.assertTrue(HELPER["card_eligibility_ready"](nodes))
         nodes[2].set("text", "Card unavailable")
         self.assertFalse(HELPER["card_eligibility_ready"](nodes))
@@ -395,9 +398,11 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertEqual(len([args for args in adb.call_args_list if args.args[2] == "tap"]), 1)
 
     def test_inspection_waits_for_the_complete_review_viewport(self):
-        for label in ("Provider limits:", "Continue to pay "):
+        for change in ({"bounds": "[0,0][0,0]"}, {"enabled": "false"}):
             nodes = self.payment_nodes()
-            next(node for node in nodes if node.get("text", "").startswith(label)).set("bounds", "[0,0][0,0]")
+            pay = next(node for node in nodes if node.get("text", "").startswith("Continue to pay "))
+            for name, value in change.items():
+                pay.set(name, value)
             adb = Mock()
             with patch.dict(HELPER["inspect_payment_method"].__globals__, {"adb": adb}):
                 self.assertFalse(HELPER["inspect_payment_method"](nodes))

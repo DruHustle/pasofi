@@ -497,3 +497,12 @@
 .customer-workspace .customer-safari-reconnect input{border:1px solid #d4e0d9;border-radius:12px;background:#fff;padding:12px;font-size:16px;min-width:0}
 .customer-workspace .customer-safari-alt{font-size:12px;color:#4e655a}
 .customer-workspace .network-hotspot-hint{display:block;margin:-10px 0 0;color:#4e655a;font-size:12px}
+
+/* Phones: the bundle, its price and the pay button fit on the first screen. */
+@media(max-width:760px){
+.customer-workspace .customer-order-summary,.customer-workspace .customer-agent-checkout,.customer-workspace .customer-payment-card{padding-top:18px;padding-bottom:18px}
+.customer-workspace .customer-order-summary h3{margin:0 0 8px}
+.customer-workspace .customer-order-summary .customer-private-note{margin-top:8px}
+.customer-workspace .customer-agent-checkout>p:first-child,.customer-workspace .customer-payment-card>.form-grid:first-child{margin-top:0}
+.customer-workspace .customer-payment-card .summary-tile{padding:14px 16px;gap:4px}
+}

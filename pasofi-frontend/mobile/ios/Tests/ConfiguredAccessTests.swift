@@ -348,9 +348,11 @@ final class ConfiguredAccessTests: XCTestCase {
                     continue
                 }
                 let card = text(app, "Card", exact: true)
-                let limits = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Provider limits:")).firstMatch
-                if card.exists && card.isHittable && limits.exists && limits.isHittable {
-                    print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method and provider limits are visible; no order, pairing, payment or wallet authorization was attempted.")
+                // The app enables this button only after the service has offered
+                // a method that accepts the bundle's price. It is never pressed.
+                let pay = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Continue to pay ")).firstMatch
+                if card.exists && card.isHittable && pay.exists && pay.isEnabled {
+                    print("PASOFI_NATIVE_FLEX_CARD_ELIGIBILITY_CONFIRMED; the offered card method is visible and accepts this bundle; no order, pairing, payment or wallet authorization was attempted.")
                     return
                 }
                 // The empty-method message also occurs before catalogue/method
@@ -364,7 +366,7 @@ final class ConfiguredAccessTests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         if selectedOnline {
-            XCTFail("The Checkout panel did not expose the offered card method and provider limits")
+            XCTFail("The Checkout panel did not expose the offered card method and a ready pay button")
         } else if opened {
             XCTFail("The selected bundle did not expose an available purchase path")
         } else {

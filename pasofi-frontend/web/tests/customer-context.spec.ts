@@ -211,7 +211,9 @@ test('delayed public checkout shows a pending check until the site responds', as
   try {
     await page.goto('/#checkout?bundle=flex');
     await expect.poll(() => requests.some(r => r.path === '/api/sites')).toBe(true);
-    await expect(page.getByText('Checking checkout availability…')).toBeVisible();
+    // One progress line, and no refusal while the answer is still on its way.
+    await expect(page.getByText('Loading purchase options…', { exact: true })).toBeVisible();
+    await expect(page.getByText(/Checkout is unavailable here|No online payment method/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toHaveCount(0);
   } finally { release(); }
   await expect(page.getByRole('combobox', { name: 'Payment method' })).toHaveValue('STRIPE_CARD');

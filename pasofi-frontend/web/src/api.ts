@@ -50,6 +50,27 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   catch { throw new ApiError(502, 'invalid_allowance_contract'); }
 }
 
+const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
+/**
+ * A read that quietly tries again before the customer sees an error. Phones drop
+ * single requests while they join Wi-Fi, and a release restarts the service for a
+ * moment. Only reads belong here: a repeated read changes nothing on the server.
+ * A clear answer (any 4xx) is final and is never repeated.
+ */
+export async function apiRead<T>(path: string, signal: AbortSignal): Promise<T> {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try { return await api<T>(path, { signal }); }
+    catch (error) {
+      const wait = readRetryDelaysMs[attempt];
+      const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
+      if (signal.aborted || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      await new Promise(resolve => setTimeout(resolve, wait));
+      if (signal.aborted) throw error;
+    }
+  }
+}
+
 export function apiPdf(path: string, init?: RequestInit): Promise<Blob> {
   return request(path, { ...init, redirect: 'error' }, async response => {
     if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf' || !response.body) throw new ApiError(502, 'invalid_invoice_pdf');

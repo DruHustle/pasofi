@@ -643,8 +643,9 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
   await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
-  await expect(page.getByText('Provider limits:', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
+  await expect(page.getByText('Provider limits:', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.customer-workspace .notice')).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
   expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
 });
