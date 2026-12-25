@@ -378,7 +378,7 @@ test('iPhone customers see how to turn off Private Relay and how to rejoin after
     assert.match(page, /Buy, redeem or reconnect before the welcome time ends\./);
   }
   const trial = render(pages['status.html'], { 'login-by': 'trial', 'session-time-left-secs': '200' });
-  assert.match(trial, /Your free 10 minutes are active\. Buy, redeem or reconnect before they end\./);
+  assert.match(trial, /Your free 10 minutes are active\. You can close this page and start browsing\. Buy, redeem or reconnect before they end\./);
   assert.match(trial, rejoin);
   assert.match(trial, tracking);
   assert.match(trial, relay);

@@ -1,4 +1,5 @@
 import { api, hotspotPortal } from './api';
+import { signInPageReachable, SignInNeedsInternetError } from './signin-reachability';
 
 const storageKey = 'pasofi.registration';
 export const staffEntry = '/admin';
@@ -45,6 +46,7 @@ export function rememberRegistration(staff=false) {
 }
 export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false) {
   if(staff)sessionStorage.removeItem('pasofi-onesa-customer');
+  if(!staff && !await signInPageReachable())throw new SignInNeedsInternetError();
   const flow=await api<{authorizationUrl:string;expiresIn?:number}>(staff?'/api/staff/onesa/start':'/api/onesa/start',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(staff ? (reauthenticate ? {reauthenticate:true} : {}) : {

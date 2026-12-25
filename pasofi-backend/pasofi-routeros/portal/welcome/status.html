@@ -1,9 +1,9 @@
 $(if http-header == "Cache-Control")no-store$(endif)
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>PasoFi · Connection status</title><link rel="stylesheet" href="/pasofi.css"></head><body><header><a class="brand" href="https://login.pasofi.mobile.onesa.eu/status">Paso<b>Fi</b><small>An Onesa Mobile product</small></a><span class="place">Kuwadzana</span></header><main><section class="hero"><span class="eyebrow">PASOFI WI-FI</span><h1 id="connection-title">You’re online.</h1>
 $(if login-by == 'trial')
-<p id="connection-message" role="status">Your free 10 minutes are active. Buy, redeem or reconnect before they end.</p><div id="trial-clock"><span class="eyebrow">WELCOME TIME REMAINING</span><div class="time" id="remaining" aria-label="Welcome time remaining">$(session-time-left)</div></div>
+<p id="connection-message" role="status">Your free 10 minutes are active. You can close this page and start browsing. Buy, redeem or reconnect before they end.</p><div id="trial-clock"><span class="eyebrow">WELCOME TIME REMAINING</span><div class="time" id="remaining" aria-label="Welcome time remaining">$(session-time-left)</div></div>
 $(else)
-<p id="connection-message" role="status">Your hotspot connection is active.</p>
+<p id="connection-message" role="status">Your hotspot connection is active. You can close this page and start browsing.</p>
 $(endif)
 </section><section class="card"><h2>Continue with PasoFi</h2><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles">View bundles</a><a class="button secondary" href="https://hotspot.pasofi.mobile.onesa.eu/connect#voucher">Redeem a voucher</a>
 $(if login-by == 'trial')
