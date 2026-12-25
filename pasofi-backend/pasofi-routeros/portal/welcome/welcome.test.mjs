@@ -65,6 +65,9 @@ test('a device that has used its free time is told so, and the policy script gra
   const policy = await read('trial-policy.rsc');
   assert.match(policy, /trial-uptime-limit=10m trial-uptime-reset=1d/);
   assert.match(policy, /trial-uptime-limit\] != 10m/);
+  // K0's trial user profile carried its own 5-minute session limit on 25 Dec 2026.
+  assert.match(policy, /user profile set \$trial rate-limit="1M\/3M" session-timeout=10m/);
+  assert.match(policy, /\$trial session-timeout\] != 10m/);
   for (const name of ['login.html', 'status.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute/);
 });
 test('a returning customer reconnects with one tap that carries no device address or credential', async () => {
