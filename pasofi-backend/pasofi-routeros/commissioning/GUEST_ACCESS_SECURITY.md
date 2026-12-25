@@ -17,7 +17,7 @@ protocol and port.
 
 ## Existing product exceptions
 
-PasoFi's optional five-minute welcome is keyed to the device's presented MAC
+PasoFi's optional ten-minute welcome is keyed to the device's presented MAC
 address. It is not a per-person allowance and cannot prevent repeated free
 trials after address changes. Staff device whitelists deliberately create
 RouterOS `bypassed` bindings; a MAC or IP address is not a cryptographic device

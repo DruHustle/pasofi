@@ -18,9 +18,10 @@
  :if ([:len [/ip hotspot user find where profile=$trialName]] != 0) do={ :error "The trial user profile is assigned to a local user"; };
  :local trial [:pick $trialProfiles 0];
  :put ("Previous duration/reset: " . [/ip hotspot profile get $profile trial-uptime-limit] . "/" . [/ip hotspot profile get $profile trial-uptime-reset]);
- :put ("Previous trial-user-profile rate: " . [/ip hotspot user profile get $trial rate-limit]);
- /ip hotspot user profile set $trial rate-limit="1M/3M";
- /ip hotspot profile set $profile trial-uptime-limit=5m trial-uptime-reset=1d;
- :if (([/ip hotspot profile get $profile trial-uptime-limit] != 5m) || ([/ip hotspot profile get $profile trial-uptime-reset] != 1d) || ([/ip hotspot user profile get $trial rate-limit] != "1M/3M")) do={ :error "Trial readback failed; exit Safe Mode by disconnecting to revert"; };
+ :put ("Previous trial-user-profile rate/session: " . [/ip hotspot user profile get $trial rate-limit] . "/" . [/ip hotspot user profile get $trial session-timeout]);
+ # A shorter session-timeout would end the welcome before trial-uptime-limit.
+ /ip hotspot user profile set $trial rate-limit="1M/3M" session-timeout=10m;
+ /ip hotspot profile set $profile trial-uptime-limit=10m trial-uptime-reset=1d;
+ :if (([/ip hotspot profile get $profile trial-uptime-limit] != 10m) || ([/ip hotspot profile get $profile trial-uptime-reset] != 1d) || ([/ip hotspot user profile get $trial rate-limit] != "1M/3M") || ([/ip hotspot user profile get $trial session-timeout] != 10m)) do={ :error "Trial readback failed; exit Safe Mode by disconnecting to revert"; };
  :put ("Verified " . $profileName . " at " . $hotspotName . " with trial profile " . $trialName);
 }
