@@ -97,6 +97,9 @@ node build-install.mjs EXISTING_DIRECTORY NEW_DIRECTORY HTTPS_PROFILE OUTPUT.rsc
 node --test welcome.test.mjs
 ```
 
+The installer does not copy the folder. The generator prints the `/file copy`
+command to run first, on its own; wait a minute after it before the import.
+
 ### Release installers that find the live folder
 
 For a dated update of an installed site, generate a release instead:
@@ -113,21 +116,34 @@ Each script finds the one HotSpot profile whose DNS name is the site's HotSpot
 host and reads its live folder. The new folder is the live folder's base name
 plus `-pasofi-20261221` (a second release on one day adds a letter, such as
 `20261221b`). Nothing changes if the profile is ambiguous, has an HTML override
-or already serves that release. The output directory gets two forms:
+or already serves that release. The output directory gets pieces of at most 6 KB,
+`pasofi-pages-RELEASE-partN-of-M.rsc`, for both router models:
 
-- `pasofi-pages-RELEASE-full.rsc`: one import that copies the live folder,
-  writes and verifies every page, then switches. It refuses an existing target.
-  Use it on routers with memory to spare (K0's hEX).
-- `pasofi-pages-RELEASE-partN-of-M.rsc`: the same work in pieces of at most
-  6 KB, for G0's hAP lite, whose console crashed on one 23 KB import. Import
-  them in order with `/import file-name=... verbose=no` and wait for the prompt
-  between pieces. Part 1 copies the live folder (or reuses the target from an
-  interrupted run); each part writes and reads back its pages; the last part
-  (`-switch`) checks that every page and every copied file is present, prints
-  the one-line undo and switches the profile.
+| Piece | What it does |
+| --- | --- |
+| Part 1 (`-copy`) | Copies the live folder. Nothing else, and it refuses an existing folder. |
+| Part 2 (`-check`) | Reads only: every copied file must be present at its full size. It names the first file that is not, with the command to copy it. |
+| Middle parts | Each writes its pages and reads them back. |
+| Last part (`-switch`) | Checks every page and copied file again, prints the one-line undo and switches the profile. |
 
-Both forms print the undo before switching. The files are new mode-0600 files;
-existing files are not overwritten.
+Import them in order with `/import file-name=... verbose=no`, one per command:
+
+1. Import part 1 and wait for the prompt. Then wait one more minute and type
+   nothing in that time.
+2. Import part 2. Go on only when it says every file is copied.
+3. Import each remaining part after the prompt returns. On G0's hAP lite, also
+   wait until System > Resources shows a low CPU load.
+
+**Never copy a portal folder and edit it in one script.** RouterOS 7.25.1 returns
+from `/file copy` before the new files are ready. Editing them straight away
+stopped the console and wrote an automatic `supout.rif` ("service malfunction")
+at K0 on 28 November, 22 December and 25 December 2026. The last two also left
+one file uncopied.
+Copies run on their own had no such fault (G0 on 12 December, K0's November
+retry). The earlier all-in-one `-full` installer did both, so it is gone. The
+release notes for 7.25.2 and 7.25.3 list no fix for this.
+
+The files are new mode-0600 files; existing files are not overwritten.
 
 A release changes only page files and the profile's `html-directory`: no DNS,
 firewall, certificate or service settings (the tests enforce this). Keep router
@@ -169,14 +185,15 @@ node build-install.mjs EXISTING_DIRECTORY NEW_DIRECTORY HTTPS_PROFILE OUTPUT.rsc
 The generated pages consistently use the selected site, HotSpot origin and
 customer-app origin, including trial POSTs, the expiry redirect, voucher links
 and successful-login/logout pages. The installer checks the selected HotSpot
-profile's actual DNS name before copying files. Source and destination router
+profile's actual DNS name before writing files. Source and destination router
 directories must be distinct and non-overlapping, without path traversal. The
 local output is a new mode-0600 file; an existing file is not overwritten.
 
-The installer copies the complete current portal folder and verifies each write
-before switching the supplied profile's HTML directory. Read back the exact
+The installer needs a finished copy of the complete current portal folder, checks
+it file by file, and verifies each write before switching the supplied profile's
+HTML directory. Read back the exact
 guest HotSpot profile and active directory on each router. The installer
-requires a fresh target and an empty HTML override. Preserve the source folder
+requires a target that no HotSpot profile uses and an empty HTML override. Preserve the source folder
 and restore the profile's original `html-directory` to roll back. Run the import
 dry run and use Safe Mode on the router. Retain the site's trial limits,
 guest isolation, walled garden and sales controls.

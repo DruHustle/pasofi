@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -150,9 +150,8 @@ test('installer escapes templates, preserves the original folder, and changes no
   assert.equal(routerString('$x"\\\n'), '"\\$x\\"\\\\\\n"');
   assert.equal(routerString('→'), '"\\E2\\86\\92"');
   const script = await buildInstall({ source: 'old-portal', target: 'new-portal', profile: 'https-pilot' });
-  assert.ok(script.indexOf('Target exists') < script.indexOf('/file copy'));
-  assert.ok(script.indexOf('A separate portal override is active') < script.indexOf('/file copy'));
-  assert.ok(script.indexOf('Portal file verification failed') < script.indexOf('html-directory=$target'));
+  assert.ok(script.indexOf('A separate portal override is active') < script.indexOf('/file set'));
+  assert.ok(script.lastIndexOf('Portal file verification failed') < script.indexOf('profile set [find name=$profile] html-directory=$target'));
   for (const page of ['api.json', 'rlogin.html', 'fstatus.html', 'flogout.html', 'flogin.html']) {
     assert.ok(script.includes(`/${page}"`), page);
   }
@@ -381,11 +380,35 @@ test('iPhone customers see how to turn off Private Relay and how to rejoin after
   }
 });
 
-test('a release installs over whichever dated folder is live, whole or in small verified pieces', async () => {
+// RouterOS 7.25.1 crashed a service at K0 three times (28 Nov, 22 and 25 Dec
+// 2026) when one script copied the portal folder and then edited the copy.
+test('a folder copy is always the last command of its script, and a separate script checks it', async () => {
+  const site = { siteLabel: 'Kuwadzana', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' };
+  const { pieces, full } = await buildRelease({ release: '20261221', site });
+  assert.equal(full, undefined, 'no form copies and edits in one import');
+  assert.ok(pieces[0].endsWith('\n/file copy $source name=$target\n}\n'));
+  assert.doesNotMatch(pieces[0], /\/file (?:add|set|get)/);
+  for (const piece of pieces.slice(1)) assert.doesNotMatch(piece, /^\s*\/file copy|do=\{ \/file copy/m);
+  const single = await buildInstall({ source: 'old-portal', target: 'new-portal', profile: 'https-pilot' });
+  assert.doesNotMatch(single, /^\s*\/file copy|do=\{ \/file copy/m);
+  assert.match(single, /Run this on its own first, then wait a minute: \/file copy old-portal name=new-portal"/);
+  assert.match(single, /A HotSpot profile already uses the target/);
+  // The check only reads, and runs again before any script that switches.
+  assert.doesNotMatch(pieces[1], /\/file (?:add|set)|profile set/);
+  for (const script of [pieces[1], pieces.at(-1), single]) {
+    const check = script.indexOf('Missing copied file'), size = script.indexOf('Incomplete copy of'), bind = script.indexOf('html-directory=$target\n');
+    assert.ok(check > 0 && size > check && (bind < 0 || size < bind));
+    // Pages this release writes may differ in size when a part is run again.
+    for (const name of Object.keys(await buildPages(site))) assert.ok(/:local pages \{([^}]*)\}/.exec(script)[1].includes(`"${name}"`), name);
+  }
+  assert.ok(single.indexOf('Incomplete copy of') < single.indexOf('/file set'));
+});
+
+test('a release installs over whichever dated folder is live, in small verified pieces', async () => {
   const site = { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c', hotspotOrigin: 'https://login.goromonzi-site.pasofi.mobile.onesa.eu' };
   const pages = await buildPages(site);
-  const { full, pieces } = await buildRelease({ release: '20261221', site });
-  for (const script of [full, ...pieces]) {
+  const { pieces } = await buildRelease({ release: '20261221', site });
+  for (const script of pieces) {
     assert.ok(script.startsWith('{\n:local hosts [/ip hotspot profile find where dns-name="login.goromonzi-site.pasofi.mobile.onesa.eu"]\n'));
     assert.match(script, /:local cut \[:find \$base "-pasofi-"\]/);
     assert.match(script, /:local target \(\$base \. "-pasofi-20261221"\)/);
@@ -399,32 +422,27 @@ test('a release installs over whichever dated folder is live, whole or in small 
     assert.ok(script.endsWith('}\n'));
   }
   const writes = (contents, name) => `:local page ${routerString(contents)}\n:local path ($target . "/${name}")`;
-  for (const [name, contents] of Object.entries(pages)) assert.ok(full.includes(writes(contents, name)), name);
-  assert.ok(full.indexOf('Target exists') < full.indexOf('/file copy'));
-  assert.ok(full.indexOf('Roll back with') < full.indexOf('html-directory=$target'));
-  assert.ok(full.lastIndexOf('Portal file verification failed') < full.indexOf('html-directory=$target'));
 
   // G0 crashed on one 23 KB import; each piece stays small and every page is
   // written exactly once, with its own read-back check.
-  assert.ok(pieces.length >= 3);
+  assert.ok(pieces.length >= 5);
   for (const piece of pieces) assert.ok(Buffer.byteLength(piece) <= 6144, `${Buffer.byteLength(piece)} bytes`);
   const written = pieces.flatMap(piece => [...piece.matchAll(/:local path \(\$target \. "\/([^"]+)"\)/g)].map(match => match[1]));
   assert.deepEqual([...written].sort(), Object.keys(pages).sort());
   for (const [name, contents] of Object.entries(pages)) assert.equal(pieces.filter(piece => piece.includes(writes(contents, name))).length, 1, name);
-  assert.match(pieces[0], /:if \(\[:len \[\/file find where name=\$target\]\] = 0\) do=\{ \/file copy \$source name=\$target;/);
-  for (const piece of pieces.slice(1)) assert.doesNotMatch(piece, /\/file copy/);
+  assert.match(pieces[0], /The new folder exists already; nothing changed/);
   for (const piece of pieces.slice(1, -1)) assert.match(piece, /Run part 1 first; nothing changed/);
   for (const piece of pieces.slice(0, -1)) assert.doesNotMatch(piece, /html-directory=\$target/);
   const last = pieces.at(-1);
   assert.doesNotMatch(last, /:local page /);
-  for (const check of ['Run the earlier parts first', 'Missing page', 'Missing copied file', 'Roll back with']) {
+  for (const check of ['Run the earlier parts first', 'Missing page', 'Missing copied file', 'Incomplete copy of', 'Roll back with']) {
     assert.ok(last.indexOf(check) >= 0 && last.indexOf(check) < last.indexOf('html-directory=$target'), check);
   }
   for (const name of Object.keys(pages)) assert.ok(last.includes(`"${name}"`), name);
 
   for (const release of ['2026122', '20261221-1', '20261221AB', '../x', '', null]) await assert.rejects(buildRelease({ release, site }), String(release));
   for (const maxBytes of [1000, 3000, 70000, 4096.5]) await assert.rejects(buildRelease({ release: '20261221', site, maxBytes }), String(maxBytes));
-  assert.match((await buildRelease({ release: '20261221b', site })).full, /"-pasofi-20261221b"/);
+  for (const piece of (await buildRelease({ release: '20261221b', site })).pieces) assert.match(piece, /"-pasofi-20261221b"/);
 });
 
 test('a release names its site and router, so one site never gets the other site’s pages', async () => {
@@ -432,8 +450,8 @@ test('a release names its site and router, so one site never gets the other site
   for (const [incomplete, field] of [[undefined, 'siteLabel'], [{}, 'siteLabel'], [{ nasId: site.nasId }, 'siteLabel'], [{ siteLabel: site.siteLabel }, 'nasId'], [{ ...site, nasId: null }, 'nasId']]) {
     await assert.rejects(buildRelease({ release: '20261221', site: incomplete }), new RegExp(`names this router's ${field}`));
   }
-  const { full } = await buildRelease({ release: '20261221', site });
-  assert.match(full, /Lawfield Farm/); assert.doesNotMatch(full, /Kuwadzana/);
+  const all = (await buildRelease({ release: '20261221', site })).pieces.join('');
+  assert.match(all, /Lawfield Farm/); assert.doesNotMatch(all, /Kuwadzana/);
   const dir = await mkdtemp(join(tmpdir(), 'pasofi-release-site-'));
   try {
     const cli = fileURLToPath(new URL('./build-install.mjs', import.meta.url)), out = join(dir, 'out'), config = join(dir, 'site.json');
@@ -455,14 +473,15 @@ test('CLI release mode writes private, new installer files and never overwrites 
     const run = () => spawnSync(process.execPath, [cli, '--release', '20261221', out, config], { encoding: 'utf8' });
     const first = run();
     assert.equal(first.status, 0, first.stderr);
-    const { full, pieces } = await buildRelease({ release: '20261221', site: JSON.parse(await readFile(config, 'utf8')) });
-    assert.equal(await readFile(join(out, 'pasofi-pages-20261221-full.rsc'), 'utf8'), full);
+    const { pieces } = await buildRelease({ release: '20261221', site: JSON.parse(await readFile(config, 'utf8')) });
+    const names = pieces.map((_, index) => `pasofi-pages-20261221-part${index + 1}-of-${pieces.length}${index === 0 ? '-copy' : index === 1 ? '-check' : index === pieces.length - 1 ? '-switch' : ''}.rsc`);
+    assert.deepEqual((await readdir(out)).sort(), [...names].sort());
     for (const [index, piece] of pieces.entries()) {
-      const name = `pasofi-pages-20261221-part${index + 1}-of-${pieces.length}${index === pieces.length - 1 ? '-switch' : ''}.rsc`;
+      const name = names[index];
       assert.equal(await readFile(join(out, name), 'utf8'), piece, name);
       assert.equal((await stat(join(out, name))).mode & 0o777, 0o600);
     }
     assert.notEqual(run().status, 0);
-    assert.equal(await readFile(join(out, 'pasofi-pages-20261221-full.rsc'), 'utf8'), full);
+    assert.equal(await readFile(join(out, names[0]), 'utf8'), pieces[0]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
