@@ -90,6 +90,26 @@ function writePage(name, contents) {
     '/file set [find name=$path] contents=$page',
     ':if ([/file get [find name=$path] contents] != $page) do={ :error "Portal file verification failed; profile unchanged" }'];
 }
+// A folder copy must be the last command of its script. RouterOS 7.25.1 returns
+// from "/file copy" before the new files are usable; editing them in the same
+// script hung the console and crashed a router service at K0 on 28 November,
+// 22 December and 25 December 2026, and twice left the copy one file short. So
+// one script copies, and a later one checks the result without writing.
+// Pages this release rewrites may already differ in size on a repeated run.
+function checkCopy(pages) {
+  return [
+    `:local pages {${Object.keys(pages).map(routerString).join(';')}}`,
+    ':local prefix ($source . "/")',
+    ':foreach f in=[/file find] do={ :local n [/file get $f name]; :if ([:typeof [:find $n $prefix]] = "num") do={ :if ([:find $n $prefix] = 0) do={',
+    ':local rel [:pick $n [:len $prefix] [:len $n]]',
+    ':local found [/file find where name=($target . "/" . $rel)]',
+    ':if ([:len $found] != 1) do={ :error ("Missing copied file " . $rel . "; profile unchanged. Run on its own: /file copy " . $n . " name=" . $target . "/" . $rel . " and then this script again") }',
+    ':if ([:typeof [:find $pages $rel]] != "num") do={ :if ([:tostr [/file get $found size]] != [:tostr [/file get $f size]]) do={ :error ("Incomplete copy of " . $rel . "; profile unchanged. Wait a minute, then run this script again") } }',
+    '} } }',
+  ];
+}
+// For a named folder and profile. It never copies: run copyCommand first, alone.
+export const copyCommand = (source, target) => `/file copy ${source} name=${target}`;
 export async function buildInstall({ source, target, profile, site = {} }) {
   for (const value of [source, target, profile]) if (typeof value !== 'string' || !/^[A-Za-z0-9_./-]{1,100}$/.test(value)) throw Error('Invalid router name or directory');
   for (const directory of [source, target]) if (directory.split('/').some(part => !part || part === '.' || part === '..')) throw Error('Use a concrete router directory without traversal');
@@ -105,8 +125,9 @@ export async function buildInstall({ source, target, profile, site = {} }) {
     ':if ([:len [:tostr [/ip hotspot profile get [find name=$profile] html-directory-override]]] != 0) do={ :error "A separate portal override is active; inspect it before installing" }',
     `:if ([/ip hotspot profile get [find name=$profile] dns-name] != ${routerString(new URL(config.hotspotOrigin).hostname)}) do={ :error "Unexpected HTTPS hostname" }`,
     ':if ([:len [/file find where name=($source . "/login.html")]] != 1) do={ :error "Source portal missing" }',
-    ':if ([:len [/file find where name=$target]] != 0) do={ :error "Target exists; inspect before retrying" }',
-    '/file copy $source name=$target',
+    ':if ([:len [/ip hotspot profile find where html-directory=$target]] != 0) do={ :error "A HotSpot profile already uses the target; nothing changed" }',
+    `:if ([:len [/file find where name=$target]] != 1) do={ :error ${routerString(`Run this on its own first, then wait a minute: ${copyCommand(source, target)}`)} }`,
+    ...checkCopy(pages),
   ];
   for (const [name, contents] of Object.entries(pages)) commands.push(...writePage(name, contents));
   commands.push(
@@ -142,9 +163,10 @@ const switchProfile = [
 ];
 
 // Small routers (G0, a hAP lite) crash on one large import, so a release is
-// also written as pieces of at most maxBytes, imported one at a time. Part 1
-// copies the live folder; every part rewrites and verifies its own pages; the
-// last part switches only after every page and copied file is present.
+// written as pieces of at most maxBytes, imported one at a time. Part 1 only
+// copies the live folder and part 2 only checks the copy (see checkCopy); each
+// middle part rewrites and verifies its own pages; the last part checks
+// everything again and switches the profile.
 export async function buildRelease({ release, site, maxBytes = 6144 }) {
   if (typeof release !== 'string' || !/^[0-9]{8}[a-z]?$/.test(release)) throw Error('release must be a date such as 20261221, optionally with one letter');
   // The routers share one login name, so an installer cannot notice that it was
@@ -155,12 +177,6 @@ export async function buildRelease({ release, site, maxBytes = 6144 }) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 2048 || maxBytes > 65536) throw Error('maxBytes must be 2048–65536');
   const config = siteConfig(site), pages = await renderPages(config);
   const find = findLiveProfile(new URL(config.hotspotOrigin).hostname, release);
-  const full = ['{', ...find, rollbackNote,
-    ':if ([:len [/file find where name=$target]] != 0) do={ :error "Target exists; inspect before retrying" }',
-    '/file copy $source name=$target',
-    ...Object.entries(pages).flatMap(([name, contents]) => writePage(name, contents)),
-    ...switchProfile, '}'].join('\n') + '\n';
-
   const groups = [];
   const size = lines => Buffer.byteLength(lines.join('\n')) + 400;
   for (const [name, contents] of Object.entries(pages)) {
@@ -168,21 +184,26 @@ export async function buildRelease({ release, site, maxBytes = 6144 }) {
     if (last && size([...find, ...last.lines, ...lines]) <= maxBytes) { last.names.push(name); last.lines.push(...lines); }
     else groups.push({ names: [name], lines });
   }
-  const total = groups.length + 1;
-  const pieces = groups.map(({ names, lines }, index) => ['{', ...find,
-    index === 0
-      ? ':if ([:len [/file find where name=$target]] = 0) do={ /file copy $source name=$target; :put ("Copied " . $source . " to " . $target) } else={ :put ("Reusing " . $target) }'
-      : ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run part 1 first; nothing changed" }',
-    ...lines,
-    `:put ${routerString(`PasoFi pages part ${index + 1} of ${total} written: ${names.join(', ')}`)}`, '}'].join('\n') + '\n');
-  pieces.push(['{', ...find,
-    ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run the earlier parts first; profile unchanged" }',
-    `:foreach n in={${Object.keys(pages).map(routerString).join(';')}} do={ :if ([:len [/file find where name=($target . "/" . $n)]] != 1) do={ :error ("Missing page " . $n . "; profile unchanged") } }`,
-    ':local prefix ($source . "/")',
-    ':foreach f in=[/file find] do={ :local n [/file get $f name]; :if ([:typeof [:find $n $prefix]] = "num") do={ :if ([:find $n $prefix] = 0) do={ :if ([:len [/file find where name=($target . "/" . [:pick $n [:len $prefix] [:len $n]])]] != 1) do={ :error ("Missing copied file " . $n . "; profile unchanged") } } } }',
-    rollbackNote, ...switchProfile, '}'].join('\n') + '\n');
+  const total = groups.length + 3;
+  const script = lines => ['{', ...find, ...lines, '}'].join('\n') + '\n';
+  const needsCopy = ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run part 1 first; nothing changed" }';
+  const pieces = [
+    script([
+      ':if ([:len [/file find where name=$target]] != 0) do={ :error "The new folder exists already; nothing changed. Part 2 checks it" }',
+      ':put ("Copying " . $source . " to " . $target . ". Wait for the prompt and one more minute, then import part 2")',
+      '/file copy $source name=$target',
+    ]),
+    script([needsCopy, ...checkCopy(pages), `:put ${routerString(`PasoFi pages part 2 of ${total}: every file is copied`)}`]),
+    ...groups.map(({ names, lines }, index) => script([needsCopy, ...lines,
+      `:put ${routerString(`PasoFi pages part ${index + 3} of ${total} written: ${names.join(', ')}`)}`])),
+    script([
+      ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run the earlier parts first; profile unchanged" }',
+      `:foreach n in={${Object.keys(pages).map(routerString).join(';')}} do={ :if ([:len [/file find where name=($target . "/" . $n)]] != 1) do={ :error ("Missing page " . $n . "; profile unchanged") } }`,
+      ...checkCopy(pages), rollbackNote, ...switchProfile,
+    ]),
+  ];
   for (const [index, piece] of pieces.entries()) if (Buffer.byteLength(piece) > maxBytes) throw Error(`Part ${index + 1} exceeds ${maxBytes} bytes`);
-  return { full, pieces };
+  return { pieces };
 }
 async function readSite(siteFile) {
   if (!siteFile) return {};
@@ -195,18 +216,18 @@ async function main() {
   if (args[0] === '--release') {
     const [, release, directory, siteFile, extra] = args;
     if (!directory || !siteFile || extra) throw Error('Usage: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
-    const { full, pieces } = await buildRelease({ release, site: await readSite(siteFile) });
+    const { pieces } = await buildRelease({ release, site: await readSite(siteFile) });
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const files = [[`pasofi-pages-${release}-full.rsc`, full], ...pieces.map((piece, index) =>
-      [`pasofi-pages-${release}-part${index + 1}-of-${pieces.length}${index === pieces.length - 1 ? '-switch' : ''}.rsc`, piece])];
+    const step = index => ({ 0: '-copy', 1: '-check', [pieces.length - 1]: '-switch' })[index] ?? '';
+    const files = pieces.map((piece, index) => [`pasofi-pages-${release}-part${index + 1}-of-${pieces.length}${step(index)}.rsc`, piece]);
     for (const [name, contents] of files) await writeFile(join(directory, name), contents, { mode: 0o600, flag: 'wx' });
-    console.log(`Prepared one full installer and ${pieces.length} pieces in ${directory}; no router settings changed.`);
+    console.log(`Prepared ${pieces.length} pieces in ${directory}; no router settings changed. Import them one at a time and wait a minute after part 1.`);
     return;
   }
   const [source, target, profile, output, siteFile, extra] = args;
   if (!output || extra) throw Error('Usage: node build-install.mjs SOURCE_DIRECTORY NEW_DIRECTORY PROFILE OUTPUT.rsc [SITE_CONFIG.json]\n   or: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
   await writeFile(output, await buildInstall({ source, target, profile, site: await readSite(siteFile) }), { mode: 0o600, flag: 'wx' });
-  console.log('Prepared a site-specific welcome installer; no router settings changed.');
+  console.log(`Prepared a site-specific welcome installer; no router settings changed.\nRun this on the router first, on its own, and wait a minute: ${copyCommand(source, target)}`);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(error => { console.error(error instanceof SyntaxError ? 'Invalid site configuration JSON' : error.message); process.exitCode = 1; });
