@@ -95,17 +95,22 @@ function writePage(name, contents) {
 // script hung the console and crashed a router service at K0 on 28 November,
 // 22 December and 25 December 2026, and twice left the copy one file short. So
 // one script copies, and a later one checks the result without writing.
+// Every /file query walks the whole file table, and G0 (32 MB, about 200 files)
+// restarted on 25 December 2026 while the check asked once per file. So the check
+// asks twice: once for each folder.
 // Pages this release rewrites may already differ in size on a repeated run.
-function checkCopy(pages) {
+function checkCopy(pages, { written = false } = {}) {
   return [
     `:local pages {${Object.keys(pages).map(routerString).join(';')}}`,
-    ':local prefix ($source . "/")',
-    ':foreach f in=[/file find] do={ :local n [/file get $f name]; :if ([:typeof [:find $n $prefix]] = "num") do={ :if ([:find $n $prefix] = 0) do={',
-    ':local rel [:pick $n [:len $prefix] [:len $n]]',
-    ':local found [/file find where name=($target . "/" . $rel)]',
-    ':if ([:len $found] != 1) do={ :error ("Missing copied file " . $rel . "; profile unchanged. Run on its own: /file copy " . $n . " name=" . $target . "/" . $rel . " and then this script again") }',
-    ':if ([:typeof [:find $pages $rel]] != "num") do={ :if ([:tostr [/file get $found size]] != [:tostr [/file get $f size]]) do={ :error ("Incomplete copy of " . $rel . "; profile unchanged. Wait a minute, then run this script again") } }',
-    '} } }',
+    ':local have ({})',
+    ':local prefix ($target . "/")',
+    ':foreach f in=[/file find where name~("^" . $prefix)] do={ :local n [/file get $f name]; :set ($have->[:pick $n [:len $prefix] [:len $n]]) [:tostr [/file get $f size]] }',
+    ...(written ? [':foreach n in=$pages do={ :if ([:typeof ($have->$n)] = "nothing") do={ :error ("Missing page " . $n . "; profile unchanged") } }'] : []),
+    ':set prefix ($source . "/")',
+    ':foreach f in=[/file find where name~("^" . $prefix)] do={ :local n [/file get $f name]; :local rel [:pick $n [:len $prefix] [:len $n]]; :local size ($have->$rel)',
+    ':if ([:typeof $size] = "nothing") do={ :error ("Missing copied file " . $rel . "; profile unchanged. Run on its own: /file copy " . $n . " name=" . $target . "/" . $rel . " and then this script again") }',
+    ':if ([:typeof [:find $pages $rel]] != "num") do={ :if ($size != [:tostr [/file get $f size]]) do={ :error ("Incomplete copy of " . $rel . "; profile unchanged. Wait a minute, then run this script again") } }',
+    '}',
   ];
 }
 // For a named folder and profile. It never copies: run copyCommand first, alone.
@@ -198,8 +203,7 @@ export async function buildRelease({ release, site, maxBytes = 6144 }) {
       `:put ${routerString(`PasoFi pages part ${index + 3} of ${total} written: ${names.join(', ')}`)}`])),
     script([
       ':if ([:len [/file find where name=$target]] != 1) do={ :error "Run the earlier parts first; profile unchanged" }',
-      `:foreach n in={${Object.keys(pages).map(routerString).join(';')}} do={ :if ([:len [/file find where name=($target . "/" . $n)]] != 1) do={ :error ("Missing page " . $n . "; profile unchanged") } }`,
-      ...checkCopy(pages), rollbackNote, ...switchProfile,
+      ...checkCopy(pages, { written: true }), rollbackNote, ...switchProfile,
     ]),
   ];
   for (const [index, piece] of pieces.entries()) if (Buffer.byteLength(piece) > maxBytes) throw Error(`Part ${index + 1} exceeds ${maxBytes} bytes`);

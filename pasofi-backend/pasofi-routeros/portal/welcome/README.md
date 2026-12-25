@@ -159,8 +159,15 @@ Import them in order with `/import file-name=... verbose=no`, one per command:
 1. Import part 1 and wait for the prompt. Then wait one more minute and type
    nothing in that time.
 2. Import part 2. Go on only when it says every file is copied.
-3. Import each remaining part after the prompt returns. On G0's hAP lite, also
-   wait until System > Resources shows a low CPU load.
+3. Import each remaining part after the prompt returns.
+
+On G0's hAP lite (32 MB), do this before **every** part, part 2 included: open
+System > Resources, wait until the CPU load stays under 20% with at least 7.5 MB
+free, then open a fresh terminal. On 25 December 2026 the router ran out of
+memory and restarted when a part was started without this. It restarted again on
+the first run of part 2, which then asked the router once per file. The check now asks once
+per folder: 0.18 instead of 1.5 seconds for 215 files on a virtual router. A
+restart before the last part changes nothing for customers: the old pages stay live.
 
 **Never copy a portal folder and edit it in one script.** RouterOS 7.25.1 returns
 from `/file copy` before the new files are ready. Editing them straight away

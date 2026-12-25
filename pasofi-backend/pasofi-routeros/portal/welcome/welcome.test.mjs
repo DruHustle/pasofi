@@ -476,6 +476,12 @@ test('a release installs over whichever dated folder is live, in small verified 
   for (const piece of pieces.slice(0, -1)) assert.doesNotMatch(piece, /html-directory=\$target/);
   const last = pieces.at(-1);
   assert.doesNotMatch(last, /:local page /);
+  // G0 (32 MB, about 200 files) restarted while the check asked the router once
+  // per file, so a check may look up its folders but never loop over lookups.
+  for (const piece of [pieces[1], pieces.at(-1)]) {
+    assert.equal(piece.match(/\/file find/g).length, 3);
+    assert.doesNotMatch(piece, /\/file find\]/);
+  }
   for (const check of ['Run the earlier parts first', 'Missing page', 'Missing copied file', 'Incomplete copy of', 'Roll back with']) {
     assert.ok(last.indexOf(check) >= 0 && last.indexOf(check) < last.indexOf('html-directory=$target'), check);
   }
