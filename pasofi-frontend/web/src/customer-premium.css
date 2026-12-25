@@ -506,3 +506,6 @@
 .customer-workspace .customer-agent-checkout>p:first-child,.customer-workspace .customer-payment-card>.form-grid:first-child{margin-top:0}
 .customer-workspace .customer-payment-card .summary-tile{padding:14px 16px;gap:4px}
 }
+
+/* After buying as a guest: one line and two ways to keep the bundle. */
+.customer-workspace .customer-keep-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:8px}

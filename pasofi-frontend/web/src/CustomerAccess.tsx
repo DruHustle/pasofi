@@ -986,7 +986,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </>}
     {/* Shown once a guest has a bundle, never before: buying and redeeming stay free of account notices.
         The phone's Wi-Fi sign-in window can drop its cookies when it closes. */}
-    {recoveryReminder && owner && guestSession && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep access to your bundle.</strong><p>{captiveBrowser() ? 'This Wi-Fi window can forget your bundle when it closes. Save your recovery details first.' : 'Save your account reference and recovery key before changing devices or clearing this browser.'}</p><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Review recovery details</button></aside>}
+    {recoveryReminder && owner && guestSession && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong><div className="customer-keep-actions"><OnesaCustomerSignIn compact reserve guest /><button className="text-button" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Save a recovery key</button></div></aside>}
     {flow && <PolicyNotice/>}
   </section>;
 }
