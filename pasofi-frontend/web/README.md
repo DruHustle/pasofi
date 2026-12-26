@@ -35,23 +35,33 @@ A guest session belongs to one browser until the customer signs in or signs up. 
 
 ### Guests who sign in
 
-The identity service ties the browser's guest session to every sign-in and sign-up, from the session cookie. The page also sends `claimGuest: true` when it knows about the guest, but a page that could not check its session loses nothing. Only `leaveGuest: true` starts a sign-in without the guest. The full rules are in the [identity service README](../../pasofi-backend/services/identity-service/README.md).
+Every sign-in and sign-up tells the identity service what to do with the guest session in this browser:
+
+| The page sends | When | What the service does |
+| --- | --- | --- |
+| `claimGuest: true` | It knows about a guest. | Ties the sign-in to that guest. |
+| `leaveGuest: false` | It found no guest, or could not check. A sign-in resumed after registration sends this too. | Looks at the session cookie itself, and ties the sign-in to a guest it finds. |
+| `leaveGuest: true` | The customer chose **Sign in anyway**. | Leaves the guest behind. |
+
+A request with neither field comes from an older website and is never tied to a guest. The full rules are in the [identity service README](../../pasofi-backend/services/identity-service/README.md).
+
+Somebody without a session can still buy in another tab while the sign-in page is open. The service then answers `409 guest_session_changed` before it uses the sign-in, and the return page shows **Please sign in again**. The guest and the new bundle stay, and the next sign-in knows about them.
 
 A login without a PasoFi account takes over the guest's customer ID and purchases. Two existing accounts are never merged, so a login that already has one needs a decision:
 
-1. Before leaving, `src/guest-purchases.ts` checks whether the guest still holds something. Any doubt, including a failed read, counts as yes.
+1. Before leaving, `src/guest-purchases.ts` checks whether the guest still holds something. Any doubt counts as yes. A read that fails for a moment is tried again after 0.6 and 1.5 seconds; if the whole check has no answer within eight seconds, that also counts as yes.
 
    | Read | Counts as something left |
    | --- | --- |
    | `/api/usage` | Remaining data, or a running or waiting unlimited bundle. The service decides this with its own clock, not the phone's. |
    | `/api/customer/invoices?limit=100` | An invoice with a `pairingId`: a voucher paid in cash that is not redeemed yet. |
-   | `/api/orders` and each unpaid order's status | An EcoCash payment by phone that waits for its code or for staff (`awaiting_code`, `to_check`, `not_found`), however old. Any other payment attempt that has not failed or been reversed, unless it is still `pending` on an order more than a day old by the service's clock. |
-   | This browser's storage | A cash code requested in the last ten minutes in any tab (`pasofi.cashCode`), or one saved in this tab. |
+   | `/api/orders` and each unpaid order's status | An EcoCash payment by phone that waits for its code or for staff (`awaiting_code`, `to_check`, `not_found`), however old. Any other payment attempt that has not failed or been reversed, unless it is still `pending` more than an hour after it was started, by the service's clock. |
+   | This browser's storage | A cash code requested in the last ten minutes, in any tab (`pasofi.cashCode`). Cancelling the code removes this note once the service has accepted the cancellation. |
 
-2. If nothing is left, the page stores the sign-in's `state` under `pasofi-onesa-open-existing` in `localStorage`. The return page, `public/onesa-callback.js`, uses that note once, for that sign-in only: it sends `openExisting: true` to `/api/onesa/complete`, and the existing account opens. `src/purchase-notes.ts` removes the note before every request that can buy, pay for or redeem something, so a purchase made in another tab in the meantime brings the question back.
+2. If nothing is left, the page stores the sign-in's `state` under `pasofi-onesa-open-existing` in `localStorage`. The return page, `public/onesa-callback.js`, uses that note once, for that sign-in only: it sends `openExisting: true` to `/api/onesa/complete`, and the existing account opens. While the check runs, a `checking:` marker holds the note's place, and the note is written only if that marker is still there. `src/purchase-notes.ts` removes both before and after every request that can buy, pay for or redeem something, so a purchase in any tab, during the check or after it, brings the question back.
 3. Otherwise the service answers `409 guest_transfer_requires_review`. The return page shows **You already have a PasoFi account** with **Back to my purchase** first, which opens Usage, and **Sign in anyway** second. The second starts a sign-in with `leaveGuest: true`, which leaves the guest's purchases behind.
 
-On the hotspot, a phone that is not online yet cannot reach the sign-in page. A guest is told to connect first and then sign in there, because the purchase is saved in that window. Somebody without purchases is told how to sign in with mobile data instead.
+On the hotspot, a phone that is not online yet cannot reach the sign-in page. A guest is told to connect first and then sign in there, because the purchase is saved in that window. Somebody without purchases is told how to sign in with mobile data instead. After signing up from the reminder, the customer returns to the balance on the hotspot (`/#usage`).
 
 ### Live usage semantics
 

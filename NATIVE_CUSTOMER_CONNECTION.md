@@ -136,7 +136,9 @@ no session cookies, retry keys, recovery keys or payment client secrets.
 3. Exercise sign-in, sign-up and explicit handoff, including wrong/expired
    credentials. As a guest with a bundle, sign up and verify that the bundle stays;
    then sign in with a login that already has an account and verify that the app asks
-   before it leaves the bundle behind.
+   before it leaves the bundle behind. Choose **Sign in anyway**, redeem another
+   voucher in the app before finishing in the browser, and verify that it asks again.
+   Verify that a guest with nothing left to use is not asked.
    Delay an old request across an account change and verify it cannot restore old
    cookies or customer data.
 4. Exercise logout, a lost logout response, explicit retry, and an app restart

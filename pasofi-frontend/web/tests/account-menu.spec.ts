@@ -87,7 +87,7 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await button.click();
   await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#home' }]);
+  expect(state.starts).toEqual([{ returnTo: '/#home', leaveGuest: false }]);
 });
 
 test('after a page load the account menu opens straight to the signed-in account', async ({ page }) => {
@@ -169,7 +169,7 @@ test('account menu Sign up opens PasoFi\'s own sign-up when the service offers i
   await accountButton(page).click();
   await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#bundles', signup: true }]);
+  expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false, signup: true }]);
 });
 
 test('without its own sign-up the account menu keeps the central registration', async ({ page }) => {
@@ -183,7 +183,7 @@ test('without its own sign-up the account menu keeps the central registration', 
   expect(state.starts).toEqual([]);
   await page.goto('/?registration=complete');
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#bundles' }]);
+  expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false }]);
 });
 
 test('a signed-in customer reaches account tools from the menu and signs out', async ({ page }) => {

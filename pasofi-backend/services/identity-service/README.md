@@ -177,15 +177,21 @@ Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` fir
 
 ### What signing in does with a guest's purchases
 
-The session cookie decides, not the page. When the browser holds a current guest session, `POST /v1/onesa/start` ties the sign-in to that guest and asks the provider for a fresh password (`max_age=0`), with or without `signup: true`. A page that could not check its session therefore never drops what the guest bought. An expired or ended guest session, a signed-in customer's session or no session starts an ordinary sign-in.
+A current guest session is one that has not expired or ended and whose customer has no login yet. `POST /v1/onesa/start` reads it from the session cookie and combines it with what the page sends. A sign-in that is tied to the guest asks the provider for a fresh password (`max_age=0`), with or without `signup: true`.
 
-| Sent to `start` | With a current guest session | Without one |
-| --- | --- | --- |
-| nothing, or `false` | Tied to the guest | Ordinary sign-in |
-| `claimGuest: true` | Tied to the guest | `409 guest_session_changed` |
-| `leaveGuest: true` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in |
+| Sent to `start` | With a current guest session | Without one | A guest session appears before `complete` |
+| --- | --- | --- | --- |
+| `claimGuest: true` | Tied to the guest | `409 guest_session_changed`; nothing starts | Already tied to one |
+| `leaveGuest: false` | Tied to the guest | Ordinary sign-in | `409 guest_session_changed` |
+| `leaveGuest: true` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in | Ordinary sign-in |
+| neither, or only `claimGuest: false` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in | Ordinary sign-in |
 
-`claimGuest: true` says that the page expects to keep a guest, so a session that ended in the meantime is reported instead of ignored. `leaveGuest: true` is the only way to start without a current guest, and it wins when both are sent. Clients send it only after the customer has agreed to leave the purchases behind.
+- **`claimGuest: true`** says that the page knows about a guest, so a session that ended in the meantime is reported instead of ignored.
+- **`leaveGuest: false`** comes from a page that found no guest or could not check. The cookie decides, so such a page never drops what a guest bought.
+- **`leaveGuest: true`** is sent only after the customer has agreed to leave the purchases behind. With a current guest session it wins over `claimGuest: true`.
+- **Neither field** comes from a website from before `leaveGuest`. It has no way to agree, so it keeps the rule it was built for.
+
+The `409` in the last column protects a purchase made in another tab while the sign-in page was open. The service answers before it exchanges the code, sets no session and leaves the guest alone. That sign-in cannot be finished any more; the customer signs in once more, and the new sign-in knows about the guest. An expired or ended guest session, or a signed-in customer's session, never causes it.
 
 What a sign-in that is tied to a guest does on `POST /v1/onesa/complete`:
 
@@ -197,4 +203,6 @@ After `leaveGuest: true`, a login with an account opens that account, and a logi
 
 `POST /v1/onesa/native-session` applies the same claim rules, but only when the app sends `claimGuest: true`; it has no `leaveGuest` or `openExisting`. Without `claimGuest`, a request that presents a current session is refused with `409 session_already_exists`, so a guest is never dropped by accident. When the guest has nothing left to use, or the customer chose **Sign in anyway**, the app ends its guest session with `DELETE /v1/session` and repeats the request without `claimGuest`.
 
-Release this service before the website that sends `leaveGuest` and `openExisting`, and release that website directly after it. An older service answers unknown fields with `400`. With this service, the older website's **Open my PasoFi account** starts without `leaveGuest`, so it returns to the same `409` until the new website is live.
+Apply migration 017 before deploying this service. It adds `customer_onesa_flows.keeps_guest`, which is false unless a sign-in promised to keep a guest, so sign-ins that are already open finish as before. The runtime grants stay the same, and the service from before the migration also works with the column, so an application rollback leaves it in place.
+
+Release this service before the website that sends `leaveGuest` and `openExisting`: an older service answers unknown fields with `400`. The older website keeps working with this service. Its **Open my PasoFi account** sends neither field and opens the account. To go back to an older service after that, roll back the website first, because the newer website sends `leaveGuest` with almost every sign-in.

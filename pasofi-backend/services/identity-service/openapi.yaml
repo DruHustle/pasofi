@@ -311,10 +311,11 @@ paths:
     post:
       summary: Start a browser-bound Onesa customer flow with PKCE and nonce
       description: >-
-        The session cookie decides what happens to a guest's purchases. A current guest session is
-        always tied to the sign-in, with or without claimGuest, and the provider is then asked for a
-        fresh password (max_age 0). Only leaveGuest true starts a sign-in without it. An expired or
-        ended guest session, a signed-in customer's session or no session starts an ordinary sign-in.
+        With claimGuest true or leaveGuest false, a current guest session in the session cookie is
+        tied to the sign-in, and the provider is then asked for a fresh password (max_age 0).
+        leaveGuest true, or neither field, starts an ordinary sign-in and leaves the guest as it is.
+        An expired or ended guest session, a signed-in customer's session or no session also starts
+        an ordinary sign-in, unless claimGuest is true.
       requestBody:
         required: true
         content:
@@ -329,21 +330,23 @@ paths:
                   default: false
                   description: >-
                     The page expects to keep the purchases of its guest. The sign-in is refused with
-                    guest_session_changed when the browser holds no current guest session. False or
-                    absent does not leave the guest behind.
+                    guest_session_changed when the browser holds no current guest session. False is
+                    the same as absent.
                 leaveGuest:
                   type: boolean
-                  default: false
                   description: >-
-                    The customer has agreed to sign in without the guest's purchases. The guest session
-                    and its purchases stay as they are, and a login without an account gets a separate
-                    new one. Takes precedence over claimGuest when a current guest session is presented.
+                    True: the customer has agreed to sign in without the guest's purchases. The guest
+                    session and its purchases stay as they are, and a login without an account gets a
+                    separate new one. Takes precedence over claimGuest when a current guest session is
+                    presented. False: the page found no guest or could not check, so the session cookie
+                    decides, now and when the sign-in completes. Absent, without claimGuest: an older
+                    page; the guest is never tied to the sign-in.
                 signup:
                   type: boolean
                   default: false
                   description: >-
                     Open the provider's sign-up page. Only while availability reports signup; a current
-                    guest session is kept in the same way as when signing in.
+                    guest session is treated in the same way as when signing in.
       responses:
         '200':
           description: Authorization URL and HttpOnly browser-binding cookie; destination is server allowlisted
@@ -365,10 +368,11 @@ paths:
     post:
       summary: Open an Onesa-backed customer session without merging guest identities
       description: >-
-        When the sign-in was started with a current guest session, a login without an account takes over
-        that guest: the customer ID keeps its purchases and its guest sessions end. A login that already
-        has an account is never merged with the guest. The browser must still present the guest session
-        the sign-in was started with.
+        When the sign-in was tied to a guest session, a login without an account takes over that guest:
+        the customer ID keeps its purchases and its guest sessions end. A login that already has an
+        account is never merged with the guest. The browser must still present the guest session the
+        sign-in was tied to. A sign-in that was started with leaveGuest false and without a guest is
+        refused when the browser holds a current guest session by now, before the code is used.
       requestBody:
         required: true
         content:
@@ -400,8 +404,10 @@ paths:
         '409':
           description: >-
             This login already has an account and openExisting is not true
-            (guest_transfer_requires_review), or the guest session ended during the sign-in
-            (guest_session_changed). Nothing is merged, opened or ended.
+            (guest_transfer_requires_review), or the guest session ended during the sign-in, or one
+            appeared that a sign-in started with leaveGuest false must not leave behind
+            (guest_session_changed). Nothing is merged, opened or ended, and no session cookie is set.
+            This sign-in cannot be completed again; start a new one.
         '429': {description: Too many completed sign-ins from this browser or address}
         '503': {description: Database or Portal unavailable}
   /v1/staff/onesa/availability:

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,8 @@ test.beforeAll(async () => {
   }
   server = await preview({ root, configFile: false, logLevel: 'error', build: { outDir },
     preview: { host: '127.0.0.1', port: 0 } });
+  // A test can pause for longer than Node keeps an idle connection. Without this the next file read may use one that is just closing.
+  (server.httpServer as Server).keepAliveTimeout = 60_000;
   const address = server.httpServer.address();
   if (!address || typeof address === 'string') throw Error('Expected isolated loopback preview');
   fixture = 'http://127.0.0.1:' + address.port;
@@ -49,6 +52,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   let completed = false;
   const returns: string[] = [];
   const signupRequests: boolean[] = [];
+  const guestAnswers: unknown[] = [];
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
@@ -58,6 +62,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
         expect(route.request().method()).toBe('POST');
         returns.push(route.request().postDataJSON().returnTo);
         signupRequests.push(route.request().postDataJSON().signup === true);
+        guestAnswers.push([route.request().postDataJSON().claimGuest, route.request().postDataJSON().leaveGuest]);
         return route.fulfill({ json: { authorizationUrl: authorize } });
       case '/portal-api/onesa/complete':
         expect(route.request().postDataJSON()).toEqual({ code: 'isolated-code', state });
@@ -165,6 +170,8 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/connect#bundles');
   expect(completed).toBe(true);
+  // Without a known guest every sign-in and sign-up leaves that to the service, and never gives one up.
+  expect(guestAnswers).toEqual(returns.map(() => [undefined, false]));
   expect(accountVisits).toBe(0);
   // Static assets may still be in flight through the fixture route.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -174,8 +181,8 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
 // kept, two accounts are never merged, and the customer stays on the portal.
 const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entitlementId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
-  // `left` is the data the server says this guest can still use.
-  const portal = { left, signedIn: false, startBy: Date.now() + 86400_000, starts: [] as Record<string, unknown>[], completions: [] as Record<string, unknown>[], redeemed: 0, checks: 0 };
+  // `left` is the data the server says this guest can still use. `account` is who a sign-in opens.
+  const portal = { left, signedIn: false, account: customerId, startBy: Date.now() + 86400_000, starts: [] as Record<string, unknown>[], completions: [] as Record<string, unknown>[], redeemed: 0, checks: 0 };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
@@ -187,13 +194,20 @@ async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
       case '/portal-api/onesa/complete': {
         const body = route.request().postDataJSON();
         portal.completions.push(body);
-        if (portal.starts.at(-1)!.leaveGuest !== true && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+        // As the identity service decides: a sign-in that keeps the guest either turns the
+        // guest into the new account, or is refused when the login has an account already.
+        const start = portal.starts.at(-1)!, keeps = start.leaveGuest !== true && (start.claimGuest === true || start.leaveGuest === false);
+        if (keeps && !start.signup && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+        portal.account = keeps && start.signup ? guestId : customerId;
         portal.signedIn = true;
-        return route.fulfill({ json: { authenticated: true, customerId, returnTo: '/connect' } });
+        return route.fulfill({ json: { authenticated: true, customerId: portal.account, returnTo: start.returnTo } });
       }
       case '/portal-api/vouchers/redeem': portal.redeemed++; portal.left = '1000000000'; return route.fulfill({ json: { entitlementId, replayed: false } });
-      case '/portal-api/session': return route.fulfill({ json: { customerId: portal.signedIn ? customerId : guestId, guest: !portal.signedIn } });
-      case '/portal-api/usage': return route.fulfill({ json: usageSnapshot('0', { customerId: portal.signedIn ? customerId : guestId, allowanceBytes: portal.signedIn ? '0' : portal.left, entitlementId }) });
+      case '/portal-api/session': return route.fulfill({ json: { customerId: portal.signedIn ? portal.account : guestId, guest: !portal.signedIn } });
+      case '/portal-api/usage': {
+        const owner = portal.signedIn ? portal.account : guestId;
+        return route.fulfill({ json: usageSnapshot('0', { customerId: owner, allowanceBytes: owner === guestId ? portal.left : '0', entitlementId }) });
+      }
       case '/portal-api/access': return route.fulfill({ json: { customerId: guestId, entitlements: [{ id: entitlementId, bundle_id: 'day', byte_limit: '1000000000',
         consumed_bytes: '0', validity_seconds: 86400, activated_at: null, revoked_at: null, start_by: new Date(portal.startBy).toISOString() }], hasMore: false, nextOffset: null } });
       case '/portal-api/orders': return route.fulfill({ json: { customerId: guestId, orders: [] } });
@@ -317,6 +331,28 @@ test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up,
   await menu.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
   await expect(page.getByRole('banner').getByRole('alert')).toHaveText(guestNeedsInternet);
   expect(portal.starts).toHaveLength(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('signing up from the reminder on the Wi-Fi portal returns to the balance with the bundle', async ({ page }) => {
+  const portal = await guestPortal(page);
+  await redeem(page, portal);
+  const reminder = page.locator('.customer-recovery-reminder');
+  await reminder.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  // Back on the screen the customer came from, on the portal, with the same bundle.
+  await expect(page).toHaveURL(captive + '/#usage');
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
+  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // The bundle is safe in the account now, so nothing asks to keep it.
+  await expect(reminder).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(portal.starts).toEqual([{ returnTo: '/#usage', claimGuest: true, signup: true }]);
+  expect(portal.completions).toEqual([{ code: 'isolated-code', state }]);
+  expect([portal.signedIn, portal.account, portal.redeemed]).toEqual([true, guestId, 1]);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 

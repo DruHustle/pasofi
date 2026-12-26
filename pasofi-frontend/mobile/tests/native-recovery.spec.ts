@@ -620,12 +620,35 @@ test('a guest whose session has ended can redeem a voucher on the same screen an
   const signUp = page.getByRole('region', { name: 'Create your PasoFi account', exact: true });
   await expect(signUp.getByText('What you bought in this app is added to it.', { exact: false })).toBeVisible();
   // The page was asked for at once. When it cannot open, the customer can try again right here.
-  await expect(signUp.getByRole('status')).toHaveText('The sign-in page could not be opened.');
+  await expect(signUp.getByRole('status')).toHaveText('The sign-up page could not be opened.');
   await expect(signUp.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
   await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.locator('.customer-profile-card').getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+});
+
+for (const [who, guest] of [['a member is never', false], ['a guest is still', true]] as const) test(`${who} reminded to sign up when the account cannot be read after redeeming`, async ({ page, appURL }) => {
+  let redeemed = false;
+  await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
+  const requests = await nativeApp(page, ({ path }) => {
+    if (path === '/api/session') return redeemed ? reply({ error: 'service_unavailable' }, 503) : reply({ customerId, guest, ...(guest ? {} : { email: 'customer@example.test' }) });
+    if (path === '/api/vouchers/redeem') { redeemed = true; return reply({ entitlementId: attemptId, replayed: false }); }
+    return null;
+  });
+  await page.goto(appURL); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
+  await page.getByRole('button', { name: /^Redeem/ }).last().click();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
+  // The account was asked for once more after the voucher, without an answer.
+  await expect.poll(() => requests.slice(requests.findIndex(request => request.path === '/api/vouchers/redeem')).filter(request => request.path === '/api/session').length).toBeGreaterThan(0);
+  await expect(page.getByTestId('live-usage')).toBeVisible();
+  const reminder = page.getByText('Keep your bundle on any device.', { exact: true });
+  await expect(reminder).toHaveCount(guest ? 1 : 0);
+  // The same on the other screens of the account.
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(reminder).toHaveCount(guest ? 1 : 0);
 });
 
 test('the usage record is read again when the connection on the same screen changes', async ({ page, appURL }) => {

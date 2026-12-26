@@ -148,8 +148,8 @@ public class CustomerApiPolicyTest {
     @Test public void boundsQueriesAndRefusesDuplicatesUnknownKeysAndMutationQueries() {
         for (String path : new String[]{"/api/access?limit=100&offset=1000000", "/api/usage?entitlementIds=" + ID + "%2C" + ID,
             "/api/orders?requestKey=" + repeat('R', 43), "/api/payments/methods?siteId=" + ID + "&bundleId=flex",
-            "/api/customer/invoices?limit=25&offset=0&orderId=" + ID, "/api/help?q=How+do+I+connect%3F"}) assertNotNull(path, request("GET", path));
-        for (String path : new String[]{"/api/access?limit=0", "/api/access?limit=101", "/api/access?offset=-1", "/api/access?offset=1000001",
+            "/api/customer/invoices?limit=25&offset=0&orderId=" + ID, "/api/customer/invoices?limit=100", "/api/help?q=How+do+I+connect%3F"}) assertNotNull(path, request("GET", path));
+        for (String path : new String[]{"/api/access?limit=0", "/api/access?limit=101", "/api/customer/invoices?limit=101", "/api/access?offset=-1", "/api/access?offset=1000001",
             "/api/access?limit=1&limit=2", "/api/access?limit=1&%6cimit=2", "/api/access?customerId=" + ID, "/api/session?customerId=" + ID,
             "/api/orders?requestKey=short", "/api/usage?entitlementIds=wrong", "/api/help?q=bad%00value", "/api/help?q=%FF",
             "/api/help?q=" + repeat('x', 201), "/api/help?q=%q1"}) assertNull(path, request("GET", path));

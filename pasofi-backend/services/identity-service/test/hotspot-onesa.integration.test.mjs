@@ -101,14 +101,14 @@ test('a configured hotspot customer flow retains its own callback and host-only 
   assert.equal((await request(hotspot, 'POST', 'onesa/complete', callback, flow)).statusCode, 401);
 
   // The Wi-Fi page holds the guest that bought here in its own host-only cookie.
-  // That cookie decides, so the purchase is safe even when the page asks for nothing.
+  // That cookie decides, so the purchase is safe even when the page could not check for it.
   const member = complete.json().customerId;
   const created = await app.inject({ method: 'POST', url: '/v1/session',
     headers: { origin: hotspot, 'idempotency-key': randomBytes(32).toString('base64url') } });
   assert.equal(created.statusCode, 201, created.body);
   const guest = { id: created.json().customerId, cookie: cookieValue(created, '__Host-pamofi_session') };
-  const signIn = async (body, maxAge) => {
-    const started = await request(hotspot, 'POST', 'onesa/start', { returnTo: '/connect', ...body }, guest.cookie);
+  const signIn = async (body, maxAge, presented = guest.cookie) => {
+    const started = await request(hotspot, 'POST', 'onesa/start', { returnTo: '/connect', ...body }, presented);
     assert.equal(started.statusCode, 200, started.body);
     authorization = new URL(started.json().authorizationUrl);
     assert.equal(authorization.searchParams.get('max_age'), maxAge);
@@ -117,18 +117,33 @@ test('a configured hotspot customer flow retains its own callback and host-only 
       guest.cookie + '; ' + cookieValue(started, '__Host-pasofi_onesa_customer_flow'));
   };
   const whoIs = async cookie => (await request(hotspot, 'GET', 'session', undefined, cookie)).json();
-  const review = await signIn({}, '0');
+  const review = await signIn({ leaveGuest: false }, '0');
   assert.equal(review.statusCode, 409, review.body);
   assert.deepEqual(review.json(), { error: 'guest_transfer_requires_review' });
   assert.equal(review.cookies.some(value => value.name === '__Host-pamofi_session'), false);
   assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true });
+  // Bought after the sign-in had started: the sign-in stops before the code is used, and the guest stays.
+  const exchanged = exchanges;
+  const late = await signIn({ leaveGuest: false }, null, null);
+  assert.equal(late.statusCode, 409, late.body);
+  assert.deepEqual(late.json(), { error: 'guest_session_changed' });
+  assert.equal(late.cookies.some(value => value.name === '__Host-pamofi_session'), false);
+  assert.equal(exchanges, exchanged);
+  assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true });
+  // The Wi-Fi page from before leaveGuest sends neither field and still opens the account.
+  for (const presented of [guest.cookie, null]) {
+    const older = await signIn({}, null, presented);
+    assert.equal(older.statusCode, 200, older.body);
+    assert.equal(older.json().customerId, member);
+    assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true });
+  }
   const anyway = await signIn({ leaveGuest: true }, null);
   assert.equal(anyway.statusCode, 200, anyway.body);
   assert.equal(anyway.json().customerId, member);
   assert.equal((await whoIs(cookieValue(anyway, '__Host-pamofi_session'))).customerId, member);
   assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true }, 'the guest is left as it was');
   subject = 'auth0|' + randomUUID(); stable = randomUUID();
-  const kept = await signIn({}, '0');
+  const kept = await signIn({ leaveGuest: false }, '0');
   assert.equal(kept.statusCode, 200, kept.body);
   assert.equal(kept.json().customerId, guest.id, 'a new login keeps what the guest bought');
   assert.equal((await request(hotspot, 'GET', 'session', undefined, guest.cookie)).statusCode, 401);

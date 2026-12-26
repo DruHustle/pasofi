@@ -44,7 +44,10 @@ test('iOS names the app PasoFi in its own prompts, such as the sign-in one', () 
 // read that the installed app refuses would count as a purchase for everyone.
 test('both installed apps let the guest purchase check through their request rules', () => {
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  const reads = [...read('src/guest-purchases.ts').matchAll(/api<.+?>\(['`](\/api\/[^'`]+)['`]\)/g)].map(match => match[1].replace('${order.id}', id));
+  const check = read('src/guest-purchases.ts');
+  const reads = [...check.matchAll(/apiRead<.+?>\(['`](\/api\/[^'`]+)['`], signal\)/g)].map(match => match[1].replace('${order.id}', id));
+  // Every read repeats itself on a bad line and ends with the check; none goes past it.
+  assert.equal([...check.matchAll(/\/api\//g)].length, reads.length);
   assert.deepEqual([...reads].sort(), ['/api/customer/invoices?limit=100', '/api/orders', `/api/orders/${id}/status`, '/api/usage']);
   const swift = read('ios/App/App/CustomerApiPolicy.swift'), java = read('android/app/src/main/java/onesa/pasofi/CustomerApiPolicy.java');
   const uuid = swift.match(/static let uuid = "([^"]+)"/)[1];

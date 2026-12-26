@@ -37,7 +37,8 @@ Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with gener
 - An expired access token is renewed with a rotated refresh token; the session stays signed in and ends about 30 days after sign-in.
 - A guest keeps this browser's purchases by signing in or signing up with a login that has no PasoFi account yet.
 - A guest with nothing left opens the account that already exists without a question. A guest with a bundle is asked first: **Back to my purchase** opens the bundle and changes nothing; **Sign in anyway** opens the existing account and leaves the guest behind.
-- A guest whose page could not check its session is still tied to the sign-in by the service: the purchases are kept, or asked about when the login already has an account.
+- A guest whose page could not check its session (`leaveGuest: false`) is still tied to the sign-in by the service: the purchases are kept, or asked about when the login already has an account.
+- A visitor without a session who redeems a voucher in another tab while the login page is open gets **Please sign in again**. No sign-in is used and no account is made; the browser is still the new guest, and the next sign-in keeps the bundle or asks about it.
 - Account → **Delete account…** signs out everywhere, deletes the login through the Management API, and the same email can sign up again.
 - A bound administrator and a bound agent reach PasoFi Staff through the shared sign-in; an agent with no PasoFi staff record gets no staff access.
 - A staff email at the customer Sign in is refused on the login page ("Wrong email or password.", as the real tenant does); the footer's Staff entry then leads to PasoFi Staff, where the administrator signs in.

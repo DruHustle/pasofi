@@ -24,10 +24,11 @@ test.beforeAll(() => { if (!issuer) throw Error('Run through pasofi-backend/loca
 // flight when a journey ends finish without failing it.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-async function services(page: Page) {
+// Two tabs of one browser share what they have `seen`.
+async function services(page: Page, seen = {
   // What the open account holds. A journey sets this to give a guest a bundle.
   // sessionFails: the page cannot read its session, while the service still has it.
-  const seen = { customerId: '', entitlements: [] as object[], sessionFails: false };
+  customerId: '', entitlements: [] as object[], sessionFails: false }) {
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/api/session') {
@@ -49,6 +50,7 @@ async function services(page: Page) {
     if (path === '/api/usage') { const held = seen.entitlements.length ? '5000000000' : '0'; return json(route, usageSnapshot('0', { customerId: seen.customerId, allowanceBytes: held, queuedBytes: held })); }
     if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
     if (path === '/api/orders') return json(route, { customerId: seen.customerId, orders: [] });
+    if (path === '/api/vouchers/redeem') { const bundle = unusedBundle(); seen.entitlements = [bundle]; return json(route, { entitlementId: bundle.id, replayed: false }); }
     return json(route, { error: 'not_in_lab' }, 404);
   });
   return seen;
@@ -361,8 +363,8 @@ test('a guest with a bundle is asked before the account that already exists open
   await signOut(page);
 });
 
-// The cookie decides, not the page: a page that could not check its session sends
-// no claimGuest, and the guest's purchases must still be kept or asked about.
+// The cookie decides, not the page: a page that could not check its session says
+// leaveGuest:false, and the guest's purchases must still be kept or asked about.
 for (const existing of [false, true]) test(`a guest whose session check fails ${existing ? 'is still asked before an existing account opens' : 'still keeps the purchases'}`, async ({ page }) => {
   const seen = await services(page);
   const account = await labAccount(page);
@@ -373,13 +375,66 @@ for (const existing of [false, true]) test(`a guest whose session check fails ${
   await page.reload();
   const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onesa/start');
   await openLogin(page);
-  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account' });
+  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account', leaveGuest: false });
   await atLogin(page, 'Log in');
   seen.sessionFails = false;
   await submit(page, account);
   if (existing) await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   else await signedInToAccount(page);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
+});
+
+// This browser has no session when the sign-in starts, and buys something in another
+// tab before it is finished. Finishing would take the browser away from that purchase.
+for (const existing of [false, true]) test(`a visitor who becomes a guest in another tab signs in again and ${existing ? 'is asked about' : 'keeps'} the bundle`, async ({ page, context }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  if (existing) { await signIn(page, account); await signOut(page); }
+  await page.goto('/#account');
+  expect((await session(page)).status).toBe(401);
+  const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onesa/start');
+  await openLogin(page);
+  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account', leaveGuest: false });
+  await atLogin(page, 'Log in');
+
+  const other = await context.newPage();
+  await services(other, seen);
+  await other.goto('/#voucher');
+  await other.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await other.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(other).toHaveURL(/\/#usage$/);
+  await expect(other.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  const guest = (await session(other)).customerId;
+  expect(guest).toMatch(/^[0-9a-f-]{36}$/);
+  await other.unrouteAll({ behavior: 'ignoreErrors' });
+  await other.close();
+
+  const signIns = async () => (await labEvents(page)).filter(e => e.type === 'token').length;
+  const accounts = () => database(async query => Number((await query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count));
+  const before = [await signIns(), await accounts()];
+  await submit(page, account);
+  await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('Return to PasoFi and sign in again.');
+  // Refused before the sign-in was used: no account was made, and the guest is still here.
+  expect([await signIns(), await accounts()]).toEqual(before);
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
+  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+
+  // The second sign-in knows about the guest.
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  if (existing) {
+    await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+    await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  } else {
+    await signedInToAccount(page);
+    await page.goto('/#usage');
+  }
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  expect(await accounts()).toBe(before[1] + (existing ? 0 : 1));
 });
 
 test('Account deletes the account and its login, and the email can sign up again', async ({ page }) => {
