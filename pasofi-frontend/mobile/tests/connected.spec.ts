@@ -282,7 +282,7 @@ test('connected mobile account keeps paused vouchers inactive and preserves acco
 test('a configured HTTPS gateway still fails closed until native cookie access is qualified', async ({ page, configuredBaseURL }) => {
   const requested: string[] = [];
   await mock(page, async (_route, path, _method, reply) => { requested.push(path); if (path === '/api/capabilities') { await reply({ ...capabilities, mobileCookies: false }); return true; } return false; });
-  await open(page, configuredBaseURL); await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
+  await page.goto(configuredBaseURL); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click(); await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
   expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
 });
 
