@@ -5,7 +5,7 @@ import { messageFor } from './business';
 type Session = { id: string; state: 'pending' | 'active' | 'uncertain'; disconnectRequested: boolean };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** Upgrade failures must not remove the owner's recovery or disconnect tools. */
+/** Upgrade failures must not remove the owner's account or disconnect tools. */
 export default function AllowanceUpgrade({ owner, verify, invalid, recover, invoices }: {
   owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; recover: () => void; invoices?: ReactNode;
 }) {
@@ -46,7 +46,7 @@ export default function AllowanceUpgrade({ owner, verify, invalid, recover, invo
   return <><section className="workspace-card notice" role="status" aria-labelledby="allowance-upgrade-heading">
     <h3 id="allowance-upgrade-heading">Update PasoFi to continue</h3>
     <p>This account has a bundle that needs the latest PasoFi version. Install the latest app, or reload PasoFi on the web. Your purchases and saved checkout details are safe.</p>
-    <button type="button" className="secondary" onClick={recover}>Account and recovery</button>
+    <button type="button" className="secondary" onClick={recover}>Open Account</button>
     {owner && <><button type="button" className="secondary" disabled={busy} onClick={() => void check()}>Check current connection</button>
       {session && <button type="button" className="secondary" disabled={busy || session.disconnectRequested} onClick={() => void check(true)}>Disconnect current session</button>}</>}
     {message && <p>{message}</p>}

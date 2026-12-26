@@ -230,7 +230,7 @@ export default function MobileApp() {
             <span><strong>Agent sales and receipts</strong><small>Opens the staff workspace in your browser</small></span>
             <Icon name="arrow" />
           </a>}
-        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a private voucher, password or recovery key.</small></div>
+        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a voucher code or password.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p></details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
       </section>}
       {(tab === 'help' || tab === 'bundles') && <PolicyNotice/>}

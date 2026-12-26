@@ -9,7 +9,7 @@ import { cashCodeUrl } from './cash-code';
 import { api, apiRead, ApiError, hotspotPortal } from './api';
 import { inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
-import { RecoverySetup } from './Recovery';
+import { DeleteAccount } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
@@ -105,7 +105,7 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, recovered, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, reconnect = null, onReconnectHandled }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; recovered: () => void; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, reconnect = null, onReconnectHandled }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   // A hotspot the phone has just joined, shown by name before a one-tap connection uses it.
   const [suggestedHotspot, setSuggestedHotspot] = useState<SuggestedHotspot | null>(null), [connectRequest, setConnectRequest] = useState<ReconnectRequest | null>(null);
@@ -163,7 +163,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [invoiceDelivery, setInvoiceDelivery] = useState<InvoiceDelivery>({ channel: 'download' });
   const [loadedCatalogue, setLoadedCatalogue] = useState<'online' | 'cash' | null>(null), [catalogueLoading, setCatalogueLoading] = useState(true), [catalogueError, setCatalogueError] = useState(false), [catalogueAttempt, setCatalogueAttempt] = useState(0), [recoveryReminder, setRecoveryReminder] = useState(false);
   const restoredMethod = useRef(''), savedOrderLookup = useRef(0);
-  const [signout, setSignout] = useState(false), [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null);
   const profileRequest = useRef(0);
@@ -928,13 +928,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {safariLink === 'manual' && <label>Copy this link<input readOnly autoComplete="off" value={safariReconnect} onFocus={event => event.target.select()} /></label>}
       <p className="customer-safari-alt">Or open your PasoFi page in Safari and tap Connect.</p>
     </aside>}
-    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve guest={guestSession} />}
+    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} />}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
-    {!loading && !owner && (memberSignInRequired ? <p className="notice customer-session-notice">
+    {!loading && !owner && memberSignInRequired && <p className="notice customer-session-notice">
       Your session is no longer active. Sign in to access your existing purchases, or continue without signing in to buy a new voucher. <button className="text-button" disabled={busy} onClick={logout}>Continue without signing in</button> <small>{hotspotPortal ? 'You’ll return to the Wi-Fi welcome screen.' : 'You’ll return to Home to choose a bundle.'}</small>
-    </p> : (tab === 'access' || tab === 'wifi' || tab === 'history') && <p className="customer-signin-alt">Bought before without an account? <button className="text-button" onClick={recovered}>Recover an existing account</button></p>)}
+    </p>}
     {showPurchaseOptions && <>
       {catalogueLoading && <p role="status">Loading purchase options…</p>}
       {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
@@ -980,7 +980,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {capabilities.vouchers && !loading && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it saved to your account?</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
     </section>}
-    {tab === 'voucher' && !upgradeRequired && capabilities.vouchers && !loading && !memberSignInRequired && <p className="customer-signin-alt">Already redeemed it? {owner && <><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button>{guestSession && ' or '}</>}{(!owner || guestSession) && <button type="button" className="text-button" onClick={recovered}>Recover an existing account</button>}</p>}
+    {tab === 'voucher' && !upgradeRequired && capabilities.vouchers && !loading && !memberSignInRequired && owner && <p className="customer-signin-alt">Already redeemed it? <button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
 
     {tab === 'receipt' && !upgradeRequired && <div className={agentPurchaseAvailable ? 'customer-checkout-layout' : undefined}><section className="workspace-card customer-agent-checkout">
       {agentPurchaseAvailable && !pairingOpen && !receipt && <p>Get a code, let the agent scan it and pay. Keep this page open.</p>}
@@ -1032,8 +1032,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {checkoutPending && !order && <div className="notice customer-saved-order"><h4>You have an unfinished checkout</h4><p>Check it first. Checking never starts a payment.</p><button className="secondary" disabled={busy} onClick={restoreOrder}>Check saved checkout status</button></div>}
     </section>}
 
-    {tab === 'recovery' && !loading && <>
-      {owner ? <>
+    {tab === 'recovery' && !loading && owner && <>
         {/* Standard account order: who you are, then shortcuts, then sign out, then the destructive action set apart. */}
         {!guestSession && <section className="customer-profile-card" aria-labelledby="customer-profile-heading">
           <span className="customer-profile-avatar"><CustomerGlyph name="user" /></span>
@@ -1042,7 +1041,6 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             <p>Signed in</p>
           </div>
         </section>}
-        {guestSession && <RecoverySetup verifySession={identity} />}
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">
           {savedCheckout && <button className="text-button" onClick={() => selectTab('purchase')}>Resume checkout</button>}
           {savedCashReference && <button className="text-button" onClick={() => selectTab('receipt')}>Resume cash purchase</button>}
@@ -1054,23 +1052,17 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           <li><a href="#terms"><CustomerGlyph name="document" /><span>Service terms</span><CustomerGlyph name="arrow" /></a></li>
           <li><a href="#privacy"><CustomerGlyph name="shield" /><span>Privacy</span><CustomerGlyph name="arrow" /></a></li>
         </ul></nav>
-        {!guestSession ? <>
+        {!guestSession && <>
           <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
-          {/* Shows account deletion for a signed-in login, or the recovery key for an older key-based account. */}
-          <RecoverySetup verifySession={identity} onAccountDeleted={result => {
+          <DeleteAccount verifySession={identity} onAccountDeleted={result => {
             invalidateAccount();
             if (onAccountDeleted) onAccountDeleted(result); else { close(); followOnesaLogout(result); }
           }} />
-        </> : <section className="customer-danger-zone" aria-labelledby="remove-purchases-heading">
-          <h3 id="remove-purchases-heading">Remove purchases from this browser</h3>
-          {signout ? <><p>Save your recovery details before removing these purchases from this browser.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove from this browser</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button></div></>
-            : <><p>Without your recovery details, purchases removed from this browser cannot be restored.</p><button className="secondary" disabled={busy} onClick={() => setSignout(true)}>Remove purchases from this browser…</button></>}
-        </section>}
-      </> : <button className="text-button" onClick={recovered}>Recover my account</button>}
+        </>}
     </>}
     {/* Shown once a guest has a bundle, never before: buying and redeeming stay free of account notices.
         The phone's Wi-Fi sign-in window can drop its cookies when it closes. */}
-    {recoveryReminder && owner && guestSession && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong><div className="customer-keep-actions"><OnesaCustomerSignIn compact reserve guest /><button className="text-button" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Save a recovery key</button></div></aside>}
+    {recoveryReminder && owner && guestSession && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong><div className="customer-keep-actions"><OnesaCustomerSignIn compact reserve guest /></div></aside>}
     {flow && <PolicyNotice/>}
   </section>;
 }

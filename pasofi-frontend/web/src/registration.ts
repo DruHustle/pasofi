@@ -1,7 +1,8 @@
 import { api, hotspotPortal } from './api';
+import { guestHoldsPurchases } from './guest-purchases';
 import { signInPageReachable, SignInNeedsInternetError } from './signin-reachability';
 
-const storageKey = 'pasofi.registration';
+const storageKey = 'pasofi.registration', openExistingKey = 'pasofi-onesa-open-existing';
 export const staffEntry = '/admin';
 const hotspotScreens = ['/connect', '/connect#bundles', '/connect#voucher'];
 export const registrationUrl = (audience:'user'|'admin') =>
@@ -46,7 +47,8 @@ export function rememberRegistration(staff=false) {
 }
 export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false) {
   if(staff)sessionStorage.removeItem('pasofi-onesa-customer');
-  if(!staff && !await signInPageReachable())throw new SignInNeedsInternetError();
+  const [reachable,openExisting]=await Promise.all([staff || signInPageReachable(), claimGuest && guestHoldsPurchases().then(holds=>!holds)]);
+  if(!reachable)throw new SignInNeedsInternetError();
   const flow=await api<{authorizationUrl:string;expiresIn?:number}>(staff?'/api/staff/onesa/start':'/api/onesa/start',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(staff ? (reauthenticate ? {reauthenticate:true} : {}) : {
@@ -68,6 +70,12 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
       staff, returnTo: staff ? staffEntry : destination(returnTo), expires: Date.now() + expiresIn * 1000,
     }));
   }
+  // A guest with nothing left to use opens an account that already exists without
+  // being asked. Without this note the return page asks first.
+  try {
+    if(openExisting && state)sessionStorage.setItem(openExistingKey,state);
+    else if(!staff)sessionStorage.removeItem(openExistingKey);
+  } catch { /* The return page asks instead. */ }
   // Older callback assets can still complete a customer sign-in during rollout.
   if(!staff && !hotspotPortal)sessionStorage.setItem('pasofi-onesa-customer','1');
   location.assign(target.href);

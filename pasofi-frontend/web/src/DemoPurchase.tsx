@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { RecoverySetup } from './Recovery';
 import { api, ApiError } from './api';
 import { bundleDuration, allowanceDataLabel, isTimeOnly, messageFor, type Product, type AllowanceTerms } from './business';
 import { announceSessionChange, clearOrderIntent, clearSessionSecrets, currentSession, ensureSession, orderIntent, saveOrderIntent } from './session';
@@ -34,7 +33,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [resume, setResume] = useState(false), [reload, setReload] = useState(0);
   const [sessionChanged, setSessionChanged] = useState(false);
-  const [now, setNow] = useState(Date.now()), [signoutOpen, setSignoutOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
   useEffect(() => { mounted.current = true; heading.current?.focus(); return () => { mounted.current = false; }; }, []);
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, []);
 
@@ -57,7 +56,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
   function failure(error: unknown, fallback: string) {
     if (error instanceof ApiError && error.status === 401) {
       setOrders([]); setAccess([]); setOrder(null); setPhase('error'); setSessionChanged(true);
-      setMessage('Your session has changed or expired. Close this view and use Recover with your saved account details.');
+      setMessage('Your session has changed or expired. Close this view and start again.');
     } else setMessage(messageFor(error, fallback));
   }
   useEffect(() => {
@@ -74,9 +73,9 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
       else { setResume(!!retry); setPhase(bundle ? 'review' : 'access'); }
     })().catch(error => {
       if (live) {
-        if (!bundle && error instanceof ApiError && error.status === 401) { setSessionChanged(true); setMessage('There is no active demo session in this browser. Use Recover with your saved account details, or try a bundle to start a new demo account.'); setPhase('error'); return; }
+        if (!bundle && error instanceof ApiError && error.status === 401) { setSessionChanged(true); setMessage('There is no active demo session in this browser. Try a bundle to start one.'); setPhase('error'); return; }
         setMessage(error instanceof ApiError && error.code === 'session_retry_expired'
-          ? 'This session retry has expired. Use Recover with your saved account reference and key.'
+          ? 'This demo session has expired. Close this view and start again.'
           : 'We could not reach the demo service. Check your connection and try again.');
         setPhase('error');
       }
@@ -172,7 +171,6 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     {phase === 'review' && bundle && <>
       <div className="purchase-summary"><div><span>{bundle.id.toUpperCase()}</span><strong>{allowanceDataLabel(bundle)}</strong><small>{bundleDuration(bundle.validity_seconds)}</small></div><strong>{money(bundle.price_minor, bundle.currency)}</strong></div>
       <p>Includes uploads and downloads. One device at a time. Time begins with the first successful connection and ends when time or data runs out. Start within 30 days; quotes expire in 15 minutes.</p>
-      <RecoverySetup />
       {orders.some(item => item.status === 'awaiting_payment' && Date.parse(item.quote_expires_at) > now) && <p className="notice">You already have a pending demo order. Check My demo access before creating another one.</p>}
       <button className="primary" disabled={busy} onClick={createOrder}>{resume ? 'Resume demo order' : 'Create demo order'} <span aria-hidden="true">→</span></button>
     </>}
@@ -190,8 +188,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
       {nextOffset !== null && <button className="secondary" disabled={busy} onClick={loadMore}>Show more bundles</button>}
       <h3>Recent demo orders</h3><p>Showing up to 100 of your most recent orders.</p>{orders.length === 0 ? <p>No demo orders yet.</p> : <ul className="access-list">{orders.map(item => <li key={item.id}><strong>{item.bundle_id.toUpperCase()} · {money(item.price_minor, item.currency)}</strong><span>{orderLabel(item, now)}</span>{item.status === 'awaiting_payment' && <button className="secondary" disabled={busy} onClick={() => { setOrder(item); setMessage(''); setPhase('pending'); }}>Check this order</button>}</li>)}</ul>}
       <button className="secondary" disabled={busy} onClick={check}>Refresh status</button>
-      <RecoverySetup />
-      <div className="signout-box">{signoutOpen ? <><p>Save your account reference and recovery key before leaving. You will need both to recover this anonymous demo account. Signing out affects this device; it does not end a hotspot connection.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={signOut}>Sign out of this device</button><button className="secondary" disabled={busy} onClick={() => setSignoutOpen(false)}>Keep me signed in</button></div></> : <button className="secondary" disabled={busy} onClick={() => setSignoutOpen(true)}>Sign out</button>}</div>
+      <button className="secondary" disabled={busy} onClick={signOut}>Sign out</button>
     </>}
     {busy && <p role="status">Checking with the demo service…</p>}
     {message && phase !== 'error' && <p role="alert">{message}</p>}

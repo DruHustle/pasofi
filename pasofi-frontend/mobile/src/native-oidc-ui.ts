@@ -3,10 +3,20 @@ import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { api, ApiError, mobileApiOrigin } from './api';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
+import { guestHoldsPurchases } from './guest-purchases';
 import { finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
+// Set once the customer has chosen to open their account without the guest
+// purchases in this app. It names that guest, so it can apply to no other.
+const leaveGuestKey = 'pasofi.leaveGuest';
+export async function leaveGuestPurchases() {
+  sessionStorage.setItem(leaveGuestKey, await currentSession());
+}
+export function keepGuestPurchases() {
+  sessionStorage.removeItem(leaveGuestKey);
+}
 
 export function deliverAppleCallback(url: string) {
   appleReturn.dispatchEvent(new CustomEvent<string>('callback', { detail: url }));
@@ -53,10 +63,19 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
           if (!active) throw Error('Sign-in screen closed');
           // Keep only the guest this sign-in started from, never one created since.
           if (guest && (await currentSession()) !== guest) throw Error('Guest session changed');
-          const { customerId } = await api<{ customerId: string }>('/api/onesa/native-session', {
+          const open = (claimGuest: boolean) => api<{ customerId: string }>('/api/onesa/native-session', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accessToken, platform, refreshToken, ...(guest ? { claimGuest: true } : {}) }),
+            body: JSON.stringify({ accessToken, platform, refreshToken, ...(claimGuest ? { claimGuest: true } : {}) }),
+          });
+          const { customerId } = await open(!!guest).catch(async (error: unknown) => {
+            // This login already has an account, and two accounts are never merged.
+            // Open it when the guest has nothing left to use, or has agreed.
+            if (!guest || !(error instanceof ApiError) || error.code !== 'guest_transfer_requires_review') throw error;
+            if (sessionStorage.getItem(leaveGuestKey) !== guest && await guestHoldsPurchases()) throw error;
+            await api('/api/session', { method: 'DELETE' });
+            keepGuestPurchases();
+            return open(false);
           });
           if (!customerId || (await currentSession()) !== customerId) throw Error('Unconfirmed native session');
           clearSessionSecrets();

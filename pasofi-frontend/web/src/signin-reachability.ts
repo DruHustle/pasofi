@@ -39,6 +39,6 @@ export async function signInPageReachable(): Promise<boolean> {
 /** The message for a failed sign-in or sign-up; `fallback` covers every other failure. */
 export function signInProblem(error: unknown, fallback: string) {
   return error instanceof SignInNeedsInternetError
-    ? `Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open ${location.host} in your browser with mobile data and sign in, then join PasoFi again. Vouchers and recovery keys work here without signing in.`
+    ? `Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open ${location.host} in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.`
     : fallback;
 }

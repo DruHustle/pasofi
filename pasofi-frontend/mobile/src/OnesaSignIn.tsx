@@ -9,7 +9,7 @@ import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './nat
 
 const keptPurchases = ' Purchases already in this app are added to your account.';
 
-export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean }) {
+export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false, openNow = false, opened }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean; openNow?: boolean; opened: () => void }) {
   const [available, setAvailable] = useState(false), [loading, setLoading] = useState(true);
   const [native,setNative] = useState<NativeRegistration | null>(null);
   const platform=nativePlatform();
@@ -38,11 +38,12 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   }, [attempt]);
   const resuming=useRef(false);
   useEffect(()=>{
-    if(!resumeRegistration || !available || !direct || loading || resuming.current)return;
+    if((!resumeRegistration && !openNow) || !available || !direct || loading || resuming.current)return;
     resuming.current=true;
-    usedRegistration();
-    void openBrowser(false);
-  },[resumeRegistration,available,direct,loading]);
+    opened();
+    if(resumeRegistration)usedRegistration();
+    void openBrowser(!resumeRegistration);
+  },[resumeRegistration,openNow,available,direct,loading]);
   // PasoFi's own login creates accounts on its own sign-in page.
   const ownLogin = Boolean(native?.connection);
   const [creating, setCreating] = useState(signUp);

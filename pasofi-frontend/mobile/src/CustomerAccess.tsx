@@ -8,7 +8,7 @@ import { api, ApiError, usesNativeCustomerApi } from './api';
 import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, guestRenewalDue, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
-import { RecoverySetup } from './Recovery';
+import { DeleteAccount } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { type ReconnectRequest } from './reconnect';
 import { PolicyNotice } from './Policies';
@@ -107,7 +107,7 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', recovered, onNavigate, onBuyData, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; recovered: () => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; authEntry?: ReactNode }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; authEntry?: ReactNode }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   const [suggestedHotspot, setSuggestedHotspot] = useState<SuggestedHotspot | null>(null), [connectRequest, setConnectRequest] = useState<ReconnectRequest | null>(null);
   function customerMessage(error: unknown, fallback?: string) {
@@ -118,7 +118,6 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [sessionProfile, setSessionProfile] = useState<CustomerSession | null>(null);
   // Who was last confirmed to have no account, so a failed or repeated check never offers them "Sign out".
   const knownGuest = useRef<string | null>(null);
-  const [removalStarted, setRemovalStarted] = useState(false);
   // The wallet picked for the checkout now open. The choice itself is cleared when a first
   // purchase creates the customer, because the payment methods are then read again.
   const checkoutWallet = useRef<Wallet | null>(null);
@@ -166,7 +165,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [invoiceDelivery, setInvoiceDelivery] = useState<InvoiceDelivery>({ channel: 'download' });
   const [loadedCatalogue, setLoadedCatalogue] = useState<'online' | 'cash' | null>(null), [catalogueLoading, setCatalogueLoading] = useState(true), [catalogueError, setCatalogueError] = useState(false), [catalogueAttempt, setCatalogueAttempt] = useState(0), [recoveryReminder, setRecoveryReminder] = useState(false);
   const restoredMethod = useRef(''), savedOrderLookup = useRef(0), ordersCheckedFor = useRef<string | null>(null);
-  const [signout, setSignout] = useState(false), [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null);
   const profileRevision = useRef(0);
@@ -266,7 +265,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     orderRecord.current = null; clearAgentPurchase();
     ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; clearSessionSecrets();
     if (live.current) { setSessionProfile(null); setMemberSignInRequired(false); }
-    if (live.current) { setSignout(false); setRemovalStarted(false); setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
+    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
   }
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
@@ -812,7 +811,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       await api('/api/session', { method: 'DELETE' }); clearSessionSecrets();
       try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key); } catch { /* The server session was revoked; private view is still cleared. */ }
       announceSessionChange('signed_out'); if (isCurrent(revision)) { invalidateAccount(); close(); }
-    } catch (error) { if (isCurrent(revision)) { setRemovalStarted(true); showProblem(customerMessage(error)); } }
+    } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error)); }
     finally { if (isCurrent(revision)) { setBusy(false); setLeaving(false); } }
   }
   async function reloadBundles(more = false) {
@@ -859,7 +858,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // While a code is waiting for the agent, or its receipt is open, that is the whole screen.
   const pairingOpen = !!pairing && pairingState === 'pending' && pairingOpenUntil.current > performance.now();
   const titles: Record<CustomerTab, string> = { access: 'Your internet', wifi: 'My WiFi', history: 'Your activity', voucher: capabilities.vouchers ? 'Redeem a voucher' : 'Vouchers paused', receipt: agentPurchaseAvailable ? 'Buy with an agent' : 'Private receipts', purchase: 'Checkout', recovery: 'Your account' };
-  const subtitles: Record<CustomerTab, string> = { access: 'More from every connection.', wifi: 'Your hotspot, your devices, your connection.', history: 'Keep track of your bundles and recent receipts.', voucher: capabilities.vouchers ? 'A code away from your next connection.' : 'Keep your code to redeem when service resumes.', receipt: agentPurchaseAvailable ? '' : 'Review receipts from earlier purchases.', purchase: '', recovery: 'Keep your connection close, wherever you go.' };
+  const subtitles: Record<CustomerTab, string> = { access: 'More from every connection.', wifi: 'Your hotspot, your devices, your connection.', history: 'Keep track of your bundles and recent receipts.', voucher: capabilities.vouchers ? 'A code away from your next connection.' : 'Keep your code to redeem when service resumes.', receipt: agentPurchaseAvailable ? '' : 'Review receipts from earlier purchases.', purchase: '', recovery: '' };
   // Same as the website: the bottom bar owns destinations; only History
   // and a two-way payment choice get a small switch that fits a phone.
   // Usage lives in History, next to the purchases it belongs to. Connecting is part
@@ -928,7 +927,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
     {!loading && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>Your session is no longer active. Sign in to access your existing purchases, or continue without signing in to buy a new voucher. <button className="text-button" disabled={busy} onClick={logout}>Continue without signing in</button></p>{authEntry}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
-    {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>No account is active in this {usesNativeCustomerApi ? 'app' : 'browser'}. Sign in to open your PasoFi account. <button className="text-button" onClick={recovered}>Recover an existing account</button></p>{authEntry}</div>}
+    {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>No account is active in this {usesNativeCustomerApi ? 'app' : 'browser'}. Sign in to open your PasoFi account.</p>{authEntry}</div>}
     {showPurchaseOptions && <>
       {catalogueLoading && <p role="status">Loading purchase options…</p>}
       {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
@@ -948,7 +947,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </>}
 
     {tab === 'wifi' && <>
-      {owner ? <div className="customer-detail-grid">{connectionPanel}</div> : <section className="workspace-card customer-empty-state"><h3>Bring your data with you.</h3><p>Recover your account to check its connection, or choose your first bundle.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button><button className="secondary" onClick={buyData}>Browse bundles</button></div></section>}
+      {owner ? <div className="customer-detail-grid">{connectionPanel}</div> : <section className="workspace-card customer-empty-state"><h3>Bring your data with you.</h3><p>Choose your first bundle, or sign in to see yours.</p><div className="purchase-actions"><button className="primary" onClick={buyData}>Browse bundles</button></div></section>}
     </>}
 
     {tab === 'history' && <><CustomerActivity gate owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)}>
@@ -963,7 +962,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       <div className="customer-voucher-content">{capabilities.vouchers && <><div className="eyebrow">GOOD THINGS COME IN SMALL CODES</div><h3>Use your voucher</h3><p>Enter the code from your agent or private receipt. Your bundle starts when you first connect.</p></>}
       {!capabilities.vouchers ? <><p className="notice" role="status">Voucher redemption is currently paused.</p><button className="secondary" onClick={buyData}>Browse bundles</button></> : <form className="form-grid" onSubmit={redeem}><label>Voucher code<input className="customer-voucher-input" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="Enter your voucher code" value={voucherCode} aria-invalid={message === voucherFormatMessage} onChange={event => { setVoucherCode(event.target.value.toUpperCase()); if (message === voucherFormatMessage) setMessage(''); }} /></label><button className="primary" disabled={busy}>Redeem voucher<CustomerGlyph name="arrow" /></button></form>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
-      {capabilities.vouchers && !loading && <p className="customer-voucher-help">Already redeemed it? {owner && <><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button>{sessionProfile?.guest !== false && ' or '}</>}{(!owner || sessionProfile?.guest !== false) && <button type="button" className="text-button" onClick={recovered}>Recover an existing account</button>}</p>}
+      {capabilities.vouchers && !loading && owner && <p className="customer-voucher-help">Already redeemed it? <button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
       </div>
     </section>}
 
@@ -1008,12 +1007,16 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </section>}
 
     {tab === 'recovery' && <>
-      <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>
+      {(owner || loading) && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && !removalStarted && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in and keep your purchases"><h3>Sign in and keep your purchases</h3><p>Use your bundles on any device with a PasoFi account.</p>{authEntry}</section>}
-      {owner ? <><div className="customer-account-grid"><RecoverySetup verify={identity} onAccountDeleted={accountDeleted} /></div><section className="workspace-card customer-signout-card">{/* Without an account there is nothing to sign out of, only purchases kept here. */}{guest ? <><h3>Remove purchases from this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details first. Without them, removed purchases cannot be restored.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Remove purchases</button>{!removalStarted && <button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep them here</button>}</div></> : <button className="secondary" onClick={() => setSignout(true)}>Remove purchases…</button>}</> : <><h3>Sign out of this {usesNativeCustomerApi ? 'app' : 'browser'}</h3>{signout ? <><p>Save your recovery details before you leave. Signing out does not end an active hotspot session; use the connection controls for that.</p><div className="purchase-actions"><button className="secondary" disabled={busy} onClick={logout}>Sign out of customer account</button><button className="secondary" disabled={busy} onClick={() => setSignout(false)}>Keep this session</button></div></> : <button className="secondary" onClick={() => setSignout(true)}>Sign out</button>}</>}</section></> : <section className="workspace-card"><h3>Save or restore access</h3><p>Use your saved reference and recovery key to restore a guest purchase. Sign in to recover a registered account.</p><div className="purchase-actions"><button className="primary" onClick={recovered}>Recover my account</button></div></section>}
+      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in"><p>What you bought in this app is added to your account.</p>{authEntry}</section>}
+      {/* Without an account there is nothing to sign out of. */}
+      {owner && !guest && <>
+        <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
+        <DeleteAccount verify={identity} onAccountDeleted={accountDeleted} />
+      </>}
     </>}
-    {recoveryReminder && owner && sessionProfile?.guest !== false && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep your bundle on any device.</strong><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Save your bundle</button></aside>}
+    {recoveryReminder && owner && sessionProfile?.guest !== false && tab !== 'recovery' && <aside className="notice customer-recovery-reminder"><strong>Keep your bundle on any device.</strong><button className="secondary" onClick={() => { setRecoveryReminder(false); selectTab('recovery'); }}>Sign in</button></aside>}
     {flow && <PolicyNotice/>}
   </section>;
 }

@@ -38,21 +38,27 @@
     back.textContent = text;
   }
   link(destination, kind === 'staff' ? 'Return to PasoFi Staff' : hotspot ? 'Return to PasoFi Wi-Fi' : 'Return to PasoFi');
+  // The page that started this sign-in noted that its guest has nothing left to use.
+  let openExisting = false;
+  try {
+    openExisting = !!state && sessionStorage.getItem('pasofi-onesa-open-existing') === state;
+    sessionStorage.removeItem('pasofi-onesa-open-existing');
+  } catch { /* The choice below is offered instead. */ }
   function failure(title, message) {
     document.title = title + ' · PasoFi';
     if (heading) heading.textContent = title;
     if (status) status.textContent = message;
     document.body.dataset.state = 'failed';
   }
-  // A guest cannot be merged into an Onesa login that already has its own
-  // PasoFi account. Offer that account through an ordinary sign-in, which
-  // never claims the guest: its purchases stay with the guest account.
+  // A bundle bought without signing in cannot be moved into an account that
+  // already exists. Going back to it comes first; opening the account anyway is
+  // an ordinary sign-in, which leaves the guest's purchases behind.
   function offerExistingAccount() {
     if (!back) return;
     const open = document.createElement('a');
     open.href = destination;
     open.className = 'secondary';
-    open.textContent = 'Open my PasoFi account';
+    open.textContent = 'Sign in anyway';
     open.addEventListener('click', async event => {
       event.preventDefault();
       if (open.getAttribute('aria-disabled') === 'true') return;
@@ -221,7 +227,7 @@
   async function complete(customer) {
     const result = await fetch(apiPrefix + (customer ? '/onesa/complete' : '/staff/onesa/complete'), {
       method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(customer && openExisting ? { ...body, openExisting } : body)
     });
     const data = await result.json().catch(() => ({}));
     return { customer, result, data: data && typeof data === 'object' ? data : {} };
@@ -250,12 +256,13 @@
       } else if (data.error === 'session_already_exists') {
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
-        failure('You already have a PasoFi account', 'This login already has its own PasoFi account, so guest purchases in this browser cannot be moved into it. Open your account to use its bundles. Bought anything here as a guest? Return to PasoFi and save its recovery details first: opening your account replaces the guest session in this browser.');
+        link(hotspot ? '/connect' : '/#usage', 'Back to my bundle');
+        failure('You already have a PasoFi account', 'You bought a bundle here without signing in, and it cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
         offerExistingAccount();
       } else if (customer && data.error === 'account_closed') {
         failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');
       } else if (data.error === 'guest_session_changed') {
-        failure('Guest session changed', 'Return to the browser with your guest purchases before trying again.');
+        failure('Please sign in again', 'Return to PasoFi and sign in again.');
       } else if (!customer && data.error === 'staff_sign_in_expired') {
         failure('Staff sign-in expired', 'Start a new sign-in from PasoFi and complete verification in the same tab.');
       } else if (!customer && data.error === 'staff_assignment_pending') {

@@ -16,13 +16,12 @@ type Props = {
   // Unknown until capabilities load: only a confirmed false reads as paused.
   vouchers: boolean | undefined;
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
-  recover: (button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
   signedOut: () => void;
 };
 type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) => void; tone?: 'primary' | 'danger'; disabled?: boolean };
 
-export default function AccountMenu({ session, onSession, current, vouchers, open, recover, help, signedOut }: Props) {
+export default function AccountMenu({ session, onSession, current, vouchers, open, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
@@ -116,12 +115,12 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     else if (event.key === 'Home') move(0);
     else if (event.key === 'End') move(list.length - 1);
   }
-  async function signIn(claimGuest: boolean) {
+  async function signIn() {
     if (busy) return;
     setBusy('sign-in'); setError('');
     try {
       if (!await signInAvailable(false)) throw Error('sign_in_unavailable');
-      await startProductSignIn(false, currentCustomerScreen(), false, claimGuest);
+      await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest');
     } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.')); setBusy(''); }
   }
   async function signOut() {
@@ -143,7 +142,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       if (!entry.signIn) throw Error('sign_up_unavailable');
       // PasoFi's own sign-up makes the account that Sign in accepts. The central
       // registration is only for a service without it.
-      if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, false, true); return; }
+      if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest', true); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));
     } catch (problem) { setError(signInProblem(problem, 'Registration is unavailable right now. Please try again.')); setBusy(''); }
@@ -156,22 +155,15 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       { label: 'Account & devices', icon: 'user', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
     [{ label: busy === 'sign-out' ? 'Signing out…' : 'Sign out', icon: 'logout', run: () => void signOut(), tone: 'danger', disabled: !!busy }],
-  ] : session === 'guest' ? [
-    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in and keep purchases', icon: 'login', run: () => void signIn(true), tone: 'primary', disabled: !!busy }],
-    [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) }, voucher,
-      { label: 'Save recovery details', icon: 'shield', run: go(button => open('recovery', button)) }],
-    [{ label: 'Help', icon: 'help', run: go(help) },
-      { label: 'Remove purchases from this browser…', icon: 'logout', run: go(button => open('recovery', button)), tone: 'danger' }],
   ] : [
-    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(false), tone: 'primary', disabled: !!busy },
+    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(), tone: 'primary', disabled: !!busy },
       { label: busy === 'sign-up' ? 'Opening registration…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
-    [voucher, { label: 'Check usage', icon: 'clock', run: go(button => open('access', button)) },
-      { label: 'Recover earlier purchases', icon: 'shield', run: go(recover) }],
+    [{ label: session === 'guest' ? 'My bundles & usage' : 'Check usage', icon: 'clock', run: go(button => open('access', button)) }, voucher],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
   // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
-  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are saved in this browser' : '';
+  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are on this device' : '';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>
