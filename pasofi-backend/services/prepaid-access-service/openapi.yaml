@@ -187,7 +187,7 @@ paths:
         - {in: query, name: siteId, required: true, schema: {type: string, format: uuid}}
         - {in: query, name: bundleId, required: true, schema: {type: string}}
       responses:
-        '200': {description: 'enabled, mode, simulation and methods array of code/name/currency/integer minMinor/maxMinor. manualMethods has the same shape and appears only when EcoCash Send Money is offered; apps that do not know it ignore it'}
+        '200': {description: 'enabled, mode, simulation and methods array of code/name/currency/integer minMinor/maxMinor. manualMethods has the same shape and appears only when EcoCash Send Money is offered; apps that do not know it ignore it. cardWallets {web, appleApp, googleApp} appears with STRIPE_CARD and says where Apple Pay and Google Pay are set up; the device still decides'}
         '404': {description: Checkout disabled or site/bundle unavailable}
   /v1/orders/{id}/checkout:
     parameters:

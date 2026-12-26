@@ -187,7 +187,7 @@ export default function MobileApp() {
         <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
           <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
           <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p></div></li>
-          <li><span>03</span><div><h3>Make it your connection</h3><p>Redeem your voucher and open My WiFi for the connection steps. Your account keeps track of usage.</p></div></li>
+          <li><span>03</span><div><h3>Make it your connection</h3><p>Redeem your voucher, then connect from Usage. It also shows the data you have left.</p></div></li>
         </ol></details>
         <section className="mobile-home-story" aria-labelledby="home-study-heading">
           <img src="/images/pasofi-study-together.webp" alt="Two adults working together on a laptop at a shared table" width={1536} height={1024} loading="lazy" decoding="async" />

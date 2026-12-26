@@ -1,0 +1,11 @@
+fieldset.payment-choices.payment-choices.payment-choices{display:grid;gap:8px;min-width:0;margin:0;padding:0;border:0}
+.payment-choices legend{margin:0 0 8px;padding:0;color:inherit;font-size:13px;font-weight:600}
+.payment-choices>p[role=status]{margin:0;font-size:13px}
+.payment-choices .payment-choice{display:flex;flex-direction:row;align-items:center;gap:12px;min-height:52px;margin:0;padding:12px 14px;border:1px solid #cfdbe6;border-radius:12px;background:#fff;color:#001a33;font-size:15px;font-weight:600;cursor:pointer}
+.payment-choices .payment-choice.is-selected{border-color:#0064d9;box-shadow:inset 0 0 0 1px #0064d9;background:#f2f8ff}
+.payment-choices .payment-choice:has(input:focus-visible){outline:2px solid #0070f2;outline-offset:2px}
+.payment-choices .payment-choice input[type=radio]{flex:none;width:20px;height:20px;min-height:0;margin:0;padding:0;accent-color:#0064d9}
+.payment-choices .payment-choice svg{flex:none;color:#4a5d70}
+.payment-choices .payment-choice.is-soon{padding-left:46px;font-size:15px;border-style:dashed;background:transparent;color:#4a5d70;cursor:default}
+.payment-choices .payment-choice.is-soon small{margin-left:auto;font-size:12px;font-weight:600}
+.payment-choices:disabled .payment-choice{cursor:default;opacity:.65}

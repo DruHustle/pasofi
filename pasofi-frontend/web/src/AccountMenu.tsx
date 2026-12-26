@@ -152,7 +152,6 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
   const groups: Item[][] = session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
-      { label: 'My WiFi', icon: 'wifi', run: go(button => open('wifi', button)) },
       { label: 'History & receipts', icon: 'history', run: go(button => open('history', button)) }, voucher,
       { label: 'Account & devices', icon: 'user', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],

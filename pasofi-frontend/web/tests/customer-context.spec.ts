@@ -30,25 +30,31 @@ test('member Activity pages authorized connection history and removes account da
   let guest = false;
   const requests = await fixture(page, async (route, path) => {
     if (path !== '/api/usage') return false;
-    const url = new URL(route.request().url()); expect(url.searchParams.get('view')).toBe('activity'); expect(url.searchParams.has('entitlementIds')).toBe(false);
+    const url = new URL(route.request().url()); if (url.searchParams.get('view') !== 'activity') return false; expect(url.searchParams.has('entitlementIds')).toBe(false);
     if (guest) { await json(route, { customerId, asOf: new Date().toISOString(), scope: 'session', availability: 'none', session: null }); return true; }
     const older = url.searchParams.get('offset') === '1';
     await json(route, { ...accountActivity(customerId), lifetimeAccountedBytes: '3000000000', sessions: [{ ...activitySession(), grantId: older ? '22222222-2222-4222-8222-222222222222' : activitySession().grantId, siteName: older ? 'Earlier owned hotspot' : 'Recent owned hotspot', state: 'closed', closedAt: new Date().toISOString(), connected: false }], hasMore: !older, nextOffset: older ? null : 1 });
     return true;
   });
   await page.goto('/#history');
+  await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
+  // Purchases and Usage each hold their own part: connections are read once, under Usage.
+  await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(page.getByText('3.000 GB', { exact: true })).toBeVisible();
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show earlier connections', exact: true }).click();
   await expect(page.locator('.customer-activity-list > li')).toHaveCount(2);
   await expect(page.getByText('Earlier owned hotspot', { exact: true })).toBeVisible();
   guest = true; await page.getByRole('button', { name: 'Refresh activity', exact: true }).click();
   await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Purchases', exact: true }).click();
+  await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -60,12 +66,13 @@ test('Activity refuses a legacy allowance response and retries without exposing 
     return true;
   });
   await page.goto('/#history');
-  await expect(page.getByRole('button', { name: 'Retry activity', exact: true })).toBeVisible();
+  await expect(page.getByText('Your purchases could not be loaded.', { exact: true })).toBeVisible();
   await expect(page.getByText('4.000 GB', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
-  ready = true; await page.getByRole('button', { name: 'Retry activity', exact: true }).click();
-  await expect(page.getByText('0.250 GB', { exact: true })).toBeVisible();
-  await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+  ready = true; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+  await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
   expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -92,7 +99,7 @@ test('web checkout routes payments through the fresh owned connection without di
   await expect(page.locator('.purchase-location')).toHaveCount(0);
   await expect(page.getByText(secondSite.name, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeEnabled();
   const methodRequests = requests.filter(request => request.path.startsWith('/api/payments/methods?'));
   expect(methodRequests.length).toBeGreaterThan(0);
   expect(methodRequests.every(request => new URL(request.path, 'https://fixture.invalid').searchParams.get('siteId') === secondSite.id)).toBe(true);
@@ -106,14 +113,14 @@ test('web payment-method failure has a deliberate retry and the provider minimum
     await json(route, ready ? { enabled: true, methods: [], unavailableReason: 'amount_below_minimum', minimumMinor: 100, currency: 'USD' } : { error: 'unavailable' }, ready ? 200 : 503); return true;
   });
   await page.goto('/#checkout');
-  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+  const method = page.getByRole('radio', { name: 'Card', exact: true });
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toBeVisible();
-  await expect(method.locator('option:checked')).toHaveText('Choose method');
+  await expect(method).toHaveCount(0);
   ready = true; await page.getByRole('button', { name: 'Retry payment methods', exact: true }).click();
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry payment methods' })).toHaveCount(0);
   await expect(page.getByText(/Choose another bundle/)).toHaveCount(1);
-  await expect(method).toBeDisabled(); await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
+  await expect(method).toHaveCount(0); await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 
@@ -170,7 +177,7 @@ test('a pending cash code does not supply or block the route for direct checkout
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
   expect(requests.some(request => request.path === '/api/sites')).toBe(false);
   await page.evaluate(() => { location.hash = 'checkout?bundle=flex'; });
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeEnabled();
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeEnabled();
   expect(requests.some(request => request.path === `/api/payments/methods?siteId=${site.id}&bundleId=flex`)).toBe(true);
 });
 
@@ -186,14 +193,14 @@ test('the pay button always names the price of the bundle that is selected', asy
   await page.goto('/#checkout?bundle=flex');
   const submit = (price: string) => page.getByRole('button', { name: `Continue to pay ${price}`, exact: true });
   const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
-  const method = page.getByRole('combobox', { name: 'Payment method' });
+  const method = page.getByRole('radio', { name: 'Card', exact: true });
   await expect(bundle).toHaveValue('flex');
-  await expect(method).toHaveValue('STRIPE_CARD');
+  await expect(method).toBeChecked();
   await expect(submit('$1.00')).toBeEnabled();
   for (const [id, price] of [['week', '$3.00'], ['flex', '$1.00']]) {
     await bundle.selectOption(id);
     await expect(bundle).toHaveValue(id);
-    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(method).toBeChecked();
     await expect(submit(price)).toBeEnabled();
     await expect(page.getByRole('button', { name: /^Continue to pay/ })).toHaveCount(1);
   }
@@ -216,7 +223,7 @@ test('delayed public checkout shows a pending check until the site responds', as
     await expect(page.getByText(/Checkout is unavailable here|No online payment method/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Retry checkout', exact: true })).toHaveCount(0);
   } finally { release(); }
-  await expect(page.getByRole('combobox', { name: 'Payment method' })).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
 

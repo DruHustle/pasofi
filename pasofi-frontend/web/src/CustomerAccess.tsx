@@ -18,6 +18,8 @@ import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveU
 import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
+import PaymentChoices, { type CardWallets, type Wallet } from './PaymentChoices';
+import { deviceWallet } from './device-wallet';
 import EcoCashPay from './EcoCashPay';
 import { pendingEcoCashOrder, pendingEcoCashText, validEcoCashManual, withEcoCashManual, type EcoCashManualPayment } from './ecocash-manual';
 import WhatsAppLink from './WhatsAppLink';
@@ -49,8 +51,8 @@ const ecocashNumber = (value: string) => /^(?:\+?263|0)?7[0-9]{8}$/.test(value.r
 type PaymentMethod = { code: string; name: string; currency: string; minMinor: number; maxMinor: number };
 // The answer belongs to one site and bundle. Until it arrives the methods are still
 // being checked, so the page never says that none exist before the server has said so.
-type MethodsAnswer = { key: string; methods: PaymentMethod[]; unavailable: string; failed: boolean };
-type PaymentMethods = { enabled: boolean; methods: PaymentMethod[]; manualMethods?: PaymentMethod[]; unavailableReason?: string | null; minimumMinor?: number; maximumMinor?: number; currency?: string };
+type MethodsAnswer = { key: string; methods: PaymentMethod[]; wallets?: CardWallets; unavailable: string; failed: boolean };
+type PaymentMethods = { enabled: boolean; methods: PaymentMethod[]; manualMethods?: PaymentMethod[]; cardWallets?: CardWallets; unavailableReason?: string | null; minimumMinor?: number; maximumMinor?: number; currency?: string };
 function paymentUnavailableMessage(value: PaymentMethods) {
   const validCurrency = typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency);
   if (value.unavailableReason === 'amount_below_minimum' && validCurrency && Number.isSafeInteger(value.minimumMinor) && value.minimumMinor! > 0) return `Online payments start at ${money(value.minimumMinor!, value.currency)}.`;
@@ -134,7 +136,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const showPurchaseOptions = !upgradeRequired && (onlineCheckout || (tab === 'receipt' && (agentPurchaseAvailable || savedPairing)));
   const [bundleListUnavailable, setBundleListUnavailable] = useState(false);
   const pairingRevision = useRef(0);
-  const [methodsAnswer, setMethodsAnswer] = useState<MethodsAnswer | null>(null), [methodCode, setMethodCode] = useState('');
+  const [methodsAnswer, setMethodsAnswer] = useState<MethodsAnswer | null>(null), [methodCode, setMethodCode] = useState(''), [cardWallet, setCardWallet] = useState<Wallet | null>(null);
   const [methodsAttempt, setMethodsAttempt] = useState(0);
   const [order, setOrder] = useState<Order | null>(null), [payment, setPayment] = useState<PaymentStatus | null>(null), [redirectUrl, setRedirectUrl] = useState('');
   const [checkoutPending, setCheckoutPending] = useState(false);
@@ -399,14 +401,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     return () => observer.disconnect();
   }, [accessIds, tab]);
   useEffect(() => {
-    setMethodCode('');
+    setMethodCode(''); setCardWallet(null);
     if (!methodsKey) { setMethodsAnswer(null); return; }
     const controller = new AbortController();
     apiRead<PaymentMethods>(`/api/payments/methods?siteId=${encodeURIComponent(purchaseSiteId)}&bundleId=${encodeURIComponent(bundleId)}`, controller.signal).then(withEcoCashManual).then(result => {
       if (typeof result?.enabled !== 'boolean' || !Array.isArray(result.methods) || !result.methods.every(item => item && typeof item.code === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(item.code) && typeof item.name === 'string' && item.name.trim().length > 0 && typeof item.currency === 'string' && /^[A-Z]{3}$/.test(item.currency) && Number.isSafeInteger(item.minMinor) && item.minMinor >= 0 && Number.isSafeInteger(item.maxMinor) && item.maxMinor >= item.minMinor)) throw Error('invalid_payment_methods');
       if (controller.signal.aborted) return;
       const offered = result.enabled ? result.methods.filter(item => !agentMode || item.code === 'STRIPE_CARD') : [];
-      setMethodsAnswer({ key: methodsKey, methods: offered, unavailable: paymentUnavailableMessage(result), failed: false });
+      setMethodsAnswer({ key: methodsKey, methods: offered, wallets: result.cardWallets, unavailable: paymentUnavailableMessage(result), failed: false });
       setMethodCode(result.enabled ? restoredMethod.current || offered[0]?.code || '' : '');
     }).catch(() => { if (!controller.signal.aborted) setMethodsAnswer({ key: methodsKey, methods: [], unavailable: '', failed: true }); });
     return () => controller.abort();
@@ -837,17 +839,20 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const titles: Record<CustomerTab, string> = { access: 'Your internet', wifi: 'My WiFi', history: 'Your activity', voucher: capabilities.vouchers ? 'Redeem a voucher' : 'Vouchers paused', receipt: agentPurchaseAvailable ? 'Buy with an agent' : 'Private receipts', purchase: 'Checkout', recovery: 'Your account' };
   const subtitles: Record<CustomerTab, string> = { access: 'More from every connection.', wifi: 'Your hotspot, your devices, your connection.', history: 'Keep track of your bundles and recent receipts.', voucher: capabilities.vouchers ? 'A code away from your next connection.' : 'Keep your code to redeem when service resumes.', receipt: agentPurchaseAvailable ? '' : 'Review receipts from earlier purchases.', purchase: '', recovery: '' };
   // Main navigation owns the destinations. Only two places need a local switch,
-  // and each fits on a phone without scrolling: the account area, and the two
-  // ways to pay when both are offered.
-  const accountArea = tab === 'recovery' || tab === 'access' || tab === 'wifi';
+  // and each fits on a phone without scrolling: History, and the two ways to pay
+  // when both are offered.
+  // Usage lives in History, next to the purchases it belongs to. Connecting is part
+  // of Usage, so its own screen opens from a Connect button or link, not from a tab.
+  const historyArea = tab === 'history' || tab === 'access' || tab === 'wifi';
   const flow = tab === 'voucher' || tab === 'receipt' || tab === 'purchase';
-  const sectionLinks: { tab: CustomerTab; label: string }[] = accountArea
-    ? [{ tab: 'recovery', label: 'Profile' }, { tab: 'access', label: 'Usage' }, { tab: 'wifi', label: 'Wi-Fi' }]
+  const sectionLinks: { tab: CustomerTab; label: string }[] = historyArea
+    ? [{ tab: 'history', label: 'Purchases' }, { tab: 'access', label: 'Usage' }]
     : (tab === 'receipt' || tab === 'purchase') && agentPurchaseAvailable && capabilities.paymentCheckout
       ? [{ tab: 'receipt', label: 'Cash with an agent' }, { tab: 'purchase', label: 'Online payment' }] : [];
-  // Signed out, every account section shows the same sign-in card, so the switch steps aside.
-  const hideSwitch = accountArea && !loading && !owner;
-  const sectionNavigation = sectionLinks.length > 0 && !hideSwitch && <nav className="pf-segmented" aria-label={accountArea ? 'Account sections' : 'Payment options'}>{sectionLinks.map(link => <button key={link.tab} aria-current={tab === link.tab ? 'page' : undefined} className={tab === link.tab ? 'selected' : ''} onClick={() => selectTab(link.tab)}>{link.label}</button>)}</nav>;
+  const currentSection = tab === 'wifi' ? 'access' : tab;
+  // Signed out, both History sections show the same sign-in card, so the switch steps aside.
+  const hideSwitch = historyArea && !loading && !owner;
+  const sectionNavigation = sectionLinks.length > 0 && !hideSwitch && <nav className="pf-segmented" aria-label={historyArea ? 'History sections' : 'Payment options'}>{sectionLinks.map(link => <button key={link.tab} aria-current={currentSection === link.tab ? 'page' : undefined} className={currentSection === link.tab ? 'selected' : ''} onClick={() => selectTab(link.tab)}>{link.label}</button>)}</nav>;
   const back = hotspotPortal || !onBuyData ? close : onBuyData;
   const signedOutHere = !loading && !owner && !memberSignInRequired;
   const emptyBundleGuidance = capabilities.staffSales || capabilities.paymentCheckout || capabilities.vouchers
@@ -942,7 +947,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {owner && capabilities.vouchers && <div className="customer-shortcuts">
         <button className="secondary" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" />Redeem a voucher</button>
       </div>}
-      {(owner || access.length > 0) && <div className="customer-overview-grid">{bundleList()}{connectionPanel}</div>}
+      {(owner || access.length > 0) && <div className="customer-overview-grid">{connectionPanel}{bundleList()}</div>}
+      {owner && <CustomerActivity owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)} />}
       {signedOutHere && <button className="text-button customer-browse-link" onClick={buyData}>Browse bundles<CustomerGlyph name="arrow" /></button>}
     </>}
 
@@ -952,8 +958,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {/* History mounts while the account check runs so its requests start early, but stays
         hidden until that check ends: the status line above is then replaced, not pushed away. */}
-    {tab === 'history' && <div className="customer-history-body" hidden={loading}><CustomerActivity owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)}>
-      {owner && <div className="customer-history-summary customer-history-compact"><div><h3>History and receipts</h3><p>Paid invoices and bundle activity for this account.</p></div></div>}
+    {tab === 'history' && <div className="customer-history-body" hidden={loading}><CustomerActivity gate owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)}>
       {owner && capabilities.invoices && <InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} redeeming={busy} onViewReceipt={capabilities.cashReceiptRecovery ? viewPaidReceipt : undefined} onRedeem={capabilities.vouchers && capabilities.receiptPairing ? (saleId, pairingId) => { void redeem(undefined, undefined, {saleId, pairingId}); } : undefined} />}
       {receipt && <section className="customer-history-record"><div><h3>{receipt.sale.simulation ? 'Latest demo receipt' : 'Latest agent receipt'}</h3><strong>{money(receipt.sale.priceMinor, receipt.sale.currency)} · {bundleTerms(receipt.sale, receipt.sale.validitySeconds)}</strong><small>{receipt.sale.siteName} · {cashDescription(receipt.sale.payment, receipt.sale.simulation)}</small></div><div className="customer-history-record-actions"><button className="secondary" onClick={() => selectTab('receipt')}>View private receipt</button>{owner && capabilities.invoices && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} saleId={receipt.sale.id} disabled={busy} />}</div></section>}
       {order && <section className="customer-history-record"><div><h3>Recent checkout <span className="customer-status-tag">{paymentLabel}</span></h3><strong>{money(order.price_minor, order.currency)} · {orderTerms(order.bundle_id)}</strong><small>Order {order.id.slice(0, 8)}</small></div><div className="customer-history-record-actions"><button className="secondary" onClick={() => selectTab('purchase')}>View checkout status</button>{owner && capabilities.invoices && paymentVerified && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} orderId={order.id} disabled={busy} />}</div></section>}
@@ -997,14 +1002,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {!agentMode && capabilities.staffSales && !(agentPurchaseAvailable && capabilities.paymentCheckout) && <div className="cash-path"><span className="customer-record-icon"><CustomerGlyph name="receipt" /></span><h3>Buy from an authorized agent</h3><ol><li>Choose your bundle and confirm its cash price with the agent.</li><li>Let the agent scan your code, then pay the agreed cash amount.</li><li>Your bundle is added when the agent confirms the cash.</li></ol>{capabilities.receiptPairing && <button className="primary" onClick={() => selectTab('receipt')}>Get a private agent receipt</button>}<p>Time starts after a successful hotspot connection. A cash receipt alone does not connect your device.</p></div>}
       {!stripePayment && orderCard}{!order && capabilities.paymentMode === 'mock' && <h3>Optional online payment simulation</h3>}
       {!capabilities.paymentCheckout ? <><p className="notice">Online checkout is not enabled here. Use a voucher from an authorized agent when available.</p><div className="customer-provider-list" aria-label="Payment integrations awaiting activation"><span>EcoCash checkout<small>{capabilities.ecocashCheckout ? 'Unavailable here' : 'Pending'}</small></span><span>EcoCash Pay Merchant<small>Pending</small></span><span>InnBucks<small>Pending</small></span><span>Bank & card<small>Pending</small></span></div></> : <>
-        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);watchPayment(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)watchPayment(order.id,'uncertain');}}/> }
+        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} wallet={cardWallet} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);watchPayment(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)watchPayment(order.id,'uncertain');}}/> }
         <form className="form-grid" onSubmit={checkout}><fieldset hidden={!!order} disabled={busy || !!order || checkoutPending || catalogueLoading || catalogueError}><PurchaseContextNotice show={!purchaseSiteLocked && !purchaseSiteId && catalogueLoaded} loading={purchaseContext.loading || catalogueLoading} retry={() => setCatalogueAttempt(value => value + 1)} /><label>Bundle<select required disabled={agentMode} value={product && belowOnlineMinimum(product) ? '' : bundleId} onChange={event => { setBundleId(event.target.value); onNavigate?.('purchase', event.target.value); }}><option value="">Choose a bundle</option>{agentQuote && !products.some(item => item.id === agentQuote.bundleId) && <option value={agentQuote.bundleId}>{bundleTerms(agentQuote, agentQuote.validitySeconds)}</option>}{products.map(item => <option key={item.id} value={item.id} disabled={belowOnlineMinimum(item)}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{belowOnlineMinimum(item) ? agentPurchaseAvailable ? ' · cash only' : ' · not online' : ''}</option>)}</select></label>
           {minimumApplies && !belowMinimum && !methodsUnavailable && <small>Online payments start at $1.00.</small>}
           {belowMinimum && <p className="notice" role="status" id="minimum-notice">
             This bundle costs {money(product.price_minor, product.currency)}. Online payments start at {money(100, 'USD')}. Choose another bundle{agentPurchaseAvailable ? <> or <button type="button" className="text-button" onClick={() => selectTab('receipt', product.id)}>pay cash with an agent</button></> : ''}.
           </p>}
           {product && !belowMinimum && <div className="summary-tile"><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · One active connection</span>{isTimeOnly(product) && <p>Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.</p>}</div>}
-          <label>Payment method<select required disabled={methodsLoading || methodsFailed || !methods.length} aria-describedby={belowMinimum ? 'minimum-notice' : methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} value={methodCode} onChange={event => { setMethodCode(event.target.value); }}><option value="">{methodsLoading ? 'Checking payment methods…' : 'Choose method'}</option>{methods.map(item => <option key={item.code} value={item.code}>{item.code === 'STRIPE_CARD' ? 'Card' : item.name}</option>)}</select></label>{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!belowMinimum && !methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}
+          <PaymentChoices methods={methods} wallet={deviceWallet(answered?.wallets)} value={methodCode} chosen={cardWallet} loading={methodsLoading} disabled={methodsLoading || methodsFailed || !methods.length} describedBy={belowMinimum ? 'minimum-notice' : methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} ecocashSoon={!agentMode && !capabilities.ecocashManual && !capabilities.ecocashManualReview && !capabilities.ecocashCheckout} onChoose={(code, wallet) => { setMethodCode(code); setCardWallet(wallet); }} />{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!belowMinimum && !methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}
           {methodCode === 'ECOCASH' && <><label>EcoCash number<input type="tel" inputMode="tel" autoComplete="tel" required maxLength={16} value={payerMsisdn} onChange={event => setPayerMsisdn(event.target.value)} aria-describedby="ecocash-pin-note" placeholder="077 123 4567" /></label><small id="ecocash-pin-note">PasoFi never asks for your EcoCash PIN. You approve the charge on your own phone.</small></>}
           {capabilities.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { setInvoiceDelivery(value); }} disabled={busy || !!order || checkoutPending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} showUnavailableSms={false} />}
         </fieldset>{showContinue && !cardReady && !ecocashManual && <button className={stripePayment || paymentSent || watchKind === 'uncertain' ? 'secondary' : 'primary'} disabled={!canSubmitCheckout}>{order || checkoutPending ? 'Continue saved checkout' : shownPrice ? `Continue to pay ${money(shownPrice.priceMinor, shownPrice.currency)}` : 'Continue to payment'}</button>}</form>

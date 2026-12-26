@@ -642,7 +642,7 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeVisible();
   await expect(page.getByText('Provider limits:', { exact: false })).toHaveCount(0);
   await expect(page.locator('.customer-workspace .notice')).toHaveCount(0);
@@ -720,10 +720,10 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await stableHeader();
     await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-    for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['My WiFi', 'My WiFi']]) {
-      if (action === 'My WiFi') {
-        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
-        await page.getByRole('navigation', { name: 'Account sections' }).getByRole('button', { name: 'Wi-Fi', exact: true }).click();
+    for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['Usage in History', 'Your internet']]) {
+      if (action === 'Usage in History') {
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+        await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
       } else await page.locator('.mobile-quick-actions').getByRole('button', { name: action, exact: true }).click();
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
       await stableHeader();
@@ -1336,24 +1336,23 @@ test('native payment-method read failure offers an explicit retry and distinguis
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
-  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+  const method = page.getByRole('radio', { name: 'Card', exact: true });
   await expect(page.getByText('Payment methods could not be loaded.', { exact: true })).toBeVisible();
-  await expect(method).toBeDisabled();
-  await expect(method.locator('option:checked')).toHaveText('Choose method');
+  await expect(method).toHaveCount(0);
   await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
   const initialReads = requests.filter(request => request.path.startsWith('/api/payments/methods?')).length;
   phase = 'retrying';
   await page.getByRole('button', { name: 'Retry payment methods', exact: true }).click();
-  await expect(method).toBeDisabled();
-  await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
+  await expect(method).toHaveCount(0);
+  await expect(page.getByText('Checking payment methods…', { exact: true })).toBeVisible();
   await expect.poll(() => requests.filter(request => request.path.startsWith('/api/payments/methods?')).length).toBe(initialReads + 1);
   phase = 'ready'; retry.resolve(reply({ enabled: true, methods: [offeredCard] }));
-  await expect(method).toBeEnabled(); await expect(method).toHaveValue('STRIPE_CARD');
+  await expect(method).toBeEnabled(); await expect(method).toBeChecked();
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('flex');
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('week');
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
-  await expect(method).toBeDisabled(); await expect(method.locator('option:checked')).toHaveText('Choose method');
+  await expect(method).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Retry payment methods', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -1386,14 +1385,13 @@ test('late payment methods from a previous bundle cannot enable the current empt
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
   await page.getByRole('button', { name: 'Online payment', exact: true }).click();
-  const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
-  await expect(method.locator('option:checked')).toHaveText('Checking payment methods…');
+  const method = page.getByRole('radio', { name: 'Card', exact: true });
+  await expect(page.getByText('Checking payment methods…', { exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('week');
   await expect(page.getByText('No online payment method is currently available for this bundle.', { exact: false })).toBeVisible();
   oldMethods.resolve(reply({ enabled: true, methods: [offeredCard] }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
-  await expect(method).toBeDisabled(); await expect(method).toHaveValue('');
-  await expect(method.getByRole('option', { name: 'Card', exact: true })).toHaveCount(0);
+  await expect(method).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -1409,13 +1407,17 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     });
     await page.goto(configuredBaseURL);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+    await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
+    // Purchases asks only whether this session may see them. The balance is read under Usage.
+    expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
+    await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
     await expect(page.getByText('Guest activity shows only the current authorized hotspot session.', { exact: true })).toBeVisible();
     if (availability === 'current') await expect(page.getByText('0.250 GB', { exact: true })).toBeVisible();
     else await expect(page.getByText(availability === 'none' ? 'No current hotspot session.' : 'Current session usage could not be verified.', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
-    await expect(page.getByText('Total recorded account usage', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
-    expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
     expect(requests.some(request => request.path.startsWith('/api/customer/invoices'))).toBe(false);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
@@ -1440,7 +1442,7 @@ test('native cash pairing ignores routing and digital checkout requires a verifi
   expect(requests.some(request => request.path.startsWith('/api/payments/methods?'))).toBe(false);
   ready = true; await page.getByRole('button', { name: 'Retry checkout', exact: true }).click();
   await expect(page.locator('.purchase-location')).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
   expect(requests.filter(request => request.path.startsWith('/api/payments/methods?')).every(request => new URL(request.path, apiOrigin).searchParams.get('siteId') === selected.id)).toBe(true);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -1482,7 +1484,7 @@ test('native late online routing is discarded after switching through cash check
   await page.getByRole('button', { name: 'Cash with an agent', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
   fresh = true; await page.getByRole('button', { name: 'Online payment', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
   held.resolve(reply({ customerId, session: null, purchaseContext: purchaseContext([{ id: orderId, name: 'Old online route' }]) }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(page.locator('.purchase-location')).toHaveCount(0);
@@ -1506,7 +1508,7 @@ test('native empty card offer explains the authoritative minimum without creatin
   await expect(onlineBundle).toHaveValue('');
   await expect(page.getByText('No online payment method is currently available', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Online payments start at $1.00.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -1624,7 +1626,7 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(summary.locator('strong')).toHaveText('$1.25');
     await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · One active connection');
     await expect(summary.locator('p')).toHaveText('Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.');
-    await expect(page.getByRole('combobox', { name: 'Payment method', exact: true })).toHaveValue('STRIPE_CARD');
+    await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
     expect(requests.some(request => request.path.startsWith('/api/v2/payments/methods?'))).toBe(true);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -2386,15 +2388,15 @@ for (const platform of ['ios', 'android'] as const) {
     await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Cash bundle', exact: true })).toHaveValue('flex');
     await page.getByRole('button', { name: 'Online payment', exact: true }).click();
-    const method = page.getByRole('combobox', { name: 'Payment method', exact: true });
+    const method = page.getByRole('radio', { name: 'Card', exact: true });
     const submit = page.getByRole('button', { name: /^Continue to pay/ });
-    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(method).toBeChecked();
     await expect(submit).toBeEnabled();
     const firstPrice = await submit.textContent();
     const bundle = page.getByRole('combobox', { name: 'Bundle', exact: true });
     await bundle.selectOption('week');
     await expect(bundle).toHaveValue('week');
-    await expect(method).toHaveValue('STRIPE_CARD');
+    await expect(method).toBeChecked();
     await expect(submit).toBeEnabled();
     await expect(submit).not.toHaveText(firstPrice!);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -2453,5 +2455,30 @@ for (const outcome of ['kept', 'existing'] as const) {
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
     }
     expect(signOuts).toEqual([]);
+  });
+}
+
+for (const [platform, wallet] of [['ios', 'Apple Pay'], ['android', 'Google Pay']] as const) {
+  test(`${platform} offers ${wallet} beside Card only when the service takes it in the app`, async ({ page, configuredBaseURL }) => {
+    let ready = false;
+    const requests: NativeRequest[] = [];
+    await nativeBridge(page, request => {
+      requests.push(request);
+      if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: [offeredCard], cardWallets: { web: true, appleApp: ready, googleApp: ready } });
+      return headerJourneyReply(request);
+    }, { platform });
+    for (const expected of [['Card'], ['Card', wallet]]) {
+      ready = expected.length > 1;
+      await page.goto(configuredBaseURL);
+      await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+      await page.getByRole('button', { name: 'Online payment', exact: true }).click();
+      const payment = page.getByRole('group', { name: 'Payment method', exact: true });
+      await expect(payment.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
+      expect(await payment.locator('label').allTextContents()).toEqual(expected);
+    }
+    await page.getByRole('group', { name: 'Payment method', exact: true }).getByText(wallet, { exact: true }).click();
+    await expect(page.getByRole('radio', { name: wallet, exact: true })).toBeChecked();
+    await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeEnabled();
+    expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }

@@ -18,6 +18,7 @@ services:
       STRIPE_APPLE_PAY_ENABLED: '${STRIPE_APPLE_PAY_ENABLED:-false}'
       STRIPE_APPLE_PAY_MERCHANT_ID: '${STRIPE_APPLE_PAY_MERCHANT_ID:-}'
       STRIPE_GOOGLE_PAY_ENABLED: '${STRIPE_GOOGLE_PAY_ENABLED:-false}'
+      STRIPE_WEB_WALLETS_ENABLED: '${STRIPE_WEB_WALLETS_ENABLED:-false}'
     # Only this opt-in service gets provider egress. Existing internal service
     # and database networks retain their isolation and no host port is added.
     networks:

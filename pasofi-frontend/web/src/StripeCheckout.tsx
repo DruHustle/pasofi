@@ -2,10 +2,13 @@ import {useEffect,useRef,useState} from 'react';
 import {loadStripe} from '@stripe/stripe-js/pure';
 import type {Stripe,StripeElements,StripeExpressCheckoutElement,StripeExpressCheckoutElementConfirmEvent,StripePaymentElement} from '@stripe/stripe-js';
 import {savedCheckoutFormMessage,stripeFormReachable} from './stripe-reachability';
+import type {Wallet} from './PaymentChoices';
 
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
-export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
+export type StripeCheckoutProps={payment:StripePayment;
+ // The wallet the customer chose, if any. The card form stays as the other way.
+ wallet:Wallet|null;owner:string;amount:string;disabled:boolean;
  verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
  // The payment may have gone through although its reply was lost.
  onUncertain:()=>void;
@@ -13,17 +16,17 @@ export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:strin
  onReady:(ready:boolean)=>void};
 
 const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
+export default function StripeCheckout({payment,wallet:chosen,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
  const host=useRef<HTMLDivElement>(null),walletHost=useRef<HTMLDivElement>(null);
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const stripe=useRef<Stripe|null>(null),elements=useRef<StripeElements|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
- const [walletsAvailable,setWalletsAvailable]=useState(false);
+ const [walletsAvailable,setWalletsAvailable]=useState(false),[walletMissing,setWalletMissing]=useState(false);
  const confirmWallet=useRef<(event:StripeExpressCheckoutElementConfirmEvent)=>void>(()=>{});
  confirmWallet.current=event=>{void pay(event);};
  useEffect(()=>{
   mounted.current=true;generation.current+=1;let current=true,element:StripePaymentElement|undefined,wallets:StripeExpressCheckoutElement|undefined;
-  setReady(false);setMessage('');setWalletsAvailable(false);
+  setReady(false);setMessage('');setWalletsAvailable(false);setWalletMissing(false);
   // The bounded check stops a blocked host from leaving the form loading forever.
   void stripeFormReachable().then(loaded=>{
    if(!loaded)throw Error('stripe_unavailable');
@@ -40,9 +43,10 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
    if(walletHost.current){
     wallets=elements.current.create('expressCheckout',{paymentMethods:{applePay:'auto',googlePay:'auto',link:'never',paypal:'never',amazonPay:'never',klarna:'never'}});
     wallets.on('ready',event=>{
-     if(current)setWalletsAvailable(!!(event.availablePaymentMethods?.applePay||event.availablePaymentMethods?.googlePay));
+     const offered=event.availablePaymentMethods;
+     if(current){setWalletsAvailable(!!(offered?.applePay||offered?.googlePay));setWalletMissing(!!chosen&&!(chosen==='apple'?offered?.applePay:offered?.googlePay));}
     });
-    wallets.on('loaderror',()=>{if(current)setWalletsAvailable(false);});
+    wallets.on('loaderror',()=>{if(current){setWalletsAvailable(false);setWalletMissing(!!chosen);}});
     wallets.on('confirm',event=>confirmWallet.current(event));
     wallets.mount(walletHost.current);
    }
@@ -83,7 +87,8 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
  return <form className="form-grid stripe-checkout" onSubmit={event=>{event.preventDefault();void pay();}} aria-label="Secure payment">
   {payment.testMode&&<p role="status">Stripe test payment · no real money is collected.</p>}
   <div ref={walletHost} aria-label="Digital wallets" style={walletsAvailable?undefined:{visibility:'hidden',height:0,overflow:'hidden'}} inert={!walletsAvailable||busy||disabled}/>
-  <h4>Pay by card</h4>
+  {walletMissing&&<p role="status">{chosen==='apple'?'Apple Pay':'Google Pay'} is not ready on this device. You can pay by card here.</p>}
+  <h4>{walletsAvailable?'Or pay by card':'Pay by card'}</h4>
   <div ref={host}/>{!ready&&!message&&<p role="status">Loading secure payment form…</p>}
   <button className="primary" disabled={busy||disabled||!ready}>{busy?'Confirming payment…':`Pay ${amount}`}</button>
   {message&&<p role="status">{message}</p>}

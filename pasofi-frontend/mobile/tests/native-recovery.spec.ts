@@ -120,7 +120,7 @@ test('a guest session is extended once a day and confirmed before anything else 
   expect(requests[at + 1]).toMatchObject({ method: 'GET', path: '/api/session' });
   expect(requests.slice(0, at).some(request => /^\/api\/(usage|access|orders)/.test(request.path))).toBe(false);
   await page.reload(); await openAccount(page);
-  await expect(page.getByText('Guest access on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a signed-in customer is never sent the guest renewal', async ({ page, appURL }) => {
@@ -132,7 +132,7 @@ test('a signed-in customer is never sent the guest renewal', async ({ page, appU
 test('a failed guest renewal leaves the account open', async ({ page, appURL }) => {
   const requests = await nativeApp(page, ({ path, method }) => path !== '/api/session' ? null : method === 'POST' ? reply({ error: 'unavailable' }, 503) : reply({ customerId, guest: true }));
   await page.goto(appURL); await openAccount(page);
-  await expect(page.getByText('Guest access on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a renewal that returns another customer never shows the earlier account', async ({ page, appURL }) => {
@@ -144,7 +144,7 @@ test('a renewal that returns another customer never shows the earlier account', 
   });
   await page.goto(appURL); await openAccount(page);
   await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
-  await expect(page.getByText('Guest access on this device.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toHaveCount(0);
 });
 
 const signInReturn = 'com.onesa.pasofi.identity://login/callback?code=used&state=fixture-state';
@@ -417,7 +417,10 @@ async function hotspots(page: Page, appURL: string, { joinedMinutesAgo, startedM
   if (joinedMinutesAgo !== undefined) await page.evaluate(value => localStorage.setItem('pasofi.hotspotHint.v1', value), JSON.stringify({ nas: here.nasId, at: Date.now() - joinedMinutesAgo * 60_000 }));
   return requests;
 }
-const openWifi = (page: Page) => page.getByRole('navigation', { name: 'Account sections' }).getByRole('button', { name: 'Wi-Fi', exact: true }).click();
+const openWifi = async (page: Page) => {
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
+};
 const hint = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas);
 test('moving Wi-Fi to this phone uses the hotspot it is at, not the earlier connection’s', async ({ page, appURL }) => {
   const requests = await hotspots(page, appURL, { joinedMinutesAgo: 1, startedMinutesAgo: 30 });
@@ -518,4 +521,25 @@ test('a code that is being checked does not block another purchase in the app', 
   await page.getByRole('button', { name: 'Buy another bundle' }).click(); await expect(banner).toBeVisible();
   await expect(pay(page)).toBeEnabled(); await pay(page).click();
   await expect.poll(() => sent(requests, 'POST', '/api/orders').length).toBe(1);
+});
+
+test('without an account the app offers sign-in and never "Sign out"', async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true }) : null);
+  await page.goto(appURL); await openAccount(page);
+  const profile = page.locator('.customer-profile-card');
+  await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+  await expect(profile.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByText(/sign(ed)? out/i)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('account-without-sign-in.png'), fullPage: true });
+  // Removing what is kept on the phone needs a second, plainly worded step.
+  const removals = () => requests.filter(request => request.path === '/api/session' && request.method === 'DELETE').length;
+  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
+  await expect(page.getByText('Save your recovery details first. Without them, removed purchases cannot be restored.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep them here', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Remove purchases…', exact: true })).toBeVisible();
+  expect(removals()).toBe(0);
+  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
+  await expect.poll(removals).toBe(1);
 });

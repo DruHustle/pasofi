@@ -66,7 +66,7 @@ const navItems: { view: View; label: string; icon: IconName }[] = [
   { view: 'home', label: 'Home', icon: 'home' }, { view: 'bundles', label: 'Bundles', icon: 'grid' },
   { view: 'history', label: 'History', icon: 'history' }, { view: 'account', label: 'Account', icon: 'user' },
 ];
-const navArea: Partial<Record<View, View>> = { usage: 'account', wifi: 'account', voucher: 'bundles', checkout: 'bundles', receipt: 'bundles' };
+const navArea: Partial<Record<View, View>> = { usage: 'history', wifi: 'history', voucher: 'bundles', checkout: 'bundles', receipt: 'bundles' };
 const statusViews: View[] = ['bundles', 'voucher', 'checkout', 'receipt', 'connect', 'staff'];
 // Each screen names itself in the browser tab and history, so customers (and
 // screen readers) can tell screens apart. Home keeps the site's own title.

@@ -104,7 +104,7 @@ test('after a page load the account menu opens straight to the signed-in account
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveText('Signed in');
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'My WiFi', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ customerId: state.customerId, guest: false, email: memberEmail }) });
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
@@ -198,7 +198,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
   expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(button).toHaveAttribute('data-session', 'member');
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'My WiFi', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
 
   await menu.getByRole('menuitem', { name: 'Account & devices' }).click();
   await expect(page).toHaveURL(/#account$/);
@@ -207,7 +207,8 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(profile.getByText('Signed in', { exact: true })).toBeVisible();
   await expect(page.getByText(/Onesa account|single sign-on/i)).toHaveCount(0);
   await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
-  await expect(page.getByRole('navigation', { name: 'Account sections' }).getByRole('button')).toHaveText(['Profile', 'Usage', 'Wi-Fi']);
+  // The account page is only the profile: Usage is in History, and connecting is part of Usage.
+  await expect(profile.locator('..').getByRole('button', { name: /^(Usage|Wi-Fi|Profile)$/ })).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
   // Sign out comes after the shortcuts, and account deletion is set apart below it.
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });

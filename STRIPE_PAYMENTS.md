@@ -125,6 +125,7 @@ country, not a sample test fixture's country or the hotspot's location.
 | `STRIPE_APPLE_PAY_ENABLED` | Advertise Apple Pay configuration only when true |
 | `STRIPE_APPLE_PAY_MERCHANT_ID` | Provisioned Apple merchant identifier; must match the signed app's entitlement |
 | `STRIPE_GOOGLE_PAY_ENABLED` | Permit the Google Pay option; SDK still checks device availability |
+| `STRIPE_WEB_WALLETS_ENABLED` | List Apple Pay and Google Pay as choices on the website; set only after the web wallet provisioning below |
 | `PAMOFI_STRIPE_EGRESS_SUBNET` | Required explicit, reviewed private IPv4 CIDR for the opt-in provider bridge; no automatic allocation |
 
 Sandbox Stripe attempts use the distinct `stripe_test` ledger identity and their

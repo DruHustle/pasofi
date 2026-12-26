@@ -30,7 +30,7 @@ async function fixture(page:Page,awaitingApproval=true){
   return json({error:'unexpected_request'},500);
  });
  await page.goto('/#checkout?bundle=flex');
- await page.getByLabel('Payment method').selectOption('ECOCASH');
+ await page.getByRole('radio', { name: 'EcoCash', exact: true }).check();
  return {bodies,verify:()=>{verified=true;}};
 }
 
