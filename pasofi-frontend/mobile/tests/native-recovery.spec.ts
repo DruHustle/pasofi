@@ -283,7 +283,6 @@ test('signing out forgets a waiting cash code, and another customer never receiv
   expect(asked()).toBe(before);
   await page.evaluate(() => localStorage.setItem('pasofi.cashReference.v1', '{}'));
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign out of customer account', exact: true }).click();
   await expect(navigation(page)).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
@@ -533,45 +532,57 @@ test('a code that is being checked does not block another purchase in the app', 
   await expect.poll(() => sent(requests, 'POST', '/api/orders').length).toBe(1);
 });
 
-test('without an account the app offers sign-in and never "Sign out"', async ({ page, appURL }, testInfo) => {
+test('without an account the app offers sign-in, sign-up and a new password, and never "Sign out"', async ({ page, appURL }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  let offline = true;
-  const requests = await nativeApp(page, ({ path, method }) => path !== '/api/session' ? null : method === 'DELETE' && offline ? reply({ error: 'service_unavailable' }, 503) : reply({ customerId, guest: true }));
+  const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true }) : null);
   await page.goto(appURL); await openAccount(page);
-  const profile = page.locator('.customer-profile-card');
+  const profile = page.locator('.customer-profile-card'), signIn = page.getByRole('region', { name: 'Sign in', exact: true });
   await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(profile.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
+  await expect(signIn.getByText('What you bought in this app is added to your account.', { exact: true })).toBeVisible();
+  await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  await expect(signIn.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
+  await expect(signIn.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
   await expect(page.getByRole('main').getByText(/sign(ed)? out/i)).toHaveCount(0);
+  // Nothing to write down, and nothing that could throw the purchases away.
+  await expect(page.getByRole('main').getByText(/recover|account reference|remove purchases|delete/i)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('account-without-sign-in.png'), fullPage: true });
-  // Removing what is kept on the phone needs a second, plainly worded step.
-  const removals = () => requests.filter(request => request.path === '/api/session' && request.method === 'DELETE').length;
-  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
-  await expect(page.getByText('Save your recovery details first. Without them, removed purchases cannot be restored.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Keep them here', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Remove purchases…', exact: true })).toBeVisible();
-  expect(removals()).toBe(0);
-  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
-  await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
-  await expect.poll(removals).toBe(1);
-  // It could not finish. The wording stays, and the phone may already have let go, so nothing offers to keep them.
-  await expect(page.getByRole('button', { name: 'Remove purchases', exact: true })).toBeEnabled();
-  await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
-  await expect(page.getByRole('main').getByText(/sign(ed)? out/i)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Keep them here', exact: true })).toHaveCount(0);
-  offline = false; await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
-  await expect.poll(removals).toBe(2);
+  expect(sent(requests, 'DELETE', '/api/session')).toHaveLength(0);
+  expect(requests.some(request => request.path.startsWith('/api/recovery'))).toBe(false);
 });
 
-test('a removal that finishes later does not follow the next purchases on the same screen', async ({ page, appURL }) => {
+test('a sign-out that could not finish stays on Account and can be repeated', async ({ page, appURL }) => {
+  let offline = true, signedOut = false;
+  const requests = await nativeApp(page, ({ path, method }) => {
+    if (path === '/api/session' && method === 'DELETE') { if (offline) return reply({ error: 'service_unavailable' }, 503); signedOut = true; return reply(null, 204); }
+    return signedOut && /^\/api\/(session|usage|access|orders|recovery)/.test(path) ? reply({ error: 'not_authenticated' }, 401) : null;
+  });
+  await page.goto(appURL); await openAccount(page);
+  await expect(page.getByText('customer@example.test', { exact: true })).toBeVisible();
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true }), signOuts = () => sent(requests, 'DELETE', '/api/session').length;
+  await signOut.click();
+  await expect.poll(signOuts).toBe(1);
+  await expect(page.locator('.feedback-problem')).toBeVisible();
+  // It may have worked on the server, so the address is no longer shown and only signing out is offered.
+  await expect(page.getByText('customer@example.test', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await expect(signOut).toBeEnabled();
+  offline = false; await signOut.click();
+  await expect.poll(signOuts).toBe(2);
+  await expect(navigation(page)).toBeVisible(); await openAccount(page);
+  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(signOut).toHaveCount(0);
+});
+
+test('a guest whose session has ended can redeem a voucher on the same screen and sign in with it', async ({ page, appURL }) => {
   const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', redeemed = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   let owner: string | null = customerId;
   await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
   await nativeApp(page, ({ path, method }) => {
-    if (path === '/api/session' && method === 'DELETE') return reply({ error: 'service_unavailable' }, 503);
     if (path === '/api/session' && method === 'POST') owner = next;
     if (!owner && /^\/api\/(session|usage|access|recovery)/.test(path)) return reply({ error: 'not_authenticated' }, 401);
     if (path === '/api/session') return reply({ customerId: owner, guest: true });
-    if (path === '/api/recovery/status') return reply({ customerId: owner, configured: false });
     if (path === '/api/vouchers/redeem') return reply({ entitlementId: redeemed, replayed: false });
     if (path.startsWith('/api/usage?view=activity')) return reply({ customerId: owner, asOf: new Date().toISOString(), scope: 'session', availability: 'none', session: null });
     if (path.startsWith('/api/usage')) return reply(usageSnapshot('0', { customerId: owner! }));
@@ -582,20 +593,19 @@ test('a removal that finishes later does not follow the next purchases on the sa
   const accountNavigation = page.getByRole('navigation', { name: 'Account navigation' });
   await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
   await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
-  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
-  await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Keep them here', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Remove purchases', exact: true })).toBeEnabled();
-  // The phone finishes the removal with its next request. The same screen then redeems a voucher for a new guest.
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  await expect(signIn).toBeVisible();
   owner = null; await page.evaluate(() => (window as any).pressBack({ canGoBack: true }));
   await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
   await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: /^Redeem/ }).last().click();
   await expect.poll(() => owner).toBe(next);
-  await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Sign in and keep your purchases' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove purchases…', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove purchases', exact: true })).toHaveCount(0);
+  // The reminder after a purchase leads to the same sign-in.
+  const reminder = page.getByRole('complementary').filter({ hasText: 'Keep your bundle on any device.' });
+  await expect(reminder).toBeVisible(); await reminder.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.customer-profile-card').getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+  await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
 });
 
 test('the usage record is read again when the connection on the same screen changes', async ({ page, appURL }) => {

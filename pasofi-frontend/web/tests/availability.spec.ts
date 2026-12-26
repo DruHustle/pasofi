@@ -99,8 +99,11 @@ for (const width of [320, 390]) {
       await test.step(`${entry} can return to bundles without creating an account`, async () => {
         await navigation(page).getByRole('button', { name: entry, exact: true }).click();
         await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-        if (entry === 'Account') await expect(page.getByRole('button', { name: 'Recover my account', exact: true })).toBeVisible();
-        else await expect(page.getByRole('button', { name: 'Recover an existing account', exact: true })).toBeVisible();
+        // Sign-in is the only way in, and it says when it is unavailable.
+        const signIn = page.getByRole('group', { name: 'Customer sign-in' });
+        await expect(signIn.getByRole('status')).toHaveText('Sign-in unavailable');
+        await expect(signIn.getByRole('button', { name: 'Retry sign-in', exact: true })).toBeEnabled();
+        await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
         await expect(page.getByText('You can buy or redeem as a guest.', { exact: false })).toHaveCount(0);
         await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
         await expectEmptyBundles(page);
@@ -132,16 +135,16 @@ for (const width of [320, 390]) {
     await page.locator('#explore').getByRole('button', { name: 'Explore help', exact: true }).click();
     await expect(page).toHaveURL(/\/#help$/);
     await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
-    await test.step('Production footer recovery uses account wording and closes back to the public page', async () => {
-      const publicUrl = page.url(), recover = page.locator('footer').getByRole('button', { name: 'Recover', exact: true });
-      await recover.click();
-      await expect(page.getByRole('heading', { name: 'Recover your account', exact: true })).toBeVisible();
-      await expect(page.getByText(/demo access/i)).toHaveCount(0);
-      await expect(page).toHaveURL(publicUrl);
-      await page.getByRole('button', { name: 'Close recovery', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Recover your account', exact: true })).toHaveCount(0);
+    await test.step('Production footer has no account tools and its policies lead back to the public page', async () => {
+      const publicUrl = page.url(), tools = page.locator('footer .pf-footer-tools');
+      await expect(tools.locator('button, a')).toHaveText(['Staff', 'Service terms', 'Privacy']);
+      await expect(page.getByText(/demo access|recovery key|account reference/i)).toHaveCount(0);
+      await tools.getByRole('link', { name: 'Service terms', exact: true }).click();
+      await expect(page).toHaveURL(/\/#terms$/);
+      await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toHaveCount(0);
+      await page.goBack();
       await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
-      await expect(page).toHaveURL(publicUrl); await expect(recover).toBeFocused();
+      await expect(page).toHaveURL(publicUrl);
     });
     expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]); expect(errors).toEqual([]);
   });

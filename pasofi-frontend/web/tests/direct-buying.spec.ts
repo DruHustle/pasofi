@@ -71,24 +71,36 @@ test('buying and redeeming in the Wi-Fi sign-in window start without account not
     const box = (await action.boundingBox())!, bar = (await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
   }
-  // An earlier purchase can still be recovered from the account.
+  // A customer who already has an account signs in from Account; nothing else is asked there.
   await page.goto('/#account');
-  await expect(page.getByRole('button', { name: 'Recover my account', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
+  await expect(page.getByText(/recover|account reference/i)).toHaveCount(0);
   await context.close();
 });
 
 test('a guest in the Wi-Fi sign-in window is told to save the bundle once it exists', async ({ browser }) => {
   const context = await browser.newContext({ userAgent: captiveSheet, viewport: { width: 390, height: 844 } }), page = await context.newPage();
   await shop(page, { guest: true });
+  const starts: unknown[] = [];
+  await page.route('**/api/onesa/start', route => {
+    starts.push(route.request().postDataJSON());
+    return json(route, { authorizationUrl: 'https://auth.example.invalid/authorize?state=' + 'w'.repeat(43) });
+  });
+  await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
   await page.goto('/#voucher');
   await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
   const reminder = page.locator('.customer-recovery-reminder');
   await expect(reminder).toHaveCount(0);
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(reminder.getByText('Keep your bundle if this window closes.', { exact: true })).toBeVisible();
-  await expect(reminder.getByRole('button', { name: 'Sign in and keep purchases', exact: true })).toBeEnabled();
-  await reminder.getByRole('button', { name: 'Save a recovery key', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/#usage$/);
+  // Signing in is the one way to save it, and it takes the bundle along.
+  await expect(reminder.getByRole('button')).toHaveText(['Sign in']);
+  await reminder.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(starts).toEqual([{ returnTo: '/#usage', claimGuest: true }]);
   await context.close();
 });
 

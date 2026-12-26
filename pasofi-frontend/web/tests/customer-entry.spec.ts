@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const paused = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
 const bundle = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 86400 };
@@ -137,7 +137,7 @@ test('Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ 
   expect(starts).toEqual([{ returnTo: '/#account', signup: true }]);
 });
 
-test('normal sign-in and keeping guest purchases send distinct requests', async ({ page }) => {
+test('Sign in, Sign up and Forgot password? on Account all keep what a guest bought', async ({ page }) => {
   const starts: unknown[] = [];
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -145,20 +145,112 @@ test('normal sign-in and keeping guest purchases send distinct requests', async 
       starts.push(route.request().postDataJSON());
       return route.fulfill({ status: 503, json: { error: 'unavailable' } });
     }
-    if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: new URL(route.request().url()).origin } });
-    if (path === '/api/session') return route.fulfill({ json: { customerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', guest: true } });
+    if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: new URL(route.request().url()).origin, signup: true } });
+    if (path === '/api/session') return route.fulfill({ json: { customerId: guestId, guest: true } });
     if (path === '/api/capabilities') return route.fulfill({ json: paused });
     if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
     return route.fulfill({ json: { products: [], candidate: false } });
   });
   await page.goto('/#account');
-  const keepPurchases = page.getByRole('button', { name: 'Keep these purchases', exact: true });
-  await expect(keepPurchases).toBeVisible();
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByText('Sign-in is temporarily unavailable. Please try again.')).toBeVisible();
-  await keepPurchases.click();
-  await expect.poll(() => starts).toEqual([{ returnTo: '/#account' }, { returnTo: '/#account', claimGuest: true }]);
+  const main = page.getByRole('main'), kept = { returnTo: '/#account', claimGuest: true };
+  await expect(main.getByText('What you bought on this device is added to your account.', { exact: true })).toBeVisible();
+  // Nobody has to choose between a plain sign-in and one that keeps purchases.
+  await expect(page.getByRole('button', { name: /keep|recover/i })).toHaveCount(0);
+  for (const [name, body] of [['Sign in', kept], ['Sign up', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
+    starts.length = 0;
+    const entry = main.getByRole('button', { name, exact: true });
+    await entry.click();
+    await expect.poll(() => starts).toEqual([body]);
+    await expect(main.getByRole('alert')).toHaveText('Sign-in is temporarily unavailable. Please try again.');
+    await expect(entry).toBeEnabled();
+  }
 });
+
+test('Forgot password? on Account opens the sign-in page for a signed-out customer', async ({ page }) => {
+  const starts: unknown[] = [];
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/onesa/start') {
+      starts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { authorizationUrl: 'https://auth.example.invalid/authorize?state=' + 'p'.repeat(43) } });
+    }
+    if (url.pathname === '/api/session') return route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
+    return route.fulfill({ json: url.pathname === '/api/onesa/availability' ? { origin: url.origin, signup: true } : url.pathname === '/api/capabilities' ? paused
+      : url.pathname === '/api/help' ? { articles: [] } : { products: [], candidate: false } });
+  });
+  await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Sign in, or reset your password' }));
+  await page.goto('/#account');
+  // The line about earlier purchases is only for a browser that holds some.
+  await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
+  await expect(page.getByText('What you bought on this device is added to your account.', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(starts).toEqual([{ returnTo: '/#account' }]);
+});
+
+// Two accounts are never merged. The note lets the return page open an account that
+// already exists without asking, so it is written only when the guest would lose nothing.
+const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', existingNote = 'pasofi-onesa-open-existing';
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const held = (change: object = {}) => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
+  activated_at: null, revoked_at: null, start_by: hoursFromNow(48), ...change });
+const placed = (change: object = {}) => ({ id: orderId, bundle_id: 'flex', price_minor: 500, currency: 'USD', status: 'awaiting_payment', created_at: hoursFromNow(-1), quote_expires_at: hoursFromNow(-0.75), ...change });
+type GuestHolds = { entitlements?: object[]; orders?: object[]; attempts?: { state: string }[]; safeToRequote?: boolean; fails?: string; cashCode?: boolean; v2?: boolean };
+async function signInAsGuest(page: Page, holds: GuestHolds) {
+  const state = 'n'.repeat(43), starts: unknown[] = [];
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url()), path = url.pathname.replace('/api/v2/', '/api/');
+    if (path === holds.fails) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    if (path === '/api/onesa/start') { starts.push(route.request().postDataJSON()); return route.fulfill({ json: { authorizationUrl: 'https://auth.example.invalid/authorize?state=' + state } }); }
+    if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: url.origin } });
+    if (path === '/api/session') return route.fulfill({ json: { customerId: guestId, guest: true } });
+    if (path === '/api/capabilities') return route.fulfill({ json: { ...paused, ...(holds.v2 ? { allowanceContractVersion: 2 } : {}) } });
+    if (path === '/api/access') return route.fulfill({ json: { customerId: guestId, entitlements: holds.entitlements ?? [], hasMore: false, nextOffset: null } });
+    if (path === '/api/orders') return route.fulfill({ json: { customerId: guestId, orders: holds.orders ?? [] } });
+    if (path === `/api/orders/${orderId}/status`) return route.fulfill({ json: { attempts: holds.attempts ?? [], safeToRequote: holds.safeToRequote === true } });
+    return route.fulfill({ json: path === '/api/help' ? { articles: [] } : { products: [], candidate: false } });
+  });
+  await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
+  // A note left by an earlier sign-in must never survive into this one.
+  await page.goto('/favicon.svg');
+  await page.evaluate(([note, cash]) => {
+    sessionStorage.clear(); sessionStorage.setItem(note, 'o'.repeat(43));
+    if (cash) sessionStorage.setItem(cash, 'synthetic-cash-code');
+  }, [existingNote, holds.cashCode ? `pamofi.operation:customer:${guestId}:receipt-pairing` : '']);
+  await page.goto('/#account');
+  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL('https://auth.example.invalid/authorize?state=' + state);
+  // The guest is always handed over, whatever it holds.
+  expect(starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  await page.goto('/favicon.svg');
+  const note = await page.evaluate(key => sessionStorage.getItem(key), existingNote);
+  return note === null ? 'asks first' : note === state ? 'opens the existing account' : note;
+}
+const nothingLeft: [string, GuestHolds][] = [
+  ['nothing bought', {}],
+  ['a bundle with its data used up', { entitlements: [held({ consumed_bytes: '5000000000', activated_at: hoursFromNow(-24) })] }],
+  ['a bundle whose time has ended', { entitlements: [held({ consumed_bytes: '10', activated_at: hoursFromNow(-8 * 24) })] }],
+  ['a bundle never started in time', { entitlements: [held({ start_by: hoursFromNow(-1) })] }],
+  ['a refunded bundle', { entitlements: [held({ revoked_at: hoursFromNow(-1) })] }],
+  ['an order never paid', { orders: [placed()] }],
+  ['an order whose payment failed', { orders: [placed()], attempts: [{ state: 'failed' }, { state: 'reversed' }] }],
+  ['a cancelled checkout', { orders: [placed()], attempts: [{ state: 'pending' }], safeToRequote: true }],
+];
+const somethingLeft: [string, GuestHolds][] = [
+  ['a bundle not started yet', { entitlements: [held()] }],
+  ['a running bundle with data left', { entitlements: [held({ consumed_bytes: '4999999999', activated_at: hoursFromNow(-24) })] }],
+  ['a running bundle after a used-up one', { entitlements: [held({ consumed_bytes: '5000000000' }), held({ activated_at: hoursFromNow(-24) })] }],
+  ['a running unlimited bundle', { v2: true, entitlements: [held({ allowance_type: 'time_only', byte_limit: null, consumed_bytes: '9000000000', activated_at: hoursFromNow(-24) })] }],
+  ['a payment under way', { orders: [placed()], attempts: [{ state: 'failed' }, { state: 'pending' }] }],
+  ['a cash code waiting for the agent', { cashCode: true }],
+  ['a bundle list that cannot be read', { fails: '/api/access' }],
+  ['an order list that cannot be read', { fails: '/api/orders' }],
+  ['a payment that cannot be checked', { orders: [placed()], fails: `/api/orders/${orderId}/status` }],
+];
+for (const [outcome, cases] of [['opens the existing account', nothingLeft], ['asks first', somethingLeft]] as const)
+  for (const [holding, holds] of cases) test(`signing in with ${holding} ${outcome}`, async ({ page }) => {
+    expect(await signInAsGuest(page, holds)).toBe(outcome);
+  });
 
 test('unverified availability cannot enable a published bundle and an explicit refresh recovers', async ({ page }) => {
   let available = false;
@@ -311,17 +403,20 @@ test('a staff callback shows its own recovery page even after a customer sign-in
   expect(endpoint).toBe('/api/staff/onesa/complete');
 });
 
-for (const width of [320, 1280]) test(`a guest whose Onesa login already has an account can open it at ${width}px`, async ({ page, baseURL }) => {
+for (const width of [320, 1280]) test(`a guest with a bundle left chooses between it and the account that already exists at ${width}px`, async ({ page, baseURL }) => {
   const state = 'g'.repeat(43), next = 'h'.repeat(43);
   const authorize = 'https://portal.example.invalid/authorize?state=' + next;
   await page.addInitScript(state => {
-    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: false, returnTo: '/#usage', expires: Date.now() + 300000 }));
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: false, returnTo: '/#account', expires: Date.now() + 300000 }));
   }, state);
-  const starts: unknown[] = [];
+  const starts: unknown[] = [], completions: unknown[] = [];
   let failStart = true;
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/onesa/complete') return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+    if (path === '/api/onesa/complete') {
+      completions.push(route.request().postDataJSON());
+      return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+    }
     if (path === '/api/onesa/start') {
       starts.push(route.request().postDataJSON());
       if (failStart) { failStart = false; return route.fulfill({ status: 503, json: { error: 'onesa_unavailable' } }); }
@@ -333,11 +428,17 @@ for (const width of [320, 1280]) test(`a guest whose Onesa login already has an 
   await page.setViewportSize({ width, height: 760 });
   await page.goto('/onesa-callback.html?code=fixture&state=' + state);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByText('save its recovery details first', { exact: false })).toBeVisible();
-  const back = page.getByRole('link', { name: 'Return to PasoFi', exact: true });
+  await expect(page.getByRole('status')).toHaveText('You bought a bundle here without signing in, and it cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  // The page asked before opening the account: the server was told nothing about giving the bundle up.
+  expect(completions).toEqual([{ code: 'fixture', state }]);
+  // Going back to the bundle comes first. Signing in anyway is the second choice.
+  await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my bundle', 'Sign in anyway']);
+  const back = page.getByRole('link', { name: 'Back to my bundle', exact: true });
   await expect(back).toHaveAttribute('href', '/#usage');
-  const open = page.getByRole('link', { name: 'Open my PasoFi account', exact: true });
+  const open = page.getByRole('link', { name: 'Sign in anyway', exact: true });
   await expect(open).toBeInViewport();
+  const colours = await Promise.all([back, open].map(link => link.evaluate(element => getComputedStyle(element).backgroundColor)));
+  expect(colours[0]).not.toBe(colours[1]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A failed start keeps the page usable and points to the ordinary sign-in.
   await open.click();
@@ -345,12 +446,41 @@ for (const width of [320, 1280]) test(`a guest whose Onesa login already has an 
   await open.click();
   await expect(page).toHaveURL(authorize);
   // The ordinary sign-in never claims the guest session.
-  expect(starts).toEqual([{ returnTo: '/#usage' }, { returnTo: '/#usage' }]);
+  expect(starts).toEqual([{ returnTo: '/#account' }, { returnTo: '/#account' }]);
   // The new flow is recorded for this tab, so its callback returns to the same screen.
   await page.goto(new URL('/favicon.svg', baseURL).href);
   const record = JSON.parse(await page.evaluate(next => sessionStorage.getItem('pasofi-onesa-flow:' + next) ?? 'null', next));
-  expect(record).toMatchObject({ staff: false, returnTo: '/#usage' });
+  expect(record).toMatchObject({ staff: false, returnTo: '/#account' });
   expect(record.expires).toBeGreaterThan(Date.now() + 800_000);
+});
+
+for (const [noted, opens] of [['this sign-in', true], ['another sign-in', false]] as const) test(`the return page ${opens ? 'opens an existing account without asking' : 'still asks'} when the note is from ${noted}`, async ({ page }) => {
+  const state = 'g'.repeat(43), customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  await page.goto('/favicon.svg');
+  await page.evaluate(({ state, note, key }) => {
+    sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({ staff: false, returnTo: '/#account', expires: Date.now() + 300000 }));
+    sessionStorage.setItem(key, note);
+  }, { state, note: opens ? state : 'z'.repeat(43), key: existingNote });
+  const completions: unknown[] = [];
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    if (path === '/api/onesa/complete') {
+      const body = route.request().postDataJSON(); completions.push(body);
+      return body.openExisting === true ? route.fulfill({ json: { authenticated: true, returnTo: '/#account', customerId } })
+        : route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+    }
+    if (path === '/api/session') return route.fulfill({ json: { customerId, guest: false, email: 'member@example.invalid' } });
+    return route.fulfill({ json: path === '/api/onesa/availability' ? { origin: url.origin } : path === '/api/capabilities' ? paused
+      : path === '/api/recovery/status' ? { authentication: 'onesa', closure: 'in-app' } : path === '/api/help' ? { articles: [] } : { products: [], candidate: false } });
+  });
+  await page.goto('/onesa-callback.html?code=fixture&state=' + state);
+  if (opens) {
+    await expect(page).toHaveURL(/\/#account$/);
+    await expect(page.locator('.customer-profile-email')).toHaveText('member@example.invalid');
+  } else await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  expect(completions).toEqual([{ code: 'fixture', state, ...(opens ? { openExisting: true } : {}) }]);
+  // The note is used once, by this return only.
+  expect(await page.evaluate(key => sessionStorage.getItem(key), existingNote)).toBeNull();
 });
 
 // A staff member who uses the customer sign-in is sent to PasoFi Staff, where the

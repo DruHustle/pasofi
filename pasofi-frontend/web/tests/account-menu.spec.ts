@@ -64,7 +64,7 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(menu.getByText(/Not signed in|keep your bundles everywhere/)).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
@@ -139,7 +139,7 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   await button.click();
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
   await expect(menu.getByRole('status')).toHaveCount(0);
@@ -156,7 +156,7 @@ test('the account menu says vouchers are paused only once that is confirmed', as
   await expect(button).toHaveAttribute('data-session', 'signed-out');
   await button.click();
   // While availability is still loading the item keeps its name and waits.
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Redeem a voucher', 'Check usage', 'Recover earlier purchases', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
   await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeDisabled();
   await held!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...caps, vouchers: false }) });
   await expect(menu.getByRole('menuitem', { name: 'Vouchers paused' })).toBeDisabled();
@@ -250,7 +250,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
 
-test('a browser customer can cancel purchase removal or sign in and keep purchases', async ({ page }) => {
+test('a guest finds only Sign in and Sign up on Account, and signing in keeps the purchases', async ({ page }) => {
   const state = await fixture(page, 'guest');
   const checkoutKey = `pamofi.operation:customer:${customerId}:purchase-details`;
   await page.addInitScript(key => sessionStorage.setItem(key, 'synthetic-saved-checkout'), checkoutKey);
@@ -258,33 +258,46 @@ test('a browser customer can cancel purchase removal or sign in and keep purchas
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Your purchases are on this device');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
-  await menu.getByRole('menuitem', { name: 'Remove purchases from this browser…' }).click();
+  // The same entries as for a new visitor: nothing about keys, keeping or removing purchases.
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Redeem a voucher', 'Help']);
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
-  await expect(page.getByText('Have purchases in this browser? Keep them when you sign in.', { exact: true })).toBeVisible();
+  const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true });
+  await expect(signIn).toHaveCount(1);
+  await expect(signIn).toBeVisible();
+  await expect(page.getByText('What you bought on this device is added to your account.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
+  // Signing out and deleting an account belong to a signed-in customer.
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Remove purchases from this browser' })).toBeVisible();
   await expect(page.locator('.customer-profile-email')).toHaveCount(0);
-  const removePurchases = page.getByRole('button', { name: 'Remove purchases from this browser…', exact: true });
-  const confirmRemoval = page.getByRole('button', { name: 'Remove from this browser', exact: true });
-  const resumeCheckout = page.getByRole('button', { name: 'Resume checkout', exact: true });
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
-  await expect(resumeCheckout).toBeVisible();
-  await expect(confirmRemoval).toHaveCount(0);
-  await removePurchases.click();
-  await expect(confirmRemoval).toBeVisible();
-  expect(state.deletes).toBe(0);
-  await page.getByRole('button', { name: 'Keep them here', exact: true }).click();
-  await expect(confirmRemoval).toHaveCount(0);
-  await expect(removePurchases).toBeVisible();
-  await expect(resumeCheckout).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Resume checkout', exact: true })).toBeVisible();
   expect(await page.evaluate(key => sessionStorage.getItem(key), checkoutKey)).toBe('synthetic-saved-checkout');
-  expect(state.deletes).toBe(0);
 
   await button.click();
-  await menu.getByRole('menuitem', { name: 'Sign in and keep purchases' }).click();
+  await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  // Starting to sign in ends nothing: the guest session is still there to be kept.
+  expect(state.deletes).toBe(0);
+});
+
+test('Sign up from the account menu keeps what a guest bought', async ({ page }) => {
+  const state = await fixture(page, 'guest');
+  state.signup = true;
+  await page.goto('/#bundles');
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts).toEqual([{ returnTo: '/#bundles', claimGuest: true, signup: true }]);
+  expect(state.deletes).toBe(0);
 });
 
 test('account email clears after failed checks and falls back for unavailable profiles', async ({ page }) => {

@@ -17,7 +17,7 @@ const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const identityRoute = /^\/api\/(?:session|onesa\/|recovery|handoff|staff\/)/;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 type Account = { email: string; password: string };
-type LabEvent = { type: string; ok?: boolean; client?: string; prompt?: string; screenHint?: string; connection?: string; sso?: boolean; rotated?: boolean; email?: string; method?: string };
+type LabEvent = { type: string; ok?: boolean; client?: string; prompt?: string; screenHint?: string; maxAge?: string; connection?: string; sso?: boolean; rotated?: boolean; email?: string; method?: string };
 
 test.beforeAll(() => { if (!issuer) throw Error('Run through pasofi-backend/local-tools/onesa-signin-lab/run.mjs'); });
 // The app keeps checking the session in the background; let a check still in
@@ -25,7 +25,8 @@ test.beforeAll(() => { if (!issuer) throw Error('Run through pasofi-backend/loca
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 async function services(page: Page) {
-  const seen = { customerId: '' };
+  // What the open account holds. A journey sets this to give a guest a bundle.
+  const seen = { customerId: '', entitlements: [] as object[] };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/api/session') {
@@ -41,7 +42,7 @@ async function services(page: Page) {
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/network/session') return json(route, { customerId: seen.customerId, session: null, purchaseContext: purchaseContext(sites) });
     if (path === '/api/network/sites') return json(route, { accessPoints: [] });
-    if (path === '/api/access') return json(route, { customerId: seen.customerId, entitlements: [] });
+    if (path === '/api/access') return json(route, { customerId: seen.customerId, entitlements: seen.entitlements, hasMore: false, nextOffset: null });
     if (path === '/api/usage' && url.searchParams.get('view') === 'activity') return json(route, accountActivity(seen.customerId));
     if (path === '/api/usage') return json(route, usageSnapshot('0', { customerId: seen.customerId }));
     if (path === '/api/orders') return json(route, { customerId: seen.customerId, orders: [] });
@@ -249,20 +250,100 @@ test('an expired access token is renewed with a rotated refresh token for 30 day
   expect(Number(after.remaining)).toBeLessThanOrEqual(Number(before.remaining));
 });
 
-test('a guest keeps this browser\'s purchases by signing in', async ({ page }) => {
-  await services(page);
-  const account = await labAccount(page);
+// The same guest session the app makes before a guest purchase.
+async function startAsGuest(page: Page) {
   await page.goto('/#account');
-  // The same guest session the app makes before a guest purchase.
   const created = await page.request.post('/api/session', { headers: { origin: new URL(page.url()).origin, 'Idempotency-Key': randomBytes(32).toString('base64url') } });
   expect(created.ok(), await created.text()).toBe(true);
-  const guest = (await session(page)).customerId;
+  const guest = (await session(page)).customerId!;
   await page.reload();
-  await page.getByRole('button', { name: 'Keep these purchases', exact: true }).click();
+  await expect(page.getByText('What you bought on this device is added to your account.', { exact: true })).toBeVisible();
+  return guest;
+}
+const openLogin = (page: Page, name: 'Sign in' | 'Sign up' = 'Sign in') => page.getByRole('main').getByRole('button', { name, exact: true }).click();
+const unusedBundle = () => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
+  activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400_000).toISOString() });
+
+test('a guest keeps this browser\'s purchases by signing in', async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  // This login had no PasoFi account yet, so the guest becomes it.
+  await signedInToAccount(page);
+  expect((await session(page)).customerId).toBe(guest);
+  await signOut(page);
+  // The purchases now belong to the login, on any device.
+  await signIn(page, account);
+  expect((await session(page)).customerId).toBe(guest);
+  await signOut(page);
+});
+
+test('a guest keeps this browser\'s purchases by signing up', async ({ page }) => {
+  const seen = await services(page);
+  const account = dummyAccount();
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page, 'Sign up');
+  await atLogin(page, 'Sign up');
+  expect((await labEvents(page)).filter(e => e.type === 'authorize').at(-1)).toMatchObject({ client: 'customer', ok: true, screenHint: 'signup', prompt: 'login', maxAge: '0' });
+  await submit(page, account);
+  // Until the email is confirmed this browser is still the same guest.
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
+  await expect(page.getByRole('heading', { name: 'Verify your email first' })).toBeVisible();
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
+  await page.getByRole('link', { name: 'Verify my email' }).click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  await signIn(page, account);
+  expect((await session(page)).customerId).toBe(guest);
+  await signOut(page);
+});
+
+test('a guest with nothing left opens the account that already exists', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const member = (await session(page)).customerId;
+  await signOut(page);
+
+  const guest = await startAsGuest(page);
+  expect(guest).not.toBe(member);
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, account);
   await signedInToAccount(page);
-  expect((await session(page)).customerId).toBe(guest);
+  expect((await session(page)).customerId).toBe(member);
+  await signOut(page);
+});
+
+test('a guest with a bundle is asked before the account that already exists opens', async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const member = (await session(page)).customerId;
+  await signOut(page);
+
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  // Nothing changed: the browser is still the guest, with its bundle.
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  await expect(page.getByRole('link', { name: 'Back to my bundle', exact: true })).toHaveAttribute('href', '/#usage');
+
+  await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
+  expect((await session(page)).customerId).toBe(member);
   await signOut(page);
 });
 

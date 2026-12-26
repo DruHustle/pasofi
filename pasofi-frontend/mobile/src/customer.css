@@ -24,7 +24,7 @@
 .mobile-customer :where(.secondary) { background: #f5faf7; border-color: #ccded3; color: #275c47; }
 .mobile-customer :where(.text-button) { min-height: 44px; padding: 9px 0; border: 0; background: none; color: #0b7056; font-size: 12px; font-weight: 700; }
 .mobile-customer :where(.purchase-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
-.mobile-customer :where(.form-grid, .recovery-form) { display: grid; gap: 19px; margin: 20px 0 0; width: 100%; min-width: 0; }
+.mobile-customer :where(.form-grid) { display: grid; gap: 19px; margin: 20px 0 0; width: 100%; min-width: 0; }
 .mobile-customer :where(.form-grid fieldset) { display: grid; gap: 18px; min-width: 0; padding: 0; margin: 0; border: 0; }
 .mobile-customer .customer-cash-fields { min-width: 0; padding: 0; margin-bottom: 0; border: 0; }
 .mobile-customer .customer-pairing-action { margin-top: 18px; }
@@ -40,9 +40,7 @@
 .mobile-customer :where(.workspace-tabs .selected) { background: #103c35; color: white; border-color: #103c35; }
 .mobile-customer :where(.notice, .feedback) { margin: 16px 0; padding: 15px 17px; background: #edf6ef; border: 1px solid #d2e6d6; border-radius: 13px; color: #2b5b41; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
 .mobile-customer :where([role='alert']) { color: #8a3429; }
-.mobile-customer :where(.recovery-box) { min-width: 0; }
-.mobile-customer :where(.recovery-secret, .private-value, .private-receipt) { margin: 20px 0; padding: 19px; background: #f0f7f1; border: 1px solid #ccdfd0; border-radius: 15px; overflow-wrap: anywhere; }
-.mobile-customer :where(.recovery-secret strong) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.mobile-customer :where(.private-value, .private-receipt) { margin: 20px 0; padding: 19px; background: #f0f7f1; border: 1px solid #ccdfd0; border-radius: 15px; overflow-wrap: anywhere; }
 .mobile-customer :where(.private-value label, .private-receipt label) { margin: 12px 0; }
 .mobile-customer :where(.private-value small, .private-receipt > small) { display: block; margin-top: 12px; color: #526b59; }
 .mobile-customer :where(.button-link) { display: inline-flex; margin: 13px 0; }

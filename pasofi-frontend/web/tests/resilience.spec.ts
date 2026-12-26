@@ -10,11 +10,10 @@ async function mockApi(page: Page, handle?: (route: Route, path: string) => Prom
     const path = new URL(route.request().url()).pathname;
     if (await handle?.(route, path)) return;
     if (path === '/api/bundles') return json(route, { products: [bundle], candidate: true });
-    if (path === '/api/help') return json(route, { articles: [{ question: 'What data counts?', answer: 'Uploads and downloads both count.' }, { question: 'How do I recover?', answer: 'Use your saved account reference and recovery key.' }] });
+    if (path === '/api/help') return json(route, { articles: [{ question: 'What data counts?', answer: 'Uploads and downloads both count.' }, { question: 'How do I sign out?', answer: 'Open Account and choose Sign out.' }] });
     if (path === '/api/session') return json(route, { customerId });
     if (path === '/api/orders') return json(route, { orders: [] });
     if (path === '/api/access') return json(route, { entitlements: [], hasMore: false, nextOffset: null });
-    if (path === '/api/recovery/status') return json(route, { configured: false });
     return json(route, { error: 'unexpected_request' }, 500);
   });
 }
@@ -44,7 +43,7 @@ test('read-only help searches reviewed answers and never sends the typed questio
   await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await page.getByLabel('Find a quick answer').fill('uploads');
   await expect(page.locator('summary').filter({ hasText: 'What data counts?' })).toBeVisible();
-  await expect(page.locator('summary').filter({ hasText: 'How do I recover?' })).toHaveCount(0);
+  await expect(page.locator('summary').filter({ hasText: 'How do I sign out?' })).toHaveCount(0);
   await page.getByLabel('Find a quick answer').fill('secret-not-to-transmit');
   await expect(page.getByText(/No reviewed answer matches/)).toBeVisible();
   expect(requests.some(url => url.includes('secret-not-to-transmit') || url.includes('uploads'))).toBe(false);
@@ -73,45 +72,31 @@ test('a lost create-order response keeps the same idempotency key across reload'
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);
 });
 
-test('ambiguous recovery rotation hides the invalid old key and reloads the current version', async ({ page }) => {
-  const reference = 'R'.repeat(14), first = 'A'.repeat(43), replacement = 'B'.repeat(43);
-  let version = 0, rotations = 0;
-  const expectedVersions: number[] = [];
+test('a finished sign-in cannot claim success when the browser rejects or swaps the new session', async ({ page }) => {
+  const state = 'r'.repeat(43), other = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  await page.addInitScript(state => sessionStorage.setItem('pasofi-onesa-flow:' + state,
+    JSON.stringify({ staff: false, returnTo: '/#account', expires: Date.now() + 300_000 })), state);
+  let answer: { status: number; body: unknown } = { status: 401, body: { error: 'not_authenticated' } };
+  let completions = 0;
   await mockApi(page, async (route, path) => {
-    if (path === '/api/recovery/status') { await json(route, version ? { configured: true, accountReference: reference, version } : { configured: false }); return true; }
-    if (path === '/api/recovery/setup') { version = 1; await json(route, { accountReference: reference, recoveryKey: first }, 201); return true; }
-    if (path === '/api/recovery/rotate') {
-      expectedVersions.push(route.request().postDataJSON().expectedVersion); version++; rotations++;
-      if (rotations === 1) await route.abort('failed');
-      else await json(route, { accountReference: reference, recoveryKey: replacement });
-      return true;
-    }
+    if (path === '/api/onesa/complete') { completions++; await json(route, { authenticated: true, customerId: other, returnTo: '/#account' }); return true; }
+    if (path === '/api/session') { await json(route, answer.body, answer.status); return true; }
     return false;
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
-  await page.getByRole('button', { name: 'Create recovery key' }).click();
-  await expect(page.getByTestId('recovery-key')).toHaveText(first);
-  await page.getByRole('button', { name: 'Replace recovery key' }).click();
-  await page.getByRole('button', { name: 'Create replacement key' }).click();
-  await expect(page.getByRole('alert')).toContainText('previous key may no longer work');
-  await expect(page.getByTestId('recovery-key')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Replace recovery key' }).click();
-  await page.getByRole('button', { name: 'Create replacement key' }).click();
-  await expect(page.getByTestId('recovery-key')).toHaveText(replacement);
-  expect(expectedVersions).toEqual([1, 2]);
-});
-
-test('verified recovery cannot claim success when the recovered cookie is rejected', async ({ page }) => {
-  await mockApi(page, async (route, path) => {
-    if (path !== '/api/recovery') return false;
-    await json(route, { customerId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }); return true;
-  });
-  await page.goto('/'); await page.getByRole('button', { name: 'Recover', exact: true }).click();
-  await page.getByLabel('Account reference').fill('R'.repeat(14));
-  await page.getByLabel('Recovery key').fill('K'.repeat(43));
-  await page.getByRole('button', { name: 'Recover access' }).click();
-  await expect(page.getByRole('alert')).toContainText('did not keep the recovered session');
-  await expect(page.getByRole('heading', { name: 'Your demo access' })).toHaveCount(0);
+  // The cookie was not kept, then another account answers for it.
+  for (const next of [answer, { status: 200, body: { customerId } }]) {
+    answer = next;
+    await page.goto('/onesa-callback.html?code=fixture&state=' + state);
+    await expect(page.getByRole('heading', { name: 'Sign-in could not be confirmed' })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText('Return to PasoFi and check your session before trying again.');
+    await expect(page.getByRole('link', { name: 'Return to PasoFi', exact: true })).toHaveAttribute('href', '/#account');
+    await expect(page).toHaveURL(/\/onesa-callback\.html$/);
+  }
+  // The same answer is accepted once it belongs to the account that signed in.
+  answer = { status: 200, body: { customerId: other, guest: false } };
+  await page.goto('/onesa-callback.html?code=fixture&state=' + state);
+  await expect(page).toHaveURL(/\/#account$/);
+  expect(completions).toBe(3);
 });
 
 test('expired quotes cannot be confirmed and stale sessions do not silently create an empty account', async ({ page }) => {
@@ -161,11 +146,11 @@ test('failed signout preserves the account view; successful signout clears only 
   await page.goto('/'); await page.getByRole('button', { name: 'My demo access' }).click();
   await page.evaluate(() => { sessionStorage.setItem('pamofi.orderRetry:test', 'private'); sessionStorage.setItem('unrelated.preference', 'keep'); });
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign out of this device' }).click();
   await expect(page.getByRole('alert')).toContainText('Sign out could not be completed');
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBe('private');
-  fail = false; await page.getByRole('button', { name: 'Sign out of this device' }).click();
-  await expect(page.getByText('Signed out of this device. Use Recover to return to your saved demo account.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your demo access' })).toBeVisible();
+  fail = false; await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByText('Signed out of this device.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem('unrelated.preference'))).toBe('keep');
@@ -189,20 +174,20 @@ test('a lost confirmation can be checked without trapping future purchases on th
   await expect(page.getByRole('button', { name: 'Create demo order' })).toBeVisible();
 });
 
-test('recovery setup refuses to rotate a different account when cross-tab messaging is unavailable', async ({ page }) => {
+test('a demo order is never placed on a different account when cross-tab messaging is unavailable', async ({ page }) => {
   let changed = false, mutations = 0;
   await page.addInitScript(() => { Object.defineProperty(window, 'BroadcastChannel', { value: undefined }); });
   await mockApi(page, async (route, path) => {
     if (path === '/api/session') { await json(route, { customerId: changed ? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' : customerId }); return true; }
-    if (path === '/api/recovery/status') { await json(route, { configured: true, accountReference: 'R'.repeat(14), version: 1 }); return true; }
-    if (path === '/api/recovery/rotate') { mutations++; await json(route, { accountReference: 'R'.repeat(14), recoveryKey: 'K'.repeat(43) }); return true; }
+    if (path === '/api/orders' && route.request().method() === 'POST') { mutations++; await json(route, { order: order() }); return true; }
     return false;
   });
   await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
-  await page.getByRole('button', { name: 'Replace recovery key' }).click();
+  await expect(page.getByRole('button', { name: 'Create demo order' })).toBeEnabled();
   changed = true;
-  await page.getByRole('button', { name: 'Create replacement key' }).click();
-  await expect(page.getByRole('alert')).toContainText('Your account changed or expired');
+  await page.getByRole('button', { name: 'Create demo order' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Your session has changed or expired. Close this view and start again.');
+  await expect(page.getByRole('button', { name: 'Create demo order' })).toHaveCount(0);
   expect(mutations).toBe(0);
 });
 
@@ -224,10 +209,14 @@ test('catalogue and session requests work without newer AbortSignal static metho
     Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
     Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true });
   });
-  await mockApi(page); await page.goto('/');
+  await mockApi(page, async (route, path) => {
+    if (path !== '/api/orders' || route.request().method() !== 'POST') return false;
+    await json(route, { order: order() }); return true;
+  });
+  await page.goto('/');
   await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
-  await expect(page.getByRole('button', { name: 'Create demo order' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create recovery key' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Create demo order' }).click();
+  await expect(page.getByRole('heading', { name: 'Awaiting simulated payment' })).toBeVisible();
 });
 
 

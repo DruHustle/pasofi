@@ -261,17 +261,13 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
     await json(route, { customerId, guest }); return true;
   });
   await page.goto('/#voucher');
-  const recover = page.getByRole('button', { name: 'Recover an existing account', exact: true });
   await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
-  await expect(recover).toHaveCount(guest ? 1 : 0);
-  if (guest) {
-    await recover.click();
-    await expect(page.getByLabel('Account reference')).toBeVisible();
-    await expect(page.getByLabel('Recovery key')).toBeVisible();
-  } else {
-    await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
-  }
+  // Only a guest is offered Sign in beside the voucher; nobody is asked for a recovery key.
+  await expect(page.getByText('Want it saved to your account?', { exact: true })).toHaveCount(guest ? 1 : 0);
+  await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/#usage$/);
   // A guest session may renew itself; nothing else is written.
   expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/session')).toEqual([]);
 });

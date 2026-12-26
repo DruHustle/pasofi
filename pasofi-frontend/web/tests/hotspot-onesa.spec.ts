@@ -168,6 +168,72 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+// The captive portal keeps the same promise as the website: what a guest bought is
+// kept, two accounts are never merged, and the customer stays on the portal.
+test('a guest on the Wi-Fi portal opens an existing account only when no bundle is left behind', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const starts: Record<string, unknown>[] = [], completions: Record<string, unknown>[] = [];
+  let signedIn = false, startBy = Date.now() + 86400_000;
+  await page.route(captive + '/**', async route => {
+    const url = new URL(route.request().url());
+    switch (url.pathname) {
+      case '/portal-api/onesa/availability': return route.fulfill({ json: { origin: canonical, hotspotOrigin: captive, signup: true } });
+      case '/portal-api/onesa/start':
+        starts.push(route.request().postDataJSON());
+        return route.fulfill({ json: { authorizationUrl: authorize } });
+      case '/portal-api/onesa/complete': {
+        const body = route.request().postDataJSON();
+        completions.push(body);
+        if (starts.at(-1)!.claimGuest === true && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+        signedIn = true;
+        return route.fulfill({ json: { authenticated: true, customerId, returnTo: '/connect' } });
+      }
+      case '/portal-api/session': return route.fulfill({ json: { customerId: signedIn ? customerId : guestId, guest: !signedIn } });
+      case '/portal-api/access': return route.fulfill({ json: { customerId: guestId, entitlements: [{ id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', bundle_id: 'day', byte_limit: '1000000000',
+        consumed_bytes: '0', validity_seconds: 86400, activated_at: null, revoked_at: null, start_by: new Date(startBy).toISOString() }], hasMore: false, nextOffset: null } });
+      case '/portal-api/orders': return route.fulfill({ json: { customerId: guestId, orders: [] } });
+      case '/portal-api/capabilities': return route.fulfill({ json: capabilities });
+      case '/portal-api/bundles': return route.fulfill({ json: { candidate: false, products: [] } });
+      case '/portal-api/help': return route.fulfill({ json: { articles: [] } });
+      case '/onesa-callback.html': return route.fulfill({ response: await page.request.get(fixture + '/hotspot-onesa-callback.html') });
+      default:
+        if (url.pathname.startsWith('/portal-api/')) return route.fulfill({ status: 404, json: { error: 'not_found' } });
+        return route.fulfill({ response: await page.request.get(fixture + url.pathname) });
+    }
+  });
+  await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => route.fulfill({ contentType: 'text/html',
+    body: '<a href="' + captive + '/onesa-callback.html?code=isolated-code&amp;state=' + state + '">Continue fixture sign-in</a>' }));
+  await page.route(signInCheck, route => route.fulfill({ json: {} }));
+  const signIn = async () => {
+    await page.goto(captive + '/connect');
+    await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  };
+
+  // An unused bundle: the return page asks, and going back stays on the portal.
+  await signIn();
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my bundle', 'Sign in anyway']);
+  await expect(page.getByRole('link', { name: 'Back to my bundle', exact: true })).toHaveAttribute('href', '/connect');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
+  await expect(page).toHaveURL(authorize);
+  expect(starts).toEqual([{ returnTo: '/connect', claimGuest: true }, { returnTo: '/connect' }]);
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/connect');
+  expect(signedIn).toBe(true);
+
+  // The bundle can no longer be started: the account opens without a question.
+  signedIn = false; startBy = Date.now() - 3600_000;
+  await signIn();
+  await expect(page).toHaveURL(captive + '/connect');
+  expect(signedIn).toBe(true);
+  expect(starts.at(-1)).toEqual({ returnTo: '/connect', claimGuest: true });
+  expect(completions).toEqual([{ code: 'isolated-code', state }, { code: 'isolated-code', state }, { code: 'isolated-code', state, openExisting: true }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 // Before login, and once the free welcome time ends, the router refuses every
 // host except the portal. Sign in must then keep the customer on PasoFi.
 async function signedOutPortal(page: Page, headers: Record<string, string> = {}) {
@@ -191,7 +257,7 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {})
   await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => { calls.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
   return calls;
 }
-const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers and recovery keys work here without signing in.';
+const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.';
 
 test('Sign in and Sign up stay on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

@@ -58,7 +58,7 @@ const privacy: PolicySection[] = [
     'An unresolved case, record dependency or legal need can require longer retention; we record and review the reason. Some audit and transaction evidence must remain unchanged. Protected backups expire through backup rotation, so a change to live records does not immediately remove older copies. Ask support about the categories and retention reason relevant to your account. Session expiry is not a deletion deadline.',
   ] },
   { title: 'Your requests and complaints', paragraphs: [
-    'Call +263 715 092 221 to request access, correction, deletion where applicable, or to object or raise a privacy concern. We may need proportionate evidence that the request relates to your account. We explain what can be provided or changed, what must be kept and why. Requests are reviewed manually; signing out or changing an account reference is not erasure.',
+    'Call +263 715 092 221 to request access, correction, deletion where applicable, or to object or raise a privacy concern. We may need proportionate evidence that the request relates to your account. We explain what can be provided or changed, what must be kept and why. Requests are reviewed manually; signing out does not erase your information.',
     'Keep the request reference and replies. You may also raise a data-protection concern with POTRAZ. These choices do not remove any other applicable rights or remedies.',
   ], escalation: true },
 ];

@@ -255,7 +255,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
   });
 }
 
-test('connected mobile account keeps paused vouchers inactive and preserves account recovery', async ({ page, configuredBaseURL }) => {
+test('connected mobile account keeps paused vouchers inactive and still offers sign-in', async ({ page, configuredBaseURL }) => {
   const mutations: string[] = [];
   await mock(page, async (_route, path, method, reply) => {
     if (method !== 'GET') mutations.push(path);
@@ -274,7 +274,8 @@ test('connected mobile account keeps paused vouchers inactive and preserves acco
   const redeem = page.getByRole('button', { name: 'Redeem a voucher', exact: true });
   await expect(redeem).toHaveCount(0, { timeout: 3000 });
   await expect(page.getByText('You can buy or redeem as a guest.', { exact: false })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Recover an existing account' })).toBeVisible();
+  await expect(page.locator('.customer-session-notice').getByRole('link', { name: 'Continue to PasoFi account on the web', exact: true })).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
+  await expect(page.getByRole('main').getByText(/recover/i)).toHaveCount(0);
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
   expect(mutations).toEqual([]);
 });
@@ -815,7 +816,7 @@ test('mobile hotspot preparation handles unavailable tab storage without issuing
   expect(state.requests).toHaveLength(2);
 });
 
-test('a mobile guest who already redeemed a voucher can view bundles or recover the earlier account', async ({ page, configuredBaseURL }) => {
+test('a mobile guest who already redeemed a voucher can view their bundles without a recovery key', async ({ page, configuredBaseURL }) => {
   const writes: string[] = [];
   await mock(page, async (_route, path, method, reply) => {
     if (method !== 'GET' && path !== '/api/session') writes.push(path); // A guest session may renew itself.
@@ -825,9 +826,10 @@ test('a mobile guest who already redeemed a voucher can view bundles or recover 
   });
   await open(page, configuredBaseURL);
   await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Recover an existing account', exact: true }).click();
-  await expect(page.getByLabel('Account reference')).toBeVisible();
-  await expect(page.getByLabel('Recovery key')).toBeVisible();
+  // The closed policy text below still names what the service records.
+  await expect(page.getByRole('main').getByText(/recover|account reference/i).filter({ visible: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toBeVisible();
   expect(writes).toEqual([]);
 });

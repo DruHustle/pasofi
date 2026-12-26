@@ -81,20 +81,27 @@ for (const failure of ['not set up', 'unreachable'] as const) test(`the welcome 
   await answered;
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
   await expectNoSignInBox(page);
-  // Guest and recovery paths stay.
+  // Guest paths stay, and nothing else asks for account details.
   const actions = page.getByRole('region', { name: 'Quick actions' });
   await expect(actions.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled();
   await expect(actions.getByRole('button', { name: 'View bundles', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Recover', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
 });
 
-test('the account screen keeps recovery but no dead sign-in box on the hotspot', async ({ page }) => {
+for (const [screen, title] of [['account', 'Your account'], ['history', 'Your activity'], ['wifi', 'My WiFi']]) test(`the ${screen} screen has no dead sign-in box on the hotspot, and vouchers stay one tap away`, async ({ page }) => {
   await portal(page);
   const answered = availabilityAnswered(page);
-  await page.goto(origin + '/connect#wifi');
+  await page.goto(origin + '/connect#' + screen);
   await answered;
-  await expect(page.getByRole('button', { name: 'Recover an existing account', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('status')).toHaveCount(0);
   await expectNoSignInBox(page);
+  await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Redeem a voucher', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
 });
 
 test('the voucher screen drops its account prompt when hotspot sign-in is unavailable', async ({ page }) => {
