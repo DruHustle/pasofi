@@ -8,10 +8,12 @@ export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:
 export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
  verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
  // The payment may have gone through although its reply was lost.
- onUncertain:()=>void};
+ onUncertain:()=>void;
+ // While this can take the payment, the page offers no second way to continue.
+ onReady:(ready:boolean)=>void};
 
 const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain}:StripeCheckoutProps){
+export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
  const host=useRef<HTMLDivElement>(null),walletHost=useRef<HTMLDivElement>(null);
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const stripe=useRef<Stripe|null>(null),elements=useRef<StripeElements|null>(null);
@@ -47,6 +49,7 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
   }).catch(()=>{if(current)setMessage(savedCheckoutFormMessage('The secure payment form is unavailable. Retry this saved checkout.'));});
   return()=>{current=false;mounted.current=false;wallets?.destroy();element?.destroy();elements.current=null;stripe.current=null;};
  },[payment.clientSecret,payment.publishableKey,owner]);
+ useEffect(()=>{onReady(ready);return()=>onReady(false);},[ready]);
  async function pay(wallet?:StripeExpressCheckoutElementConfirmEvent){
   if(operation.current||busy||disabled||(!wallet&&!ready)||!stripe.current||!elements.current){wallet?.paymentFailed({reason:'fail'});return;}
   let sent=false;const revision=generation.current,client=stripe.current,form=elements.current,token={};operation.current=token;

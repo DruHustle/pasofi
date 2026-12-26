@@ -415,16 +415,18 @@ test('administrator approval uses the reviewed version and allocation excludes u
   expect(allocation).toEqual({ agentId, bundleId: 'flex', quantity: 3, reason: 'Three bundles for the reviewed pilot' });
 });
 
-test('private pairing delivers a receipt and voucher redemption queues access without claiming connectivity', async ({ page }) => {
-  let paired = false, redeemed = false; const receipt = { sale: { ...sale(), siteName: 'Goromonzi agent' }, voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } };
+test('a receipt whose bundle could not be added stays on screen and redeems later without claiming connectivity', async ({ page }) => {
+  let paired = false, redeemed = false, attempts = 0; const receipt = { sale: { ...sale(), siteName: 'Goromonzi agent' }, voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'issued' } };
   await mock(page, async (route, path, method) => {
     if (path === '/api/receipt-pairings' && method === 'POST') { expect(route.request().postDataJSON()).toEqual({ bundleId: 'flex' }); paired = true; await json(route, { pairing: { id: saleId, code: 'ABCD234567', expiresAt: future() } }, 201); return true; }
     if (path === `/api/receipt-pairings/${saleId}`) { await json(route, { status: 'ready', receipt }); return true; }
-    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: receipt.voucher.code }); redeemed = true; await json(route, { entitlementId: saleId, replayed: false }); return true; }
+    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: receipt.voucher.code }); if (!attempts++) { await json(route, { error: 'service_unavailable' }, 503); return true; } redeemed = true; await json(route, { entitlementId: saleId, replayed: false }); return true; }
     if (path === '/api/access') { await json(route, { entitlements: redeemed ? [{ id: saleId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: future() }] : [], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
   await openCustomer(page); await page.goto('/#receipt'); await page.getByRole('button', { name: 'Get a code for the agent' }).click(); await expect(page.getByLabel('Private voucher')).toHaveValue(receipt.voucher.code); await expect(page.locator('.private-receipt')).toContainText('Goromonzi agent'); expect(paired).toBe(true);
+  // The bundle is added without a tap; when that fails the paid receipt and its button remain.
+  await expect.poll(() => attempts).toBe(1); await expect(page.getByRole('button', { name: "Redeem this receipt's voucher" })).toBeEnabled();
   const saved = await page.evaluate(() => ({ ...sessionStorage }));
   expect(JSON.stringify(saved)).not.toContain(receipt.voucher.code);
   expect(saved[`pamofi.operation:customer:${customerId}:paid-receipt`]).toBe(saleId);

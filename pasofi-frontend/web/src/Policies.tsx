@@ -11,7 +11,7 @@ type PolicySection = { title: string; paragraphs: string[]; escalation?: boolean
 
 const terms: PolicySection[] = [
   { title: 'Buying, receipts and the price', paragraphs: [
-    'The cash service uses PasoFi-authorized agents. Check that sales and your chosen hotspot are available before paying. Choose the published bundle, show your private pairing code and pay the exact quoted amount. The agent confirms the cash received and your private receipt provides the voucher. Redeem it in your own account, then connect at an available hotspot.',
+    'The cash service uses PasoFi-authorized agents. Check that sales and your chosen hotspot are available before paying. Choose the published bundle, let the agent scan the code on your screen and pay the exact quoted amount. When the agent confirms the cash, the bundle is added to your own account. Then connect at an available hotspot.',
     'Pay only the displayed cash amount; an agent must not add an undisclosed charge. The recorded price, currency, allowance, validity and start-by date apply to your purchase. A later offer or price change does not alter those recorded terms. Keep your receipt reference. Preview bundles and simulated payments are not live offers.',
   ] },
   { title: 'Paying by card', paragraphs: [

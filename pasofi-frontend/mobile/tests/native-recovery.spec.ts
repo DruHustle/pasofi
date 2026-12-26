@@ -1,4 +1,5 @@
 import { test as base, expect, type Page } from '@playwright/test';
+import jsQR from 'jsqr';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -283,6 +284,30 @@ test('a cash code stays on screen when this phone’s clock is ten minutes fast'
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
   await expect(page.getByText('Waiting for the agent · code works for up to 5 minutes', { exact: true })).toBeVisible();
   await expect(page.getByText('Code expired', { exact: false })).toHaveCount(0);
+});
+test('the agent can scan the cash code, and the paid bundle is added without another tap', async ({ page, appURL }) => {
+  let state = 'pending', redeemed = false;
+  const saleId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', terms = { priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, allowanceType: 'metered' };
+  const requests = await nativeApp(page, ({ path }) => path === '/api/receipt-pairings' ? reply({ pairing })
+    : path === `/api/receipt-pairings/${pairing.id}` ? reply(state === 'ready' ? { status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', bundleId: 'flex', soldAt: inFuture(0), startBy: inFuture(600_000), delivery: 'receipt', simulation: false, ...terms,
+      payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 100, currency: 'USD', confirmedAt: inFuture(0) } }, voucher: { id: saleId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } } : { status: state, quote: null })
+    : path === '/api/vouchers/redeem' ? (redeemed = true, reply({ entitlementId: saleId, replayed: false })) : null);
+  await openCash(page, appURL);
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  const qr = page.locator('.pairing-card .pairing-qr');
+  await expect(qr).toBeVisible(); await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
+  const shot = await qr.screenshot();
+  const picture = await page.evaluate(async source => {
+    const image = new Image(); image.src = `data:image/png;base64,${source}`; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+    return { data: [...context.getImageData(0, 0, canvas.width, canvas.height).data], width: canvas.width, height: canvas.height };
+  }, shot.toString('base64'));
+  expect(jsQR(new Uint8ClampedArray(picture.data), picture.width, picture.height)?.data).toBe('https://pasofi.mobile.onesa.eu/admin#cash?code=ABCDEFGHJK');
+  expect(redeemed).toBe(false); state = 'ready';
+  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(qr).toHaveCount(0);
+  expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1);
 });
 for (const code of ['time_only_unavailable', 'time_only_site_unavailable']) test(`a cash code refused with ${code} can be requested for another bundle`, async ({ page, appURL }) => {
   await nativeApp(page, ({ path }) => path === '/api/receipt-pairings' ? reply({ error: code }, 409) : null);

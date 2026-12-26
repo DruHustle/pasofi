@@ -91,7 +91,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     };
     return () => { accountBack.current = () => false; };
   });
-  const pendingHeading = activeTab === 'history' ? 'Your activity' : activeTab === 'recovery' ? 'Your account' : 'My PasoFi';
+  // The heading the opened screen will show, so it does not change once loaded.
+  const pendingHeading = ({ history: 'Your activity', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'My WiFi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
   return <div className="mobile-customer">
     {loading && <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
       <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{pendingHeading}</h2></div></div>
@@ -102,10 +103,10 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       <p role="status">{accountDisabled ? 'This feature is currently unavailable in the app. You can continue on the PasoFi website.' : message}</p>
       <div className="purchase-actions">
         <a className="primary" href={`https://pasofi.mobile.onesa.eu/${webShortcut.path}`} target="_blank" rel="noopener noreferrer">{webShortcut.action}</a>
-        {!accountDisabled && <button className="secondary" onClick={retryService}>Retry service connection</button>}
+        {!accountDisabled && <button className="secondary" onClick={retryService}>Try again</button>}
       </div>
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
-      : message && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Retry service connection</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
+      : message && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
     {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />

@@ -92,6 +92,16 @@ for (const native of [false, true]) test(`agent scans a printed card${native ? '
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
 });
 
+test('a voucher card shown to the customer code scanner is still recognised as a card', async ({ page }) => {
+  await cameraShowing(page, printedVoucherUrl(code), false);
+  const state = await agentRoutes(page);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Scan customer’s code' }).click();
+  await expect(page.getByText('Ready: card 7K3Q-001', { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('card');
+  expect(state.lookups).toEqual([{ code }]); expect(state.sales).toEqual([]);
+});
+
 test('agent can type the card code when the camera is unavailable, and sold cards are refused', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new DOMException('denied', 'NotAllowedError'); } } }));
   let sold = false;

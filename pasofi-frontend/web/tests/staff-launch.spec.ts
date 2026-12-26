@@ -299,7 +299,7 @@ test('an agent whose phone clock runs ahead can still look up and sell against a
   await page.getByLabel('Customer delivery').selectOption('receipt');
   await page.getByLabel(/customer.*(reference|code)/i).first().fill('ABCDEFGHJK');
   await page.getByRole('button', { name: 'Look up cash reference' }).click();
-  await expect(page.getByText('Reference verified.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Take exactly $1.00 in cash', { exact: false })).toBeVisible();
   await cashTick(page).check(); await confirmSale(page).click();
   await expect.poll(() => sales).toBe(1);
 });

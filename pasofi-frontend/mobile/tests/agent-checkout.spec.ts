@@ -272,9 +272,7 @@ for (const platform of ['ios', 'android']) test(`${platform} agent checkout uses
   }, { platform, apiOrigin });
   await openOffer(page, checkoutBaseURL);
   await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD'); await prepare(page);
-  const methods = page.getByRole('list', { name: 'Available payment methods' });
-  await expect(methods.getByRole('listitem')).toHaveText([platform === 'ios' ? 'Apple Pay' : 'Google Pay', 'Card']);
-  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
+  await expect(page.getByText(platform === 'ios' ? 'Apple Pay or card' : 'Google Pay or card', { exact: true })).toBeVisible();
   await expect(page.getByText('Payment cancelled. You can retry the same saved checkout.', { exact: true })).toBeVisible();
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   await page.evaluate(() => { (window as any).agentWalletOutcome = 'completed'; });
