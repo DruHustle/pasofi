@@ -76,4 +76,7 @@
 .mobile-customer .mobile-sign-in { display: grid; justify-items: start; gap: 10px; margin-top: 18px; }
 .mobile-customer .mobile-sign-in .primary { width: 100%; min-height: 50px; margin: 0; }
 .mobile-customer .mobile-sign-in p { margin: 0; }
+.mobile-customer .customer-workspace .mobile-sign-in .text-button { display: inline-flex; align-items: center; min-height: 44px; padding: 0; text-decoration: underline; text-underline-offset: 4px; }
+.mobile-customer .workspace-card > .mobile-sign-in:first-child { margin-top: 0; }
+.mobile-customer .workspace-card > .mobile-sign-in + p { margin: 4px 0 0; }
 .mobile-customer .mobile-sign-in p a { color: #003a99; font-weight: 700; }

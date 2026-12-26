@@ -46,9 +46,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const endpoint = allowanceApiPath(path, version);
   const method = (init?.method ?? 'GET').toUpperCase();
   notePurchase(path, method);
-  let done = false;
-  const value = await request<T>(endpoint, init, async response => { done = true; return response.status === 204 ? undefined as T : await response.json(); })
-    .finally(() => notePurchase(path, method, done));
+  let outcome: 'accepted' | 'refused' | 'unknown' = 'unknown';
+  const value = await request<T>(endpoint, init, async response => { outcome = 'accepted'; return response.status === 204 ? undefined as T : await response.json(); })
+    .catch(error => { if (error instanceof ApiError && error.status < 500) outcome = 'refused'; throw error; })
+    .finally(() => notePurchase(path, method, outcome));
   if (capabilityRevision === capabilityRead && !init?.signal?.aborted) observeAllowanceCapabilities(value);
   if (!isAllowanceRoute(endpoint)) return value;
   try { return decodeAllowanceResponse(value, version); }

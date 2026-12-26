@@ -3,6 +3,7 @@ import {loadStripe} from '@stripe/stripe-js/pure';
 import type {Stripe,StripeElements,StripeExpressCheckoutElement,StripeExpressCheckoutElementConfirmEvent,StripePaymentElement} from '@stripe/stripe-js';
 import {savedCheckoutFormMessage,stripeFormReachable} from './stripe-reachability';
 import type {Wallet} from './PaymentChoices';
+import {notePurchase} from './purchase-notes';
 
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
@@ -72,7 +73,9 @@ export default function StripeCheckout({payment,wallet:chosen,owner,amount,disab
    }
    // Stripe owns card collection, wallet authorization and 3DS.
    // Client completion never grants access; read the authoritative order next.
-   sent=true;const result=await client.confirmPayment({elements:form,redirect:'if_required'});
+   // The form talks to Stripe alone, so a sign-in in another tab is told here.
+   notePurchase('/api/orders','POST');
+   sent=true;const result=await client.confirmPayment({elements:form,redirect:'if_required'}).finally(()=>notePurchase('/api/orders','POST','unknown'));
    if(!current())return;
    if(result.error){
     wallet?.paymentFailed({reason:'fail'});

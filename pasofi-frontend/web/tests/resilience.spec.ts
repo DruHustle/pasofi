@@ -88,7 +88,7 @@ test('a finished sign-in cannot claim success when the browser rejects or swaps 
     answer = next;
     await page.goto('/onesa-callback.html?code=fixture&state=' + state);
     await expect(page.getByRole('heading', { name: 'Sign-in could not be confirmed' })).toBeVisible();
-    await expect(page.getByRole('status')).toHaveText('Return to PasoFi and check your session before trying again.');
+    await expect(page.getByRole('status')).toHaveText('Return to PasoFi and open Account. If you are not signed in, try again.');
     await expect(page.getByRole('link', { name: 'Return to PasoFi', exact: true })).toHaveAttribute('href', '/#account');
     await expect(page).toHaveURL(/\/onesa-callback\.html$/);
   }

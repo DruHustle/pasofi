@@ -319,7 +319,7 @@ test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up,
   online = false;
   await page.goto(captive + '/#account');
   const account = page.getByRole('main');
-  await expect(account.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   for (const name of ['Sign in', 'Sign up', 'Forgot password?']) {
     await account.getByRole('button', { name, exact: true }).click();
@@ -353,6 +353,18 @@ test('signing up from the reminder on the Wi-Fi portal returns to the balance wi
   expect(portal.starts).toEqual([{ returnTo: '/#usage', claimGuest: true, signup: true }]);
   expect(portal.completions).toEqual([{ code: 'isolated-code', state }]);
   expect([portal.signedIn, portal.account, portal.redeemed]).toEqual([true, guestId, 1]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('signing up from Account on the Wi-Fi portal returns to Account', async ({ page }) => {
+  const portal = await guestPortal(page);
+  await page.goto(captive + '/#account');
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/#account');
+  await expect(main.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(portal.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
@@ -444,7 +456,7 @@ for (const signIn of [true, false]) test(`Account on the Wi-Fi portal shows its 
   if (signIn) expect((await links.boundingBox())!.y).toBeGreaterThan((await main.getByRole('button', { name: 'Forgot password?', exact: true }).boundingBox())!.y);
   // Nothing on it belongs to an account, and nothing speaks of purchases that are not there.
   await expect(main.getByRole('button', { name: /^(?:Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
-  await expect(main.getByText('Sign up to keep what you bought on this device.', { exact: true })).toHaveCount(0);
+  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
   for (const [name, heading] of [['Help', 'Here to help.'], ['Service terms', 'Service terms'], ['Privacy', 'Privacy information']]) {
     await links.getByRole('link', { name, exact: true }).click();

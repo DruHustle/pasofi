@@ -264,7 +264,9 @@ async function cashDesk(page: Page) {
       if (row.status === 'ready') return json(route, { error: 'pairing_already_paid' }, 409);
       row.status = 'cancelled'; return json(route, { status: 'cancelled' });
     }
-    return json(route, row.status !== 'ready' ? { status: row.status, quote: quoteOf(row.bundleId) } : { status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, ...quoteOf(row.bundleId),
+    // The payment shows only once its cancel was tried, so a slow run cannot see it earlier in the regular check.
+    const seen = row.status === 'ready' && !cancels.includes(row.id) ? 'pending' : row.status;
+    return json(route, seen !== 'ready' ? { status: seen, quote: quoteOf(row.bundleId) } : { status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, ...quoteOf(row.bundleId),
       payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: now } }, voucher: { id: saleId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } });
   });
   return desk;

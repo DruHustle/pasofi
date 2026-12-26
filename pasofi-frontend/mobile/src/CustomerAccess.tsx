@@ -1047,7 +1047,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {tab === 'recovery' && <>
       {(owner || loading) && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>Sign up to keep what you bought in this app.</p></section>}
+      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this app, sign up to keep it.</p></section>}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>

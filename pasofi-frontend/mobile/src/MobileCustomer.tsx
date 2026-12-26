@@ -36,6 +36,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const accountDisabled = !mobileApiOrigin || (!!service.capabilities && !service.qualified);
   const [screen, setScreen] = useState<'account' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
   const [signUp, setSignUp] = useState(false), [openNow, setOpenNow] = useState(false);
+  // The customer is back from the sign-in page and the app is opening the account.
+  const [signingIn, setSigningIn] = useState(false);
   // Choosing Sign in or Sign up opens the sign-in page at once, without a second button.
   const openSignIn = (create = false) => { setSignUp(create); setOpenNow(true); setScreen('onesa'); };
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
@@ -56,7 +58,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
         ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
-        : 'Sign-in could not finish. Please try again.');})
+        : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
@@ -116,7 +118,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         <a className="primary" href={`https://pasofi.mobile.onesa.eu/${webShortcut.path}`} target="_blank" rel="noopener noreferrer">{webShortcut.action}</a>
         {!accountDisabled && <button className="secondary" onClick={retryService}>Try again</button>}
       </div>
-    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
+    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet. You can open it on the PasoFi website.</p>{webAccountEntry}</div></div>
       : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
     {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{accountExists ? <section className="workspace" aria-labelledby="existing-account-heading">
@@ -128,8 +130,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         <button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button>
       </div>
     </section> : screen === 'onesa' ? nativeReturnReady
-      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
-      : <p role="status">Preparing the secure sign-in return…</p>
+      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
+      : <p role="status">Preparing sign-in…</p>
       : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}

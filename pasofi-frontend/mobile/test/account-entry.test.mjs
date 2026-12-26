@@ -91,7 +91,7 @@ test('native sign-up uses the originating PasoFi platform',()=>{
 test('native account rendering failures preserve an explicit unavailable gate and offline return', () => {
   assert.match(homeComponent, /class AccountRenderBoundary extends Component/);
   assert.match(homeComponent, /static getDerivedStateFromError\(\)/);
-  assert.match(homeComponent, /Mobile account access is not enabled by this deployment yet/);
+  assert.match(homeComponent, /Your account cannot be opened in this app yet/);
   assert.match(homeComponent, /← Back to PasoFi/);
   assert.match(homeComponent, /<AccountRenderBoundary close=/);
 });

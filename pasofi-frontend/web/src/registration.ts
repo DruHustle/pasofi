@@ -38,6 +38,12 @@ export function currentCustomerScreen() {
   return path === '/connect' ? '/#connect' : '/' + (location.hash || '#home');
 }
 
+/** Tells whether the customer has opened another screen since a button was pressed. */
+export function screenChanged() {
+  const screen = location.pathname + location.hash;
+  return () => location.pathname + location.hash !== screen;
+}
+
 function destination(value:string) {
   if(value===staffEntry || value==='/#staff' || value==='/#connect' || (hotspotPortal && hotspotScreens.includes(value)))return value;
   return /^\/#(?:home|usage|bundles|history|account|wifi|voucher|checkout|receipt)(?:\?bundle=[a-z][a-z0-9-]{0,39})?$/.test(value) ? value : '/#account';
@@ -46,12 +52,19 @@ export function rememberRegistration(staff=false) {
   const path=staff?staffEntry:currentCustomerScreen();
   try { sessionStorage.setItem(storageKey,JSON.stringify({path:destination(path),expires:Date.now()+30*60*1000})); } catch {}
 }
-export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false) {
+/** Opens the sign-in page. False when the customer went elsewhere first; nothing is opened then. */
+export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false, left=()=>false) {
   if(staff)sessionStorage.removeItem('pasofi-onesa-customer');
   // The marker shows whether anything was bought, in any tab, since this check began.
   const checking='checking:'+Date.now()+'.'+Math.random();
   if(claimGuest)try { localStorage.setItem(openExistingKey,checking); } catch { /* The return page asks instead. */ }
   const [reachable,openExisting]=await Promise.all([staff || signInPageReachable(), claimGuest && guestHoldsPurchases().then(holds=>!holds)]);
+  const cancelled=()=>{
+    if(!left())return false;
+    try { if(localStorage.getItem(openExistingKey)===checking)localStorage.removeItem(openExistingKey); } catch { /* Nothing was noted. */ }
+    return true;
+  };
+  if(cancelled())return false;
   if(!reachable)throw new SignInNeedsInternetError();
   const flow=await api<{authorizationUrl:string;expiresIn?:number}>(staff?'/api/staff/onesa/start':'/api/onesa/start',{
     method:'POST',headers:{'Content-Type':'application/json'},
@@ -60,6 +73,7 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
       returnTo, ...(claimGuest ? {claimGuest:true} : {leaveGuest:false}), ...(signup ? {signup:true} : {}),
     }),
   });
+  if(cancelled())return false;
   const target=new URL(flow.authorizationUrl);
   if(target.protocol!=='https:' || target.username || target.password)throw Error('Invalid sign-in destination');
   if(hotspotPortal && !staff &&
@@ -85,6 +99,7 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
   // Older callback assets can still complete a customer sign-in during rollout.
   if(!staff && !hotspotPortal)sessionStorage.setItem('pasofi-onesa-customer','1');
   location.assign(target.href);
+  return true;
 }
 export function resumeRegistration() {
   if(location.pathname!=='/' || location.search!=='?registration=complete')return;
@@ -108,6 +123,6 @@ export function resumeRegistration() {
   if(!valid)return;
   const staff=path===staffEntry || path==='/#staff';
   void signInAvailable(staff)
-    .then(available=>{if(available)return startProductSignIn(staff,path);})
+    .then(async available=>{if(available)await startProductSignIn(staff,path);})
     .catch(()=>{}); // The restored screen retains its ordinary sign-in and retry controls.
 }

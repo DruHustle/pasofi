@@ -535,7 +535,7 @@ def account_return_state():
             print("Installed app opened the account handoff form from the OS return intent.", flush=True)
             return
         for gate in (
-            "Mobile account access is not enabled by this deployment yet",
+            "Your account cannot be opened in this app yet",
             "PasoFi did not respond in time",
             "PasoFi could not be reached",
         ):
@@ -570,7 +570,7 @@ if __name__ == "__main__":
             labels = [node.get(key) for node in nodes for key in ("text", "content-desc") if node.get(key)]
             if labels:
                 last_labels = list(dict.fromkeys(labels))
-            if locate("Mobile account access is not enabled by this deployment yet", nodes=nodes):
+            if locate("Your account cannot be opened in this app yet", nodes=nodes):
                 unavailable("Installed configured app reports mobile account access disabled before checkout.")
             if locate("Account access is paused for this app", nodes=nodes):
                 unavailable("Installed configured app reports account access paused before checkout.")

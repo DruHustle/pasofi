@@ -258,7 +258,7 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
-  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep your purchases');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep what you buy');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   // The same entries as for a new visitor: nothing about keys, or about removing purchases.
   await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Redeem a voucher', 'Help']);
@@ -269,7 +269,7 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true });
   await expect(signIn).toHaveCount(1);
   await expect(signIn).toBeVisible();
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);

@@ -64,8 +64,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const capabilityRevision = path === '/api/capabilities' ? ++capabilityRead : null;
   const version = path.startsWith('/api/v2/') ? 2 : allowanceContractVersion();
   const endpoint = allowanceApiPath(path, version);
-  notePurchase(path, init?.method);
-  const value = await request<T>(endpoint, init, async response => response.status === 204 ? undefined as T : await response.json());
+  const answered = notePurchase(path, init?.method);
+  const value = await request<T>(endpoint, init, async response => response.status === 204 ? undefined as T : await response.json()).finally(answered);
   if (capabilityRevision === capabilityRead && !init?.signal?.aborted) observeAllowanceCapabilities(value);
   if (!isAllowanceRoute(endpoint)) return value;
   try { return decodeAllowanceResponse(value, version); }

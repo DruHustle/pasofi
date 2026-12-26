@@ -354,7 +354,9 @@ function cashDesk() {
       if (row.status === 'ready') return reply({ error: 'pairing_already_paid' }, 409);
       row.status = 'cancelled'; return reply({ status: 'cancelled' });
     }
-    return reply(row.status !== 'ready' ? { status: row.status, quote: quoteFor(row.bundleId) } : { status: 'ready', receipt: { sale: { id: orderId, siteName: 'Kuwadzana', soldAt: inFuture(0), startBy: inFuture(600_000), delivery: 'receipt', simulation: false, ...quoteFor(row.bundleId),
+    // The payment shows only once its cancel was tried, so a slow run cannot see it earlier in the regular check.
+    const seen = row.status === 'ready' && !cancels.includes(id) ? 'pending' : row.status;
+    return reply(seen !== 'ready' ? { status: seen, quote: quoteFor(row.bundleId) } : { status: 'ready', receipt: { sale: { id: orderId, siteName: 'Kuwadzana', soldAt: inFuture(0), startBy: inFuture(600_000), delivery: 'receipt', simulation: false, ...quoteFor(row.bundleId),
       payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: inFuture(0) } }, voucher: { id: orderId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } });
   } };
   return desk;
@@ -672,7 +674,7 @@ test('without an account the app offers sign-in, sign-up and a new password, and
   const profile = page.locator('.customer-profile-card'), signIn = page.getByRole('region', { name: 'Sign in', exact: true });
   await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(profile.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
-  await expect(signIn.getByText('Sign up to keep what you bought in this app.', { exact: true })).toBeVisible();
+  await expect(signIn.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(signIn.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
@@ -753,7 +755,7 @@ test('a guest whose session has ended can redeem a voucher on the same screen an
   await expect(signUp.getByText('What you bought in this app is added to it.', { exact: false })).toBeVisible();
   // The page was asked for at once. When it cannot open, the customer can try again right here.
   await expect(signUp.getByRole('status')).toHaveText('The sign-up page could not be opened.');
-  await expect(signUp.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
+  await expect(signUp.getByRole('button', { name: 'Sign up', exact: true })).toBeEnabled();
   await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.locator('.customer-profile-card').getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();

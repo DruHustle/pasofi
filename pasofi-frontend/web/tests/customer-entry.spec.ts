@@ -155,7 +155,7 @@ test('Sign in, Sign up and Forgot password? on Account all keep what a guest bou
   });
   await page.goto('/#account');
   const main = page.getByRole('main'), kept = { returnTo: '/#account', claimGuest: true };
-  await expect(main.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   // Nobody has to choose between a plain sign-in and one that keeps purchases.
   await expect(page.getByRole('button', { name: /keep|recover/i })).toHaveCount(0);
   for (const [name, body] of [['Sign in', kept], ['Sign up', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
@@ -163,7 +163,7 @@ test('Sign in, Sign up and Forgot password? on Account all keep what a guest bou
     const entry = main.getByRole('button', { name, exact: true });
     await entry.click();
     await expect.poll(() => starts).toEqual([body]);
-    await expect(main.getByRole('alert')).toHaveText('Sign-in is temporarily unavailable. Please try again.');
+    await expect(main.getByRole('alert')).toHaveText(`${name === 'Sign up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
     await expect(entry).toBeEnabled();
   }
 });
@@ -184,7 +184,7 @@ test('Forgot password? on Account opens the sign-in page for a signed-out custom
   await page.goto('/#account');
   // The line about earlier purchases is only for a browser that holds some.
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
@@ -351,7 +351,7 @@ test('a guest whose session could not be checked is still looked for by the serv
   let down = false;
   const calls = await guestService(page, {}, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
   await page.goto('/#account');
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await page.evaluate(key => localStorage.setItem(key, 'o'.repeat(43)), existingNote);
   down = true;
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -413,6 +413,24 @@ test('a cash code that could not be cancelled is not given up', async ({ page })
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
 
+for (const [answer, status, earlier, outcome] of [
+  ['has refused', 409, false, 'opens the existing account'],
+  // The first code may still be open, so an agent can take money for it.
+  ['has refused while an earlier one is open', 409, true, 'asks first'],
+  ['may have made before it failed', 503, false, 'asks first'],
+] as const) test(`a cash code the service ${answer} ${outcome}`, async ({ page }) => {
+  const calls = await guestService(page, {}, (route, path, method) => path === '/api/receipt-pairings' && method === 'POST'
+    ? route.fulfill({ status, json: { error: status === 409 ? 'sales_paused' : 'unavailable' } }) : selling(route, path, method));
+  const other = await page.context().newPage();
+  await other.goto('/#receipt?bundle=flex');
+  if (earlier) await other.evaluate(key => localStorage.setItem(key, String(Date.now() - 3 * 60_000)), cashNote);
+  const answered = other.waitForResponse(response => response.url().endsWith('/receipt-pairings'));
+  await other.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
+  expect((await answered).status()).toBe(status);
+  await expect.poll(() => other.evaluate(() => localStorage.getItem('pasofi.buying'))).toBeNull();
+  expect(await signInAsGuest(page, calls)).toBe(outcome);
+});
+
 /** Keeps the service's answer to one path back until the test lets it go. */
 async function holdBack(page: Page, held: string) {
   let release!: () => void, arrive!: () => void;
@@ -441,6 +459,29 @@ function existingAccount(completions: unknown[]): Reply {
       : route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
   };
 }
+
+for (const from of ['Account', 'the account menu'] as const) test(`a sign-in started from ${from} does not open after the customer has gone to another screen`, async ({ page }) => {
+  const calls = await guestService(page, {}, selling), start = await holdBack(page, '/api/onesa/start');
+  const main = page.getByRole('main'), go = (name: string) => page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name, exact: true }).click();
+  await page.goto('/#account');
+  if (from === 'Account') await main.getByRole('button', { name: 'Sign in', exact: true }).click();
+  else {
+    await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+  }
+  await start.arrived;
+  await go('Bundles'); await expect(page).toHaveURL(/#bundles$/);
+  const answered = page.waitForResponse(response => response.url().endsWith('/onesa/start'));
+  start.release(); await answered;
+  await page.waitForTimeout(700);
+  await expect(page).toHaveURL(/#bundles$/); await expect(page.locator('.pf-bundle-card')).toHaveCount(1);
+  expect(await sharedNote(page)).toBeNull();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pasofi-onesa-flow:')))).toEqual([]);
+  // Asking again on Account works as usual.
+  await go('Account'); await main.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL('https://auth.example.invalid/authorize?state=' + guestState);
+  expect(calls.starts).toHaveLength(2);
+});
 
 test('a voucher redeemed in another tab while the sign-in is still being prepared asks first', async ({ page }) => {
   const calls = await guestService(page, {}, selling), other = await page.context().newPage();

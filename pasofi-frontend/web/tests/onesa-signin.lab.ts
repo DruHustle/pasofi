@@ -262,7 +262,7 @@ async function startAsGuest(page: Page) {
   expect(created.ok(), await created.text()).toBe(true);
   const guest = (await session(page)).customerId!;
   await page.reload();
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   return guest;
 }
 const openLogin = (page: Page, name: 'Sign in' | 'Sign up' = 'Sign in') => page.getByRole('main').getByRole('button', { name, exact: true }).click();
@@ -419,7 +419,7 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   expect([await signIns(), await accounts()]).toEqual(before);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest.
   await openLogin(page);

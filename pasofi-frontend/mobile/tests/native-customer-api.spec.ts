@@ -232,7 +232,7 @@ test('failed Android return setup offers web sign-in without a code transfer', a
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Open PasoFi on the web', exact: true })).toBeVisible();
   await expect(page.getByLabel('One-time handoff code')).toHaveCount(0);
-  await expect(page.getByText('Preparing the secure sign-in return…')).toHaveCount(0);
+  await expect(page.getByText('Preparing sign-in…')).toHaveCount(0);
 });
 
 async function mockAppleSignIn(page: Page, authenticate?: NativeAuthentication, useVerifiedCallback = false, connection?: string, more: Parameters<typeof nativeBridge>[2] = {}) {
@@ -316,7 +316,7 @@ test('iOS offers an explicit verified system-browser retry after cancellation wi
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
   const button = signIn.getByRole('button', { name: 'Sign in', exact: true });
-  const alternate = signIn.getByRole('button', { name: 'Open secure sign-in in browser', exact: true });
+  const alternate = signIn.getByRole('button', { name: 'Try in your browser', exact: true });
   await expect.poll(() => starts.length).toBe(1);
   await expect(button).toHaveCount(0);
   await expect(alternate).toHaveCount(0);
@@ -558,7 +558,7 @@ for (const patch of [{ nativeCustomerApiVersion: undefined }, { nativeCustomerAp
     const requests: NativeRequest[] = [];
     await nativeBridge(page, request => { requests.push(request); return reply({ ...capabilities, ...patch }); });
     await page.goto(configuredBaseURL); await afterLaunchReads(requests, requestPath); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('banner')).toBeVisible();
     await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
     await expect(page.getByRole('banner').getByRole('button', { name: 'Help', exact: true })).toBeVisible();
@@ -1927,10 +1927,10 @@ test('a superseded public check cannot restore availability after a foreground r
   phase = 'foreground';
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   currentCapabilities.resolve(reply({ ...openCatalogueCapabilities, mobileCookies: false }));
-  await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible();
   oldCapabilities.resolve(reply(openCatalogueCapabilities));
   await page.evaluate(() => new Promise(requestAnimationFrame));
-  await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible();
   expect(requests.some(request => request.path === '/api/session')).toBe(false);
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByText('Purchases paused', { exact: true })).toBeVisible();
@@ -1990,7 +1990,7 @@ for (const boundary of ['signed_out', 'recovered', 'online'] as const) {
     await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toBeVisible();
     expect(requests.some(request => request.path === '/api/session')).toBe(false);
     refreshed.resolve(reply({ ...openCatalogueCapabilities, nativeCustomerApiVersion: 2 }));
-    await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible();
     expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(initialReads + 1);
     expect(requests.some(request => request.path === '/api/session')).toBe(false);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -2026,7 +2026,7 @@ for (const event of ['visibilitychange', 'online'] as const) {
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toBeVisible();
     refreshed.resolve(reply({ ...openCatalogueCapabilities, mobileCookies: false }));
-    await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible();
     expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads + 1);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
@@ -2346,7 +2346,7 @@ test('sign-up opens PasoFi\'s own login on its create-account screen', async ({ 
   // The create-account page opened with the choice itself. This screen stays for trying again.
   await expect.poll(() => opened.length).toBe(1);
   await expect(screen.getByRole('status')).toHaveText('Sign-up cancelled.');
-  await screen.getByRole('button', { name: 'Create account', exact: true }).click();
+  await screen.getByRole('button', { name: 'Sign up', exact: true }).click();
   await expect.poll(() => opened.length).toBe(2);
   expect(opened[1].searchParams.get('screen_hint')).toBe('signup');
   await expect(screen.getByRole('status')).toHaveText('Sign-up cancelled.');
@@ -2453,8 +2453,8 @@ type GuestHolds = { usage?: () => Record<string, unknown>; orders?: HeldOrder[];
 // Answers the purchase check itself in place of the account: a failure, or a read that never ends.
 type CheckedRead = (path: string, count: number) => NativeReply | Promise<NativeReply> | null;
 type SignInAnswer = 'cancelled' | 'returned' | Promise<void>;
-async function guestApp(page: Page, configuredBaseURL: string, { platform = 'android', existing = false, holds = {}, answers = [], waitFor, checked }: {
-  platform?: 'ios' | 'android'; existing?: boolean; holds?: GuestHolds; answers?: SignInAnswer[]; waitFor?: Promise<void>; checked?: CheckedRead } = {}) {
+async function guestApp(page: Page, configuredBaseURL: string, { platform = 'android', existing = false, holds = {}, answers = [], waitFor, checked, redeeming }: {
+  platform?: 'ios' | 'android'; existing?: boolean; holds?: GuestHolds; answers?: SignInAnswer[]; waitFor?: Promise<void>; checked?: CheckedRead; redeeming?: Promise<void> } = {}) {
   const issuer = 'https://id.pasofi.test/', callback = 'com.onesa.pasofi.identity://login/callback', client = 'pasofi_customer_test_client';
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -2508,7 +2508,7 @@ async function guestApp(page: Page, configuredBaseURL: string, { platform = 'and
     if (path.startsWith('/api/customer/invoices')) return reply({ invoices: held.invoices ?? [], hasMore: false, nextOffset: null });
     if (path.startsWith('/api/usage?view=activity')) return reply(accountActivity(owner()));
     if (path === '/api/usage') return reply({ ...usage, customerId: owner() });
-    if (path === '/api/vouchers/redeem') { app.holds = { usage: () => usageSnapshot('0') }; return reply({ entitlementId: usageEntitlementId, replayed: false }); }
+    if (path === '/api/vouchers/redeem') return Promise.resolve(redeeming).then(() => { app.holds = { usage: () => usageSnapshot('0') }; return reply({ entitlementId: usageEntitlementId, replayed: false }); });
     if (path === '/api/receipt-pairings') return reply({ pairing: { id: orderId, code: 'ABCD-EFGH-JK', expiresAt: daysFromNow(0.003), status: held.cashCode ?? 'pending', quote: null } });
     if (path === `/api/receipt-pairings/${orderId}`) return reply({ status: 'pending', quote: null });
     if (path === '/api/recovery/status') return reply({ authentication: 'onesa', closure: 'in-app' });
@@ -2526,7 +2526,7 @@ async function guestApp(page: Page, configuredBaseURL: string, { platform = 'and
   if (holds.cashCode) await saveCashRequest(page, 'tab');
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   const entry = page.getByRole('region', { name: 'Sign in', exact: true });
-  await expect(entry.getByText('Sign up to keep what you bought in this app.', { exact: true })).toBeVisible();
+  await expect(entry.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
   const navigation = page.getByRole('navigation', { name: 'Account navigation' }), view = page.locator('.mobile-account-view');
   return Object.assign(app, { entry, navigation, view, account: navigation.getByRole('button', { name: 'Account', exact: true }),
     profile: page.locator('.customer-profile-card'), alreadyExists: page.getByRole('region', { name: 'You already have a PasoFi account', exact: true }),
@@ -2556,7 +2556,7 @@ for (const [choice, role, hint] of [['Sign in', 'button', null], ['Sign up', 'li
     expect(app.opened[0].get('connection')).toBe('pasofi-customers');
     const waiting = page.getByRole('region', { name: hint ? 'Create your PasoFi account' : 'Sign in', exact: true });
     await expect(waiting.getByText(hint ? 'Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish. What you bought in this app is added to it.'
-      : 'PasoFi will reopen this screen when you sign in. Sign up to keep what you bought in this app.', { exact: true })).toBeVisible();
+      : 'PasoFi will reopen this screen when you sign in. If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
     await expect(waiting.getByRole('button', { name: hint ? 'Opening sign-up…' : 'Opening sign-in…', exact: true })).toBeDisabled();
     finish();
     await expect(app.profile.getByText('Signed in', { exact: true })).toBeVisible();
@@ -2721,6 +2721,56 @@ test('on a dead line the customer is asked after eight seconds', async ({ page, 
   expect(app.requests).not.toContain('DELETE /api/session'); expect(app.session).toBe('guest');
 });
 
+test('something bought while the purchase check is still running is never given up', async ({ page, configuredBaseURL }) => {
+  let answer!: () => void;
+  const slow = new Promise<void>(resolve => { answer = resolve; });
+  // A slow line: the balance was read before the purchase, and arrives after it.
+  const app = await guestApp(page, configuredBaseURL, { existing: true, checked: (path, count) =>
+    path === '/api/usage' && count === 1 ? slow.then(() => reply(usageSnapshot('0', { allowanceBytes: '0' }))) : null });
+  await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect.poll(() => app.requests.slice(app.requests.indexOf('POST /api/onesa/native-session')).includes('GET /api/usage')).toBe(true);
+  await redeemVoucher(page, app.navigation);
+  answer();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  await page.waitForTimeout(1_000);
+  expect(app.requests).not.toContain('DELETE /api/session');
+  expect(app.session).toBe('guest');
+});
+
+test('a voucher the service has not answered yet is never given up', async ({ page, configuredBaseURL }) => {
+  let answer!: () => void;
+  const app = await guestApp(page, configuredBaseURL, { existing: true, redeeming: new Promise<void>(resolve => { answer = resolve; }) });
+  await startRedeeming(page, app.navigation);
+  await expect.poll(() => app.requests).toContain('POST /api/vouchers/redeem');
+  await app.account.click();
+  await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // The balance is still empty, so only the open request says that something was bought.
+  await expect(app.alreadyExists).toBeVisible();
+  expect(app.requests).not.toContain('DELETE /api/session');
+  answer();
+  await app.backToPurchase.click();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(app.session).toBe('guest');
+});
+
+for (const platform of ['ios', 'android'] as const) test(`${platform} says that it is signing in until the account is open`, async ({ page, configuredBaseURL }, testInfo) => {
+  let answer!: () => void;
+  const slow = new Promise<void>(resolve => { answer = resolve; });
+  const app = await guestApp(page, configuredBaseURL, { platform, existing: true, checked: (path, count) =>
+    path === '/api/usage' && count === 1 ? slow.then(() => reply(usageSnapshot('0', { allowanceBytes: '0' }))) : null });
+  await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const screen = page.getByRole('region', { name: 'Sign in', exact: true }), working = screen.getByText('Signing you in…', { exact: true });
+  await expect(working).toBeVisible();
+  // Nothing on this screen can start a second sign-in meanwhile.
+  await expect(screen.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled();
+  await expect(screen.getByText(/in your browser/)).toHaveCount(0);
+  await testInfo.attach('signing-in', { body: await page.screenshot(), contentType: 'image/png' });
+  answer();
+  await expect(app.profile.getByText('Signed in', { exact: true })).toBeVisible();
+  await expect(page.getByText('Signing you in…')).toHaveCount(0);
+  expect(app.opened).toHaveLength(1);
+});
+
 test('Android Back and every navigation button leave the existing-account screen with the purchase', async ({ page, configuredBaseURL }) => {
   const app = await guestApp(page, configuredBaseURL, { existing: true, holds: { usage: () => usageSnapshot('0') } });
   const ask = async () => {
@@ -2845,11 +2895,14 @@ test('"Sign in anyway" does not cover something bought while the sign-in page wa
   expect(app.session).toBe('guest');
 });
 
-async function redeemVoucher(page: Page, navigation: Locator) {
+async function startRedeeming(page: Page, navigation: Locator) {
   await navigation.getByRole('button', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: /^Redeem/ }).last().click();
+}
+async function redeemVoucher(page: Page, navigation: Locator) {
+  await startRedeeming(page, navigation);
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
 }
 for (const platform of ['ios', 'android'] as const) test(`${platform} the reminder after a purchase opens the sign-up page at once and keeps the bundle`, async ({ page, configuredBaseURL }) => {
@@ -2906,12 +2959,12 @@ test('on iPhone the messages behind the browser speak of signing up while an acc
   await page.getByRole('link', { name: 'Sign up', exact: true }).click();
   const signUp = page.getByRole('region', { name: 'Create your PasoFi account', exact: true }), status = signUp.getByRole('status');
   await expect(status).toHaveText('Sign-up cancelled.');
-  await signUp.getByRole('button', { name: 'Open secure sign-in in browser', exact: true }).click();
+  await signUp.getByRole('button', { name: 'Try in your browser', exact: true }).click();
   await expect(status).toHaveText('Complete sign-up in your browser to return to this screen.');
-  await signUp.getByRole('button', { name: 'Create account', exact: true }).click();
+  await signUp.getByRole('button', { name: 'Sign up', exact: true }).click();
   await expect(status).toHaveText('The sign-up page could not be opened.');
   await expect(signUp.getByRole('link', { name: 'Open PasoFi on the web', exact: true })).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
-  await expect(signUp.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
+  await expect(signUp.getByRole('button', { name: 'Sign up', exact: true })).toBeEnabled();
   expect(modes).toEqual([undefined, 'system', undefined]);
   // The same screen turned into a sign-in speaks of signing in again.
   await signUp.getByRole('button', { name: 'Sign in', exact: true }).click();

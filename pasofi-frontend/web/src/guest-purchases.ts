@@ -1,5 +1,5 @@
 import { apiRead } from './api';
-import { cashCodeOpen } from './purchase-notes';
+import { cashCodeOpen, purchaseUnderWay } from './purchase-notes';
 import type { UsageSnapshot } from './usage-contract';
 
 type Placed = { id: string; status: string; ecocash_manual_state?: string | null };
@@ -17,7 +17,7 @@ export async function guestHoldsPurchases(): Promise<boolean> {
   const controller = new AbortController(), { signal } = controller;
   const timer = setTimeout(() => controller.abort(), patienceMs);
   try {
-    if (cashCodeOpen()) return true;
+    if (cashCodeOpen() || purchaseUnderWay()) return true;
     const [balance, placed, paid] = await Promise.all([
       apiRead<UsageSnapshot>('/api/usage', signal), apiRead<{ orders: Placed[] }>('/api/orders', signal),
       apiRead<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', signal),

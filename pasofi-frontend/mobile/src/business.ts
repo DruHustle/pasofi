@@ -112,7 +112,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
-    session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, use Sign in under Account instead.',
+    session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, choose Sign up under Account to keep it.',
     invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',
     ecocash_code_being_checked: 'We are already checking the code you sent for this order.',
     ecocash_payment_closed: 'This order is closed. If you sent money for it, choose the same bundle again and enter your approval code there.',

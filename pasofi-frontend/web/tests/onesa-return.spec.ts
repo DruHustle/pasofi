@@ -169,7 +169,7 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   expect(calls.signedIn).toBe(false);
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
   await expect(page).toHaveURL(/\/#account$/);
-  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest, and asks before anything is given up.
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();

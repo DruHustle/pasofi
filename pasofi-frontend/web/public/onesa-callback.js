@@ -6,9 +6,8 @@
   const status = document.getElementById('status');
   const heading = document.getElementById('heading');
   const back = document.getElementById('return');
-  const knownCustomerDestination = path => typeof path === 'string' && (hotspot
-    ? ['/connect', '/connect#bundles', '/connect#voucher', '/connect#usage', '/#usage'].includes(path)
-    : path === '/#connect' || /^\/#(?:home|usage|bundles|history|account|wifi|voucher|checkout|receipt)(?:\?bundle=[a-z][a-z0-9-]{0,39})?$/.test(path));
+  const knownCustomerDestination = path => typeof path === 'string' && (
+    (hotspot ? ['/connect', '/connect#bundles', '/connect#voucher', '/connect#usage'] : ['/#connect']).includes(path) || /^\/#(?:home|usage|bundles|history|account|wifi|voucher|checkout|receipt)(?:\?bundle=[a-z][a-z0-9-]{0,39})?$/.test(path));
   const state = query.get('state');
   let flow, expired = false, legacyCustomer = false, storageUnavailable = false;
   try {
@@ -178,7 +177,7 @@
   }
   if (storageUnavailable && !hotspot) {
     link('/', 'Return to PasoFi');
-    failure('Browser could not finish sign-in', 'Allow site storage in this browser, then return to PasoFi and start a new sign-in.');
+    failure('Browser could not finish sign-in', 'This browser does not let PasoFi save your sign-in. Allow cookies for PasoFi, then return to PasoFi and sign in again.');
     return;
   }
   if (kind === 'staff' && expired) {
@@ -255,7 +254,7 @@
       if (customer && data.error === 'staff_sign_in_required') {
         await openStaff();
       } else if (data.error === 'session_already_exists') {
-        failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
+        failure('You are already signed in', 'Return to PasoFi to continue. To use another account, sign out first.');
       } else if (data.error === 'guest_transfer_requires_review') {
         link(hotspot ? '/connect#usage' : '/#usage', 'Back to my purchase');
         failure('You already have a PasoFi account', 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
@@ -263,7 +262,7 @@
       } else if (customer && data.error === 'account_closed') {
         failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');
       } else if (data.error === 'guest_session_changed') {
-        failure('Please sign in again', 'Return to PasoFi and sign in again.');
+        failure('Please sign in again', 'Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
       } else if (!customer && data.error === 'staff_sign_in_expired') {
         failure('Staff sign-in expired', 'Start a new sign-in from PasoFi and complete verification in the same tab.');
       } else if (!customer && data.error === 'staff_assignment_pending') {
@@ -292,6 +291,6 @@
     }
     location.replace(customer ? (knownCustomerDestination(data.returnTo) ? data.returnTo : customerDestination) : '/admin');
   } catch {
-    failure('Sign-in could not be confirmed', 'Return to PasoFi and check your session before trying again.');
+    failure('Sign-in could not be confirmed', 'Return to PasoFi and open Account. If you are not signed in, try again.');
   }
 })();
