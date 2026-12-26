@@ -4,13 +4,11 @@ import { Capacitor } from '@capacitor/core';
 import { api, ApiError, mobileApiOrigin } from './api';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
 import { guestHoldsPurchases } from './guest-purchases';
+import { leaveGuestKey } from './purchase-notes';
 import { finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
-// Set once the customer has chosen to open their account without the guest
-// purchases in this app. It names that guest, so it can apply to no other.
-const leaveGuestKey = 'pasofi.leaveGuest';
 export async function leaveGuestPurchases() {
   sessionStorage.setItem(leaveGuestKey, await currentSession());
 }

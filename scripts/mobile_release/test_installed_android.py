@@ -66,8 +66,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
     def setUp(self):
         self.nodes = list(ET.parse(FIXTURE).getroot().iter("node"))
 
-    def test_retained_guest_tree_splits_the_platform_word(self):
-        self.assertIsNone(HELPER["locate"]("No account is active in this app", nodes=self.nodes))
+    def test_signed_out_account_with_native_sign_in_qualifies(self):
         self.assertTrue(HELPER["guest_account_ready"](self.nodes))
 
     def test_guest_message_without_native_sign_in_does_not_qualify(self):
@@ -75,7 +74,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
     def test_sign_in_control_without_guest_message_does_not_qualify(self):
-        nodes = [node for node in self.nodes if not node.get("text", "").startswith("No account is active")]
+        nodes = [node for node in self.nodes if not node.get("text", "").startswith("You are not signed in")]
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
     def native_sign_in_nodes(self):
@@ -143,7 +142,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
             return [ET.Element("node", {"package": "onesa.pasofi", "text": label, "bounds": "[1,1][130,30]"}) for label in labels]
         # The app's own screen shows the same words behind the browser. They are never tapped again.
         waiting = app("Sign in", "PasoFi will reopen this screen when you sign in.", "Opening sign-in…")
-        returned = app("Close sign-in", "No account is active in this app. Sign in to open your PasoFi account.")
+        returned = app("Close sign-in", "You are not signed in.")
         actions = Mock()
         with patch.dict(verify.__globals__, {"screen": Mock(side_effect=[waiting, waiting, self.native_sign_in_nodes(), returned, returned]),
                         "tap_content": actions.tap_content, "adb": actions.adb, "time": Mock(monotonic=Mock(return_value=0))}):

@@ -370,7 +370,7 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   expect((await card.boundingBox())!.height).toBeLessThan(width < 600 ? 380 : 260);
   expect(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
   await expect(page.locator('.customer-voucher-art')).toHaveCount(0);
-  await expect(page.getByText('No account is active in this browser.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('You are not signed in.', { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: info.outputPath(`voucher-${width}.png`) });
 

@@ -3,13 +3,18 @@
 export const openExistingKey = 'pasofi-onesa-open-existing';
 const cashCodeKey = 'pasofi.cashCode', cashCodeMs = 10 * 60_000;
 
-/** Runs before each customer request that can buy, pay for or redeem something. */
-export function notePurchase(path: string, method: string) {
+/**
+ * Runs before and after each customer request that can buy, pay for or redeem
+ * something, so a sign-in that starts while one is under way notices it too.
+ * `done` means the service accepted the request.
+ */
+export function notePurchase(path: string, method: string, done = false) {
   if (method === 'GET' || !/^\/api\/(?:orders|receipt-pairings|vouchers)(?:\/|$)/.test(path)) return;
   try {
     localStorage.removeItem(openExistingKey);
     if (path === '/api/receipt-pairings') localStorage.setItem(cashCodeKey, String(Date.now()));
-    else if (/^\/api\/receipt-pairings\/[^/]+\/cancel$/.test(path)) localStorage.removeItem(cashCodeKey);
+    // Until the service has cancelled a code, an agent can still take money for it.
+    else if (done && /^\/api\/receipt-pairings\/[^/]+\/cancel$/.test(path)) localStorage.removeItem(cashCodeKey);
   } catch { /* Without shared storage the sign-in page always asks first. */ }
 }
 /** A code an agent may still be paid for. It closes after five minutes; the rest is reserve. */

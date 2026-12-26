@@ -1,4 +1,5 @@
 import { allowanceApiPath, allowanceContractVersion, decodeAllowanceResponse, isAllowanceRoute, observeAllowanceCapabilities } from './allowance-contract';
+import { notePurchase } from './purchase-notes';
 import { NativeApiError, nativeApiResponse, usesNativeCustomerApi } from './native-api';
 export { usesNativeCustomerApi } from './native-api';
 
@@ -63,11 +64,33 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const capabilityRevision = path === '/api/capabilities' ? ++capabilityRead : null;
   const version = path.startsWith('/api/v2/') ? 2 : allowanceContractVersion();
   const endpoint = allowanceApiPath(path, version);
+  notePurchase(path, init?.method);
   const value = await request<T>(endpoint, init, async response => response.status === 204 ? undefined as T : await response.json());
   if (capabilityRevision === capabilityRead && !init?.signal?.aborted) observeAllowanceCapabilities(value);
   if (!isAllowanceRoute(endpoint)) return value;
   try { return decodeAllowanceResponse(value, version); }
   catch { throw new ApiError(502, 'invalid_allowance_contract'); }
+}
+
+const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
+/**
+ * A read that quietly tries again before the customer sees an error. Phones drop
+ * single requests while they join Wi-Fi, and a release restarts the service for a
+ * moment. Only reads belong here: a repeated read changes nothing on the server.
+ * A clear answer (any 4xx) is final and is never repeated.
+ */
+export async function apiRead<T>(path: string, signal: AbortSignal): Promise<T> {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try { return await api<T>(path, { signal }); }
+    catch (error) {
+      const wait = readRetryDelaysMs[attempt];
+      const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
+      if (signal.aborted || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      await new Promise(resolve => setTimeout(resolve, wait));
+      if (signal.aborted) throw error;
+    }
+  }
 }
 
 export function apiPdf(path: string, init?: RequestInit): Promise<Blob> {

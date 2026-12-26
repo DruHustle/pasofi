@@ -225,7 +225,7 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   // An unused bundle: the return page asks, and going back opens that bundle on the portal.
   await signIn();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
   await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#usage');
   expect(await fits(page)).toBe(true);

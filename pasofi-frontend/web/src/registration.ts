@@ -48,12 +48,16 @@ export function rememberRegistration(staff=false) {
 }
 export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false) {
   if(staff)sessionStorage.removeItem('pasofi-onesa-customer');
+  // The marker shows whether anything was bought, in any tab, since this check began.
+  const checking='checking:'+Date.now()+'.'+Math.random();
+  if(claimGuest)try { localStorage.setItem(openExistingKey,checking); } catch { /* The return page asks instead. */ }
   const [reachable,openExisting]=await Promise.all([staff || signInPageReachable(), claimGuest && guestHoldsPurchases().then(holds=>!holds)]);
   if(!reachable)throw new SignInNeedsInternetError();
   const flow=await api<{authorizationUrl:string;expiresIn?:number}>(staff?'/api/staff/onesa/start':'/api/onesa/start',{
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(staff ? (reauthenticate ? {reauthenticate:true} : {}) : {
-      returnTo, ...(claimGuest ? {claimGuest:true} : {}), ...(signup ? {signup:true} : {}),
+      // Without a known guest the service looks for one itself, so nothing is dropped unasked.
+      returnTo, ...(claimGuest ? {claimGuest:true} : {leaveGuest:false}), ...(signup ? {signup:true} : {}),
     }),
   });
   const target=new URL(flow.authorizationUrl);
@@ -75,7 +79,7 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
   // being asked. Without this note the return page asks first, and a purchase
   // in any tab removes it.
   try {
-    if(openExisting && state)localStorage.setItem(openExistingKey,state);
+    if(openExisting && state && localStorage.getItem(openExistingKey)===checking)localStorage.setItem(openExistingKey,state);
     else if(!staff)localStorage.removeItem(openExistingKey);
   } catch { /* The return page asks instead. */ }
   // Older callback assets can still complete a customer sign-in during rollout.

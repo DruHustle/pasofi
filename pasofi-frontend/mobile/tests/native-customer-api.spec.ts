@@ -641,7 +641,7 @@ test('short Android guest viewport reaches the selected Flex cash and online rev
   }, { platform: 'android' });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-  await expect(page.getByText('No account is active in this', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   const buy = page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true });
   await expect(buy).toBeEnabled();
@@ -1735,7 +1735,7 @@ for (const failedPath of ['/api/capabilities', '/api/bundles']) {
     phase = 'account';
     await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
-    await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+    await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
     phase = 'return';
     await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled();
@@ -1857,7 +1857,7 @@ for (const platform of ['ios', 'android'] as const) {
         initialCapabilities.resolve(reply(openCatalogueCapabilities));
       }
       await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
-      await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+      await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
       expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(publicReads.length);
 
       await page.evaluate(() => {
@@ -1873,7 +1873,7 @@ for (const platform of ['ios', 'android'] as const) {
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
         await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
       }
-      await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+      await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
       expect(await page.evaluate(() => (window as any).repeatedServiceCheck)).toBe(false);
       expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(publicReads.length);
       expect(requests.filter(request => request.path === '/api/session').length).toBeGreaterThanOrEqual(4);
@@ -1954,7 +1954,7 @@ test('rapid Account reentry cannot display a late response from an earlier custo
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   phase = 'signed-out';
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
-  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   const previousEmail = 'previous.customer@example.test';
   oldSession.resolve(reply({ customerId, guest: false, email: previousEmail }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -2528,7 +2528,7 @@ async function guestApp(page: Page, configuredBaseURL: string, { platform = 'and
     profile: page.locator('.customer-profile-card'), alreadyExists: page.getByRole('region', { name: 'You already have a PasoFi account', exact: true }),
     backToPurchase: page.getByRole('button', { name: 'Back to my purchase', exact: true }), signInAnyway: page.getByRole('button', { name: 'Sign in anyway', exact: true }) });
 }
-const cannotMove = 'What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.';
+const cannotMove = 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.';
 const withClaim = (platform: string) => ({ accessToken: 'fixture-customer-token', platform, claimGuest: true });
 const withoutClaim = (platform: string) => ({ accessToken: 'fixture-customer-token', platform });
 const purchaseReads = ['GET /api/customer/invoices?limit=100', 'GET /api/orders', 'GET /api/usage'];

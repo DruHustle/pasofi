@@ -56,9 +56,8 @@ def locate(label, exact=False, nodes=None):
 
 
 def guest_account_ready(nodes):
-    # React can expose the platform word ("app") as a separate node.
-    # Require the stable guest text and the native-only sign-in control.
-    return (locate("No account is active in this", nodes=nodes) is not None
+    # Require the signed-out text and the native-only sign-in control.
+    return (locate("You are not signed in.", exact=True, nodes=nodes) is not None
             and locate("Sign in", exact=True, nodes=nodes) is not None)
 
 
@@ -439,7 +438,7 @@ def verify_onesa_sign_in_launch():
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             visible("Close sign-in", exact=True)
             tap_content("Close sign-in")
-            visible("No account is active in this")
+            visible("You are not signed in.", exact=True)
             print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
             return
         guest_setup = chrome_guest_setup(nodes)

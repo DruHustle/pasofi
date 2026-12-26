@@ -917,7 +917,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     selectTab('wifi');
   }
   // The installed app stops before the router page: the customer taps Connect now.
-  const keepReminder = recoveryReminder && owner && sessionProfile?.guest !== false && <aside className="notice customer-recovery-reminder"><strong>Keep your bundle on any device.</strong><button className="secondary" onClick={onKeepBundle ?? (() => selectTab('recovery'))}>Sign up</button></aside>;
+  const keepReminder = recoveryReminder && guest && <aside className="notice customer-recovery-reminder"><strong>Keep your bundle on any device.</strong><button className="secondary" onClick={onKeepBundle ?? (() => selectTab('recovery'))}>Sign up</button></aside>;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={onBuyData ?? close} aria-label="Back to bundles"><span aria-hidden="true">←</span> Bundles</button>}
@@ -928,7 +928,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
     {!loading && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
-    {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>No account is active in this {usesNativeCustomerApi ? 'app' : 'browser'}. Sign in to open your PasoFi account.</p>{authEntry}</div>}
+    {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>You are not signed in.</p>{authEntry}</div>}
     {showPurchaseOptions && <>
       {catalogueLoading && <p role="status">Loading purchase options…</p>}
       {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded. Your saved purchase details are unchanged.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => setCatalogueAttempt(value => value + 1)}>Retry purchase options</button></div>}
@@ -1011,7 +1011,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {tab === 'recovery' && <>
       {(owner || loading) && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in"><p>Sign up to keep what you bought in this app.</p>{authEntry}</section>}
+      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>Sign up to keep what you bought in this app.</p></section>}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>

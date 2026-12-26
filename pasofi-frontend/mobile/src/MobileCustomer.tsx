@@ -24,6 +24,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const [signInMessage, setSignInMessage] = useState(''), [failedReturns, setFailedReturns] = useState(0);
   // The sign-in belongs to an account that already exists, while this app holds a bundle bought without one.
   const [accountExists, setAccountExists] = useState(false);
+  // Every way to another screen puts the question away; the purchase stays.
+  const dropExistingNotice = () => { if (accountExists) { setAccountExists(false); setSignInMessage(''); } };
   // A recheck may keep only an account this screen has already shown. Opening
   // the account while one is running waits for its answer.
   const confirmed = useRef(false);
@@ -39,8 +41,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
   // A deliberate shared-header entry can revisit the same destination without
   // remounting the account or discarding its selected/saved checkout state.
-  useEffect(() => { setActiveTab(initialTab); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
-  useEffect(() => { if (checkoutEntryVersion) { setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
+  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
+  useEffect(() => { if (checkoutEntryVersion) { dropExistingNotice(); setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   useEffect(()=>{
     let mounted=true;
@@ -51,14 +53,14 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
-        ? 'What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
+        ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
         : 'Sign-in could not finish. Please try again.');})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
   },[service.refresh]);
-  useEffect(()=>{if(registrationTab){setActiveTab(registrationTab);setScreen('onesa');}},[registrationTab]);
-  useEffect(() => { if (handoffReturn) setScreen('handoff'); }, [handoffReturn]);
+  useEffect(()=>{if(registrationTab){dropExistingNotice();setActiveTab(registrationTab);setScreen('onesa');}},[registrationTab]);
+  useEffect(() => { if (handoffReturn) { dropExistingNotice(); setScreen('handoff'); } }, [handoffReturn]);
   useEffect(() => {
     service.ensureFresh();
     // The shared loader invalidates its public check on the same boundary.
@@ -74,11 +76,10 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const retryService = () => { setSignInMessage(''); setAccountExists(false); setMessage(''); service.refresh(); };
   const webShortcut = shortcut && webShortcuts[shortcut];
   const showShortcutFallback = webShortcut && !loading && !capabilities;
-  const dropExistingNotice = () => { if (accountExists) { setAccountExists(false); setSignInMessage(''); } };
   const navigate = (destination: CustomerTab) => { dropExistingNotice(); service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const webAccountEntry = <div className="purchase-actions"><a className="primary" href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>;
   const authEntry = usesNativeCustomerApi
-    ? <div className="purchase-actions"><button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { keepGuestPurchases(); openSignIn(true); }} />.</p><button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button></div>
+    ? <div className="mobile-sign-in"><button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { keepGuestPurchases(); openSignIn(true); }} />.</p><button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button></div>
     : webAccountEntry;
   // Android Back: a sign-in form, then earlier account screens. A
   // screen reached again drops everything after it, so Back always gets out.

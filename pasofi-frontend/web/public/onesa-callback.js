@@ -7,7 +7,7 @@
   const heading = document.getElementById('heading');
   const back = document.getElementById('return');
   const knownCustomerDestination = path => typeof path === 'string' && (hotspot
-    ? ['/connect', '/connect#bundles', '/connect#voucher'].includes(path)
+    ? ['/connect', '/connect#bundles', '/connect#voucher', '/connect#usage', '/#usage'].includes(path)
     : path === '/#connect' || /^\/#(?:home|usage|bundles|history|account|wifi|voucher|checkout|receipt)(?:\?bundle=[a-z][a-z0-9-]{0,39})?$/.test(path));
   const state = query.get('state');
   let flow, expired = false, legacyCustomer = false, storageUnavailable = false;
@@ -258,7 +258,7 @@
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
         link(hotspot ? '/connect#usage' : '/#usage', 'Back to my purchase');
-        failure('You already have a PasoFi account', 'What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+        failure('You already have a PasoFi account', 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
         offerExistingAccount();
       } else if (customer && data.error === 'account_closed') {
         failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');

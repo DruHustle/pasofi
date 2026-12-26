@@ -270,7 +270,7 @@ test('connected mobile account keeps paused vouchers inactive and still offers s
     return false;
   });
   await open(page, configuredBaseURL);
-  await expect(page.getByText('No account is active in this browser.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   const redeem = page.getByRole('button', { name: 'Redeem a voucher', exact: true });
   await expect(redeem).toHaveCount(0, { timeout: 3000 });
   await expect(page.getByText('You can buy or redeem as a guest.', { exact: false })).toHaveCount(0);

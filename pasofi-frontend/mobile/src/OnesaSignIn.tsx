@@ -65,13 +65,13 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
         } else if (result.status === 'returned') {
           deliverAppleCallback(result.callback);
         } else {
-          setMessage('Complete sign-in in your browser to return to this screen.');
+          setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
         }
       } else {
         await Browser.open({url});
-        setMessage('Complete sign-in in your browser to return to this screen.');
+        setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
       }
-    } catch { discardAttempt(); setBrowserFailed(true); setBrowserRetry(true); setMessage('The sign-in page could not be opened.'); }
+    } catch { discardAttempt(); setBrowserFailed(true); setBrowserRetry(true); setMessage(`The ${create ? 'sign-up' : 'sign-in'} page could not be opened.`); }
     finally { setBusy(false); }
   }
   return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>

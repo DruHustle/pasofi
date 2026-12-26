@@ -563,7 +563,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   await page.setViewportSize({ width, height: 760 });
   await page.goto('/onesa-callback.html?code=fixture&state=' + state);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
   // The page asked before opening the account: the server was told nothing about giving the purchase up.
   expect(completions).toEqual([{ code: 'fixture', state }]);
   // Going back to the purchase comes first. Signing in anyway is the second choice.

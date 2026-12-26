@@ -105,7 +105,13 @@ export class OnesaCustomer extends OnesaStaff {
     // is bound to its exact callback even if a client replays it on another host.
     return opaqueHash(callback.href === this.config.callback.href ? browser : callback.href + '\0' + browser);
   }
-  async start(db: pg.Pool | pg.PoolClient, returnTo: unknown = '/#account', callback = this.config.callback, guestToken?: string, signup = false) {
+  /** Whether this cookie is a guest session that no account owns yet. */
+  async liveGuest(db: pg.Pool, token: unknown) {
+    return isOpaque(token) && !!(await db.query(`SELECT 1 FROM customer_sessions s
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+      AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(token)])).rowCount;
+  }
+  async start(db: pg.Pool | pg.PoolClient, returnTo: unknown = '/#account', callback = this.config.callback, guestToken?: string, signup = false, keepsGuest = false) {
     if (signup && !this.signupEnabled) throw new OnesaError(403, 'onesa_signup_unavailable');
     const state = freshOpaque(), browser = freshOpaque(), verifier = oidc.randomPKCECodeVerifier(), nonce = freshOpaque();
     const customer = this.config.managed?.customer;
@@ -127,17 +133,20 @@ export class OnesaCustomer extends OnesaStaff {
       ...(guestToken ? {max_age:'0'} : {}),
     });
     await db.query('DELETE FROM customer_onesa_flows WHERE expires_at<=now()');
-    await db.query("INSERT INTO customer_onesa_flows(state_hash,browser_hash,verifier,nonce,return_to,guest_session_hash,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+($7 * interval '1 second'))",
+    await db.query("INSERT INTO customer_onesa_flows(state_hash,browser_hash,verifier,nonce,return_to,guest_session_hash,expires_at,keeps_guest) VALUES($1,$2,$3,$4,$5,$6,now()+($7 * interval '1 second'),$8)",
       [opaqueHash(state), this.browserHash(browser, callback), verifier, nonce, customerReturnTo(returnTo, callback.href === this.hotspotCallback?.href),
-        guestToken ? opaqueHash(guestToken) : null, customerFlowLifetime]);
+        guestToken ? opaqueHash(guestToken) : null, customerFlowLifetime, keepsGuest]);
     return { browser, authorizationUrl: authorization.href };
   }
   async finish(db: pg.Pool, browser: unknown, params: { state: string; code: string; iss?: string }, callback = this.config.callback, guestToken?: string, openExisting = false) {
     if (!isOpaque(browser) || !isOpaque(params.state)) throw denied();
-    const result = await db.query('DELETE FROM customer_onesa_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce,return_to,guest_session_hash', [opaqueHash(params.state), this.browserHash(browser, callback)]);
+    const result = await db.query('DELETE FROM customer_onesa_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce,return_to,guest_session_hash,keeps_guest', [opaqueHash(params.state), this.browserHash(browser, callback)]);
     if (!result.rowCount) throw denied();
     const guestHash: Buffer | null = result.rows[0].guest_session_hash;
     if (guestHash && (!isOpaque(guestToken) || !guestHash.equals(opaqueHash(guestToken)))) throw denied();
+    // Something was bought here after this sign-in started, for example in another
+    // tab. Finishing would take this browser away from it, so sign in once more.
+    if (!guestHash && result.rows[0].keeps_guest && await this.liveGuest(db, guestToken)) throw new OnesaError(409,'guest_session_changed');
     const url = new URL(callback);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const tokens = await oidc.authorizationCodeGrant(await this.signInClient(), url, {
@@ -574,14 +583,15 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
       if (action === 'start') {
         const guest = request.cookies[sessionCookie];
         const signup = request.body.signup === true;
-        const live = isOpaque(guest) && !!(await pool.query(`SELECT 1 FROM customer_sessions s
-          WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
-          AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(guest)])).rowCount;
-        if (request.body.claimGuest === true && !live) return reply.code(409).send({error:'guest_session_changed'});
-        // The cookie decides, not the page: a page that could not check its session
-        // must not drop what the guest bought. Only leaveGuest, sent once the
-        // customer has agreed, starts a sign-in without it.
-        const flow = await onesa.start(pool, request.body.returnTo, callback, live && request.body.leaveGuest !== true ? guest : undefined, signup);
+        const {claimGuest, leaveGuest} = request.body;
+        const live = await onesa.liveGuest(pool, guest);
+        if (claimGuest === true && !live) return reply.code(409).send({error:'guest_session_changed'});
+        // leaveGuest:false comes from a page that could not tell whether it has a
+        // guest: the cookie decides, now and when the sign-in returns. leaveGuest:true
+        // follows once the customer has agreed. A page that sends neither is older
+        // and has no way to agree, so it keeps the rule it was built for.
+        const keeps = leaveGuest !== true && (claimGuest === true || leaveGuest === false);
+        const flow = await onesa.start(pool, request.body.returnTo, callback, keeps && live ? guest : undefined, signup, keeps);
         const id = validBrowser ? browserId : freshOpaque();
         const cookie = signingKey ? flow.browser + '.' + id + '.' + signature(id).toString('base64url') : flow.browser;
         reply.setCookie(flowCookie, cookie, {...attributes,maxAge:customerFlowLifetime});

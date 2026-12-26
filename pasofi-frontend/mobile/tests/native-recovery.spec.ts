@@ -143,7 +143,7 @@ test('a renewal that returns another customer never shows the earlier account', 
     return reply({ customerId: renewed ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : customerId, guest: true });
   });
   await page.goto(appURL); await openAccount(page);
-  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toHaveCount(0);
 });
 
@@ -404,7 +404,7 @@ test('a member whose session ended can continue as a guest', async ({ page, appU
   await expect(navigation(page)).toBeVisible();
   expect(sent(requests, 'DELETE', '/api/session')).toHaveLength(1);
   await openAccount(page);
-  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue without signing in' })).toHaveCount(0);
 });
 
@@ -577,12 +577,12 @@ test('a sign-out that could not finish stays on Account and can be repeated', as
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible(); await expect(navigation(page)).toHaveCount(0);
   await expect(page.locator('.feedback-problem')).toHaveCount(0); await expect(signOut).toHaveCount(0);
   await expect(page.getByText('customer@example.test', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   for (const name of ['Sign in', 'Forgot password?']) await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
   await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
   // The message belongs to that moment; opening Account again only shows that nobody is signed in.
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
-  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   await expect(signedOutText).toHaveCount(0); await expect(signOut).toHaveCount(0);
 });
 
