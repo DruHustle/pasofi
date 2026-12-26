@@ -141,7 +141,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   await page.getByRole('button', { name: 'Look up cash reference' }).click();
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('email');
   await page.getByLabel('Invoice email', { exact: true }).fill('buyer@EXAMPLE.COM');
-  await expect(page.getByText('Reference verified.', { exact: false })).toBeVisible();
+  await expect(page.getByText('in cash, then tick the box and confirm.', { exact: false })).toBeVisible();
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.locator('.invoice-preference').screenshot({ path: testInfo.outputPath(`invoice-preference-${width}.png`) });

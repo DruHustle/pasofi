@@ -546,8 +546,8 @@ def account_return_state():
             return
         for gate in (
             "Mobile account access is not enabled by this deployment yet",
-            "The configured PasoFi service did not respond in time",
-            "The configured PasoFi service could not be reached",
+            "PasoFi did not respond in time",
+            "PasoFi could not be reached",
         ):
             if locate(gate, nodes=nodes):
                 print("Installed app opened the account surface and preserved the fail-closed service gate: " + gate, flush=True)
@@ -585,8 +585,8 @@ if __name__ == "__main__":
             if locate("Account access is paused for this app", nodes=nodes):
                 unavailable("Installed configured app reports account access paused before checkout.")
             for gate in (
-                "The configured PasoFi service could not be reached.",
-                "The configured PasoFi service did not respond in time.",
+                "PasoFi could not be reached.",
+                "PasoFi did not respond in time.",
             ):
                 if locate(gate, nodes=nodes):
                     unavailable("Installed configured app reports the service unavailable and keeps account access and checkout closed.")

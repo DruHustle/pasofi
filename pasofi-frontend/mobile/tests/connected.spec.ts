@@ -212,11 +212,11 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
       return false;
     });
     await openCheckout(page,configuredBaseURL);
-    await page.getByRole('button',{ name: /^Continue to pay/ }).click();
-    const methods = page.getByRole('list', { name: 'Available payment methods' });
-    await expect(methods.getByRole('listitem')).toHaveText([platform === 'ios' ? 'Apple Pay' : 'Google Pay', 'Card']);
     const statusReadsBeforeSheet=verifiedStatusCalls;
-    await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
+    // One tap: the payment sheet opens by itself, with no second Pay or Continue button to choose from.
+    await page.getByRole('button',{ name: /^Continue to pay/ }).click();
+    await expect(page.getByText(platform === 'ios' ? 'Apple Pay or card' : 'Google Pay or card', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button',{name:'Continue saved checkout'})).toHaveCount(0);
     const confirming=page.getByRole('button',{name:'Confirming payment…',exact:true});
     await expect(confirming).toBeVisible();await expect(confirming).toBeDisabled();
     await expect.poll(()=>page.evaluate(()=>typeof (window as any).finishPaymentSheet)).toBe('function');
@@ -422,7 +422,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
 }
 
 test('gateway failure preserves the useful offline preview and offers retry', async ({ page, configuredBaseURL }) => {
-  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible(); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
+  await page.route(`${apiOrigin}/api/**`, route => route.abort('failed')); await open(page, configuredBaseURL); await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible(); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Browse bundles' }).click();
   // A configured build never substitutes example prices for an unreachable live catalogue.
   await expect(page.getByRole('button', { name: 'Retry bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: 'View Flex example bundle' })).toHaveCount(0);
 });

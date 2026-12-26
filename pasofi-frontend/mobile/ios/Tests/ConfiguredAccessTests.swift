@@ -402,7 +402,7 @@ final class ConfiguredAccessTests: XCTestCase {
             "Continue to PasoFi account on the web", "Continue to PasoFi account on the web",
             "Mobile account access is not enabled", "Mobile account access is not enabled",
             "did not respond in time", "did not respond in time",
-            "configured PasoFi service could not be reached", "configured PasoFi service could not be reached"
+            "PasoFi could not be reached", "PasoFi could not be reached"
         )).firstMatch
         let matched = expectedGate.waitForExistence(timeout: 22)
         let signIn = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "Sign in")).firstMatch
