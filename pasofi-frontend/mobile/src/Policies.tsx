@@ -37,7 +37,7 @@ const terms: PolicySection[] = [
 
 const privacy: PolicySection[] = [
   { title: 'Information and purpose', paragraphs: [
-    'Onesa operates PasoFi and is responsible for the personal information used by this service. We use account and session identifiers, recovery and device records, purchases, vouchers, hotspot identifiers, connection times and data counters to provide access, calculate balances, protect accounts and resolve queries. IP addresses are handled for connection security and request controls. Network and hosting providers can also hold operational security records.',
+    'Onesa operates PasoFi and is responsible for the personal information used by this service. We use account and session identifiers, sign-in and device records, purchases, vouchers, hotspot identifiers, connection times and data counters to provide access, calculate balances, protect accounts and resolve queries. IP addresses are handled for connection security and request controls. Network and hosting providers can also hold operational security records.',
     'We receive information you choose to send support. An enabled phone-delivery option uses the destination number for that delivery. Staff and agent accounts additionally use contact, authentication and authorized-action records. An ordinary customer account does not require a name or email address. Necessary account and connection processing is required to provide the service; optional uses will be explained separately. Joining the hotspot is not permission for unrelated marketing.',
   ] },
   { title: 'Optional AI help chat', paragraphs: [
@@ -54,7 +54,7 @@ const privacy: PolicySection[] = [
     'If an enabled SMS option is selected, its delivery provider receives the destination and message. Information may also be disclosed where required by law. Contact support about the providers and handling relevant to your request.',
   ] },
   { title: 'How long information is kept', paragraphs: [
-    'Account information is needed while access, purchases or recovery remain active. Transaction and usage evidence is kept for accounting, disputes and applicable legal duties. Security records support incident investigation and prevention of reused credentials. Inactive accounts, closed cases and older diagnostic records are reviewed manually to identify information that can safely and lawfully be removed or reduced.',
+    'Account information is needed while your account or purchases remain active. Transaction and usage evidence is kept for accounting, disputes and applicable legal duties. Security records support incident investigation and prevention of reused credentials. Inactive accounts, closed cases and older diagnostic records are reviewed manually to identify information that can safely and lawfully be removed or reduced.',
     'An unresolved case, record dependency or legal need can require longer retention; we record and review the reason. Some audit and transaction evidence must remain unchanged. Protected backups expire through backup rotation, so a change to live records does not immediately remove older copies. Ask support about the categories and retention reason relevant to your account. Session expiry is not a deletion deadline.',
   ] },
   { title: 'Your requests and complaints', paragraphs: [

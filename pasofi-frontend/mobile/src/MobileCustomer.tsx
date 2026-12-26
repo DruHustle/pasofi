@@ -51,7 +51,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
-        ? 'You already have a PasoFi account. You bought a bundle in this app without signing in, and it cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
+        ? 'What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
         : 'Sign-in could not finish. Please try again.');})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
@@ -74,7 +74,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const retryService = () => { setSignInMessage(''); setAccountExists(false); setMessage(''); service.refresh(); };
   const webShortcut = shortcut && webShortcuts[shortcut];
   const showShortcutFallback = webShortcut && !loading && !capabilities;
-  const navigate = (destination: CustomerTab) => { service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
+  const dropExistingNotice = () => { if (accountExists) { setAccountExists(false); setSignInMessage(''); } };
+  const navigate = (destination: CustomerTab) => { dropExistingNotice(); service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const webAccountEntry = <div className="purchase-actions"><a className="primary" href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>;
   const authEntry = usesNativeCustomerApi
     ? <div className="purchase-actions"><button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { keepGuestPurchases(); openSignIn(true); }} />.</p><button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button></div>
@@ -91,7 +92,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => {
     if (!accountBack) return;
     accountBack.current = () => {
-      if (screen !== 'account') { setSignUp(false); setScreen('account'); return true; }
+      if (screen !== 'account' || accountExists) { dropExistingNotice(); setSignUp(false); setScreen('account'); return true; }
       const previous = visited.current.at(-1);
       if (!previous) return false;
       navigate(previous); return true;
@@ -113,12 +114,20 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         {!accountDisabled && <button className="secondary" onClick={retryService}>Try again</button>}
       </div>
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
-      : message && <div className="mobile-notice"><div><p role="status">{message}</p>{accountExists && signInMessage && <div className="purchase-actions"><button className="mobile-primary" onClick={() => { setSignInMessage(''); setAccountExists(false); navigate('access'); }}>Use my bundle</button><button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button></div>}{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
+      : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
-    {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{screen === 'onesa' ? nativeReturnReady
+    {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{accountExists ? <section className="workspace" aria-labelledby="existing-account-heading">
+      {/* The only screen: a second sign-in button below it would just lead back here. */}
+      <div className="purchase-head"><h2 id="existing-account-heading">You already have a PasoFi account</h2></div>
+      <p role="status">{message}</p>
+      <div className="mobile-choice">
+        <button className="primary" onClick={() => navigate('access')}>Back to my purchase</button>
+        <button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button>
+      </div>
+    </section> : screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing the secure sign-in return…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>

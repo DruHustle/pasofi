@@ -121,7 +121,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     try {
       if (!await signInAvailable(false)) throw Error('sign_in_unavailable');
       await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest');
-    } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.')); setBusy(''); }
+    } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
   }
   async function signOut() {
     if (busy) return;
@@ -145,14 +145,14 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       if (entry.signup) { await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest', true); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));
-    } catch (problem) { setError(signInProblem(problem, 'Registration is unavailable right now. Please try again.')); setBusy(''); }
+    } catch (problem) { setError(signInProblem(problem, 'Registration is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
   const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
   const groups: Item[][] = session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'History & receipts', icon: 'history', run: go(button => open('history', button)) }, voucher,
-      { label: 'Account & devices', icon: 'user', run: go(button => open('recovery', button)) }],
+      { label: 'Account', icon: 'user', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
     [{ label: busy === 'sign-out' ? 'Signing out…' : 'Sign out', icon: 'logout', run: () => void signOut(), tone: 'danger', disabled: !!busy }],
   ] : [
@@ -163,7 +163,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   ];
   // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
-  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Your purchases are on this device' : '';
+  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Sign up to keep your purchases' : '';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>

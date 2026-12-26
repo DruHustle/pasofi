@@ -34,7 +34,9 @@ const questions = [
   { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle and My PasoFi shows the ways to pay that the service currently offers.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
   { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; recorded usage is still shown.' },
   { q: 'How will I use a voucher?', a: 'When the service is available, you can enter your private voucher in your account. Redeeming adds a bundle; a hotspot must confirm your connection before you have internet access.' },
-  { q: 'Can I use more than one device?', a: 'The service is designed for one active device per customer. Supported device access depends on the configured service.' },
+  { q: 'Can I use more than one device?', a: 'Yes. Sign in with the same account on the other device. One device can be connected at a time. Without an account, a bundle stays on the device where you bought it.' },
+  { q: 'I forgot my password. What do I do?', a: 'Open Account and choose Forgot password. If you are still signed in, sign out first. On the sign-in page, choose Reset password and enter your email address. We send you an email with a link to set a new password.' },
+  { q: 'How do I sign out?', a: 'Open Account and choose Sign out. Your bundles stay in your account for the next time you sign in.' },
 ];
 const navigation: { id: MainTab; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' },

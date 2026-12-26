@@ -18,6 +18,11 @@ function valid(value: unknown): value is Saved {
   return age >= 0 && age < lifetimeMs;
 }
 export function forgetCashReference() { try { localStorage.removeItem(storageKey); } catch { /* Nothing was kept. */ } }
+/** Whether an agent may still be paid for a code this app asked for. */
+export function cashReferenceSaved() {
+  const raw = localStorage.getItem(storageKey);
+  return raw !== null && valid(JSON.parse(raw));
+}
 /** Copies this customer's saved cash request out of tab storage. */
 export function keepCashReference(customerId: string) {
   if (!usesNativeCustomerApi) return;

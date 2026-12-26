@@ -1,8 +1,9 @@
 import { api, hotspotPortal } from './api';
 import { guestHoldsPurchases } from './guest-purchases';
+import { openExistingKey } from './purchase-notes';
 import { signInPageReachable, SignInNeedsInternetError } from './signin-reachability';
 
-const storageKey = 'pasofi.registration', openExistingKey = 'pasofi-onesa-open-existing';
+const storageKey = 'pasofi.registration';
 export const staffEntry = '/admin';
 const hotspotScreens = ['/connect', '/connect#bundles', '/connect#voucher'];
 export const registrationUrl = (audience:'user'|'admin') =>
@@ -71,10 +72,11 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
     }));
   }
   // A guest with nothing left to use opens an account that already exists without
-  // being asked. Without this note the return page asks first.
+  // being asked. Without this note the return page asks first, and a purchase
+  // in any tab removes it.
   try {
-    if(openExisting && state)sessionStorage.setItem(openExistingKey,state);
-    else if(!staff)sessionStorage.removeItem(openExistingKey);
+    if(openExisting && state)localStorage.setItem(openExistingKey,state);
+    else if(!staff)localStorage.removeItem(openExistingKey);
   } catch { /* The return page asks instead. */ }
   // Older callback assets can still complete a customer sign-in during rollout.
   if(!staff && !hotspotPortal)sessionStorage.setItem('pasofi-onesa-customer','1');

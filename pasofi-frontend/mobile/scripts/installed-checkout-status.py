@@ -428,20 +428,9 @@ def open_bundles():
 
 
 def verify_onesa_sign_in_launch():
+    # One tap opens the hosted sign-in page in Chrome.
     tap_content("Sign in")
-    end = time.monotonic() + 40
-    while time.monotonic() < end:
-        nodes = [node for node in screen() if node.get("package") == PACKAGE]
-        if locate("Open PasoFi on the web", exact=True, nodes=nodes):
-            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
-        if locate("PasoFi will reopen this screen when you sign in.", exact=True, nodes=nodes):
-            tap_content("Sign in")
-            break
-        time.sleep(1)
-    else:
-        raise RuntimeError("The installed native Onesa sign-in control did not become ready")
-
-    end = time.monotonic() + 60
+    end = time.monotonic() + 100
     guest_setup_steps = 0
     nodes = []
     while time.monotonic() < end:
@@ -463,6 +452,8 @@ def verify_onesa_sign_in_launch():
         app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
         if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
             raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
+        if locate("Open PasoFi on the web", exact=True, nodes=app_nodes):
+            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
         time.sleep(1)
     report_browser_observation(nodes)
     raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")

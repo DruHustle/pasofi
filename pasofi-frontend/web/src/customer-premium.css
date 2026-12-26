@@ -509,4 +509,6 @@
 }
 
 /* After buying as a guest: one line and two ways to keep the bundle. */
-.customer-workspace .customer-keep-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:8px}
+.customer-workspace .customer-recovery-reminder{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px}
+.customer-workspace .customer-recovery-reminder p{flex-basis:100%;margin:0}
+@media(max-width:480px){.customer-workspace .customer-profile-card h3{font-size:16px}}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rememberRegistration, startProductSignIn } from './registration';
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
+import { captiveBrowser } from './reconnect';
 import { inspectBrowserSession, onSessionChange } from './session';
 import './onesa-customer-sign-in.css';
 
@@ -11,8 +12,9 @@ import './onesa-customer-sign-in.css';
 // `reserve` is for callers that already know the visitor is not a signed-in member
 // (a guest or signed-out account screen): the entry then holds its place while
 // availability is checked. Other callers keep rendering nothing until it is known.
-// Signing in or up always keeps what a guest bought here; nobody has to choose it.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, guest = false, reserve = false, account: accountScreen = false }: { prominent?: boolean; compact?: boolean; guest?: boolean; reserve?: boolean; account?: boolean }) {
+// A new account always gets what a guest bought here; nobody has to choose it.
+// `keep` is the reminder after a purchase: it appears only when it can be acted on.
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep = false, guest = false, reserve = false, account: accountScreen = false }: { prominent?: boolean; compact?: boolean; keep?: boolean; guest?: boolean; reserve?: boolean; account?: boolean }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -46,10 +48,15 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     try {
       const session = await inspectBrowserSession().catch(() => null);
       await startProductSignIn(false, currentCustomerScreen(), retryAccount, session?.guest === true, signup);
-    } catch (problem) { setError(signInProblem(problem, 'Sign-in is temporarily unavailable. Please try again.')); setBusy(false); }
+    } catch (problem) { setError(signInProblem(problem, 'Sign-in is temporarily unavailable. Please try again.', account === 'guest')); setBusy(false); }
   }
 
   if (account === 'member' && !retryAccount) return null;
+  if (keep) return available !== true ? null : <aside className="notice customer-recovery-reminder">
+    <strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong>
+    <button type="button" className="secondary" disabled={busy} onClick={() => signIn(signupAvailable)}>{busy ? 'Opening sign-in…' : signupAvailable ? 'Sign up' : 'Sign in'}</button>
+    {error && <p role="alert">{error}</p>}
+  </aside>;
   // Keep the entry in place while availability is checked: rendering nothing and
   // inserting it later shifts every card below it on the account screens.
   const pending = available === null;
@@ -86,7 +93,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
         }}>Sign up</a>}.</p>}
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={busy || pending} onClick={() => signIn()}>Forgot password?</button>}
-    {accountScreen && account === 'guest' && <p className="pf-onesa-sign-in-kept">What you bought on this device is added to your account.</p>}
+    {accountScreen && account === 'guest' && <p className="pf-onesa-sign-in-kept">Sign up to keep what you bought on this device.</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

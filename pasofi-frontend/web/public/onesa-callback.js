@@ -39,10 +39,11 @@
   }
   link(destination, kind === 'staff' ? 'Return to PasoFi Staff' : hotspot ? 'Return to PasoFi Wi-Fi' : 'Return to PasoFi');
   // The page that started this sign-in noted that its guest has nothing left to use.
+  // A purchase made since then, in any tab, has removed the note.
   let openExisting = false;
   try {
-    openExisting = !!state && sessionStorage.getItem('pasofi-onesa-open-existing') === state;
-    sessionStorage.removeItem('pasofi-onesa-open-existing');
+    openExisting = !!state && localStorage.getItem('pasofi-onesa-open-existing') === state;
+    localStorage.removeItem('pasofi-onesa-open-existing');
   } catch { /* The choice below is offered instead. */ }
   function failure(title, message) {
     document.title = title + ' · PasoFi';
@@ -52,7 +53,7 @@
   }
   // A bundle bought without signing in cannot be moved into an account that
   // already exists. Going back to it comes first; opening the account anyway is
-  // an ordinary sign-in, which leaves the guest's purchases behind.
+  // a sign-in that says it leaves the guest's purchases behind.
   function offerExistingAccount() {
     if (!back) return;
     const open = document.createElement('a');
@@ -66,7 +67,7 @@
       try {
         const result = await fetch(apiPrefix + '/onesa/start', {
           method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnTo: customerDestination })
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnTo: customerDestination, leaveGuest: true })
         });
         const flow = await result.json();
         const target = new URL(flow.authorizationUrl);
@@ -256,8 +257,8 @@
       } else if (data.error === 'session_already_exists') {
         failure('Another PasoFi session is open', 'Return to PasoFi to continue with your current session or switch accounts.');
       } else if (data.error === 'guest_transfer_requires_review') {
-        link(hotspot ? '/connect' : '/#usage', 'Back to my bundle');
-        failure('You already have a PasoFi account', 'You bought a bundle here without signing in, and it cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+        link(hotspot ? '/connect#usage' : '/#usage', 'Back to my purchase');
+        failure('You already have a PasoFi account', 'What you bought here without signing in cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
         offerExistingAccount();
       } else if (customer && data.error === 'account_closed') {
         failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');

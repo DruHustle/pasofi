@@ -552,7 +552,7 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
   for (const action of ['start', 'complete'] as const) app.post<{Body:Record<string,unknown>}>(`/v1/onesa/${action}`, {
     config: { rateLimit: { max: 240, timeWindow: '1 minute' } },
     schema: { body: { type: 'object', additionalProperties: false, required: action === 'complete' ? ['code','state'] : [], properties: action === 'start' ? {
-      returnTo: { type:'string',maxLength:100 }, claimGuest: { type:'boolean' }, signup: { type:'boolean' },
+      returnTo: { type:'string',maxLength:100 }, claimGuest: { type:'boolean' }, leaveGuest: { type:'boolean' }, signup: { type:'boolean' },
     } : {
       state: { type:'string',minLength:43,maxLength:43 }, code:{ type:'string',minLength:1,maxLength:2048 }, iss:{ type:'string',maxLength:1024 }, openExisting:{ type:'boolean' }
     } } }
@@ -574,11 +574,14 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
       if (action === 'start') {
         const guest = request.cookies[sessionCookie];
         const signup = request.body.signup === true;
-        if (request.body.claimGuest === true && (!isOpaque(guest) || !(await pool.query(`SELECT 1 FROM customer_sessions s
+        const live = isOpaque(guest) && !!(await pool.query(`SELECT 1 FROM customer_sessions s
           WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
-          AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(guest)])).rowCount))
-          return reply.code(409).send({error:'guest_session_changed'});
-        const flow = await onesa.start(pool, request.body.returnTo, callback, request.body.claimGuest === true ? guest : undefined, signup);
+          AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(guest)])).rowCount;
+        if (request.body.claimGuest === true && !live) return reply.code(409).send({error:'guest_session_changed'});
+        // The cookie decides, not the page: a page that could not check its session
+        // must not drop what the guest bought. Only leaveGuest, sent once the
+        // customer has agreed, starts a sign-in without it.
+        const flow = await onesa.start(pool, request.body.returnTo, callback, live && request.body.leaveGuest !== true ? guest : undefined, signup);
         const id = validBrowser ? browserId : freshOpaque();
         const cookie = signingKey ? flow.browser + '.' + id + '.' + signature(id).toString('base64url') : flow.browser;
         reply.setCookie(flowCookie, cookie, {...attributes,maxAge:customerFlowLifetime});

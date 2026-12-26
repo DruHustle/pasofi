@@ -3,7 +3,6 @@ import { api, ApiError } from './api';
 import { currentSession } from './session';
 import { AccountClosureLink } from './RegistrationLink';
 
-
 type Status = { authentication?: 'onesa'; closure?: 'in-app' | 'onesa-account' };
 // Deletes a PasoFi-login account in the app after an explicit confirmation.
 function AccountDeletion({ onDeleted }: { onDeleted: () => Promise<void> }) {
@@ -29,9 +28,9 @@ function AccountDeletion({ onDeleted }: { onDeleted: () => Promise<void> }) {
     <h3 id="account-deletion-heading">Delete your account</h3>
     <p>Deleting your account closes it straight away and removes your PasoFi login and account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes.</p>
     {error && <p role="alert">{error}</p>}
-    {step === 'start' ? <button className="secondary" onClick={() => setStep('confirm')}>Delete account…</button>
+    {step === 'start' ? <button className="secondary customer-danger-button" onClick={() => setStep('confirm')}>Delete account…</button>
       : <><p><strong>Delete your PasoFi account? This cannot be undone.</strong></p><div className="purchase-actions">
-        <button className="secondary" disabled={step === 'deleting'} onClick={remove}>{step === 'deleting' ? 'Deleting your account…' : 'Delete my account'}</button>
+        <button className="secondary customer-danger-button" disabled={step === 'deleting'} onClick={remove}>{step === 'deleting' ? 'Deleting your account…' : 'Delete my account'}</button>
         <button className="secondary" disabled={step === 'deleting'} onClick={() => { setStep('start'); setError(''); }}>Keep my account</button>
       </div></>}
   </section>;
@@ -52,5 +51,9 @@ export function DeleteAccount({ verify = currentSession, onAccountDeleted }: { v
   if (failed) return <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Load account deletion</button>;
   if (status?.authentication !== 'onesa') return null;
   return status.closure === 'in-app' ? <AccountDeletion onDeleted={onAccountDeleted} />
-    : <section className="customer-danger-zone"><AccountClosureLink /></section>;
+    : <section className="customer-danger-zone" aria-labelledby="account-deletion-heading">
+      <h3 id="account-deletion-heading">Delete your account</h3>
+      <p>Deleting your account closes it straight away and removes your account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes. If you sign in to another Onesa app with the same email and password, that login closes too.</p>
+      <AccountClosureLink />
+    </section>;
 }

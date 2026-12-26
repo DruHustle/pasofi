@@ -39,7 +39,7 @@ export const localDate = (value: string) => new Date(value).toLocaleString(undef
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.', options: { readOnly?: boolean } = {}) {
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'session_changed') return 'Your account changed. Close My PasoFi and reopen it before continuing.';
-  if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe; account recovery and disconnect remain available.';
+  if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
   if (error.status === 403) return 'This action is not available for your account or assigned site. Refresh your account permissions.';
@@ -112,7 +112,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
-    session_already_exists: usesNativeCustomerApi ? 'This app already has an account or saved purchases. Sign out or remove them under Account, then enter the code again.' : 'This browser already has an account or saved purchases. Sign out or remove them under Account, then enter the code again.',
+    session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, use Sign in under Account instead.',
     invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',
     ecocash_code_being_checked: 'We are already checking the code you sent for this order.',
     ecocash_payment_closed: 'This order is closed. If you sent money for it, choose the same bundle again and enter your approval code there.',

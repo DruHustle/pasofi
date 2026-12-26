@@ -71,3 +71,5 @@
 .customer-workspace p.customer-connection-guide { padding: 12px 16px; }
 .customer-workspace .network-iphone-hint { font-size: 13px; margin: 0; }
 .customer-workspace .customer-payment-status .primary { width: 100%; justify-content: center; }
+.mobile-customer .mobile-choice { display: grid; gap: 12px; margin-top: 20px; }
+.mobile-customer .mobile-choice button { width: 100%; min-height: 50px; margin: 0; }
