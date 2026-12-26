@@ -53,7 +53,7 @@ export function rememberRegistration(staff=false) {
   try { sessionStorage.setItem(storageKey,JSON.stringify({path:destination(path),expires:Date.now()+30*60*1000})); } catch {}
 }
 /** Opens the sign-in page. False when the customer went elsewhere first; nothing is opened then. */
-export async function startProductSignIn(staff:boolean,returnTo:string,reauthenticate=false,claimGuest=false, signup=false, left=()=>false) {
+export async function startProductSignIn(staff:boolean,returnTo:string|(()=>string),reauthenticate=false,claimGuest=false, signup=false, left=()=>false) {
   if(staff)sessionStorage.removeItem('pasofi-onesa-customer');
   // The marker shows whether anything was bought, in any tab, since this check began.
   const checking='checking:'+Date.now()+'.'+Math.random();
@@ -66,14 +66,20 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
   };
   if(cancelled())return false;
   if(!reachable)throw new SignInNeedsInternetError();
-  const flow=await api<{authorizationUrl:string;expiresIn?:number}>(staff?'/api/staff/onesa/start':'/api/onesa/start',{
-    method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify(staff ? (reauthenticate ? {reauthenticate:true} : {}) : {
-      // Without a known guest the service looks for one itself, so nothing is dropped unasked.
-      returnTo, ...(claimGuest ? {claimGuest:true} : {leaveGuest:false}), ...(signup ? {signup:true} : {}),
-    }),
-  });
-  if(cancelled())return false;
+  // Another bundle can be chosen on the same screen until the page is left; the customer returns to that one.
+  const address=()=>typeof returnTo==='function' ? returnTo() : returnTo;
+  let asked:string, flow:{authorizationUrl:string;expiresIn?:number};
+  do {
+    asked=address();
+    flow=await api(staff?'/api/staff/onesa/start':'/api/onesa/start',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(staff ? (reauthenticate ? {reauthenticate:true} : {}) : {
+        // Without a known guest the service looks for one itself, so nothing is dropped unasked.
+        returnTo:asked, ...(claimGuest ? {claimGuest:true} : {leaveGuest:false}), ...(signup ? {signup:true} : {}),
+      }),
+    });
+    if(cancelled())return false;
+  } while(address()!==asked);
   const target=new URL(flow.authorizationUrl);
   if(target.protocol!=='https:' || target.username || target.password)throw Error('Invalid sign-in destination');
   if(hotspotPortal && !staff &&
@@ -86,7 +92,7 @@ export async function startProductSignIn(staff:boolean,returnTo:string,reauthent
     // Staff and customer sign-ins allow 15 minutes; an older service still answers with 5.
     const expiresIn = flow.expiresIn === 900 ? flow.expiresIn : 300;
     sessionStorage.setItem('pasofi-onesa-flow:' + state, JSON.stringify({
-      staff, returnTo: staff ? staffEntry : destination(returnTo), expires: Date.now() + expiresIn * 1000,
+      staff, returnTo: staff ? staffEntry : destination(asked), expires: Date.now() + expiresIn * 1000,
     }));
   }
   // A guest with nothing left to use opens an account that already exists without

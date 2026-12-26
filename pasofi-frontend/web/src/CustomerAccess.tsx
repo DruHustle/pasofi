@@ -8,6 +8,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { cashCodeUrl } from './cash-code';
 import { api, apiRead, ApiError, hotspotPortal } from './api';
 import { inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
+import { forgetCashCode } from './purchase-notes';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { DeleteAccount } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
@@ -356,7 +357,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             if (draft.siteId || agentCashPairingAvailable) await createReference(id, draft, revision).catch(error => { if (!picked || picked === draft.bundleId || !codeNeverIssued(error)) throw error; });
             else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
           } else {
-            finishMutation(`customer:${id}`, 'receipt-pairing');
+            finishReference(id);
           }
         }
         let paidId: string | null = null;
@@ -431,7 +432,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const cardSelected = tab === 'purchase' && (savedPurchase?.methodCode ?? methodCode) === 'STRIPE_CARD';
   useEffect(() => { if (cardSelected) prepareStripeForm(); }, [cardSelected]);
   useEffect(() => {
-    if (upgradeRequired || !pairing || pairingState !== 'pending' || polling.current || document.hidden) return;
+    // A tap that asks for a code or cancels one works on the same code, so this waits for it.
+    if (busy || upgradeRequired || !pairing || pairingState !== 'pending' || polling.current || document.hidden) return;
     polling.current = true; const revision = generation.current, referenceVersion = pairingRevision.current;
     const stillPending = () => isCurrent(revision) && pairingRevision.current === referenceVersion;
     void (async () => {
@@ -447,13 +449,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         }
         if (['ready', 'expired', 'cancelled'].includes(result.status)) {
           setReferencePending(false);
-          try { finishMutation(`customer:${id}`, 'receipt-pairing'); } catch { /* The server already settled this reference. */ }
+          try { finishReference(id); } catch { /* The server already settled this reference. */ }
         }
       }
       catch (error) { if (stillPending()) showProblem(customerMessage(error)); }
       finally { polling.current = false; }
     })();
-  }, [now, pairing, pairingState, upgradeRequired]);
+  }, [now, pairing, pairingState, upgradeRequired, busy]);
   // The agent has just confirmed this customer's cash. The voucher is bound to this
   // account and its time starts later, so add it now. The receipt and its button
   // stay on screen if that fails.
@@ -516,7 +518,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error, 'The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
-  async function createReference(id: string, payload: CashPairingDetails, revision: number) {
+  /** Ends the saved request, and the note that tells the other tabs about its code. */
+  function finishReference(id: string) {
+    const saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
+    finishMutation(`customer:${id}`, 'receipt-pairing');
+    if (saved) forgetCashCode((JSON.parse(saved) as { key: string }).key);
+  }
+  /** Says whether the code can still be used, or null when this answer no longer counts. */
+  async function createReference(id: string, payload: CashPairingDetails, revision: number): Promise<'waiting' | 'closed' | null> {
     setCodeBundleId(payload.bundleId);
     const key = mutationIntent(`customer:${id}`, 'receipt-pairing', payload);
     // A slow answer can arrive after the customer has cancelled this code or asked for another.
@@ -529,7 +538,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       throw error;
     });
-    if (!result || !wanted() || !isCurrent(revision)) return;
+    if (!result || !wanted() || !isCurrent(revision)) return null;
     ++pairingRevision.current;
     setPairing({ ...result.pairing, openUntil: performance.now() + pairingLifetimeMs });
     setSavedCashReference(false);
@@ -537,7 +546,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     const terminal = ['cancelled', 'expired'].includes(result.pairing.status ?? '');
     setPairingState(terminal ? result.pairing.status! : 'pending');
     setReferencePending(!terminal);
-    if (terminal) finishMutation(`customer:${id}`, 'receipt-pairing');
+    if (terminal) finishReference(id);
+    return terminal ? 'closed' : 'waiting';
   }
   /** Gives up an unpaid code for another bundle. False when an agent has already been paid for it. */
   async function releaseCode(id: string, saved: string, revision: number) {
@@ -555,12 +565,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
     } catch (error) { if (!codeNeverIssued(error)) throw error; }
     if (!isCurrent(revision)) return false;
-    ++pairingRevision.current; finishMutation(`customer:${id}`, 'receipt-pairing'); setPairing(null); setPairingState(''); setReferencePending(false);
+    ++pairingRevision.current; finishReference(id); setPairing(null); setPairingState(''); setReferencePending(false);
     return true;
   }
   async function pair() {
     if (busy || (!savedPairing && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !bundleId))) return;
     const revision = generation.current; setBusy(true); setMessage(''); setReceipt(null);
+    // From here on this tap settles the earlier code; a regular check still under way no longer counts.
+    ++pairingRevision.current;
     try {
       const id = await identity(!savedPairing);
       let saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
@@ -581,7 +593,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       // A closed code, with its own price, must not stand in for the one being fetched.
       if (pairingState !== 'pending') { setPairing(null); setPairingState(''); }
       setBundleId(payload.bundleId); setReferencePending(true);
-      await createReference(id, payload, revision);
+      const answer = await createReference(id, payload, revision);
+      // An earlier request can bring back a code that has closed. The tap asks for one that works.
+      if (answer === 'closed' && saved && agentCashPairingAvailable) {
+        setPairing(null); setPairingState(''); setReferencePending(true);
+        await createReference(id, { bundleId: payload.bundleId }, revision);
+      }
     } catch (error) { if (isCurrent(revision)) showProblem(error instanceof ApiError && error.status >= 500 ? codeUnanswered : customerMessage(error, codeUnanswered)); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
@@ -590,7 +607,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     try {
       const id = await identity();
       await api(`/api/receipt-pairings/${pairing.id}/cancel`, { method: 'POST' });
-      if (isCurrent(revision)) { ++pairingRevision.current; finishMutation(`customer:${id}`, 'receipt-pairing'); setReferencePending(false); setPairingState('cancelled'); setMessage('Your code was cancelled. You can choose another bundle.'); }
+      if (isCurrent(revision)) { ++pairingRevision.current; finishReference(id); setReferencePending(false); setPairingState('cancelled'); setMessage('Your code was cancelled. You can choose another bundle.'); }
     } catch (error) { if (isCurrent(revision)) { showProblem(customerMessage(error)); setNow(Date.now()); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }

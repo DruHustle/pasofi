@@ -45,7 +45,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     return () => controller.abort();
   }, [availabilityAttempt]);
 
-  async function signIn(signup = false, returnTo = currentCustomerScreen()) {
+  async function signIn(signup = false, returnTo: string | (() => string) = currentCustomerScreen) {
     if (busy) return;
     setBusy(signup ? 'sign-up' : 'sign-in'); setError('');
     const left = screenChanged();

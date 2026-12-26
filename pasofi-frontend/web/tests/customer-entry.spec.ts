@@ -193,7 +193,7 @@ test('Forgot password? on Account opens the sign-in page for a signed-out custom
 // Two accounts are never merged. The note lets the return page open an account that
 // already exists without asking, so it is written only when the guest would lose nothing.
 // Every tab shares it, because every tab can buy.
-const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', existingNote = 'pasofi-onesa-open-existing', tabNote = 'pasofi.tab', cashNote = 'pasofi.cashCode.earlier';
+const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', existingNote = 'pasofi-onesa-open-existing', cashNote = 'pasofi.cashCode.earlier';
 const guestState = 'n'.repeat(43), siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', pairingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 // The service's clock. The phone's own clock is wrong in some of the cases below.
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -404,6 +404,35 @@ test('cancelling a code in one tab does not hide the open code of another', asyn
   }
 });
 
+test('cancelling a code does not hide the open code of a duplicated tab', async ({ page }) => {
+  const calls = await guestService(page, {}, selling), first = await page.context().newPage();
+  await askForCashCode(first);
+  await first.getByRole('button', { name: 'Cancel this code', exact: true }).click();
+  await expect(first.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  // Like Duplicate in the browser, this copies the tab's own storage.
+  const [second] = await Promise.all([page.context().waitForEvent('page'), first.evaluate(() => { window.open(location.href); })]);
+  await askForCashCode(second); await askForCashCode(first);
+  for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
+    await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
+    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    expect(await signInAsGuest(page, calls)).toBe(outcome);
+  }
+});
+
+test('a bundle chosen while the sign-in page opens is the one the customer returns to', async ({ page }) => {
+  const other = { ...bundle, id: 'other', price_minor: 200 };
+  const calls = await guestService(page, {}, (route, path, method) => path === '/api/bundles' ? route.fulfill({ json: { candidate: false, products: [bundle, other] } }) : selling(route, path, method));
+  const start = await holdBack(page, '/api/onesa/start');
+  await page.goto('/#receipt?bundle=flex');
+  await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
+  await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+  await start.arrived;
+  await page.getByRole('combobox', { name: 'Cash bundle' }).selectOption('other');
+  start.release(); await page.waitForURL('https://auth.example.invalid/**');
+  expect(calls.starts.at(-1)).toEqual({ returnTo: '/#receipt?bundle=other', claimGuest: true });
+});
+
 /** Back can show a page exactly as it was left. Chromium switches that off under test, so only its event is sent here. */
 const comeBack = (page: Page, persisted: boolean) => page.evaluate(persisted => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted })); }, persisted);
 for (const from of ['Account', 'the account menu'] as const) test(`the sign-in buttons on ${from} work again after Back from the sign-in page`, async ({ page }) => {
@@ -449,8 +478,8 @@ for (const [answer, status, earlier, outcome] of [
     ? route.fulfill({ status, json: { error: status === 409 ? 'sales_paused' : 'unavailable' } }) : selling(route, path, method));
   const other = await page.context().newPage();
   await other.goto('/#receipt?bundle=flex');
-  // The same tab asked for it, so a refusal has to put exactly this note back.
-  if (earlier) await other.evaluate(([tab, key]) => { sessionStorage.setItem(tab, 'earlier'); localStorage.setItem(key, String(Date.now() - 3 * 60_000)); }, [tabNote, cashNote]);
+  // The same request may have made it, so a refusal has to put exactly this note back.
+  if (earlier) await other.evaluate(([request, note]) => { sessionStorage.setItem(request, JSON.stringify({ key: 'earlier', payload: JSON.stringify({ bundleId: 'flex' }) })); localStorage.setItem(note, String(Date.now() - 3 * 60_000)); }, [`pamofi.operation:customer:${guestId}:receipt-pairing`, cashNote]);
   const answered = other.waitForResponse(response => response.url().endsWith('/receipt-pairings'));
   await other.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
   expect((await answered).status()).toBe(status);

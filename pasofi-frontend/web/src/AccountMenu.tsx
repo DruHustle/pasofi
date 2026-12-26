@@ -123,7 +123,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     const left = screenChanged();
     try {
       if (!await signInAvailable(false)) throw Error('sign_in_unavailable');
-      if (!await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest', false, left)) setBusy('');
+      if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', false, left)) setBusy('');
     } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
   }
   async function signOut() {
@@ -146,7 +146,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
       if (!entry.signIn) throw Error('sign_up_unavailable');
       // PasoFi's own sign-up makes the account that Sign in accepts. The central
       // registration is only for a service without it.
-      if (entry.signup) { if (!await startProductSignIn(false, currentCustomerScreen(), false, session === 'guest', true, left)) setBusy(''); return; }
+      if (entry.signup) { if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', true, left)) setBusy(''); return; }
       if (left()) { setBusy(''); return; }
       rememberRegistration();
       location.assign(registrationUrl('user'));

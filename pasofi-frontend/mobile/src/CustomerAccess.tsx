@@ -343,8 +343,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             setReferencePending(true); setCodeBundleId(draft.bundleId);
             if (!picked) setBundleId(draft.bundleId);
             if (draft.siteId || agentCashPairingAvailable) {
-              const waiting = await createReference(id, draft, revision).catch(error => { if (picked && picked !== draft.bundleId && codeNeverIssued(error)) return false; throw error; });
-              if (waiting && reopened && initialTab === 'access' && isCurrent(revision) && !orderRecord.current) { setBundleId(draft.bundleId); selectTab('receipt', draft.bundleId); }
+              const answer = await createReference(id, draft, revision).catch(error => { if (picked && picked !== draft.bundleId && codeNeverIssued(error)) return null; throw error; });
+              if (answer === 'waiting' && reopened && initialTab === 'access' && isCurrent(revision) && !orderRecord.current) { setBundleId(draft.bundleId); selectTab('receipt', draft.bundleId); }
             } else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
           } else {
             finishReference(id);
@@ -411,7 +411,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     return () => controller.abort();
   }, [methodsKey]);
   useEffect(() => {
-    if (upgradeRequired || !pairing || pairingState !== 'pending' || polling.current || document.hidden) return;
+    // A tap that asks for a code or cancels one works on the same code, so this waits for it.
+    if (busy || upgradeRequired || !pairing || pairingState !== 'pending' || polling.current || document.hidden) return;
     polling.current = true; const revision = generation.current, referenceVersion = pairingRevision.current;
     const stillPending = () => isCurrent(revision) && pairingRevision.current === referenceVersion;
     void (async () => {
@@ -434,7 +435,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       catch (error) { if (stillPending()) showProblem(customerMessage(error)); }
       finally { polling.current = false; }
     })();
-  }, [now, pairing, pairingState, upgradeRequired]);
+  }, [now, pairing, pairingState, upgradeRequired, busy]);
   // The agent has just confirmed this customer's cash. The voucher is bound to this
   // account and its time starts later, so add it now. The receipt and its button
   // stay on screen if that fails.
@@ -498,8 +499,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   function finishReference(id: string) { finishMutation(`customer:${id}`, 'receipt-pairing'); forgetCashReference(); }
-  /** Returns true while the code is waiting for the agent or its receipt. */
-  async function createReference(id: string, payload: CashPairingDetails, revision: number) {
+  /** Says whether the code can still be used, or null when this answer no longer counts. */
+  async function createReference(id: string, payload: CashPairingDetails, revision: number): Promise<'waiting' | 'closed' | null> {
     setCodeBundleId(payload.bundleId);
     const key = mutationIntent(`customer:${id}`, 'receipt-pairing', payload);
     // A slow answer can arrive after the customer has cancelled this code or asked for another.
@@ -513,7 +514,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       throw error;
     });
-    if (!result || !wanted() || !isCurrent(revision)) return false;
+    if (!result || !wanted() || !isCurrent(revision)) return null;
     ++pairingRevision.current; pairingOpenUntil.current = performance.now() + pairingLifetimeMs;
     setPairing(result.pairing);
     // A committed receipt must still be fetched even after its reference expires.
@@ -521,7 +522,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setPairingState(terminal ? result.pairing.status! : 'pending');
     setReferencePending(!terminal);
     if (terminal) finishReference(id);
-    return !terminal;
+    return terminal ? 'closed' : 'waiting';
   }
   /** Gives up an unpaid code for another bundle. False when an agent has already been paid for it. */
   async function releaseCode(id: string, saved: string, revision: number) {
@@ -545,6 +546,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function pair() {
     if (busy || (!codeKept && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !bundleId))) return;
     const revision = generation.current; setBusy(true); setMessage(''); setReceipt(null);
+    // From here on this tap settles the earlier code; a regular check still under way no longer counts.
+    ++pairingRevision.current;
     try {
       const id = await identity(!referencePending);
       let saved = sessionStorage.getItem(`pamofi.operation:customer:${id}:receipt-pairing`);
@@ -565,7 +568,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       // A closed code, with its own price, must not stand in for the one being fetched.
       if (pairingState !== 'pending') { setPairing(null); setPairingState(''); }
       setBundleId(payload.bundleId); setReferencePending(true);
-      await createReference(id, payload, revision);
+      const answer = await createReference(id, payload, revision);
+      // An earlier request can bring back a code that has closed. The tap asks for one that works.
+      if (answer === 'closed' && saved && agentCashPairingAvailable) {
+        setPairing(null); setPairingState(''); setReferencePending(true);
+        await createReference(id, { bundleId: payload.bundleId }, revision);
+      }
     } catch (error) { if (isCurrent(revision)) showProblem(error instanceof ApiError && error.status >= 500 ? codeUnanswered : customerMessage(error, codeUnanswered)); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }

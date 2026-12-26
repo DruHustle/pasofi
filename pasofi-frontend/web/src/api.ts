@@ -45,7 +45,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const version = path.startsWith('/api/v2/') ? 2 : allowanceContractVersion();
   const endpoint = allowanceApiPath(path, version);
   const method = (init?.method ?? 'GET').toUpperCase();
-  const over = notePurchase(path, method);
+  const over = notePurchase(path, method, new Headers(init?.headers).get('Idempotency-Key'));
   let outcome: 'accepted' | 'refused' | 'unknown' = 'unknown';
   const value = await request<T>(endpoint, init, async response => { outcome = 'accepted'; return response.status === 204 ? undefined as T : await response.json(); })
     .catch(error => { if (error instanceof ApiError && error.status < 500) outcome = 'refused'; throw error; })
