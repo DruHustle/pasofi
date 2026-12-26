@@ -443,20 +443,35 @@ test('a slow sign-in host or an older security policy never stops sign-in', asyn
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-for (const signIn of [true, false]) test(`Account on the Wi-Fi portal shows its links to a signed-out visitor ${signIn ? 'under Sign in' : 'when nobody can sign in there'}`, async ({ page }) => {
+test('Account on the Wi-Fi portal shows a signed-out visitor only how to sign in', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await signedOutPortal(page, {}, signIn);
+  await signedOutPortal(page);
   await page.route(signInCheck, route => route.fulfill({ json: {} }));
+  await page.goto(captive + '/connect');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page).toHaveURL(captive + '/#account');
+  const account = page.getByRole('main').locator('.customer-workspace');
+  await expect(account.getByRole('button')).toHaveText(['Sign in', 'Sign up', 'Forgot password?']);
+  await expect(account.getByRole('link')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
+  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+  // The rest is one tap away in the menu and at the foot of every page.
+  await page.locator('.pf-footer').getByRole('link', { name: 'Privacy', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('Account on the Wi-Fi portal still leads somewhere when nobody can sign in there', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedOutPortal(page, {}, false);
   await page.goto(captive + '/connect');
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(captive + '/#account');
   const main = page.getByRole('main'), links = main.getByRole('navigation', { name: 'More from your account' });
   await expect(links.getByRole('listitem')).toHaveText(['Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
-  for (const name of ['Sign in', 'Sign up', 'Forgot password?']) await expect(main.getByRole('button', { name, exact: true })).toHaveCount(signIn ? 1 : 0);
-  if (signIn) expect((await links.boundingBox())!.y).toBeGreaterThan((await main.getByRole('button', { name: 'Forgot password?', exact: true }).boundingBox())!.y);
-  // Nothing on it belongs to an account, and nothing speaks of purchases that are not there.
-  await expect(main.getByRole('button', { name: /^(?:Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
-  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  // Nothing on it belongs to an account.
+  await expect(main.getByRole('button', { name: /^(?:Sign in|Sign up|Forgot password\?|Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
   for (const [name, heading] of [['Help', 'Here to help.'], ['Service terms', 'Service terms'], ['Privacy', 'Privacy information']]) {
     await links.getByRole('link', { name, exact: true }).click();

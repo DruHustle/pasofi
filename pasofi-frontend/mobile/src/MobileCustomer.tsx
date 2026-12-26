@@ -3,6 +3,7 @@ import { mobileApiOrigin, usesNativeCustomerApi } from './api';
 import type { MobileService } from './mobile-service';
 import CustomerAccess, { type CustomerTab } from './CustomerAccess';
 import Handoff from './Handoff';
+import UseRecoveryKey from './UseRecoveryKey';
 import RegistrationLink from './RegistrationLink';
 import OnesaSignIn from './OnesaSignIn';
 import { keepGuestPurchases, leaveGuestPurchases, watchNativeReturn } from './native-oidc-ui';
@@ -17,7 +18,7 @@ const webShortcuts = {
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
-export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, goHome = close, goBundles = close, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; goHome?: () => void; goBundles?: () => void; accountBack?: RefObject<() => boolean> }) {
+export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, recovering = false, goHome = close, goBundles = close, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; recovering?: boolean; goHome?: () => void; goBundles?: () => void; accountBack?: RefObject<() => boolean> }) {
   const [localMessage, setMessage] = useState('');
   // A failed sign-in return can arrive while the app is still starting. It stays
   // until the customer acts, not until the service check that is under way ends.
@@ -34,7 +35,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => { confirmed.current = !!capabilities; }, [capabilities]);
   const message = signInMessage || localMessage || service.message;
   const accountDisabled = !mobileApiOrigin || (!!service.capabilities && !service.qualified);
-  const [screen, setScreen] = useState<'account' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
+  const [screen, setScreen] = useState<'account' | 'handoff' | 'onesa' | 'recover'>('account'), [attempt, setAttempt] = useState(0);
   const [signUp, setSignUp] = useState(false), [openNow, setOpenNow] = useState(false);
   // The customer is back from the sign-in page and the app is opening the account.
   const [signingIn, setSigningIn] = useState(false);
@@ -45,7 +46,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const [bundle, setBundle] = useState(requestedBundleId);
   // A deliberate shared-header entry can revisit the same destination without
   // remounting the account or discarding its selected/saved checkout state.
-  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setBundle(requestedBundleId); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
+  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setBundle(requestedBundleId); setScreen(recovering ? 'recover' : 'account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
   useEffect(() => { if (checkoutEntryVersion) { dropExistingNotice(); setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   useEffect(()=>{
@@ -97,6 +98,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => {
     if (!accountBack) return;
     accountBack.current = () => {
+      if (screen === 'recover') return false; // Back to Help, where it was opened.
       if (screen !== 'account' || accountExists) { dropExistingNotice(); setSignUp(false); setScreen('account'); return true; }
       const previous = visited.current.at(-1);
       if (!previous) return false;
@@ -132,7 +134,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing sign-in…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
+      : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>

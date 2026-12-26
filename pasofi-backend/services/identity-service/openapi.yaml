@@ -110,17 +110,22 @@ paths:
             Recovery configuration and current version. A signed-in account instead reports
             authentication onesa and closure in-app (PasoFi's own login, deleted with
             /v1/onesa/close-account) or onesa-account (closed where the shared login was made).
+            Where the account can have a recovery key, recoveryKey is available, or
+            sign-in-required for a session that was itself opened with the key.
         '401':
           description: No valid session
   /v1/recovery/setup:
     post:
       summary: Create a recovery reference and secret once
-      description: Requires the authenticated session and configured Origin. The secret is displayed once; the response must not be cached.
+      description: >-
+        Requires the authenticated session and configured Origin. An account with a login needs a
+        session opened with its email and password. The secret is displayed once; the response
+        must not be cached.
       responses:
         '201':
           description: Recovery reference and key
         '409':
-          description: Recovery is already configured
+          description: Recovery is already configured, or onesa_sign_in_required
   /v1/recovery/rotate:
     post:
       summary: Rotate a recovery key using the current version
@@ -138,9 +143,9 @@ paths:
                   minimum: 1
       responses:
         '200':
-          description: New key; the previous key is invalidated
+          description: New key; the previous key and every session opened with it are invalidated
         '409':
-          description: Recovery configuration changed concurrently
+          description: Recovery configuration changed concurrently, or onesa_sign_in_required
   /v1/recovery:
     post:
       summary: Restore a session using both the reference and recovery key
@@ -159,9 +164,11 @@ paths:
                   type: string
       responses:
         '200':
-          description: Session restored
+          description: Session restored for 30 days
         '401':
           description: Recovery credentials could not be verified
+        '409':
+          description: onesa_sign_in_required; only its sign-in opens this account
 
   /v1/handoff:
     post:

@@ -491,9 +491,9 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
-  await expect(page.locator('.customer-profile-card').getByText(/^Your purchases are saved in this (app|browser)\.$/, { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
+  await expect(page.getByText(/^If you bought something in this (app|browser), sign up to keep it\.$/)).toBeVisible();
   await expect(page.getByText('guest-must-not-display@example.test', { exact: true })).toHaveCount(0);
-  await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
   await main.getByRole('button', { name: 'Bundles', exact: true }).click();

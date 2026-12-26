@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rememberRegistration, screenChanged, startProductSignIn } from './registration';
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
@@ -14,8 +14,9 @@ import './onesa-customer-sign-in.css';
 // (a guest or signed-out account screen): the entry then holds its place while
 // availability is checked. Other callers keep rendering nothing until it is known.
 // A new account always gets what a guest bought here; nobody has to choose it.
+// `otherwise` is shown in its place on the Wi-Fi portal when nobody can sign in there.
 // `keep` is the reminder after a purchase: it appears only when it can be acted on.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep = false, guest = false, reserve = false, account: accountScreen = false }: { prominent?: boolean; compact?: boolean; keep?: boolean; guest?: boolean; reserve?: boolean; account?: boolean }) {
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep = false, guest = false, reserve = false, account: accountScreen = false, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: boolean; guest?: boolean; reserve?: boolean; account?: boolean; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
@@ -68,7 +69,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   if (pending && !reserve) return null;
   // The captive portal leads with this box. When sign-in is not set up or not
   // reachable there, leave it out: guest purchases and vouchers still work.
-  if (available === false && hotspotPortal) return null;
+  if (available === false && hotspotPortal) return <>{otherwise}</>;
   if (available === false) return <div className="pf-onesa-sign-in pf-onesa-sign-in-unavailable" role="group" aria-label="Customer sign-in">
     <span role="status">Sign-in unavailable</span>
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>

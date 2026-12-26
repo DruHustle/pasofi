@@ -197,7 +197,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.deepEqual((await request('GET','session',undefined,customerCookie)).json(),
       {customerId:customer,guest:false,email:'customer@example.invalid'});
     assert.deepEqual((await request('GET','recovery/status',undefined,customerCookie)).json(),
-      {configured:false,authentication:'onesa',closure:'in-app'});
+      {configured:false,authentication:'onesa',closure:'in-app',recoveryKey:'available'});
     const again = await signIn(own(subject));
     assert.equal(again.json().customerId,customer,'the same login opens the same account');
   });
@@ -306,6 +306,112 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal(staffToken.statusCode,401,staffToken.body);
   });
 
+  await t.test('a signed-in customer can make a recovery key, and it opens only their account', async () => {
+    const status = async cookie => (await request('GET','recovery/status',undefined,cookie)).json();
+    const useKey = saved => request('POST','recovery',{accountReference:saved.accountReference,recoveryKey:saved.recoveryKey});
+    const guest = await newGuest(), login = 'auth0|' + randomBytes(12).toString('hex');
+    // Older apps let a guest make a key. It must never open the account that guest becomes.
+    const guestMade = await request('POST','recovery/setup',undefined,guest.cookie);
+    assert.equal(guestMade.statusCode,201,guestMade.body);
+    process.env.PASOFI_ONESA_DIRECT_SIGNUP = 'true';
+    let member;
+    try {
+      const signedUp = await signIn(own(login),{guest:guest.cookie,signup:true});
+      assert.equal(signedUp.statusCode,200,signedUp.body);
+      assert.equal(signedUp.json().customerId,guest.id);
+      member = cookieOf(signedUp,'demo_session');
+    } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
+    const stale = await useKey(guestMade.json());
+    assert.equal(stale.statusCode,409,stale.body);
+    assert.deepEqual(stale.json(),{error:'onesa_sign_in_required'});
+    assert.equal(stale.cookies.length,0,'a refusal sets no session');
+    assert.deepEqual(await status(member),{configured:false,authentication:'onesa',closure:'in-app',recoveryKey:'available'});
+
+    assert.equal((await request('POST','recovery/setup',undefined,member,{})).statusCode,403,'only PasoFi pages can ask');
+    const made = await request('POST','recovery/setup',undefined,member);
+    assert.equal(made.statusCode,201,made.body);
+    assert.equal(made.headers['cache-control'],'no-store');
+    const first = made.json();
+    assert.match(first.accountReference,/^[A-Za-z0-9_-]{14}$/);
+    assert.match(first.recoveryKey,/^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(first.accountReference,guestMade.json().accountReference);
+    assert.equal((await useKey(guestMade.json())).statusCode,401,'the key from before the account is gone');
+    assert.deepEqual(await status(member),{configured:true,accountReference:first.accountReference,version:1,
+      authentication:'onesa',closure:'in-app',recoveryKey:'available'});
+    assert.equal((await request('POST','recovery/setup',undefined,member)).statusCode,409,'a second key replaces the first only on request');
+    const stored = (await db.query('SELECT * FROM customer_recovery WHERE customer_id=$1',[guest.id])).rows[0];
+    assert.ok(!JSON.stringify(stored).includes(first.recoveryKey),'the key itself is never stored');
+
+    // Another browser opens the account with the key, without the email and password.
+    const opened = await useKey(first);
+    assert.equal(opened.statusCode,200,opened.body);
+    assert.equal(opened.json().customerId,guest.id);
+    const byKey = cookieOf(opened,'demo_session');
+    assert.deepEqual((await request('GET','session',undefined,byKey)).json(),{customerId:guest.id,guest:false},'it is the account, not a guest');
+    assert.deepEqual(await status(byKey),{configured:true,accountReference:first.accountReference,version:1,
+      authentication:'onesa',closure:'in-app',recoveryKey:'sign-in-required'});
+    // Whoever holds only the key cannot take the account over, delete it or pass it on.
+    for (const [path,payload] of [['recovery/rotate',{expectedVersion:1}],['recovery/setup'],['handoff',{}]]) {
+      const refused = await request('POST',path,payload,byKey);
+      assert.equal(refused.statusCode,409,path+' '+refused.body);
+      assert.deepEqual(refused.json(),{error:'onesa_sign_in_required'});
+    }
+    const calls = managementCalls.length;
+    const deletion = await request('POST','onesa/close-account',{confirm:'delete-account'},byKey);
+    assert.ok([401,409].includes(deletion.statusCode),deletion.body);
+    assert.equal(managementCalls.length,calls,'nothing reaches the provider');
+    assert.equal((await db.query('SELECT 1 FROM customer_account_closures WHERE customer_id=$1',[guest.id])).rowCount,0);
+    // The session is not stretched past its 30 days by visiting, unlike a guest's.
+    const until = async () => (await db.query('SELECT expires_at FROM customer_sessions WHERE token_hash=$1',[createHash('sha256').update(byKey.split('=')[1]).digest()])).rows[0].expires_at.getTime();
+    const before = await until();
+    assert.deepEqual((await request('POST','session',undefined,byKey)).json(),{customerId:guest.id});
+    assert.equal(await until(),before);
+
+    // Replacing the key ends the old key and every session opened with it, and nothing else.
+    const replaced = await request('POST','recovery/rotate',{expectedVersion:1},member);
+    assert.equal(replaced.statusCode,200,replaced.body);
+    assert.equal(replaced.json().accountReference,first.accountReference);
+    assert.equal((await useKey(first)).statusCode,401);
+    const ended = await request('GET','session',undefined,byKey);
+    assert.equal(ended.statusCode,401,ended.body);
+    assert.equal(ended.json().error,'onesa_sign_in_required','it does not turn into a new guest');
+    assert.equal((await request('POST','session',undefined,byKey,{origin,'idempotency-key':randomBytes(32).toString('base64url')})).statusCode,401);
+    assert.equal((await request('GET','session',undefined,member)).statusCode,200);
+    assert.equal((await request('POST','recovery/rotate',{expectedVersion:1},member)).statusCode,409,'an old page cannot replace a newer key');
+
+    // Signing out ends the session opened with the key.
+    await rebuild();
+    const second = replaced.json(), later = cookieOf(await useKey(second),'demo_session');
+    assert.equal((await request('GET','session',undefined,later)).statusCode,200);
+    assert.ok([200,204].includes((await request('DELETE','session',undefined,later)).statusCode));
+    assert.equal((await request('GET','session',undefined,later)).statusCode,401);
+
+    // Deleting the account ends the key and every session opened with it.
+    const last = cookieOf(await useKey(second),'demo_session');
+    users.set(login,'pasofi-customers');
+    const closed = await request('POST','onesa/close-account',{confirm:'delete-account'},member);
+    assert.equal(closed.statusCode,200,closed.body);
+    assert.equal((await request('GET','session',undefined,last)).statusCode,401);
+    assert.notEqual((await useKey(second)).statusCode,200,'a deleted account cannot be reopened');
+  });
+
+  await t.test('an account of the shared Onesa login has no recovery key', async () => {
+    await rebuild();
+    const made = await request('POST','recovery/setup',undefined,legacyCookie);
+    assert.equal(made.statusCode,409,made.body);
+    assert.deepEqual(made.json(),{error:'onesa_sign_in_required'});
+    // Not even one written by mistake opens it, nor does a session marked as opened with one.
+    const key = randomBytes(32).toString('base64url'), reference = randomBytes(10).toString('base64url'), token = randomBytes(32).toString('base64url');
+    const sha = value => createHash('sha256').update(value).digest();
+    await db.query('INSERT INTO customer_recovery(customer_id,account_reference,key_hash,member) VALUES($1,$2,$3,true)',[legacyCustomer,reference,sha(key)]);
+    await db.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,recovered) VALUES($1,$2,now()+interval '1 hour',true)",[sha(token),legacyCustomer]);
+    const refused = await request('POST','recovery',{accountReference:reference,recoveryKey:key});
+    assert.equal(refused.statusCode,409,refused.body);
+    assert.equal((await request('GET','session',undefined,'pamofi_demo_session='+token)).statusCode,401);
+    await db.query('DELETE FROM customer_recovery WHERE customer_id=$1',[legacyCustomer]);
+    await db.query('DELETE FROM customer_sessions WHERE customer_id=$1 AND recovered',[legacyCustomer]);
+  });
+
   await t.test('a staff account on PasoFi\'s own login is sent to the staff sign-in', async () => {
     const count = await mappings();
     const sessions = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_sessions')).rows[0].count);
@@ -380,6 +486,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
 
   await t.test('account deletion is refused until it is safe', async () => {
     await rebuild();
+    const earlier = managementCalls.length;
     users.set(subject,'pasofi-customers');
     assert.equal((await request('POST','onesa/close-account',{confirm:'delete-account'},customerCookie,{})).statusCode,403);
     assert.equal((await request('POST','onesa/close-account',{confirm:'yes'},customerCookie)).statusCode,400);
@@ -391,7 +498,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     const down = await request('POST','onesa/close-account',{confirm:'delete-account'},customerCookie);
     assert.equal(down.statusCode,503,down.body);
     managementDown = false;
-    assert.ok(!managementCalls.some(call=>call.startsWith('DELETE')),'nothing was deleted');
+    assert.ok(!managementCalls.slice(earlier).some(call=>call.startsWith('DELETE')),'nothing was deleted');
     assert.equal((await db.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[customer])).rowCount,1);
     assert.equal((await db.query('SELECT 1 FROM customer_account_closures WHERE customer_id=$1',[customer])).rowCount,0);
     assert.equal((await request('GET','session',undefined,customerCookie)).statusCode,200,'the account is untouched');

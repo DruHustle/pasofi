@@ -472,10 +472,10 @@ for (const platform of ['ios', 'android'] as const) {
     expect(await page.evaluate(()=>JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(email);
     // A failed session recheck clears the address until another successful check.
     sessionUnavailable=true;
-    await page.getByRole('button', { name: 'Load account deletion', exact: true }).click();
+    await page.getByRole('button', { name: 'Load more account options', exact: true }).click();
     await expect(profile.locator('.customer-profile-email')).toHaveCount(0);
     sessionUnavailable=false;
-    await page.getByRole('button', { name: 'Load account deletion', exact: true }).click();
+    await page.getByRole('button', { name: 'Load more account options', exact: true }).click();
     await expect(profile.getByText(email, { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(profile.locator('.customer-profile-email')).toHaveCount(0);
@@ -724,7 +724,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await compactOwnedAccount();
     await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
     await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
-    await expect(page.locator('.customer-profile-card').getByText('Your account is available in this app.', { exact: true })).toBeVisible();
+    await expect(page.locator('.customer-profile-card').getByText('Signed in', { exact: true })).toBeVisible();
     await stableHeader();
     await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
@@ -1959,9 +1959,8 @@ test('rapid Account reentry cannot display a late response from an earlier custo
   oldSession.resolve(reply({ customerId, guest: false, email: previousEmail }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Your account is available in this app.', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
   await expect(page.getByText(previousEmail, { exact: true })).toHaveCount(0);
-  await expect(page.locator('.customer-profile-card .customer-profile-email')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(requests.filter(request => request.path === '/api/capabilities')).toHaveLength(serviceReads);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
@@ -2311,7 +2310,7 @@ for (const platform of ['ios', 'android'] as const) {
     expect(disconnect).toHaveLength(1); expect(JSON.parse(disconnect[0].data!)).toEqual({ grantId });
     await expect(page.getByText('Paid invoices', { exact: false })).toHaveCount(0);
     await page.getByRole('button', { name: 'Open Account', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+    await expect(page.locator('.customer-profile-card')).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Sign in', exact: true }).getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
     expect(requests.some(request => request.path.startsWith('/api/customer/invoices'))).toBe(false);
     expect(requests.some(request => /^\/api\/(access|usage|network\/credentials)(\?|$)/.test(request.path))).toBe(false);
@@ -2645,7 +2644,7 @@ for (const [held, holds, screen] of [
     await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
     await expect(app.alreadyExists).toHaveCount(0); await expect(app.signInAnyway).toHaveCount(0);
     await app.account.click();
-    await expect(app.profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+    await expect(app.entry).toBeVisible();
     await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(app.alreadyExists).toBeVisible();
     expect(app.exchanges).toEqual([withClaim('android'), withClaim('android')]);
@@ -2778,7 +2777,7 @@ test('Android Back and every navigation button leave the existing-account screen
     await expect(app.alreadyExists).toBeVisible();
     await expect(app.account).toHaveAttribute('aria-current', 'page');
   };
-  const account = app.profile.getByRole('heading', { name: 'Not signed in', exact: true });
+  const account = app.entry;
   await ask();
   // Back returns to Account, and only the next Back leaves it.
   await page.evaluate(() => (window as any).__pressBack());
@@ -2806,7 +2805,7 @@ test('the My PasoFi button above the existing-account screen opens Account', asy
   await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(app.alreadyExists).toBeVisible();
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-  await expect(app.profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+  await expect(app.entry).toBeVisible();
   await expect(app.alreadyExists).toHaveCount(0);
   expect(app.session).toBe('guest');
 });
@@ -2819,7 +2818,7 @@ test('the app link for a sign-in code, a finished registration or a checkout put
   await page.evaluate(() => (window as any).__returnToHandoff());
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code', exact: true })).toBeVisible(); await gone();
   await page.getByRole('button', { name: 'Close handoff', exact: true }).click();
-  await expect(app.profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible(); await gone();
+  await expect(app.entry).toBeVisible(); await gone();
   await ask();
   await page.evaluate(() => { location.hash = '#checkout'; });
   await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible(); await gone();
@@ -2858,7 +2857,7 @@ test('"Sign in anyway" counts only for that sign-in, not for a later one after c
   await expect(page.getByRole('status').filter({ hasText: 'Sign-in cancelled.' })).toBeVisible();
   expect(app.session).toBe('guest');
   await app.account.click();
-  await expect(app.profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+  await expect(app.entry).toBeVisible();
   await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(app.alreadyExists).toBeVisible();
   await expect(app.signInAnyway).toBeVisible();

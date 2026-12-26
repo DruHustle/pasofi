@@ -8,7 +8,7 @@ import { api, ApiError, usesNativeCustomerApi } from './api';
 import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, guestRenewalDue, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
-import { DeleteAccount } from './AccountClosure';
+import { AccountSafety } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { type ReconnectRequest } from './reconnect';
 import { PolicyNotice } from './Policies';
@@ -1061,13 +1061,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </section>}
 
     {tab === 'recovery' && <>
-      {(owner || loading) && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
+      {/* Only for a signed-in customer. Everyone else sees how to sign in. */}
+      {owner && !guest && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>Your PasoFi account</h3><p>Signed in</p>{sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this app, sign up to keep it.</p></section>}
+      {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this {usesNativeCustomerApi ? 'app' : 'browser'}, sign up to keep it.</p></section>}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>
-        <DeleteAccount verify={identity} onAccountDeleted={accountDeleted} />
+        <AccountSafety verify={identity} onAccountDeleted={accountDeleted} />
       </>}
     </>}
     {tab !== 'access' && tab !== 'recovery' && keepReminder}

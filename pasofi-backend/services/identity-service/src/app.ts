@@ -67,9 +67,9 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   async function sessionGuest(token: string, customerId: string): Promise<boolean | null> {
     const classification = await pool!.query(`SELECT false AS guest FROM customer_onesa_sessions
       WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()
-      UNION ALL SELECT true AS guest FROM customer_sessions s
+      UNION ALL SELECT NOT s.recovered AS guest FROM customer_sessions s
       WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
-       AND NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)
+       AND (s.recovered OR NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id))
       LIMIT 1`, [tokenHash(token), customerId]);
     return classification.rows[0]?.guest ?? null;
   }
@@ -149,6 +149,18 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       return reply.code(204).send();
     } catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
+  // A guest has no login. A signed-in customer may manage a key only where the
+  // account allows one, and only from a session opened with the email and password:
+  // whoever holds the key alone can neither replace it nor make another.
+  async function keyOwner(request: FastifyRequest, customerId: string): Promise<'guest' | 'member' | 'refused'> {
+    const linked = (await pool!.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1', [customerId])).rows[0];
+    if (!linked) return 'guest';
+    return onesaCustomer?.allowsRecoveryKey(linked.issuer) && await signedInWithPassword(request, customerId) ? 'member' : 'refused';
+  }
+  async function signedInWithPassword(request: FastifyRequest, customerId: string) {
+    return !!(await pool!.query('SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()',
+      [tokenHash(request.cookies[cookieName]!), customerId])).rowCount;
+  }
   // Recovery values are displayed once, never logged or sent in URLs.
   app.post('/v1/recovery/setup', { onRequest: customerLimit(10) }, async (request, reply) => {
     reply.header('Cache-Control','no-store');
@@ -156,9 +168,12 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
     try {
       const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
-      if ((await pool.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[id])).rowCount) return reply.code(409).send({error:'onesa_sign_in_required'});
+      const owner=await keyOwner(request,id);if(owner==='refused')return reply.code(409).send({error:'onesa_sign_in_required'});
       const accountReference=randomBytes(10).toString('base64url'), recoveryKey=randomBytes(32).toString('base64url');
-      const row=await pool.query('INSERT INTO customer_recovery(customer_id,account_reference,key_hash) VALUES ($1,$2,$3) ON CONFLICT(customer_id) DO NOTHING RETURNING customer_id',[id,accountReference,tokenHash(recoveryKey)]);
+      // A key from the time before this account had a login is replaced, never reused.
+      const row=await pool.query(`INSERT INTO customer_recovery(customer_id,account_reference,key_hash,member) VALUES ($1,$2,$3,$4)
+        ON CONFLICT(customer_id) DO UPDATE SET account_reference=EXCLUDED.account_reference,key_hash=EXCLUDED.key_hash,member=true,version=1,updated_at=now()
+        WHERE EXCLUDED.member AND NOT customer_recovery.member RETURNING customer_id`,[id,accountReference,tokenHash(recoveryKey),owner==='member']);
       if(!row.rowCount)return reply.code(409).send({error:'recovery_already_set'});
       return reply.code(201).send({accountReference,recoveryKey});
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
@@ -171,10 +186,13 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       // A PasoFi-login account is deleted in the app; an account made with the
       // shared Onesa login is closed where it was made.
       const linked=await pool.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1',[id]);
-      if (linked.rowCount) return {configured:false,authentication:'onesa',
-        closure:onesaCustomer?.closureAvailable && linked.rows[0].issuer===onesaCustomer.realmIssuer?'in-app':'onesa-account'};
-      const result=await pool.query('SELECT account_reference,version FROM customer_recovery WHERE customer_id=$1',[id]);
-      return result.rowCount?{configured:true,accountReference:result.rows[0].account_reference,version:result.rows[0].version}:{configured:false};
+      const result=await pool.query('SELECT account_reference,version FROM customer_recovery WHERE customer_id=$1 AND member=$2',[id,!!linked.rowCount]);
+      const key=result.rowCount?{configured:true,accountReference:result.rows[0].account_reference,version:result.rows[0].version}:{configured:false};
+      if (!linked.rowCount) return key;
+      const issuer=linked.rows[0].issuer;
+      const account={authentication:'onesa',closure:onesaCustomer?.closureAvailable && issuer===onesaCustomer.realmIssuer?'in-app':'onesa-account'};
+      if (!onesaCustomer?.allowsRecoveryKey(issuer)) return {configured:false,...account};
+      return {...key,...account,recoveryKey:await signedInWithPassword(request,id)?'available':'sign-in-required'};
     } catch{return reply.code(503).send({error:'identity_unavailable'});}
   });
   app.post<{Body:{expectedVersion:number}}>('/v1/recovery/rotate', { onRequest: customerLimit(5), schema:{body:{type:'object',required:['expectedVersion'],additionalProperties:false,properties:{expectedVersion:{type:'integer',minimum:1,maximum:2147483646}}}} }, async (request, reply) => {
@@ -183,9 +201,13 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
     try {
       const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
-      if ((await pool.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[id])).rowCount) return reply.code(409).send({error:'onesa_sign_in_required'});
+      const owner=await keyOwner(request,id);if(owner==='refused')return reply.code(409).send({error:'onesa_sign_in_required'});
       const recoveryKey=randomBytes(32).toString('base64url');
-      const result=await pool.query('UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now() WHERE customer_id=$1 AND version=$3 RETURNING account_reference',[id,tokenHash(recoveryKey),request.body.expectedVersion]);
+      // Whoever opened the account with the earlier key is signed out with it.
+      const result=await pool.query(`WITH changed AS (UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now()
+          WHERE customer_id=$1 AND version=$3 AND member=$4 RETURNING customer_id,account_reference),
+        ended AS (UPDATE customer_sessions SET revoked_at=now() WHERE recovered AND revoked_at IS NULL AND customer_id IN (SELECT customer_id FROM changed))
+        SELECT account_reference FROM changed`,[id,tokenHash(recoveryKey),request.body.expectedVersion,owner==='member']);
       if(!result.rowCount)return reply.code(409).send({error:'recovery_changed'});
       return {accountReference:result.rows[0].account_reference,recoveryKey};
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
@@ -206,16 +228,17 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const client=await pool.connect();
       try {
         await client.query('BEGIN');
-        const found=await client.query('SELECT customer_id,key_hash FROM customer_recovery WHERE account_reference=$1 FOR UPDATE',[request.body.accountReference]);
+        const found=await client.query('SELECT customer_id,key_hash,member FROM customer_recovery WHERE account_reference=$1 FOR UPDATE',[request.body.accountReference]);
         const supplied=tokenHash(request.body.recoveryKey), stored=found.rowCount?found.rows[0].key_hash:Buffer.alloc(32);
         if(!timingSafeEqual(supplied,stored) || !found.rowCount){await client.query('ROLLBACK');return reply.code(401).send({error:'invalid_recovery'});}
         const token=randomBytes(32).toString('base64url'), customerId=found.rows[0].customer_id as string;
-        // Once linked to an account, only that sign-in opens this customer. A guest
-        // session would be refused by every later request.
-        if((await client.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[customerId])).rowCount){
+        // An account opens only with a key its signed-in customer made. A guest's key
+        // from before the account had a login does not open it.
+        const linked=(await client.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1',[customerId])).rows[0];
+        if(linked && !(found.rows[0].member && onesaCustomer?.allowsRecoveryKey(linked.issuer))){
           await client.query('ROLLBACK');return reply.code(409).send({error:'onesa_sign_in_required'});
         }
-        await client.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '30 days')",[tokenHash(token),customerId]);
+        await client.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,recovered) VALUES($1,$2,now()+interval '30 days',$3)",[tokenHash(token),customerId,!!linked]);
         await client.query('COMMIT');
         reply.setCookie(cookieName,token,{path:'/',httpOnly:true,secure:!demo,sameSite:'lax',maxAge:30*86400});
         return {customerId};

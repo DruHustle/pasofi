@@ -470,3 +470,15 @@
 .customer-workspace .customer-agent-checkout>p:first-child,.customer-workspace .customer-payment-card>.form-grid:first-child{margin-top:0}
 .customer-workspace .customer-payment-card .summary-tile{padding:14px 16px;gap:4px}
 }
+
+/* The recovery key, for a signed-in customer only. */
+.customer-workspace .customer-recovery-key{max-width:720px;margin:18px 0}
+.customer-workspace .customer-recovery-key h3{margin:0 0 6px;font-size:16px}
+.customer-workspace .customer-recovery-key p{margin:0 0 12px;color:#4d5f58;font-size:13px;line-height:1.6}
+.customer-workspace .customer-recovery-secret{margin:0 0 12px;padding:16px;border:1px solid #d5e7db;border-radius:14px;background:#f4faf6}
+.customer-workspace .customer-recovery-secret dl{margin:0 0 14px}
+.customer-workspace .customer-recovery-secret dt{color:#4d5f58;font-size:12px;font-weight:600}
+.customer-workspace .customer-recovery-secret dd{margin:2px 0 12px;color:#103c35;font:600 15px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all}
+.customer-workspace .customer-recovery-secret>p:last-child{margin:12px 0 0}
+.customer-workspace .customer-opened-with-key{max-width:720px}
+.customer-workspace :is(.customer-recovery-key,.customer-use-recovery-key) p[role="alert"]{color:#a3321f}

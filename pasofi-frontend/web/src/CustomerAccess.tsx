@@ -10,7 +10,7 @@ import { api, apiRead, ApiError, hotspotPortal } from './api';
 import { inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
 import { forgetCashCode } from './purchase-notes';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
-import { DeleteAccount } from './AccountClosure';
+import { AccountSafety } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
@@ -973,6 +973,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     catch { setSafariLink('manual'); }
   }
   const keepReminder = recoveryReminder && owner && guestSession && <OnesaCustomerSignIn keep guest />;
+  const accountLinks = <nav className="customer-account-links" aria-label="More from your account"><ul>
+      {owner && <li><button type="button" onClick={() => selectTab('history')}><CustomerGlyph name="history" /><span>Purchases and receipts</span><CustomerGlyph name="arrow" /></button></li>}
+      {capabilities.vouchers && <li><button type="button" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" /><span>Redeem a voucher</span><CustomerGlyph name="arrow" /></button></li>}
+      <li><a href="#help"><CustomerGlyph name="help" /><span>Help</span><CustomerGlyph name="arrow" /></a></li>
+      <li><a href="#terms"><CustomerGlyph name="document" /><span>Service terms</span><CustomerGlyph name="arrow" /></a></li>
+      <li><a href="#privacy"><CustomerGlyph name="shield" /><span>Privacy</span><CustomerGlyph name="arrow" /></a></li>
+    </ul></nav>;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy || loading} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={back} aria-label={hotspotPortal ? 'Back' : 'Back to bundles'}><CustomerGlyph name="back" /><span>{hotspotPortal ? 'Back' : 'Bundles'}</span></button>}
@@ -991,7 +998,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {safariLink === 'manual' && <label>Copy this link<input readOnly autoComplete="off" value={safariReconnect} onFocus={event => event.target.select()} /></label>}
       <p className="customer-safari-alt">Or open your PasoFi page in Safari and tap Connect.</p>
     </aside>}
-    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} />}
+    {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} otherwise={tab === 'recovery' && accountLinks} />}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
@@ -1005,6 +1012,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </>}
     {catalogueLoaded && bundleId && !product && showPurchaseOptions && <p className="notice" role="status">{checkoutPending || order ? 'This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.' : 'The selected bundle is no longer published. Choose an available bundle before continuing.'}</p>}
     {(checkoutPending || ecocashStep) && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>{ecocashStep ? pendingEcoCashText(ecocashStep.state).title : 'Your checkout is saved'}</strong><small>{ecocashStep ? pendingEcoCashText(ecocashStep.state).detail : 'Check its status before starting another payment.'}</small></span><CustomerGlyph name="arrow" /></button>}
+    {(referencePending || pairingOpen) && !flow && !upgradeRequired && <button className="customer-pending-checkout" onClick={() => { const bundle = codeBundleId || selection; setBundleId(bundle); selectTab('receipt', bundle); }}><CustomerGlyph name="receipt" /><span><strong>Your cash purchase is waiting</strong><small>Show your code to the agent, or cancel it.</small></span><CustomerGlyph name="arrow" /></button>}
     {pendingEcoCash && !order && !checkoutPending && !upgradeRequired && <button className="customer-pending-checkout" disabled={busy} onClick={openPendingEcoCash}><CustomerGlyph name="receipt" /><span><strong>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).title}</strong><small>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).detail}</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && <>
@@ -1096,33 +1104,26 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {checkoutPending && !order && <div className="notice customer-saved-order"><h4>You have an unfinished checkout</h4><p>Check it first. Checking never starts a payment.</p><button className="secondary" disabled={busy} onClick={restoreOrder}>Check saved checkout status</button></div>}
     </section>}
 
-    {tab === 'recovery' && !loading && (owner || hotspotPortal) && <>
-        {/* Standard account order: who you are, then shortcuts, then sign out, then the destructive action set apart. */}
-        {owner && !guestSession && <section className="customer-profile-card" aria-labelledby="customer-profile-heading">
+    {/* Only for a signed-in customer. Everyone else sees how to sign in, and finds the rest in the menus. */}
+    {tab === 'recovery' && !loading && owner && !guestSession && <>
+        {/* Standard account order: who you are, then shortcuts, then sign out, then the recovery key and the destructive action set apart. */}
+        <section className="customer-profile-card" aria-labelledby="customer-profile-heading">
           <span className="customer-profile-avatar"><CustomerGlyph name="user" /></span>
           <div className="customer-profile-identity">
             <h3 id="customer-profile-heading">{memberEmail ? <span className="customer-profile-email">{memberEmail}</span> : 'Your PasoFi account'}</h3>
             <p>Signed in</p>
           </div>
-        </section>}
+        </section>
         {(savedCheckout || savedCashReference) && <div className="purchase-actions">
           {savedCheckout && <button className="text-button" onClick={() => selectTab('purchase')}>Resume checkout</button>}
           {savedCashReference && <button className="text-button" onClick={() => selectTab('receipt', codeBundleId || selection)}>Resume cash purchase</button>}
         </div>}
-        <nav className="customer-account-links" aria-label="More from your account"><ul>
-          {owner && <li><button type="button" onClick={() => selectTab('history')}><CustomerGlyph name="history" /><span>Purchases and receipts</span><CustomerGlyph name="arrow" /></button></li>}
-          {capabilities.vouchers && <li><button type="button" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" /><span>Redeem a voucher</span><CustomerGlyph name="arrow" /></button></li>}
-          <li><a href="#help"><CustomerGlyph name="help" /><span>Help</span><CustomerGlyph name="arrow" /></a></li>
-          <li><a href="#terms"><CustomerGlyph name="document" /><span>Service terms</span><CustomerGlyph name="arrow" /></a></li>
-          <li><a href="#privacy"><CustomerGlyph name="shield" /><span>Privacy</span><CustomerGlyph name="arrow" /></a></li>
-        </ul></nav>
-        {owner && !guestSession && <>
-          <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
-          <DeleteAccount verifySession={identity} onAccountDeleted={result => {
-            invalidateAccount();
-            if (onAccountDeleted) onAccountDeleted(result); else { close(); followOnesaLogout(result); }
-          }} />
-        </>}
+        {accountLinks}
+        <button className="secondary customer-account-signout" disabled={busy} onClick={logout}>Sign out</button>
+        <AccountSafety verifySession={identity} onAccountDeleted={result => {
+          invalidateAccount();
+          if (onAccountDeleted) onAccountDeleted(result); else { close(); followOnesaLogout(result); }
+        }} />
     </>}
     {/* Shown once a guest has a bundle, never before: buying and redeeming stay free of account notices.
         The phone's Wi-Fi sign-in window can drop its cookies when it closes. */}

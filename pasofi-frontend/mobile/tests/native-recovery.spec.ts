@@ -120,7 +120,7 @@ test('a guest session is extended once a day and confirmed before anything else 
   expect(requests[at + 1]).toMatchObject({ method: 'GET', path: '/api/session' });
   expect(requests.slice(0, at).some(request => /^\/api\/(usage|access|orders)/.test(request.path))).toBe(false);
   await page.reload(); await openAccount(page);
-  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a signed-in customer is never sent the guest renewal', async ({ page, appURL }) => {
@@ -132,7 +132,7 @@ test('a signed-in customer is never sent the guest renewal', async ({ page, appU
 test('a failed guest renewal leaves the account open', async ({ page, appURL }) => {
   const requests = await nativeApp(page, ({ path, method }) => path !== '/api/session' ? null : method === 'POST' ? reply({ error: 'unavailable' }, 503) : reply({ customerId, guest: true }));
   await page.goto(appURL); await openAccount(page);
-  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
+  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a renewal that returns another customer never shows the earlier account', async ({ page, appURL }) => {
@@ -144,7 +144,7 @@ test('a renewal that returns another customer never shows the earlier account', 
   });
   await page.goto(appURL); await openAccount(page);
   await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Your purchases are saved in this app.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toHaveCount(0);
 });
 
 const signInReturn = 'com.onesa.pasofi.identity://login/callback?code=used&state=fixture-state';
@@ -802,9 +802,9 @@ test('without an account the app offers sign-in, sign-up and a new password, and
   await page.setViewportSize({ width: 390, height: 844 });
   const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true }) : null);
   await page.goto(appURL); await openAccount(page);
-  const profile = page.locator('.customer-profile-card'), signIn = page.getByRole('region', { name: 'Sign in', exact: true });
-  await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
-  await expect(profile.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
+  const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
+  // The profile, like everything else on Account, is for a signed-in customer.
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
   await expect(signIn.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(signIn.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
@@ -816,6 +816,89 @@ test('without an account the app offers sign-in, sign-up and a new password, and
   await page.screenshot({ path: testInfo.outputPath('account-without-sign-in.png'), fullPage: true });
   expect(sent(requests, 'DELETE', '/api/session')).toHaveLength(0);
   expect(requests.some(request => request.path.startsWith('/api/recovery'))).toBe(false);
+});
+
+test('a signed-in customer creates a recovery key in Account, sees it once and can replace it', async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const reference = 'synthetic-ref1', first = 'a'.repeat(43), second = 'b'.repeat(43);
+  let version = 0;
+  const requests = await nativeApp(page, ({ path }) => {
+    if (path === '/api/recovery/status') return reply({ authentication: 'onesa', closure: 'in-app', recoveryKey: 'available', ...(version ? { configured: true, accountReference: reference, version } : { configured: false }) });
+    if (path === '/api/recovery/setup') { version = 1; return reply({ accountReference: reference, recoveryKey: first }, 201); }
+    if (path === '/api/recovery/rotate') { version++; return reply({ accountReference: reference, recoveryKey: second }); }
+    return null;
+  });
+  await page.goto(appURL); await openAccount(page);
+  const card = page.getByRole('region', { name: 'Keep your access recoverable', exact: true });
+  await expect(card.getByText('Save an account reference and recovery key somewhere private. You need both to restore this account on another phone or in a browser. Never send the key to support or paste it into chat.', { exact: true })).toBeVisible();
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true }), closure = page.getByRole('region', { name: 'Delete your account', exact: true });
+  expect((await signOut.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
+  expect((await card.boundingBox())!.y).toBeLessThan((await closure.boundingBox())!.y);
+  await card.getByRole('button', { name: 'Create recovery key', exact: true }).click();
+  await expect(page.getByTestId('account-reference')).toHaveText(reference);
+  await expect(page.getByTestId('recovery-key')).toHaveText(first);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))).not.toContain(first);
+  await page.screenshot({ path: testInfo.outputPath('recovery-key.png'), fullPage: true });
+  // Leaving the screen forgets the key; only its reference can be read again.
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
+  await expect(card).toContainText(`Its account reference is ${reference}.`);
+  await expect(page.getByText(first)).toHaveCount(0);
+  await card.getByRole('button', { name: 'Replace recovery key', exact: true }).click();
+  expect(sent(requests, 'POST', '/api/recovery/rotate')).toHaveLength(0);
+  await card.getByRole('button', { name: 'Create new key', exact: true }).click();
+  await expect(page.getByTestId('recovery-key')).toHaveText(second);
+  expect(JSON.parse(sent(requests, 'POST', '/api/recovery/rotate')[0].data!)).toEqual({ expectedVersion: 1 });
+});
+
+for (const holds of [false, true]) test(`Help opens the account with a recovery key${holds ? ', after asking a guest who bought something' : ''}`, async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
+  const member = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', reference = 'synthetic-ref1', key = 'a'.repeat(43);
+  let opened = false;
+  const requests = await nativeApp(page, request => {
+    const { path, data } = request;
+    if (path === '/api/recovery') { opened = JSON.parse(data!).recoveryKey === key; return opened ? reply({ customerId: member }) : reply({ error: 'invalid_recovery' }, 401); }
+    if (path === '/api/session') return opened ? reply({ customerId: member, guest: false }) : holds ? reply({ customerId, guest: true }) : reply({ error: 'not_authenticated' }, 401);
+    if (path === '/api/recovery/status') return reply({ authentication: 'onesa', closure: 'in-app', recoveryKey: 'sign-in-required', configured: true, accountReference: reference, version: 1 });
+    if (path.startsWith('/api/customer/invoices')) return reply({ invoices: [] });
+    if (opened) return JSON.parse(JSON.stringify(account(request)).replaceAll(customerId, member)) as Reply;
+    return !opened && !holds && /^\/api\/(usage|access|orders)/.test(path) ? reply({ error: 'not_authenticated' }, 401) : null;
+  });
+  await page.goto(appURL);
+  await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByRole('searchbox').fill('recovery key');
+  await page.getByText('I cannot use my email or password any more. How do I get back into my account?', { exact: true }).click();
+  await page.getByRole('button', { name: 'Use a recovery key', exact: true }).click();
+  const heading = page.getByRole('heading', { name: 'Use a recovery key', exact: true }), open = page.getByRole('button', { name: 'Open my account', exact: true });
+  await expect(heading).toBeFocused();
+  // Android Back returns to the answer it was opened from.
+  await page.evaluate(() => (window as any).pressBack());
+  await expect(heading).toHaveCount(0);
+  await expect(page.getByRole('searchbox')).toBeVisible();
+  await page.getByRole('searchbox').fill('recovery key');
+  await page.getByText('I cannot use my email or password any more. How do I get back into my account?', { exact: true }).click();
+  await page.getByRole('button', { name: 'Use a recovery key', exact: true }).click();
+  await page.getByLabel('Account reference').fill(reference);
+  await page.getByLabel('Recovery key', { exact: true }).fill('c'.repeat(43));
+  await page.screenshot({ path: testInfo.outputPath('use-recovery-key.png') });
+  await open.click();
+  if (holds) {
+    await expect(page.getByRole('alert')).toContainText('If you open another account, you can no longer reach that purchase.');
+    expect(sent(requests, 'POST', '/api/recovery')).toHaveLength(0);
+    await page.getByRole('button', { name: 'Open the account anyway', exact: true }).click();
+  }
+  await expect(page.getByRole('alert')).toHaveText('The reference and key do not match. Check both and try again.');
+  await page.getByLabel('Recovery key', { exact: true }).fill(key);
+  await open.click();
+  if (holds) await page.getByRole('button', { name: 'Open the account anyway', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your PasoFi account', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(page.getByText('You opened this account with your recovery key.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Keep your access recoverable', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Delete your account', exact: true })).toHaveCount(0);
+  expect(JSON.parse(sent(requests, 'POST', '/api/recovery').at(-1)!.data!)).toEqual({ accountReference: reference, recoveryKey: key });
+  expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))).not.toContain(key);
 });
 
 test('a sign-out that could not finish stays on Account and can be repeated', async ({ page, appURL }) => {
@@ -906,7 +989,7 @@ test('a guest whose session has ended can redeem a voucher on the same screen an
   await expect(signUp.getByRole('status')).toHaveText('The sign-up page could not be opened.');
   await expect(signUp.getByRole('button', { name: 'Sign up', exact: true })).toBeEnabled();
   await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
-  await expect(page.locator('.customer-profile-card').getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
 });
