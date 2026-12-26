@@ -1,9 +1,12 @@
 import {useEffect,useRef,useState} from 'react';
 import {Capacitor,registerPlugin} from '@capacitor/core';
+import type {Wallet} from './PaymentChoices';
 
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
-export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
+export type StripeCheckoutProps={payment:StripePayment;
+ // The wallet the customer chose, if any. The payment sheet always takes cards too.
+ wallet:Wallet|null;owner:string;amount:string;disabled:boolean;
  verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
  // The payment may have gone through although its reply was lost.
  onUncertain:()=>void;
@@ -14,7 +17,7 @@ const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{appl
  present:(options:Omit<StripePayment,'provider'>)=>Promise<{status:'completed'|'cancelled'|'failed'}>}>('PasoFiStripe');
 
 const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
+export default function StripeCheckout({payment,wallet,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
  const opened=useRef(false),mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [wallets,setWallets]=useState({applePay:false,googlePay:false});
@@ -29,10 +32,12 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
   }
   return()=>{current=false;mounted.current=false;};
  },[payment.clientSecret,payment.publishableKey,payment.testMode,payment.merchantCountryCode,payment.merchantDisplayName,payment.applePayMerchantId,payment.googlePay,owner]);
+ const walletMissing=ready&&wallet!==null&&!(wallet==='apple'?wallets.applePay:wallets.googlePay);
  useEffect(()=>{onReady(ready);return()=>onReady(false);},[ready]);
  // The customer has just chosen to pay. Open the payment sheet once without asking
- // again; nothing is charged until they confirm in the sheet itself.
- useEffect(()=>{if(!ready||disabled||opened.current)return;opened.current=true;void pay();},[ready,disabled]);
+ // again; nothing is charged until they confirm in the sheet itself. When the wallet
+ // they chose cannot open here, they are told first and decide to pay by card.
+ useEffect(()=>{if(!ready||disabled||walletMissing||opened.current)return;opened.current=true;void pay();},[ready,disabled,walletMissing]);
  async function pay(){
   if(operation.current||busy||disabled||!ready)return;
   let sent=false;const revision=generation.current,token={};operation.current=token;
@@ -53,6 +58,7 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
   <h4>Pay securely</h4>
   {payment.testMode&&<p role="status">Stripe test payment · no real money is collected.</p>}
   {ready&&(wallets.applePay||wallets.googlePay)&&<p>{[wallets.applePay&&'Apple Pay',wallets.googlePay&&'Google Pay','card'].filter(Boolean).join(' or ')}</p>}
+  {walletMissing&&<p role="status">{wallet==='apple'?'Apple Pay':'Google Pay'} is not ready on this device. You can pay by card here.</p>}
   <button className="primary" disabled={busy||disabled||!ready} onClick={pay}>{busy?'Confirming payment…':`Pay ${amount}`}</button>
   {message&&<p role="status">{message}</p>}
  </section>;

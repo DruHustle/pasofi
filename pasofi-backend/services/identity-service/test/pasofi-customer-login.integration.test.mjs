@@ -253,7 +253,11 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
       {email:'done@example.invalid',user_id:'auth0|'+randomBytes(12).toString('hex'),connection:'pasofi-customers',verified:true},
       {email:'staff@example.invalid',user_id:'auth0|'+randomBytes(12).toString('hex'),connection:'Username-Password-Authentication',verified:false});
     const ask = (email,headers) => request('POST','onesa/verification-email',{email},undefined,headers);
-    const settled = () => new Promise(resolve=>setTimeout(resolve,50));
+    // The email follows the answer in the background, so wait for it, then a little longer for one too many.
+    const settled = async () => {
+      for (const end=Date.now()+5000; !verificationJobs.length && Date.now()<end;) await new Promise(resolve=>setTimeout(resolve,20));
+      await new Promise(resolve=>setTimeout(resolve,150));
+    };
     // Every address gets the same answer: it never tells whether an account exists.
     for (const email of [' Waiting@Example.invalid ','done@example.invalid','staff@example.invalid','nobody@example.invalid']) {
       const asked = await ask(email);

@@ -275,6 +275,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setAccess(previous => previous.map(item => withUsage(item, snapshot)));
   }
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
+  const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.connected === true}` : null;
   useEffect(() => { if (usage.upgradeRequired) setUpgradeRequired(true); }, [usage.upgradeRequired]);
   function remember(session: CustomerSession, profile: number) {
     ownerRef.current = session.customerId;
@@ -948,7 +949,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         <button className="secondary" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" />Redeem a voucher</button>
       </div>}
       {(owner || access.length > 0) && <div className="customer-overview-grid">{connectionPanel}{bundleList()}</div>}
-      {owner && <CustomerActivity owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)} />}
+      {owner && <CustomerActivity connection={connectionKey} owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)} />}
       {signedOutHere && <button className="text-button customer-browse-link" onClick={buyData}>Browse bundles<CustomerGlyph name="arrow" /></button>}
     </>}
 

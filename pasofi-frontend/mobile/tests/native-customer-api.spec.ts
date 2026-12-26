@@ -711,10 +711,10 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await expect(page.locator('.customer-profile-card').getByText('Your account is available in this app.', { exact: true })).toBeVisible();
     await stableHeader();
     await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
     await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
     await header.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
     await header.getByRole('button', { name: 'Help', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
     await stableHeader();
@@ -1402,12 +1402,16 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     await nativeBridge(page, request => {
       requests.push(request);
       if (request.path === '/api/capabilities') return reply({ ...openCatalogueCapabilities, staffSales: true, invoices: true });
+      if (request.path === '/api/session') return reply({ customerId, guest: true });
       if (request.path.startsWith('/api/usage?view=activity')) return reply({ customerId, asOf: new Date().toISOString(), scope: 'session', availability, session: availability === 'current' ? activitySession() : null });
       return headerJourneyReply(request);
     });
+    // This guest was already extended today, so opening the screen only reads.
+    await page.addInitScript(key => localStorage.setItem(key, String(Date.now())), 'pamofi.guestSessionRenewedAt');
     await page.goto(configuredBaseURL);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-    await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your bundles are under Usage. Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
     // Purchases asks only whether this session may see them. The balance is read under Usage.
     expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);

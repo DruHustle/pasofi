@@ -49,7 +49,7 @@ async function mock(page: Page, handle?: (route: Route, path: string, method: st
     return reply({ error: 'unexpected_request' }, 500);
   });
 }
-async function open(page: Page, origin: string) { await page.goto(origin); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click(); }
+async function open(page: Page, origin: string) { await page.goto(origin); await page.getByRole('button', { name: 'Check usage', exact: true }).click(); }
 // Reach online checkout the way a customer does: Bundles, Choose, then Online payment when both ways to pay are offered.
 async function openCheckout(page: Page, origin: string) {
   await page.goto(origin);
@@ -173,7 +173,7 @@ for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
   });
 }
 
-for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled','failed']){
+for(const platform of ['ios','android'])for(const outcome of ['completed','cancelled','failed','wallet missing']){
   test(`${platform} payment sheet ${outcome} preserves server-only fulfillment and memory-only client secret`,async({page,configuredBaseURL})=>{
     const siteId='dddddddd-dddd-4ddd-8ddd-dddddddddddd',orderId='ffffffff-ffff-4fff-8fff-ffffffffffff';
     const order={id:orderId,bundle_id:'flex',price_minor:100,currency:'USD',status:'awaiting_payment',quote_expires_at:new Date(Date.now()+900000).toISOString()};
@@ -198,14 +198,14 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
           }
           if(plugin!=='PasoFiStripe')throw Error('unexpected native plugin');
           runtime.paymentBridgeCalls.push({method,keys:Object.keys(options).sort()});
-          if(method==='availability')return {applePay:platform==='ios',googlePay:platform==='android'};
+          if(method==='availability')return {applePay:platform==='ios'&&outcome!=='wallet missing',googlePay:platform==='android'&&outcome!=='wallet missing'};
           return new Promise(resolve=>{runtime.finishPaymentSheet=()=>resolve({status:outcome});});
         }};
     },{platform,outcome,apiOrigin});
     await mock(page,async(route,path,method,reply)=>{
       if(path==='/api/capabilities'){await reply({...capabilities,paymentCheckout:true,paymentMode:'sandbox',nativeCustomerApiVersion:1});return true;}
       if(path==='/api/sites'){await reply({sites:[{id:siteId,name:'Synthetic payment site'}]});return true;}
-      if(path==='/api/payments/methods'){await reply({enabled:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}]});return true;}
+      if(path==='/api/payments/methods'){await reply({enabled:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}],...(outcome==='wallet missing'?{cardWallets:{web:false,appleApp:true,googleApp:true}}:{})});return true;}
       if(path==='/api/orders'&&method==='POST'){await reply({order});return true;}
       if(path===`/api/orders/${orderId}/checkout`){checkoutCalls++;expect(route.request().postDataJSON()).toEqual({siteId,methodCode:'STRIPE_CARD'});await reply({attemptId:orderId,state:'pending',simulation:true,redirectUrl:null,stripe:{provider:'stripe',clientSecret,publishableKey:['pk','test','SYNTHETIC'].join('_'),testMode:true,merchantCountryCode:'GB',merchantDisplayName:'PasoFi',applePayMerchantId:'merchant.invalid.synthetic',googlePay:true}});return true;}
       if(path===`/api/orders/${orderId}/status`){verifiedStatusCalls++;await reply({order,attempts:[{id:orderId,state:'pending'}],entitlementId:null,entitlementRevokedAt:null,fulfillmentState:'unconfirmed',simulation:true});return true;}
@@ -213,6 +213,18 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     });
     await openCheckout(page,configuredBaseURL);
     const statusReadsBeforeSheet=verifiedStatusCalls;
+    if(outcome==='wallet missing'){
+      // The phone has no wallet ready. The customer is told, and only their own tap opens the card sheet.
+      const wallet=platform==='ios'?'Apple Pay':'Google Pay';
+      await page.getByRole('radio',{name:wallet,exact:true}).check();
+      await page.getByRole('button',{name:/^Continue to pay/}).click();
+      await expect(page.getByText(`${wallet} is not ready on this device. You can pay by card here.`,{exact:true})).toBeVisible();
+      const presented=()=>page.evaluate(()=>(window as any).paymentBridgeCalls.filter((call:{method:string})=>call.method==='present').length);
+      expect(await presented()).toBe(0);
+      await page.getByRole('button',{name:'Pay $1.00',exact:true}).click();
+      await expect.poll(presented).toBe(1);
+      return;
+    }
     // One tap: the payment sheet opens by itself, with no second Pay or Continue button to choose from.
     await page.getByRole('button',{ name: /^Continue to pay/ }).click();
     await expect(page.getByText(platform === 'ios' ? 'Apple Pay or card' : 'Google Pay or card', { exact: true })).toBeVisible();
@@ -707,7 +719,7 @@ for (const transition of ['page reload', 'workspace remount'] as const) {
     await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
     if (transition === 'page reload') await page.reload();
     else await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
-    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await page.getByRole('button', { name: 'Check usage', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Where are you?' })).toHaveValue(recoveryNasId);
     const retry = page.getByRole('button', { name: 'Retry connection', exact: true }); await expect(retry).toBeEnabled(); await retry.click();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
@@ -760,7 +772,7 @@ for (const change of ['removed router', 'changed site', 'paused network'] as con
     if (change === 'removed router') state.points = state.points.filter(point => point.nasId !== recoveryNasId);
     if (change === 'changed site') state.points = state.points.map(point => point.nasId === recoveryNasId ? { ...point, siteId: '99999999-9999-4999-8999-999999999999' } : point);
     if (change === 'paused network') state.networkEnabled = false;
-    await page.reload(); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await page.reload(); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
@@ -794,7 +806,7 @@ test('mobile hotspot preparation handles unavailable tab storage without issuing
   await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
   expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
-  await page.reload(); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await page.reload(); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
   expect(state.requests).toHaveLength(2);

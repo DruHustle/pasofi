@@ -53,7 +53,7 @@ test('member Activity pages authorized connection history and removes account da
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Purchases', exact: true }).click();
-  await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your bundles are under Usage. Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -70,7 +70,7 @@ test('Activity refuses a legacy allowance response and retries without exposing 
   await expect(page.getByText('4.000 GB', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   ready = true; await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(page.getByText('Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your bundles are under Usage. Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
   expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);

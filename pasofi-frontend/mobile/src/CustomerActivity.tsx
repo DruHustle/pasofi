@@ -47,7 +47,7 @@ function validActivity(value: unknown, offset: number): value is Activity {
  * Recorded connections, shown under Usage. With `gate`, the Purchases screen uses the
  * same check only to decide whether this session may see the account's history.
  */
-export default function CustomerActivity({ gate = false, owner, verify, invalid, children, onUpgradeRequired }: { gate?: boolean; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
+export default function CustomerActivity({ gate = false, connection = null, owner, verify, invalid, children, onUpgradeRequired }: { gate?: boolean; connection?: string | null; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null), [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
@@ -85,13 +85,20 @@ export default function CustomerActivity({ gate = false, owner, verify, invalid,
     if (owner) void load();
     return () => { ++sequence.current; controller.current?.abort(); };
   }, [owner]);
+  // The live balance shares this screen, so a new connection or a disconnect reads the record again.
+  const known = useRef<{ owner: string | null; connection: string } | null>(null);
+  useEffect(() => {
+    if (connection === null) return;
+    if (owner && known.current?.owner === owner && known.current.connection !== connection) void load();
+    known.current = { owner, connection };
+  }, [owner, connection]);
   const visible = activity?.customerId === owner ? activity : null;
   const sessions = visible?.scope === 'account' ? visible.sessions : visible?.session ? [visible.session] : [];
   if (gate) return <>
     {owner && (upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p>
       : loading ? <p role="status">Loading your purchases…</p>
       : failed ? <div className="notice" role="status"><p>Your purchases could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Try again</button></div>
-      : visible?.scope === 'session' && <p className="notice" role="status">Sign in to see your purchases and receipts here.</p>)}
+      : visible?.scope === 'session' && <p className="notice" role="status">Your bundles are under Usage. Sign in to see your purchases and receipts here.</p>)}
     {visible?.scope === 'account' && children}
   </>;
   // Signed out there is no activity to show; the page offers sign-in instead of an empty card.
