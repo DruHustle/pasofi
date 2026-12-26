@@ -25,7 +25,7 @@ for (const mode of ['paused', 'card_available'] as const) {
         paymentCheckout: mode === 'card_available', paymentMode: mode === 'card_available' ? 'sandbox' : 'disabled' });
       if (path === '/api/bundles') return json(route, { products: [product], candidate: false });
       if (path === '/api/sites') return json(route, { sites: [{ id: siteId, name: 'Kuwadzana' }], purchaseContext: purchaseContext([{ id: siteId, name: 'Kuwadzana' }]) });
-      if (path === '/api/payments/methods') return json(route, { methods: [{code: 'STRIPE_CARD', name: 'Card',currency: 'USD', minMinor: 50,maxMinor: 50000}] });
+      if (path === '/api/payments/methods') return json(route, { enabled: true, methods: [{code: 'STRIPE_CARD', name: 'Card',currency: 'USD', minMinor: 50,maxMinor: 50000}] });
       if (path === '/api/help') return json(route, { articles: [] });
       if (['/api/session', '/api/access', '/api/usage', '/api/orders'].includes(path))
         return json(route, { error: 'not_authenticated' }, 401);
@@ -33,9 +33,11 @@ for (const mode of ['paused', 'card_available'] as const) {
     });
     await page.goto('/#checkout');
     if (mode === 'card_available') {
-      // A working card checkout is not crowded by a payment option customers cannot use yet.
-      await expect(page.getByLabel('Payment method')).toBeVisible();
-      await expect(page.getByLabel('Payment method')).not.toContainText('EcoCash');
+      // EcoCash is announced in one line; it cannot be chosen before it is live.
+      const payment = page.getByRole('group', { name: 'Payment method', exact: true });
+      await expect(payment.getByRole('radio')).toHaveCount(1);
+      await expect(payment.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
+      await expect(payment.getByText('Coming soon', { exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Two ways to pay with EcoCash' })).toHaveCount(0);
       expect(mutations).toEqual([]);
       return;

@@ -7,7 +7,7 @@ import {requestPaymentReconciliation} from './reconciliation-jobs.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const intentId=/^pi_[A-Za-z0-9]{8,128}$/;
 export type StripeConfiguration={secretKey:string;publishableKey:string;webhookSecret:string;accountId:string;
- country:string;live:boolean;siteIds:Set<string>;minimumUsdMinor:number;applePayMerchantId:string|null;googlePay:boolean};
+ country:string;live:boolean;siteIds:Set<string>;minimumUsdMinor:number;applePayMerchantId:string|null;googlePay:boolean;webWallets?:boolean};
 export type StripePresentation={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:'PasoFi';applePayMerchantId:string|null;googlePay:boolean};
 export function stripeMethod(config:Pick<StripeConfiguration,'minimumUsdMinor'>){
@@ -42,7 +42,7 @@ export function stripeConfiguration(demo:boolean):StripeConfiguration|null {
  const apple=env.STRIPE_APPLE_PAY_ENABLED==='true',merchant=env.STRIPE_APPLE_PAY_MERCHANT_ID??'';
  if(apple&&!/^merchant\.[A-Za-z0-9.-]{3,180}$/.test(merchant))return null;
  return {secretKey,publishableKey,webhookSecret,accountId,country,live,siteIds:new Set(sites),minimumUsdMinor:live?Math.max(100,minimumUsdMinor):minimumUsdMinor,
-  applePayMerchantId:apple?merchant:null,googlePay:env.STRIPE_GOOGLE_PAY_ENABLED==='true'};
+  applePayMerchantId:apple?merchant:null,googlePay:env.STRIPE_GOOGLE_PAY_ENABLED==='true',webWallets:env.STRIPE_WEB_WALLETS_ENABLED==='true'};
 }
 
 function metadata(terms:PaymentTerms|PaymentInput) {

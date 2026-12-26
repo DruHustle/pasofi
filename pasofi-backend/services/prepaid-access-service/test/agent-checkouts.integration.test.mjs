@@ -128,7 +128,7 @@ function minimumRejection(){return new Response(JSON.stringify({error:{type:'inv
 test('merchant USD minimum excludes Mini from customer and agent digital checkout while preserving its cash sale',{skip:!database},async()=>{
  const f=await fixture({stock:1,priceMinor:50,minimumUsdMinor:100});try{
   const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
-  assert.deepEqual(methods.methods,[]);
+  assert.deepEqual(methods.methods,[]);assert.equal(methods.cardWallets,undefined,'no wallet is named without a card method');
   assert.equal(methods.unavailableReason,'amount_below_minimum');assert.equal(methods.minimumMinor,100);assert.equal(methods.currency,'USD');
   process.env.STRIPE_QUALIFIED_SITE_IDS_JSON=JSON.stringify([f.site]);
   const restricted=buildApp(f.stripe.client);f.extraApps.push(restricted);
@@ -152,6 +152,7 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
  const f=await fixture({stock:1,minimumUsdMinor:100});try{
   const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
   assert.equal(methods.methods.length,1);assert.equal(methods.methods[0].minMinor,100);
+  assert.deepEqual(methods.cardWallets,{web:false,appleApp:false,googleApp:false},'each wallet waits for its own setup');
   assert.equal(methods.unavailableReason,null);assert.equal(methods.minimumMinor,undefined);
   const offer=await f.offer(),order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
   f.stripe.succeed(ref);await f.deliver(ref);

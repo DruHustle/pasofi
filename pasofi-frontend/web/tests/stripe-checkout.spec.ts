@@ -133,7 +133,7 @@ test('a changed customer session cannot confirm a previously prepared Stripe pay
 
 test('a wallet is separate from the card and still requires server verification',async({page})=>{
  const f=await fixture(page);
- await expect(page.getByRole('heading',{name:'Pay by card'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Or pay by card'})).toBeVisible();
  await page.getByRole('button',{name:'Apple Pay',exact:true}).click();
  await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
  await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);

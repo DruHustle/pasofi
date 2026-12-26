@@ -123,10 +123,12 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const present=(m:typeof list.items[number])=>({code:m.code,name:m.name,currency:product.currency,minMinor:parseMinorUnits(m.minimumAmount),maxMinor:parseMinorUnits(m.maximumAmount)});
    // Apart from `methods`: apps from before Send Money could neither show the number nor take the code.
    const manualMethods=available.filter(m=>m===ECOCASH_MANUAL_METHOD).map(present);
+   // Which wallets the card method can take, so a customer is only offered one that works.
+   const wallets=stripeAdapter&&available.some(m=>m.code==='STRIPE_CARD')?{web:stripeAdapter.config.webWallets===true,appleApp:stripeAdapter.config.applePayMerchantId!==null,googleApp:stripeAdapter.config.googlePay}:null;
    return {enabled:true,mode:config.mode,simulation:config.mode!=='production',unavailableReason,
     ...(minimumMinor!==undefined?{minimumMinor,currency:product.currency}:{}),...(maximumMinor!==undefined?{maximumMinor,currency:product.currency}:{}),
     methods:available.filter(m=>m!==ECOCASH_MANUAL_METHOD).map(present),
-    ...(manualMethods.length?{manualMethods}:{})};
+    ...(manualMethods.length?{manualMethods}:{}),...(wallets?{cardWallets:wallets}:{})};
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_methods_unavailable'});}
  });
  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/checkout`,{

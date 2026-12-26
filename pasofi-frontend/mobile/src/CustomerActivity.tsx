@@ -43,7 +43,11 @@ function validActivity(value: unknown, offset: number): value is Activity {
       : value.nextOffset === null);
 }
 
-export default function CustomerActivity({ owner, verify, invalid, children, onUpgradeRequired }: { owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
+/**
+ * Recorded connections, shown under Usage. With `gate`, the Purchases screen uses the
+ * same check only to decide whether this session may see the account's history.
+ */
+export default function CustomerActivity({ gate = false, connection = null, owner, verify, invalid, children, onUpgradeRequired }: { gate?: boolean; connection?: string | null; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null), [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
@@ -81,16 +85,30 @@ export default function CustomerActivity({ owner, verify, invalid, children, onU
     if (owner) void load();
     return () => { ++sequence.current; controller.current?.abort(); };
   }, [owner]);
+  // The live balance shares this screen, so a new connection or a disconnect reads the record again.
+  const known = useRef<{ owner: string | null; connection: string } | null>(null);
+  useEffect(() => {
+    if (connection === null) return;
+    if (owner && known.current?.owner === owner && known.current.connection !== connection) void load();
+    known.current = { owner, connection };
+  }, [owner, connection]);
   const visible = activity?.customerId === owner ? activity : null;
   const sessions = visible?.scope === 'account' ? visible.sessions : visible?.session ? [visible.session] : [];
+  if (gate) return <>
+    {owner && (upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p>
+      : loading ? <p role="status">Loading your purchases…</p>
+      : failed ? <div className="notice" role="status"><p>Your purchases could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Try again</button></div>
+      : visible?.scope === 'session' && <p className="notice" role="status">Your bundles are under Usage. Sign in to see your purchases and receipts here.</p>)}
+    {visible?.scope === 'account' && children}
+  </>;
   // Signed out there is no activity to show; the page offers sign-in instead of an empty card.
   return <>
     {owner && <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
-      <div className="customer-activity-heading"><h3 id="activity-heading">{visible?.scope === 'account' ? 'Account usage and connections' : 'Current session usage'}</h3>
+      <div className="customer-activity-heading"><h3 id="activity-heading">{visible?.scope === 'account' ? 'Your connections' : 'Current session usage'}</h3>
         {owner && <button className="text-button" type="button" disabled={loading || upgradeRequired} onClick={() => void load()}>Refresh activity</button>}
       </div>
-      {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Activity could not be loaded. Your history has not been shown.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
-        {visible.scope === 'account' ? <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Total recorded account usage</span></p>
+      {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Your connections could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
+        {visible.scope === 'account' ? <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Used in total</span></p>
           : <p>Guest activity shows only the current authorized hotspot session.</p>}
         {sessions.length ? <ul className="customer-activity-list">{sessions.map(session => <li key={session.grantId}>
           <div><strong>{session.siteName || 'PasoFi hotspot'}</strong><span>{session.connected ? 'Connected at last check' : session.state === 'closed' ? 'Ended' : session.state === 'pending' ? 'Connection pending' : session.state === 'uncertain' ? 'Needs review' : 'Recorded session'}</span></div>

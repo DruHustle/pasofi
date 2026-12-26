@@ -438,7 +438,7 @@ test('Home account shortcuts and connection guidance preserve guest privacy and 
   const state = await fixture(page); await page.goto('/');
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('button', { name: 'Recover an existing account', exact: true })).toBeVisible();
   await page.goto('/'); await expect(page.getByRole('button', { name: 'Vouchers paused', exact: true })).toHaveCount(0);
   await page.goto('/'); await page.locator('.pasofi-home-guide > summary').click();

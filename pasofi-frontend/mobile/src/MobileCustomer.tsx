@@ -48,7 +48,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       setFailedReturns(n=>n+1);setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
-        ? 'You already have a PasoFi account, so the purchases in this app were not added to it. They are still here. To open your account, save the recovery details in Account, sign out of this app, then sign in.'
+        ? 'You already have a PasoFi account, so the purchases in this app were not added to it. They are still here. To open your account, save the recovery details in Account, remove the purchases from this app, then sign in.'
         : 'Sign-in could not finish. Please try again.');})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
@@ -116,8 +116,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>
       <button aria-current={screen === 'account' && (activeTab === 'purchase' || activeTab === 'receipt' || activeTab === 'voucher') ? 'page' : undefined} onClick={goBundles}><span className="mobile-nav-icon"><Icon name="bundles" /></span>Bundles</button>
-      <button aria-current={screen === 'account' && activeTab === 'history' ? 'page' : undefined} onClick={() => navigate('history')}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
-      <button aria-current={screen !== 'account' || activeTab === 'recovery' || activeTab === 'access' || activeTab === 'wifi' ? 'page' : undefined} onClick={() => navigate('recovery')}><span className="mobile-nav-icon"><Icon name="account" /></span>Account</button>
+      <button aria-current={screen === 'account' && (activeTab === 'history' || activeTab === 'access' || activeTab === 'wifi') ? 'page' : undefined} onClick={() => navigate('history')}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
+      <button aria-current={screen !== 'account' || activeTab === 'recovery' ? 'page' : undefined} onClick={() => navigate('recovery')}><span className="mobile-nav-icon"><Icon name="account" /></span>Account</button>
     </nav>
   </div>;
 }

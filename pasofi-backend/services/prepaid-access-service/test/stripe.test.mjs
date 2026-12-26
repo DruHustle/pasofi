@@ -29,6 +29,9 @@ test('Stripe configuration fails closed across environment, key mode, merchant a
   Object.assign(process.env,env);assert.deepEqual(paymentConfiguration(true),{enabled:true,mode:'sandbox'});
   delete process.env.STRIPE_MINIMUM_USD_MINOR;
   assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'0.50','isolated checkout retains the $0.50 test floor');
+  assert.equal(stripeConfiguration(true).webWallets,false,'website wallets wait for the registered domains');
+  process.env.STRIPE_WEB_WALLETS_ENABLED='true';assert.equal(stripeConfiguration(true).webWallets,true);
+  delete process.env.STRIPE_WEB_WALLETS_ENABLED;
   process.env.STRIPE_MINIMUM_USD_MINOR='100';
   assert.equal(stripeMethod(stripeConfiguration(true)).minimumAmount,'1.00','the settlement-currency floor controls method eligibility');
   for(const value of ['', '0', '49', '050', '-100', '1.00', '100.5', '1e2', '100000000', 'invalid']){

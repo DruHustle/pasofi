@@ -26,7 +26,7 @@ async function login(page:Page,user:Person,baseURL:string){
 const newCode=()=>`PP261226.${randomInt(1000,9999)}.P${randomInt(10000,99999)}`;
 async function buy(page:Page,baseURL:string){
  await page.goto(new URL('/#checkout?bundle=flex',baseURL).href);
- await page.getByLabel('Payment method').selectOption('ECOCASH_MANUAL');
+ await page.getByRole('radio', { name: 'EcoCash', exact: true }).check();
  const opened=page.waitForResponse(r=>/^\/api\/orders\/[0-9a-f-]+\/checkout$/.test(new URL(r.url()).pathname));
  await page.getByRole('button',{name:/^Continue to pay/}).click();
  const response=await opened;expect(response.status()).toBe(200);

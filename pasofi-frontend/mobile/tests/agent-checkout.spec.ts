@@ -124,8 +124,8 @@ test('agent offer is read-only on entry, private in the address, and fixes the S
   await openOffer(page, checkoutBaseURL);
   expect(page.url()).not.toContain(code); expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
   await expect(page.getByRole('combobox', { name: 'Purchase site', exact: true })).toHaveCount(0); await expect(page.locator('.purchase-location')).toHaveCount(0); await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
-  await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
-  await expect(page.getByLabel('Payment method').locator('option[value="ECOCASH"]')).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /EcoCash/ })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(code);
   await page.screenshot({ path: info.outputPath('agent-offer.png'), fullPage: true });
   await prepare(page);
@@ -190,7 +190,7 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
 for (const previous of ['agent', 'direct']) test(`a new agent link cannot overwrite an unfinished ${previous} purchase`, async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL);
   if (previous === 'agent') await openOffer(page, checkoutBaseURL);
-  else { await page.goto(checkoutBaseURL + '/#checkout?bundle=flex'); await page.getByLabel('Payment method').selectOption('STRIPE_CARD'); }
+  else { await page.goto(checkoutBaseURL + '/#checkout?bundle=flex'); await page.getByRole('radio', { name: 'Card', exact: true }).check(); }
   await prepare(page); await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
   await page.evaluate(hash => { location.hash = hash; }, link(otherOffer, otherCode));
   await expect(page.getByText('Your earlier purchase is still saved.', { exact: false })).toBeVisible();
@@ -237,7 +237,7 @@ if (!mobile) test('Onesa sign-in receives only the bare checkout return and rest
   expect(f.calls.signIns).toEqual([{ returnTo: '/#checkout' }]);
   f.state.owner = customerId; await page.goto(checkoutBaseURL + '/#checkout');
   await expect(page.getByRole('heading', { name: 'Agent checkout', exact: true })).toBeVisible();
-  await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD');
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
   await prepare(page); await expect.poll(() => f.calls.orders.length).toBe(1);
   expect(f.calls.orders[0].body.agentCheckout).toEqual({ id: offerId, code });
 });
@@ -271,7 +271,7 @@ for (const platform of ['ios', 'android']) test(`${platform} agent checkout uses
     };
   }, { platform, apiOrigin });
   await openOffer(page, checkoutBaseURL);
-  await expect(page.getByLabel('Payment method')).toHaveValue('STRIPE_CARD'); await prepare(page);
+  await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked(); await prepare(page);
   await expect(page.getByText(platform === 'ios' ? 'Apple Pay or card' : 'Google Pay or card', { exact: true })).toBeVisible();
   await expect(page.getByText('Payment cancelled. You can retry the same saved checkout.', { exact: true })).toBeVisible();
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);

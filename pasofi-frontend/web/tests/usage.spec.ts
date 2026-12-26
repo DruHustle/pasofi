@@ -442,7 +442,6 @@ test('an unconfirmed balance is never called confirmed and My WiFi explains why 
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(page.getByText('Balance check delayed · retrying automatically', { exact: true })).toBeVisible();
   await expect(page.getByText('showing the last confirmed balance', { exact: false })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Wi-Fi', exact: true }).click();
   available = true;
   await page.getByRole('button', { name: 'Check connection', exact: true }).click();
   await expect(hint).toHaveCount(0);
@@ -461,7 +460,7 @@ test('My WiFi without a usable bundle leads to bundles instead of a disabled dea
   await expect(page.getByText('You have no data left.', { exact: false })).toBeVisible();
   // The balance card already offers to buy on Usage; only My WiFi needs its own way forward.
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Wi-Fi', exact: true }).click();
+  await page.goto('/#wifi');
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);

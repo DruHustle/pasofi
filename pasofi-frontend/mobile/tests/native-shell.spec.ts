@@ -138,8 +138,8 @@ for (const outcome of ['confirmed', 'withdrawn', 'unreachable'] as const) {
     rechecking = true; await page.clock.setFixedTime(startedAt + 16_000);
     await page.locator('.mobile-header').getByRole('button', { name: 'My PasoFi', exact: true }).click();
     await expect(view).toHaveAttribute('aria-busy', 'true');
-    // The balance stays on screen; nothing beneath it can be activated.
-    await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
+    // The account stays on screen; nothing beneath it can be activated.
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
     await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toHaveCount(0);
     expect(await view.evaluate(element => (element as HTMLElement).inert)).toBe(true);
     expect(await view.locator('button').first().evaluate(button => { button.focus(); return document.activeElement === button; })).toBe(false);
@@ -148,10 +148,10 @@ for (const outcome of ['confirmed', 'withdrawn', 'unreachable'] as const) {
     if (outcome === 'confirmed') {
       await expect(view).toHaveAttribute('aria-busy', 'false');
       expect(await view.evaluate(element => (element as HTMLElement).inert)).toBe(false);
-      await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
+      await expect(page.locator('.customer-profile-card')).toBeVisible();
     } else {
       await expect(view).toHaveCount(0);
-      await expect(page.getByTestId('usage-remaining')).toHaveCount(0);
+      await expect(page.locator('.customer-profile-card')).toHaveCount(0);
       await expect(page.getByText(outcome === 'withdrawn' ? 'Mobile account access is not enabled' : 'choose PasoFi. The sign-in window opens there.', { exact: false }).first()).toBeVisible();
     }
     expect(requests.every(request => request.method === 'GET')).toBe(true);
