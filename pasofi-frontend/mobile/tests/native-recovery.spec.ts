@@ -374,7 +374,10 @@ const chosen = (page: Page) => page.getByRole('combobox', { name: 'Cash bundle' 
 
 for (const platform of ['ios', 'android'] as const) for (const [name, before] of [
   ['is still open', async () => {}],
-  ['has expired', async (_page: Page, desk: ReturnType<typeof cashDesk>) => { desk.codes[0].status = 'expired'; }],
+  ['has expired', async (page: Page, desk: ReturnType<typeof cashDesk>) => {
+    // It runs out after its screen was left, so nothing here has noticed yet.
+    await anyNavigation(page).getByRole('button', { name: 'Bundles', exact: true }).click(); await expect(codeCard(page)).toHaveCount(0); desk.codes[0].status = 'expired';
+  }],
   ['is still open after the app was closed', closedBySystem],
 ] as const) test(`${platform}: the agent’s code is for the bundle just chosen when an earlier code ${name}`, async ({ page, appURL }) => {
   const desk = cashDesk(); await nativeApp(page, desk.respond, { platform });

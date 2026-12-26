@@ -269,8 +269,9 @@ async function cashDesk(page: Page) {
   });
   return desk;
 }
+const bundlesTab = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name: 'Bundles', exact: true });
 async function chooseInCatalogue(page: Page, item: { id: string }) {
-  await page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name: 'Bundles', exact: true }).click();
+  await bundlesTab(page).click();
   if (item.id === day.id) await page.getByRole('tab', { name: 'Unlimited Bundles' }).click();
   await page.locator(`[data-bundle-id="${item.id}"]`).getByRole('button', { name: /^Buy/ }).click();
   await expect(page.getByRole('combobox', { name: 'Cash bundle' }).or(page.locator('.pairing-card')).first()).toBeVisible();
@@ -281,7 +282,10 @@ const chosen = (page: Page) => page.getByRole('combobox', { name: 'Cash bundle' 
 
 for (const [name, before] of [
   ['is still open', async () => {}],
-  ['has expired', async (_page: Page, desk: Awaited<ReturnType<typeof cashDesk>>) => { desk.codes[0].status = 'expired'; }],
+  ['has expired', async (page: Page, desk: Awaited<ReturnType<typeof cashDesk>>) => {
+    // It runs out after its screen was left, so nothing here has noticed yet.
+    await bundlesTab(page).click(); await expect(codeCard(page)).toHaveCount(0); desk.codes[0].status = 'expired';
+  }],
   ['is still open after a reload', async (page: Page) => { await page.reload(); }],
 ] as const) test(`the agent’s code is for the bundle just chosen when an earlier code ${name}`, async ({ page }) => {
   const desk = await cashDesk(page); await page.setViewportSize({ width: 390, height: 800 });
