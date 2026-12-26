@@ -70,7 +70,7 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
         { name: 'PasoFiCustomerApi', methods: ['availability', 'request', 'cancel'].map(promise) },
         { name: 'App', methods: [{ name: 'addListener', rtype: 'callback' }, promise('removeListener'), promise('minimizeApp'), promise('getLaunchUrl')] },
       ],
-      nativeCallback: () => String(++listener),
+      nativeCallback: (_plugin: string, _method: string, options: { eventName?: string } | undefined, callback: () => void) => { if (options?.eventName === 'backButton') runtime.pressBack = callback; return String(++listener); },
       nativePromise: async (plugin: string, method: string, input: Record<string, any>) => {
         if (plugin === 'App') return method === 'getLaunchUrl' && launchUrl ? { url: launchUrl } : undefined;
         if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1 };
@@ -246,6 +246,16 @@ test('a waiting cash code comes back after the app was closed without being stor
   await closedBySystem(page);
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
+  // The person icon opens Account, which says that the code is still waiting, however often it is opened.
+  await closedBySystem(page);
+  for (let visit = 0; visit < 2; visit++) {
+    await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+    const waiting = page.getByRole('button', { name: /^Your cash purchase is waiting/ });
+    await expect(waiting).toBeVisible(); await waiting.click();
+    await expect(page.getByText(pairing.code, { exact: true })).toBeVisible(); await expect(waiting).toHaveCount(0);
+    if (!visit) await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  }
   const created = sent(requests, 'POST', '/api/receipt-pairings');
   expect(created.length).toBeGreaterThanOrEqual(2);
   expect(new Set(created.map(request => request.idempotencyKey)).size).toBe(1); expect(new Set(created.map(request => request.data)).size).toBe(1);
@@ -550,6 +560,42 @@ test('without an account the app offers sign-in and never "Sign out"', async ({ 
   await expect(page.getByRole('button', { name: 'Keep them here', exact: true })).toHaveCount(0);
   offline = false; await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
   await expect.poll(removals).toBe(2);
+});
+
+test('a removal that finishes later does not follow the next purchases on the same screen', async ({ page, appURL }) => {
+  const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', redeemed = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  let owner: string | null = customerId;
+  await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
+  await nativeApp(page, ({ path, method }) => {
+    if (path === '/api/session' && method === 'DELETE') return reply({ error: 'service_unavailable' }, 503);
+    if (path === '/api/session' && method === 'POST') owner = next;
+    if (!owner && /^\/api\/(session|usage|access|recovery)/.test(path)) return reply({ error: 'not_authenticated' }, 401);
+    if (path === '/api/session') return reply({ customerId: owner, guest: true });
+    if (path === '/api/recovery/status') return reply({ customerId: owner, configured: false });
+    if (path === '/api/vouchers/redeem') return reply({ entitlementId: redeemed, replayed: false });
+    if (path.startsWith('/api/usage?view=activity')) return reply({ customerId: owner, asOf: new Date().toISOString(), scope: 'session', availability: 'none', session: null });
+    if (path.startsWith('/api/usage')) return reply(usageSnapshot('0', { customerId: owner! }));
+    if (path.startsWith('/api/access')) return reply({ customerId: owner, entitlements: [], hasMore: false, nextOffset: null });
+    return null;
+  });
+  await page.goto(appURL); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+  const accountNavigation = page.getByRole('navigation', { name: 'Account navigation' });
+  await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
+  await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove purchases…', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove purchases', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Keep them here', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Remove purchases', exact: true })).toBeEnabled();
+  // The phone finishes the removal with its next request. The same screen then redeems a voucher for a new guest.
+  owner = null; await page.evaluate(() => (window as any).pressBack({ canGoBack: true }));
+  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
+  await page.getByRole('button', { name: /^Redeem/ }).last().click();
+  await expect.poll(() => owner).toBe(next);
+  await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Sign in and keep your purchases' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove purchases…', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove purchases', exact: true })).toHaveCount(0);
 });
 
 test('the usage record is read again when the connection on the same screen changes', async ({ page, appURL }) => {

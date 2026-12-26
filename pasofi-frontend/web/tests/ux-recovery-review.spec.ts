@@ -91,7 +91,7 @@ test('paused issuance keeps the current session visible and allows disconnect wi
       expect(route.request().postDataJSON()).toEqual({ grantId }); disconnect = true;
       await json(route, { state: 'disconnect_pending' }, 202); return true;
     }
-    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') return json(route, accountActivity(customerId));
+    if (path === '/api/usage' && new URL(route.request().url()).searchParams.get('view') === 'activity') { await json(route, accountActivity(customerId)); return true; }
     if (path === '/api/usage') {
       const snapshot = usageSnapshot('1000000000');
       snapshot.session = { grantId, entitlementId, siteId, state: 'active', connected: !disconnect, issuedAt: new Date().toISOString(), lastAccountingAt: new Date().toISOString(), deadline: new Date(Date.now() + 60_000).toISOString(), reservedBytes: '5000000000', chargedBytes: '1000000000', reservationOutstandingBytes: '4000000000', disconnectRequested: disconnect, accountingAnomaly: false, accountingStale: false };

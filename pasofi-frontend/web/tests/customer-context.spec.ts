@@ -1,6 +1,6 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { accountActivity, activitySession, fixtureCustomerId as customerId, purchaseContext } from './customer-contract-fixture';
-import { usageSnapshot } from './usage-fixture';
+import { usageEntitlementId, usageSnapshot } from './usage-fixture';
 
 const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic purchase attribution' };
 const secondSite = { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', name: 'Verified connected location' };
@@ -56,6 +56,34 @@ test('member Activity pages authorized connection history and removes account da
   await expect(page.getByText('Your bundles are under Usage. Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
+});
+
+test('a late router report keeps the connection list, and a new session reads it again', async ({ page }) => {
+  const grantId = activitySession().grantId, now = () => new Date().toISOString();
+  let state: 'pending' | 'active' = 'active', connected = true, balances = 0, records = 0;
+  await fixture(page, async (route, path) => {
+    if (path !== '/api/usage') return false;
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('view') !== 'activity') {
+      balances++;
+      await json(route, { ...usageSnapshot('1000000000'), connectivity: connected ? 'recent_accounting' : state === 'pending' ? 'none' : 'stale', session: { grantId: state === 'pending' ? '33333333-3333-4333-8333-333333333333' : grantId, entitlementId: usageEntitlementId, siteId: site.id, state, issuedAt: now(), deadline: new Date(Date.now() + 3600_000).toISOString(),
+        lastAccountingAt: state === 'pending' ? null : now(), reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: !connected, connected } });
+      return true;
+    }
+    records++;
+    const older = url.searchParams.get('offset') === '1';
+    await json(route, { ...accountActivity(customerId), sessions: [{ ...activitySession(), grantId: older ? '22222222-2222-4222-8222-222222222222' : grantId, siteName: older ? 'Earlier owned hotspot' : 'Recent owned hotspot' }], hasMore: !older, nextOffset: older ? null : 1 });
+    return true;
+  });
+  await page.goto('/#history');
+  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('button', { name: 'Show earlier connections', exact: true }).click();
+  await expect(page.locator('.customer-activity-list > li')).toHaveCount(2);
+  const read = records, seen = balances; connected = false;
+  await expect.poll(() => balances, { timeout: 20_000 }).toBeGreaterThan(seen + 1);
+  await expect(page.locator('.customer-activity-list > li')).toHaveCount(2); expect(records).toBe(read);
+  state = 'pending';
+  await expect.poll(() => records, { timeout: 20_000 }).toBeGreaterThan(read);
 });
 
 test('Activity refuses a legacy allowance response and retries without exposing guest lifetime history', async ({ page }) => {
