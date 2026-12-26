@@ -118,7 +118,7 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   const name = account === 'sign-up' ? 'Sign up' : 'Sign in', save = reminder.getByRole('button', { name, exact: true });
   await expect(reminder.getByRole('button')).toHaveText([name]);
   await save.click();
-  await expect(reminder.getByRole('alert')).toHaveText('Sign-in is temporarily unavailable. Please try again.');
+  await expect(reminder.getByRole('alert')).toHaveText(`${account === 'sign-up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
   await save.click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   const kept = { returnTo: '/#usage', claimGuest: true, ...(account === 'sign-up' ? { signup: true } : {}) };

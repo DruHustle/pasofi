@@ -164,7 +164,7 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   // Finishing this sign-in would take the browser away from the new bundle.
   await proceed(page).click();
   await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('Return to PasoFi and sign in again.');
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Return to PasoFi']);
   expect(calls.signedIn).toBe(false);
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();

@@ -414,7 +414,7 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   const before = [await signIns(), await accounts()];
   await submit(page, account);
   await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('Return to PasoFi and sign in again.');
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
   // Refused before the sign-in was used: no account was made, and the guest is still here.
   expect([await signIns(), await accounts()]).toEqual(before);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
