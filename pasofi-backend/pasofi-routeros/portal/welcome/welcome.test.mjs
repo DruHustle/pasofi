@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { buildInstall, buildPages, buildRelease, routerString } from './build-install.mjs';
+import { buildCopy, buildInstall, buildPages, buildRelease, routerString } from './build-install.mjs';
 const read = name => readFile(new URL(name, import.meta.url), 'utf8');
 const statusScript = await read('status.js');
 const dialogOf = page => /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(page)[1];
@@ -290,6 +290,9 @@ test('CLI uses the public site config, writes a private new file and refuses ove
     assert.match(text, /Lawfield Farm/);
     assert.match(text, /dns-name\] != "lawfield\.example\.com"/);
     assert.equal((await stat(output)).mode & 0o777, 0o600);
+    const copy = join(dir, 'welcome-copy.rsc');
+    assert.equal(await readFile(copy, 'utf8'), buildCopy({ source: 'hotspot', target: 'flash/lawfield-welcome' }));
+    assert.equal((await stat(copy)).mode & 0o777, 0o600);
     assert.notEqual(spawnSync(process.execPath, args, { encoding: 'utf8' }).status, 0);
     assert.equal(await readFile(output, 'utf8'), text);
     await writeFile(config, 'not-json-DO_NOT_ECHO');
@@ -297,7 +300,7 @@ test('CLI uses the public site config, writes a private new file and refuses ove
     assert.notEqual(invalid.status, 0);
     assert.match(invalid.stderr, /Invalid site configuration JSON/);
     assert.doesNotMatch(invalid.stderr, /DO_NOT_ECHO/);
-    await assert.rejects(stat(join(dir, 'bad.rsc')), { code: 'ENOENT' });
+    for (const name of ['bad.rsc', 'bad-copy.rsc']) await assert.rejects(stat(join(dir, name)), { code: 'ENOENT' });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -421,19 +424,33 @@ test('iPhone customers see how to turn off Private Relay and how to rejoin after
   }
 });
 
-// RouterOS 7.25.1 crashed a service at K0 three times (28 Nov, 22 and 25 Dec
-// 2026) when one script copied the portal folder and then edited the copy.
-test('a folder copy is always the last command of its script, and a separate script checks it', async () => {
+// Copying a whole portal folder crashes RouterOS 7.25.1's file service and leaves
+// one file out: K0 on 28 Nov, 22 Dec and twice on 25 Dec 2026, and every time on
+// a virtual router with K0's files. Files are copied one at a time, with a pause.
+test('portal files are copied one at a time by their own script, never as a folder', async () => {
   const site = { siteLabel: 'Kuwadzana', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' };
   const { pieces, full } = await buildRelease({ release: '20261221', site });
   assert.equal(full, undefined, 'no form copies and edits in one import');
-  assert.ok(pieces[0].endsWith('\n/file copy $source name=$target\n}\n'));
-  assert.doesNotMatch(pieces[0], /\/file (?:add|set|get)/);
-  for (const piece of pieces.slice(1)) assert.doesNotMatch(piece, /^\s*\/file copy|do=\{ \/file copy/m);
   const single = await buildInstall({ source: 'old-portal', target: 'new-portal', profile: 'https-pilot' });
-  assert.doesNotMatch(single, /^\s*\/file copy|do=\{ \/file copy/m);
-  assert.match(single, /Run this on its own first, then wait a minute: \/file copy old-portal name=new-portal"/);
+  const copy = buildCopy({ source: 'old-portal', target: 'new-portal' });
+  for (const script of [pieces[0], copy]) {
+    // Only files are listed, each copy goes to a full file name, and the router
+    // rests after each one. What is already there is skipped, so a run that was
+    // interrupted can simply be repeated.
+    assert.deepEqual(script.match(/\/file copy[^;]*;/g), ['/file copy $n name=($target . "/" . $rel);']);
+    assert.match(script, /:while \(\$tries > 0 and \$tries < 5\) do=\{ :do \{ \/file copy [^\n]*:set tries 0 \} on-error=\{ :set tries \(\$tries \+ 1\);[^\n]*:delay 3s \} \}\n:if \(\$tries > 0\) do=\{ :error \("Stopped at "/);
+    assert.match(script, /in=\[\/file find where name~\("\^" \. \$prefix\) type!="directory"\]/);
+    assert.match(script, /\(\$have->\$rel\)\] = "nothing"\) do=\{[\s\S]*\/file copy [\s\S]*:set copied \(\$copied \+ 1\); :delay 2s \}\n\}/);
+    assert.ok(script.indexOf('already uses the new folder') < script.indexOf('/file copy'));
+    assert.doesNotMatch(script, /\/file (?:add|set|remove)|profile set/);
+    assert.equal(script.match(/\/file find/g).length, 3);
+  }
+  for (const script of [...pieces.slice(1), single]) assert.doesNotMatch(script, /\/file copy/);
+  assert.match(single, /Run the copy script first; nothing changed/);
   assert.match(single, /A HotSpot profile already uses the target/);
+  for (const names of [{ source: 'a', target: 'a' }, { source: 'a', target: 'a/b' }, { source: 'a', target: '../b' }, { source: 'a', target: 'b"; :error "bad' }, { source: 'a' }]) {
+    assert.throws(() => buildCopy(names));
+  }
   // The check only reads, and runs again before any script that switches.
   assert.doesNotMatch(pieces[1], /\/file (?:add|set)|profile set/);
   for (const script of [pieces[1], pieces.at(-1), single]) {
@@ -471,9 +488,8 @@ test('a release installs over whichever dated folder is live, in small verified 
   const written = pieces.flatMap(piece => [...piece.matchAll(/:local path \(\$target \. "\/([^"]+)"\)/g)].map(match => match[1]));
   assert.deepEqual([...written].sort(), Object.keys(pages).sort());
   for (const [name, contents] of Object.entries(pages)) assert.equal(pieces.filter(piece => piece.includes(writes(contents, name))).length, 1, name);
-  assert.match(pieces[0], /The new folder exists already; nothing changed/);
   for (const piece of pieces.slice(1, -1)) assert.match(piece, /Run part 1 first; nothing changed/);
-  for (const piece of pieces.slice(0, -1)) assert.doesNotMatch(piece, /html-directory=\$target/);
+  for (const piece of pieces.slice(0, -1)) assert.doesNotMatch(piece, /profile set/);
   const last = pieces.at(-1);
   assert.doesNotMatch(last, /:local page /);
   // G0 (32 MB, about 200 files) restarted while the check asked the router once

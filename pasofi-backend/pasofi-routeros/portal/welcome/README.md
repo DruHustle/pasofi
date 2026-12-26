@@ -125,8 +125,9 @@ node build-install.mjs EXISTING_DIRECTORY NEW_DIRECTORY HTTPS_PROFILE OUTPUT.rsc
 node --test welcome.test.mjs
 ```
 
-The installer does not copy the folder. The generator prints the `/file copy`
-command to run first, on its own; wait a minute after it before the import.
+This writes two scripts. Import `OUTPUT-copy.rsc` first: it copies the existing
+folder's files one at a time. Then import `OUTPUT.rsc`, which checks the copy,
+writes the pages and switches the profile.
 
 ### Release installers that find the live folder
 
@@ -149,16 +150,16 @@ or already serves that release. The output directory gets pieces of at most 6 KB
 
 | Piece | What it does |
 | --- | --- |
-| Part 1 (`-copy`) | Copies the live folder. Nothing else, and it refuses an existing folder. |
-| Part 2 (`-check`) | Reads only: every copied file must be present at its full size. It names the first file that is not, with the command to copy it. |
+| Part 1 (`-copy`) | Copies the live folder's files one at a time, with two seconds after each (about a minute for 28 files) and up to four tries. It never overwrites, so running it again copies only what is missing. |
+| Part 2 (`-check`) | Reads only: every file must be present at its full size. It names the first one that is not. |
 | Middle parts | Each writes its pages and reads them back. |
 | Last part (`-switch`) | Checks every page and copied file again, prints the one-line undo and switches the profile. |
 
 Import them in order with `/import file-name=... verbose=no`, one per command:
 
-1. Import part 1 and wait for the prompt. Then wait one more minute and type
-   nothing in that time.
-2. Import part 2. Go on only when it says every file is copied.
+1. Import part 1 and wait for the prompt. Type nothing in that time.
+2. Import part 2. Go on only when it says every file is copied. If it names a
+   missing file, or part 1 stopped early, wait a minute and import part 1 again.
 3. Import each remaining part after the prompt returns.
 
 #### G0's hAP lite (32 MB): do not import the page parts
@@ -186,14 +187,23 @@ under 20% with at least 7.5 MB free.
 5. Switch with one command, `/ip hotspot profile set PROFILE html-directory=NEW-FOLDER`,
    and read it back. The same command with the old folder is the undo.
 
-**Never copy a portal folder and edit it in one script.** RouterOS 7.25.1 returns
-from `/file copy` before the new files are ready. Editing them straight away
-stopped the console and wrote an automatic `supout.rif` ("service malfunction")
-at K0 on 28 November, 22 December and 25 December 2026. The last two also left
-one file uncopied.
-Copies run on their own had no such fault (G0 on 12 December, K0's November
-retry). The earlier all-in-one `-full` installer did both, so it is gone. The
-release notes for 7.25.2 and 7.25.3 list no fix for this.
+**Never run `/file copy` on a whole portal folder.** On RouterOS 7.25.1 it
+crashes the file service: the command returns at once, the last file is missing
+and within half a minute the log shows "service malfunction" with an automatic
+`supout.rif`. The router recovers by itself. K0 (hEX) did this on 28 November,
+22 December and twice on 25 December 2026, the last time with nothing else in
+the script. The release notes for 7.25.2 and 7.25.3 list no fix.
+
+A virtual router (7.25.1, arm64) that holds K0's file names and sizes shows the
+same fault and loses a file on every folder copy. Copying file by file did not
+cause it there. Use one to try any change to these scripts before it goes near a
+site. Part 1 has not run on K0 or G0 in this form yet, so look for a new
+`critical` line in the log after it.
+
+A busy router can also answer "no such item" for a file it has just listed. That
+is harmless, and part 1 tries again. If another part stops with it, import that
+part again. After a power cut, copied files can be short: part 2 names them one
+at a time. Remove the named file and import part 1 again.
 
 The files are new mode-0600 files; existing files are not overwritten.
 

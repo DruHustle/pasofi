@@ -186,7 +186,7 @@ handoff record; it is not a standalone application or a deployment command.
 | --- | --- | --- |
 | `infra/site-link/plan.mjs` | `site-link.public.json` and a new output directory | Fresh dedicated router interface/public key; existing hub, host firewall, listener and source routing integration; this generator is not an incremental repair tool |
 | `infra/radius-production/router-plan.mjs` | `SITE_SLUG SERVER_IP ROUTER_IP PROTECTED_SECRET_FILE NEW_REVIEW.rsc ROUTER_INTERFACE` | Independently generated per-NAS secret, correct source `/32`, actual selected `pasofi-service` or `pamofi-service`; output creates a disabled client |
-| `pasofi-routeros/portal/welcome/build-install.mjs` | `SOURCE_DIRECTORY NEW_DIRECTORY HOTSPOT_PROFILE NEW_REVIEW.rsc welcome-site.json` | Existing selected profile, matching DNS/certificate, source files, a finished folder copy made on its own first (the tool prints the command) and qualified application origin |
+| `pasofi-routeros/portal/welcome/build-install.mjs` | `SOURCE_DIRECTORY NEW_DIRECTORY HOTSPOT_PROFILE NEW_REVIEW.rsc welcome-site.json` | Existing selected profile, matching DNS/certificate, source files, a finished copy of them (import the `-copy.rsc` script the tool writes beside the installer first) and qualified application origin |
 | `infra/production/preflight-router-control.mjs` | Protected runtime registry and per-NAS public CA files | Separate reconciler account, exact private REST endpoint and live disconnect/requery proof |
 
 The paths above are under `pasofi-backend/`. Do not run
