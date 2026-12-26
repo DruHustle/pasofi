@@ -49,7 +49,7 @@ export default function RecoveryKey({ initial, verify }: { initial: KeyStatus; v
   return <section className="workspace-card customer-recovery-key" aria-labelledby="recovery-key-heading" aria-busy={busy}>
     <h3 id="recovery-key-heading" ref={heading} tabIndex={-1}>Keep your access recoverable</h3>
     <p>Save an account reference and recovery key somewhere private. You need both to restore this account in another browser. Never send the key to support or paste it into chat.</p>
-    {status.configured && !saved && <p>You have a recovery key. Its account reference is <strong>{status.accountReference}</strong>.</p>}
+    {status.configured && !saved && <p>You have a recovery key. Its account reference is <strong>{status.accountReference}</strong>. If you did not save it, replace it.</p>}
     {saved && <div className="customer-recovery-secret">
       <p role="status" ref={step} tabIndex={-1}>Save both now. The key will not be shown again.</p>
       <dl><dt>Account reference</dt><dd data-testid="account-reference">{saved.accountReference}</dd><dt>Recovery key</dt><dd data-testid="recovery-key">{saved.recoveryKey}</dd></dl>

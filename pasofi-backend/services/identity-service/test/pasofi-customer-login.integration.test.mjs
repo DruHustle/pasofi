@@ -404,6 +404,18 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal(again.statusCode,200,again.body);
     assert.equal((await request('GET','session',undefined,cookieOf(meanwhile,'demo_session'))).statusCode,401,'the old key leaves no session behind');
 
+    // A database connection lost while a key is replaced fails that request, not the service, and changes nothing.
+    await rebuild();
+    const blocker = await db.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT 1 FROM customer_recovery WHERE customer_id=$1 FOR UPDATE',[guest.id]);
+      const interrupted = request('POST','recovery/rotate',{expectedVersion:3},member); await waiting('UPDATE customer_recovery');
+      await db.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE customer_recovery%'");
+      assert.equal((await interrupted).statusCode,503);
+    } finally { await blocker.query('ROLLBACK'); blocker.release(); }
+    assert.equal((await status(member)).version,3);
+
     // Signing out ends the session opened with the key.
     await rebuild();
     const second = again.json(), later = cookieOf(await useKey(second),'demo_session');

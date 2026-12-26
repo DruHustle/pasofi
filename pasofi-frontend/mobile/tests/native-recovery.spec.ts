@@ -279,6 +279,21 @@ test('a guest finds a waiting cash code in History, while Account only shows how
   await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
 });
 
+test('a guest finds an open payment in History, and Account says nothing about it', async ({ page, appURL }) => {
+  const requests = await nativeApp(page, ({ path, method }) => path === '/api/session' ? reply({ customerId, guest: true })
+    : path === '/api/orders' && method === 'GET' ? reply({ customerId, orders: [order] })
+    : path === `/api/orders/${orderId}/status` ? reply(statusOf([{ state: 'pending', failureCode: null }])) : null);
+  await page.goto(appURL); await openAccount(page);
+  await expect(page.getByRole('region', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect.poll(() => sent(requests, 'GET', `/api/orders/${orderId}/status`).length).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  await expect(page.locator('.feedback')).toHaveCount(0);
+  await expect(page.locator('.customer-pending-checkout')).toHaveCount(0);
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await page.getByRole('button', { name: /^Your checkout is saved/ }).click();
+  await expect(page.getByText('Order ffffffff', { exact: true })).toBeVisible();
+});
+
 test('signing out forgets a waiting cash code, and another customer never receives it', async ({ page, appURL }) => {
   let owner = customerId;
   const requests = await nativeApp(page, ({ path, method }) => {
@@ -858,7 +873,7 @@ test('a signed-in customer creates a recovery key in Account, sees it once and c
   await page.screenshot({ path: testInfo.outputPath('recovery-key.png'), fullPage: true });
   // Leaving the screen forgets the key; only its reference can be read again.
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
-  await expect(card).toContainText(`Its account reference is ${reference}.`);
+  await expect(card).toContainText(`Its account reference is ${reference}. If you did not save it, replace it.`);
   await expect(page.getByText(first)).toHaveCount(0);
   await card.getByRole('button', { name: 'Replace recovery key', exact: true }).click();
   expect(sent(requests, 'POST', '/api/recovery/rotate')).toHaveLength(0);

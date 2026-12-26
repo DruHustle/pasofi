@@ -21,6 +21,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // pg discards the broken idle connection; handling its error keeps the
   // service alive so readiness and later requests can recover. Never log DSNs.
   pool?.on('error', () => console.error('identity: database idle connection lost'));
+  // A connection lost inside a transaction already fails that request; it must not end the service too.
+  pool?.on('connect', client => client.on('error', () => { /* The running query reports it. */ }));
   const demo = process.env.APP_ENV === 'demo' && process.env.NODE_ENV === 'development';
   if (options.staffResetDelivery && (!demo || process.env.PAMOFI_TEST_CONFIRM_ISOLATED !== '1')) throw Error('Injected recovery delivery requires isolated demo tests.');
   const staffResetJobs = new Set<Promise<void>>();

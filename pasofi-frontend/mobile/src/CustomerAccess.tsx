@@ -131,6 +131,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [problem, setProblem] = useState(''), [now, setNow] = useState(Date.now());
   // A message that reports a failure is shown as one, never in the success colour.
   const showProblem = (text: string) => { setProblem(text); setMessage(text); };
+  // Says what is still waiting. A guest's Account shows neither this text nor the button it belongs to.
+  const waitingNote = useRef(''), noteWaiting = (text: string) => waitingNote.current = text;
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [paidNow, setPaidNow] = useState(false), [cardReady, setCardReady] = useState(false);
   const [products, setProducts] = useState<Product[]>([]), [selection, setBundleId] = useState(selectedBundle?.id ?? requestedBundleId ?? ''), [siteId, setSiteId] = useState('');
@@ -334,7 +336,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           // A deliberately opened screen (History, Voucher, Wi-Fi, cash receipt) stays open;
           // its saved-checkout banner leads back. Only the default entry resumes checkout.
           if (initialTab === 'access' || initialTab === 'purchase') selectTab('purchase', draft.bundleId);
-          setMessage('You have an unfinished checkout. Continue it or cancel it before buying something else.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) showProblem(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
+          setMessage(noteWaiting('You have an unfinished checkout. Continue it or cancel it before buying something else.')); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) showProblem(noteWaiting(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.'))); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
         // The app was closed: tab storage is empty, but the service still has an open payment.
         if (!purchaseDetails.current) void recoverUnfinishedOrder(id, revision, initialTab === 'access' || initialTab === 'purchase').catch(() => { /* Checked again before a new checkout starts. */ });
         const reopened = restoreCashReference(id);
@@ -347,7 +349,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             if (draft.siteId || agentCashPairingAvailable) {
               const answer = await createReference(id, draft, revision).catch(error => { if (picked && picked !== draft.bundleId && codeNeverIssued(error)) return null; throw error; });
               if (answer === 'waiting' && reopened && initialTab === 'access' && isCurrent(revision) && !orderRecord.current) { setBundleId(draft.bundleId); selectTab('receipt', draft.bundleId); }
-            } else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+            } else setMessage(noteWaiting('Your cash reference is saved. Try again when private cash pairing is available.'));
           } else {
             finishReference(id);
           }
@@ -564,7 +566,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       const payload = saved ? JSON.parse(JSON.parse(saved).payload) as CashPairingDetails : { bundleId: selection };
       if (!agentCashPairingAvailable && !payload.siteId) {
-        setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+        setMessage(noteWaiting('Your cash reference is saved. Try again when private cash pairing is available.'));
         return;
       }
       // A closed code, with its own price, must not stand in for the one being fetched.
@@ -640,7 +642,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (!value.attempts.length || paymentIsSettled(value)) continue;
       orderRecord.current = value.order; setOrder(value.order); setPayment(value); watchPayment(value.order.id, 'restored'); applyEcoCashManual(value.ecocashManual);
       if (show && messageTab.current === initialTab) selectTab('purchase');
-      setMessage(validEcoCashManual(value.ecocashManual) ? '' : 'Your earlier payment is still open. PasoFi is checking whether it was paid.');
+      setMessage(validEcoCashManual(value.ecocashManual) ? '' : noteWaiting('Your earlier payment is still open. PasoFi is checking whether it was paid.'));
       return true;
     }
     ordersCheckedFor.current = id;
@@ -978,7 +980,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {sectionNavigation}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
-    {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
+    {message && (showWaiting || message !== waitingNote.current) && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
     {!loading && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
     {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>You are not signed in.</p>{authEntry}</div>}

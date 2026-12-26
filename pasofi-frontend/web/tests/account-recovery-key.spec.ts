@@ -76,7 +76,7 @@ for (const width of [320, 390, 1280]) test(`a signed-in customer creates a recov
 
   await card(page).getByRole('button', { name: 'I have saved them', exact: true }).click();
   await expect(page.getByText(firstKey)).toHaveCount(0);
-  await expect(card(page)).toContainText(`You have a recovery key. Its account reference is ${reference}.`);
+  await expect(card(page)).toContainText(`You have a recovery key. Its account reference is ${reference}. If you did not save it, replace it.`);
   await page.reload();
   await expect(card(page).getByRole('button', { name: 'Replace recovery key', exact: true })).toBeVisible();
   await expect(page.getByText(firstKey)).toHaveCount(0);
@@ -231,6 +231,35 @@ for (const field of ['Account reference', 'Recovery key']) test(`what "Copy both
   await page.getByRole('button', { name: 'Open my account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   expect(state.calls.at(-1)).toEqual({ path: '/api/recovery', body: { accountReference: reference, recoveryKey: secondKey } });
+});
+
+test('both values selected by hand on the card are split too', async ({ page }) => {
+  await fixture(page, 'signed-out');
+  await page.goto('/#recover');
+  for (const copied of [`Account reference\n${reference}\nRecovery key\n${firstKey}`, `Account reference ${reference} Recovery key ${firstKey}`]) {
+    await page.getByLabel('Recovery key', { exact: true }).fill(''); await page.getByLabel('Account reference').fill('');
+    await page.evaluate(text => document.execCommand('insertText', false, text), copied);
+    await expect(page.getByLabel('Account reference')).toHaveValue(reference);
+    await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue(firstKey);
+  }
+});
+
+test('closing the form while it is still checking opens nothing', async ({ page }) => {
+  const state = await fixture(page, 'guest', { key: { version: 1, key: firstKey } });
+  let checking = false, go = () => {};
+  const held = new Promise<void>(resolve => { go = resolve; });
+  await page.goto('/#recover');
+  await page.getByLabel('Account reference').fill(reference);
+  await page.getByLabel('Recovery key', { exact: true }).fill(firstKey);
+  await page.route('**/api/usage**', async route => { checking = true; await held; await route.fallback(); });
+  await page.getByRole('button', { name: 'Open my account', exact: true }).click();
+  await expect.poll(() => checking).toBe(true);
+  await page.getByRole('button', { name: 'Close recovery key', exact: true }).click();
+  await expect(page).toHaveURL(/#help$/);
+  const answered = page.waitForResponse('**/api/usage**'); go(); await answered;
+  await page.waitForTimeout(500);
+  expect(state.calls).toEqual([]);
+  expect(state.session).toBe('guest');
 });
 
 test('one copied line goes into its own field', async ({ page }) => {

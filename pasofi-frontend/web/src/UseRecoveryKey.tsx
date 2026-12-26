@@ -14,9 +14,10 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
   useEffect(() => { peekCustomerSession().then(session => { if (mounted.current && session?.guest === false) setSignedIn(now => now ?? 'before'); }).catch(() => { /* Opening the account checks again. */ }); }, []);
   useEffect(() => { if (leaving) question.current?.focus(); }, [leaving]);
   useEffect(() => { if (signedIn) heading.current?.focus(); }, [signedIn]);
-  // "Copy both" copies two labelled lines, and a field joins them: either field takes both parts out of that text.
+  // "Copy both" copies two labelled lines, as does selecting them by hand, and a field joins them:
+  // either field takes both parts out of that text.
   function enter(text: string, set: (value: string) => void) {
-    const reference = /account reference:\s*([A-Za-z0-9_-]{14})/i.exec(text)?.[1], key = /recovery key:\s*([A-Za-z0-9_-]{43})/i.exec(text)?.[1];
+    const reference = /account reference:?\s*([A-Za-z0-9_-]{14})/i.exec(text)?.[1], key = /recovery key:?\s*([A-Za-z0-9_-]{43})/i.exec(text)?.[1];
     if (reference) setReference(reference);
     if (key) setKey(key);
     if (!reference && !key) set(text);
@@ -31,6 +32,7 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
       if (session?.guest === false) { if (mounted.current) setSignedIn('before'); return; }
       // This browser is a guest's only way to what they bought, so opening an account over it needs their yes.
       if (session && !agreed && await guestHoldsPurchases()) { if (mounted.current) setLeaving(true); return; }
+      if (!mounted.current) return; // Closed meanwhile: nothing opens behind the customer's back.
       // A late guest renewal must not replace the opened account's session.
       cancelRenewal();
       const result = await api<{ customerId: string }>('/api/recovery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountReference: reference, recoveryKey: key }) });
