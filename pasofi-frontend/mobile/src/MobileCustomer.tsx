@@ -2,11 +2,10 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { mobileApiOrigin, usesNativeCustomerApi } from './api';
 import type { MobileService } from './mobile-service';
 import CustomerAccess, { type CustomerTab } from './CustomerAccess';
-import Recovery from './Recovery';
 import Handoff from './Handoff';
 import RegistrationLink from './RegistrationLink';
 import OnesaSignIn from './OnesaSignIn';
-import { watchNativeReturn } from './native-oidc-ui';
+import { keepGuestPurchases, leaveGuestPurchases, watchNativeReturn } from './native-oidc-ui';
 import { onSessionChange } from './session';
 import Icon from './Icon';
 import './customer.css';
@@ -23,6 +22,10 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   // A failed sign-in return can arrive while the app is still starting. It stays
   // until the customer acts, not until the service check that is under way ends.
   const [signInMessage, setSignInMessage] = useState(''), [failedReturns, setFailedReturns] = useState(0);
+  // The sign-in belongs to an account that already exists, while this app holds a bundle bought without one.
+  const [accountExists, setAccountExists] = useState(false);
+  // Every way to another screen puts the question away; the purchase stays.
+  const dropExistingNotice = () => { if (accountExists) { setAccountExists(false); setSignInMessage(''); } };
   // A recheck may keep only an account this screen has already shown. Opening
   // the account while one is running waits for its answer.
   const confirmed = useRef(false);
@@ -31,31 +34,37 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => { confirmed.current = !!capabilities; }, [capabilities]);
   const message = signInMessage || localMessage || service.message;
   const accountDisabled = !mobileApiOrigin || (!!service.capabilities && !service.qualified);
-  const [screen, setScreen] = useState<'account' | 'recover' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
-  const [signUp, setSignUp] = useState(false);
+  const [screen, setScreen] = useState<'account' | 'handoff' | 'onesa'>('account'), [attempt, setAttempt] = useState(0);
+  const [signUp, setSignUp] = useState(false), [openNow, setOpenNow] = useState(false);
+  // The customer is back from the sign-in page and the app is opening the account.
+  const [signingIn, setSigningIn] = useState(false);
+  // Choosing Sign in or Sign up opens the sign-in page at once, without a second button.
+  const openSignIn = (create = false) => { setSignUp(create); setOpenNow(true); setScreen('onesa'); };
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
+  // The last bundle the customer chose, here or in the catalogue. A sign-in screen in between keeps it.
+  const [bundle, setBundle] = useState(requestedBundleId);
   // A deliberate shared-header entry can revisit the same destination without
   // remounting the account or discarding its selected/saved checkout state.
-  useEffect(() => { setActiveTab(initialTab); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
-  useEffect(() => { if (checkoutEntryVersion) { setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
+  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setBundle(requestedBundleId); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
+  useEffect(() => { if (checkoutEntryVersion) { dropExistingNotice(); setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   useEffect(()=>{
     let mounted=true;
     const listener=watchNativeReturn(destination=>{
-      if(mounted){setSignInMessage('');setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
+      if(mounted){setSignInMessage('');setAccountExists(false);setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
     },reason=>{if(!mounted)return;
       // Start the sign-in screen afresh, without its earlier "complete sign-in in your browser".
-      setFailedReturns(n=>n+1);setSignInMessage(reason==='staff'
+      setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
-        ? 'You already have a PasoFi account, so the purchases in this app were not added to it. They are still here. To open your account, save the recovery details in Account, remove the purchases from this app, then sign in.'
-        : 'Sign-in could not finish. Please try again.');})
+        ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
+        : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
   },[service.refresh]);
-  useEffect(()=>{if(registrationTab){setActiveTab(registrationTab);setScreen('onesa');}},[registrationTab]);
-  useEffect(() => { if (handoffReturn) setScreen('handoff'); }, [handoffReturn]);
+  useEffect(()=>{if(registrationTab){dropExistingNotice();setActiveTab(registrationTab);setScreen('onesa');}},[registrationTab]);
+  useEffect(() => { if (handoffReturn) { dropExistingNotice(); setScreen('handoff'); } }, [handoffReturn]);
   useEffect(() => {
     service.ensureFresh();
     // The shared loader invalidates its public check on the same boundary.
@@ -63,16 +72,20 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     return onSessionChange(() => { setMessage('Your account changed. Refreshing the current account…'); setAttempt(value => value + 1); });
   }, [service.ensureFresh]);
   useEffect(() => { if (loading || capabilities) setMessage(''); }, [loading, capabilities]);
-  useEffect(() => { if (screen === 'onesa') setSignInMessage(''); }, [screen]);
-  const retryService = () => { setSignInMessage(''); setMessage(''); service.refresh(); };
+  useEffect(() => { if (screen === 'onesa') { setSignInMessage(''); setAccountExists(false); } }, [screen]);
+  const signInAnyway = async () => {
+    try { await leaveGuestPurchases(); setAccountExists(false); setSignInMessage(''); setFailedReturns(value => value + 1); openSignIn(); }
+    catch { setSignInMessage('Sign-in is unavailable right now. Please try again.'); }
+  };
+  const retryService = () => { setSignInMessage(''); setAccountExists(false); setMessage(''); service.refresh(); };
   const webShortcut = shortcut && webShortcuts[shortcut];
   const showShortcutFallback = webShortcut && !loading && !capabilities;
-  const navigate = (destination: CustomerTab) => { service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
+  const navigate = (destination: CustomerTab) => { dropExistingNotice(); service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const webAccountEntry = <div className="purchase-actions"><a className="primary" href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>;
   const authEntry = usesNativeCustomerApi
-    ? <div className="purchase-actions"><button className="primary" onClick={() => { setSignUp(false); setScreen('onesa'); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { setSignUp(true); setScreen('onesa'); }} />.</p></div>
+    ? <div className="mobile-sign-in"><button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { keepGuestPurchases(); openSignIn(true); }} />.</p><button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button></div>
     : webAccountEntry;
-  // Android Back: a sign-in or recovery form, then earlier account screens. A
+  // Android Back: a sign-in form, then earlier account screens. A
   // screen reached again drops everything after it, so Back always gets out.
   const visited = useRef<CustomerTab[]>([]), shownTab = useRef(activeTab);
   useEffect(() => {
@@ -84,7 +97,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => {
     if (!accountBack) return;
     accountBack.current = () => {
-      if (screen !== 'account') { setSignUp(false); setScreen('account'); return true; }
+      if (screen !== 'account' || accountExists) { dropExistingNotice(); setSignUp(false); setScreen('account'); return true; }
       const previous = visited.current.at(-1);
       if (!previous) return false;
       navigate(previous); return true;
@@ -105,13 +118,21 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         <a className="primary" href={`https://pasofi.mobile.onesa.eu/${webShortcut.path}`} target="_blank" rel="noopener noreferrer">{webShortcut.action}</a>
         {!accountDisabled && <button className="secondary" onClick={retryService}>Try again</button>}
       </div>
-    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Mobile account access is not enabled by this deployment yet. You can continue to your PasoFi account on the web.</p>{webAccountEntry}</div></div>
-      : message && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
+    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet. You can open it on the PasoFi website.</p>{webAccountEntry}</div></div>
+      : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}{!loading && !capabilities && webAccountEntry}</div></div>}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
-    {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{screen === 'onesa' ? nativeReturnReady
-      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
-      : <p role="status">Preparing the secure sign-in return…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} close={close} recovered={() => setScreen('recover')} authEntry={authEntry} /> : screen === 'recover' ? <Recovery close={() => setScreen('account')} recovered={() => setScreen('account')} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
+    {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{accountExists ? <section className="workspace" aria-labelledby="existing-account-heading">
+      {/* The only screen: a second sign-in button below it would just lead back here. */}
+      <div className="purchase-head"><h2 id="existing-account-heading">You already have a PasoFi account</h2></div>
+      <p role="status">{message}</p>
+      <div className="mobile-choice">
+        <button className="primary" onClick={() => navigate('access')}>Back to my purchase</button>
+        <button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button>
+      </div>
+    </section> : screen === 'onesa' ? nativeReturnReady
+      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
+      : <p role="status">Preparing sign-in…</p>
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>

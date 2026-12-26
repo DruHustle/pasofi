@@ -108,7 +108,7 @@ test('blocked callback storage presents a readable retry after removing URL cred
   await page.route('**/api/**',route=>{exchanged=true;return route.fulfill({status:503,json:{}});});
   await page.goto('/onesa-callback.html?code=synthetic-code&state=' + 'x'.repeat(43));
   await expect(page).toHaveURL(/\/onesa-callback\.html$/);
-  await expect(page.getByRole('status')).toContainText('Allow site storage');
+  await expect(page.getByRole('status')).toContainText('Allow cookies for PasoFi');
   expect(exchanged).toBe(false);
 });
 

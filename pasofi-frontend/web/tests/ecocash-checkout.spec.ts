@@ -80,7 +80,7 @@ test('An expired account session clears the EcoCash checkout form', async ({ pag
 
   await page.route('**/api/session', route => route.fulfill({ status: 401, json: { error: 'session_required' } }));
   await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   await expect(walletNumber).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toHaveCount(0);
   expect(checkouts.bodies).toHaveLength(1);

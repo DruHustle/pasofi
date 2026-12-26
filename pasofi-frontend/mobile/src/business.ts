@@ -39,7 +39,7 @@ export const localDate = (value: string) => new Date(value).toLocaleString(undef
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.', options: { readOnly?: boolean } = {}) {
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'session_changed') return 'Your account changed. Close My PasoFi and reopen it before continuing.';
-  if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe; account recovery and disconnect remain available.';
+  if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
   if (error.status === 403) return 'This action is not available for your account or assigned site. Refresh your account permissions.';
@@ -55,7 +55,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
     logout_pending: 'Sign-out is waiting for confirmation. Reconnect, then close My PasoFi and reopen it to finish signing out.',
-    session_retry_expired: 'That unfinished account setup has expired. Recover your existing account if you saved recovery details, or choose Start a new customer account again.',
+    session_retry_expired: 'That unfinished account setup has expired. Try again.',
     native_session_storage_unavailable: 'PasoFi could not open private account storage on this device. Close and reopen the app, then retry.',
     native_customer_disabled: 'Account access is paused for this app. Check the service connection again.',
     credential_contract_conflict: 'Your earlier hotspot sign-in was prepared before this update. Keep the original request and wait for its expiry before preparing another connection; do not start a second request.',
@@ -112,7 +112,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
-    session_already_exists: usesNativeCustomerApi ? 'This app already has an account or saved purchases. Sign out or remove them under Account, then enter the code again.' : 'This browser already has an account or saved purchases. Sign out or remove them under Account, then enter the code again.',
+    session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, choose Sign up under Account to keep it.',
     invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',
     ecocash_code_being_checked: 'We are already checking the code you sent for this order.',
     ecocash_payment_closed: 'This order is closed. If you sent money for it, choose the same bundle again and enter your approval code there.',
@@ -137,6 +137,10 @@ export function mutationIntent(owner: string, operation: string, payload: unknow
   const key = crypto.randomUUID();
   sessionStorage.setItem(storage, JSON.stringify({ key, payload: fingerprint }));
   return key;
+}
+/** Whether this request is still the saved one. A newer request may have replaced it since. */
+export function isSavedMutation(owner: string, operation: string, key: string) {
+  try { return (JSON.parse(sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`) ?? 'null') as { key?: string } | null)?.key === key; } catch { return false; }
 }
 export function finishMutation(owner: string, operation: string) { sessionStorage.removeItem(`pamofi.operation:${owner}:${operation}`); }
 export function discardStaffDrafts(preserveStaffId?: string) {

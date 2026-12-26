@@ -314,7 +314,7 @@ test('cash reference keeps the selected terms through a lost response, reload an
   });
   await page.goto('/#bundles'); await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent' }).click();
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
-  await expect(page.getByText('Your cash reference request is saved.', { exact: false })).toBeVisible();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Cash bundle')).toBeDisabled();
   await page.reload();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
@@ -367,7 +367,9 @@ test('a cancelled cash reference cannot overwrite a replacement when its status 
   await create.click();
   await expect.poll(() => !!oldPoll).toBe(true);
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Code cancelled', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  // Nobody can read out a code that no longer works.
+  await expect(page.locator('.pairing-card')).toHaveCount(0); await expect(page.getByText('ABCD234567', { exact: true })).toHaveCount(0);
   await create.click();
   await expect(page.getByText('JKLM234567', { exact: true })).toBeVisible();
   const delivered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(pairingId));

@@ -439,7 +439,12 @@ test('Home account shortcuts and connection guidance preserve guest privacy and 
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('button', { name: 'Recover an existing account', exact: true })).toBeVisible();
+  // A signed-out visitor gets the plain account entries, and nothing about recovery.
+  const account = page.getByRole('main');
+  await expect(account.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(account.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
+  await expect(account.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
   await page.goto('/'); await expect(page.getByRole('button', { name: 'Vouchers paused', exact: true })).toHaveCount(0);
   await page.goto('/'); await page.locator('.pasofi-home-guide > summary').click();
   await expect(page.getByRole('heading', { name: 'Find your hotspot', exact: true })).toBeVisible();
@@ -506,7 +511,7 @@ test('the Account icon leaves a saved checkout and cash reference pending until 
   await page.route(url => url.pathname === '/api/session', route => json(route, { customerId: id, guest: false }));
   await page.goto('/');
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Account & devices', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();

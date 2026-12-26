@@ -1,4 +1,5 @@
 import { requestAccessUrl, staffEntry, startProductSignIn } from './registration';
+import { usePageRestored } from './page-restored';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from './api';
@@ -95,6 +96,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     }, 250);
     return () => { active = false; clearTimeout(timer); };
   }, [password, email, displayName, step]);
+  usePageRestored(() => setBusy(false));
   async function startOnesa(fresh = false) {
     if (busy || !onesaOrigin) return;
     if (location.origin !== onesaOrigin) { location.assign(onesaOrigin + staffEntry); return; }

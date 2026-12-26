@@ -3,10 +3,18 @@ import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { api, ApiError, mobileApiOrigin } from './api';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
+import { guestHoldsPurchases } from './guest-purchases';
+import { leaveGuestKey } from './purchase-notes';
 import { finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
+export async function leaveGuestPurchases() {
+  sessionStorage.setItem(leaveGuestKey, await currentSession());
+}
+export function keepGuestPurchases() {
+  sessionStorage.removeItem(leaveGuestKey);
+}
 
 export function deliverAppleCallback(url: string) {
   appleReturn.dispatchEvent(new CustomEvent<string>('callback', { detail: url }));
@@ -32,7 +40,7 @@ function markReturnHandled(value: string) {
   const state = returnState(value);
   try { if (state) localStorage.setItem(handledKey, state); } catch { /* This page still remembers it. */ }
 }
-export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing') => void) {
+export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing') => void, onWorking: (working: boolean) => void = () => {}) {
   const platform = nativePlatform();
   if (!platform) return () => {};
   let active = true,
@@ -40,6 +48,7 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
   async function finish(value: string) {
     if (!active || completing || !isNativeCallback(value) || !platform || returnHandled(value)) return;
     completing = true;
+    onWorking(true);
     const waiting = !!pendingNativeDestination(sessionStorage);
     try {
       const { native } = await api<{ native?: NativeRegistration }>('/api/onesa/availability');
@@ -53,10 +62,24 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
           if (!active) throw Error('Sign-in screen closed');
           // Keep only the guest this sign-in started from, never one created since.
           if (guest && (await currentSession()) !== guest) throw Error('Guest session changed');
-          const { customerId } = await api<{ customerId: string }>('/api/onesa/native-session', {
+          const open = (claimGuest: boolean) => api<{ customerId: string }>('/api/onesa/native-session', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ accessToken, platform, refreshToken, ...(guest ? { claimGuest: true } : {}) }),
+            body: JSON.stringify({ accessToken, platform, refreshToken, ...(claimGuest ? { claimGuest: true } : {}) }),
+          });
+          const { customerId } = await open(!!guest).catch(async (error: unknown) => {
+            // This login already has an account, and two accounts are never merged.
+            // Open it when the guest has nothing left to use, or has agreed.
+            if (!guest || !(error instanceof ApiError) || error.code !== 'guest_transfer_requires_review') throw error;
+            if (sessionStorage.getItem(leaveGuestKey) !== guest) {
+              // Every buying request takes this note back, also one made while the check runs.
+              sessionStorage.setItem(leaveGuestKey, guest);
+              if (await guestHoldsPurchases()) keepGuestPurchases();
+            }
+            if (sessionStorage.getItem(leaveGuestKey) !== guest) throw error;
+            await api('/api/session', { method: 'DELETE' });
+            keepGuestPurchases();
+            return open(false);
           });
           if (!customerId || (await currentSession()) !== customerId) throw Error('Unconfirmed native session');
           clearSessionSecrets();
@@ -77,6 +100,7 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
       } else if (active) onFailure(error instanceof ApiError && error.code === 'guest_transfer_requires_review' ? 'existing' : undefined);
     } finally {
       completing = false;
+      onWorking(false);
       // A sign-in that is still waiting can use this return again, for example
       // after a failed service check. Any other return is finished with.
       if ((active || waiting) && !pendingNativeDestination(sessionStorage)) markReturnHandled(value);

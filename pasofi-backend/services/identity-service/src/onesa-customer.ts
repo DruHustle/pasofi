@@ -105,8 +105,14 @@ export class OnesaCustomer extends OnesaStaff {
     // is bound to its exact callback even if a client replays it on another host.
     return opaqueHash(callback.href === this.config.callback.href ? browser : callback.href + '\0' + browser);
   }
-  async start(db: pg.Pool | pg.PoolClient, returnTo: unknown = '/#account', callback = this.config.callback, guestToken?: string, signup = false) {
-    if (signup && (!this.signupEnabled || guestToken)) throw new OnesaError(403, 'onesa_signup_unavailable');
+  /** Whether this cookie is a guest session that no account owns yet. */
+  async liveGuest(db: pg.Pool, token: unknown) {
+    return isOpaque(token) && !!(await db.query(`SELECT 1 FROM customer_sessions s
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+      AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(token)])).rowCount;
+  }
+  async start(db: pg.Pool | pg.PoolClient, returnTo: unknown = '/#account', callback = this.config.callback, guestToken?: string, signup = false, keepsGuest = false) {
+    if (signup && !this.signupEnabled) throw new OnesaError(403, 'onesa_signup_unavailable');
     const state = freshOpaque(), browser = freshOpaque(), verifier = oidc.randomPKCECodeVerifier(), nonce = freshOpaque();
     const customer = this.config.managed?.customer;
     const authorization = oidc.buildAuthorizationUrl(await this.signInClient(), {
@@ -127,17 +133,20 @@ export class OnesaCustomer extends OnesaStaff {
       ...(guestToken ? {max_age:'0'} : {}),
     });
     await db.query('DELETE FROM customer_onesa_flows WHERE expires_at<=now()');
-    await db.query("INSERT INTO customer_onesa_flows(state_hash,browser_hash,verifier,nonce,return_to,guest_session_hash,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+($7 * interval '1 second'))",
+    await db.query("INSERT INTO customer_onesa_flows(state_hash,browser_hash,verifier,nonce,return_to,guest_session_hash,expires_at,keeps_guest) VALUES($1,$2,$3,$4,$5,$6,now()+($7 * interval '1 second'),$8)",
       [opaqueHash(state), this.browserHash(browser, callback), verifier, nonce, customerReturnTo(returnTo, callback.href === this.hotspotCallback?.href),
-        guestToken ? opaqueHash(guestToken) : null, customerFlowLifetime]);
+        guestToken ? opaqueHash(guestToken) : null, customerFlowLifetime, keepsGuest]);
     return { browser, authorizationUrl: authorization.href };
   }
-  async finish(db: pg.Pool, browser: unknown, params: { state: string; code: string; iss?: string }, callback = this.config.callback, guestToken?: string) {
+  async finish(db: pg.Pool, browser: unknown, params: { state: string; code: string; iss?: string }, callback = this.config.callback, guestToken?: string, openExisting = false) {
     if (!isOpaque(browser) || !isOpaque(params.state)) throw denied();
-    const result = await db.query('DELETE FROM customer_onesa_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce,return_to,guest_session_hash', [opaqueHash(params.state), this.browserHash(browser, callback)]);
+    const result = await db.query('DELETE FROM customer_onesa_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce,return_to,guest_session_hash,keeps_guest', [opaqueHash(params.state), this.browserHash(browser, callback)]);
     if (!result.rowCount) throw denied();
     const guestHash: Buffer | null = result.rows[0].guest_session_hash;
     if (guestHash && (!isOpaque(guestToken) || !guestHash.equals(opaqueHash(guestToken)))) throw denied();
+    // Something was bought here after this sign-in started, for example in another
+    // tab. Finishing would take this browser away from it, so sign in once more.
+    if (!guestHash && result.rows[0].keeps_guest && await this.liveGuest(db, guestToken)) throw new OnesaError(409,'guest_session_changed');
     const url = new URL(callback);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const tokens = await oidc.authorizationCodeGrant(await this.signInClient(), url, {
@@ -151,7 +160,7 @@ export class OnesaCustomer extends OnesaStaff {
     if (this.config.managed?.customer) this.assertSignIn(identity, this.config.managed.customer.clientId);
     else if (this.config.managed && identity.authorizedClient && identity.authorizedClient !== this.config.clientId) throw denied();
     return {
-      ...await this.saveCustomer(db, tokens.access_token, identity, undefined, tokens.refresh_token, guestHash),
+      ...await this.saveCustomer(db, tokens.access_token, identity, undefined, tokens.refresh_token, guestHash, openExisting),
       returnTo: customerReturnTo(result.rows[0].return_to, callback.href === this.hotspotCallback?.href),
     };
   }
@@ -168,7 +177,7 @@ export class OnesaCustomer extends OnesaStaff {
     }
     return this.saveCustomer(db, access, identity, existingToken, refresh);
   }
-  private async saveCustomer(db: pg.Pool, access: string, identity: Admin, existingToken?: string, refresh?: string, guestHash?: Buffer | null) {
+  private async saveCustomer(db: pg.Pool, access: string, identity: Admin, existingToken?: string, refresh?: string, guestHash?: Buffer | null, openExisting = false) {
     const session = freshOpaque(), hash = opaqueHash(session);
     const envelope = this.protectAccess(access, 'onesa-customer:' + hash.toString('hex'));
     const transaction = await db.connect();
@@ -195,7 +204,9 @@ export class OnesaCustomer extends OnesaStaff {
           WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now() FOR UPDATE`, [guestHash,guestId]);
         if (!guest.rowCount || (await transaction.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[guestId])).rowCount)
           throw new OnesaError(409,'guest_session_changed');
-        if (existing.rowCount) throw new OnesaError(409,'guest_transfer_requires_review');
+        // Two accounts are never merged. A browser whose guest has nothing left
+        // to use says so, and then simply opens the account of this login.
+        if (existing.rowCount && !openExisting) throw new OnesaError(409,'guest_transfer_requires_review');
       }
       customerId = existing.rows[0]?.customer_id ?? guestId ?? randomUUID();
       if (!existing.rowCount) {
@@ -550,9 +561,9 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
   for (const action of ['start', 'complete'] as const) app.post<{Body:Record<string,unknown>}>(`/v1/onesa/${action}`, {
     config: { rateLimit: { max: 240, timeWindow: '1 minute' } },
     schema: { body: { type: 'object', additionalProperties: false, required: action === 'complete' ? ['code','state'] : [], properties: action === 'start' ? {
-      returnTo: { type:'string',maxLength:100 }, claimGuest: { type:'boolean' }, signup: { type:'boolean' },
+      returnTo: { type:'string',maxLength:100 }, claimGuest: { type:'boolean' }, leaveGuest: { type:'boolean' }, signup: { type:'boolean' },
     } : {
-      state: { type:'string',minLength:43,maxLength:43 }, code:{ type:'string',minLength:1,maxLength:2048 }, iss:{ type:'string',maxLength:1024 }
+      state: { type:'string',minLength:43,maxLength:43 }, code:{ type:'string',minLength:1,maxLength:2048 }, iss:{ type:'string',maxLength:1024 }, openExisting:{ type:'boolean' }
     } } }
   }, async (request, reply) => {
     reply.header('Cache-Control','no-store');
@@ -572,18 +583,22 @@ export function registerCustomerOnesa(app: FastifyInstance, pool: pg.Pool | null
       if (action === 'start') {
         const guest = request.cookies[sessionCookie];
         const signup = request.body.signup === true;
-        if (signup && request.body.claimGuest === true) return reply.code(403).send({error:'onesa_signup_unavailable'});
-        if (request.body.claimGuest === true && (!isOpaque(guest) || !(await pool.query(`SELECT 1 FROM customer_sessions s
-          WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
-          AND NOT EXISTS (SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id)`, [opaqueHash(guest)])).rowCount))
-          return reply.code(409).send({error:'guest_session_changed'});
-        const flow = await onesa.start(pool, request.body.returnTo, callback, request.body.claimGuest === true ? guest : undefined, signup);
+        const {claimGuest, leaveGuest} = request.body;
+        const live = await onesa.liveGuest(pool, guest);
+        if (claimGuest === true && !live) return reply.code(409).send({error:'guest_session_changed'});
+        // leaveGuest:false comes from a page that could not tell whether it has a
+        // guest: the cookie decides, now and when the sign-in returns. leaveGuest:true
+        // follows once the customer has agreed. A page that sends neither is older
+        // and has no way to agree, so it keeps the rule it was built for.
+        const keeps = leaveGuest !== true && (claimGuest === true || leaveGuest === false);
+        const flow = await onesa.start(pool, request.body.returnTo, callback, keeps && live ? guest : undefined, signup, keeps);
         const id = validBrowser ? browserId : freshOpaque();
         const cookie = signingKey ? flow.browser + '.' + id + '.' + signature(id).toString('base64url') : flow.browser;
         reply.setCookie(flowCookie, cookie, {...attributes,maxAge:customerFlowLifetime});
         return {authorizationUrl:flow.authorizationUrl,expiresIn:customerFlowLifetime};
       }
-      const result = await onesa.finish(pool, validBrowser ? proof : presented, request.body as {state:string;code:string;iss?:string}, callback,request.cookies[sessionCookie]);
+      const {openExisting,...answer} = request.body as {state:string;code:string;iss?:string;openExisting?:boolean};
+      const result = await onesa.finish(pool, validBrowser ? proof : presented, answer, callback, request.cookies[sessionCookie], openExisting === true);
       reply.clearCookie(flowCookie,attributes);
       reply.setCookie(sessionCookie,result.session,{...attributes,maxAge:result.maxAge});
       return {authenticated:true,customerId:result.customerId,returnTo:result.returnTo};

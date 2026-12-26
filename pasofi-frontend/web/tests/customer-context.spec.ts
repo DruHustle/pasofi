@@ -111,7 +111,7 @@ test('Activity never renders another customer response or falls back to the old 
     await json(route, { ...accountActivity('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'), lifetimeAccountedBytes: '9000000000', sessions: [{ ...activitySession(), siteName: 'Foreign private history' }] }); return true;
   });
   await page.goto('/#history');
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   await expect(page.getByText('Foreign private history', { exact: true })).toHaveCount(0);
   await expect(page.getByText('9.000 GB', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
@@ -261,17 +261,13 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
     await json(route, { customerId, guest }); return true;
   });
   await page.goto('/#voucher');
-  const recover = page.getByRole('button', { name: 'Recover an existing account', exact: true });
   await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
-  await expect(recover).toHaveCount(guest ? 1 : 0);
-  if (guest) {
-    await recover.click();
-    await expect(page.getByLabel('Account reference')).toBeVisible();
-    await expect(page.getByLabel('Recovery key')).toBeVisible();
-  } else {
-    await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
-  }
+  // Only a guest is offered Sign in beside the voucher; nobody is asked for a recovery key.
+  await expect(page.getByText('Want it saved to your account?', { exact: true })).toHaveCount(guest ? 1 : 0);
+  await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/#usage$/);
   // A guest session may renew itself; nothing else is written.
   expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/session')).toEqual([]);
 });

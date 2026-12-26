@@ -24,12 +24,49 @@ The application reads `/api/capabilities` before offering operational tools. The
 | Voucher redemption | A customer enters a private voucher in a POST body. The server atomically redeems it into that customer's queue. Retrying the same code cannot create a second bundle. |
 | Private agent receipts | The customer's browser creates a short-lived pairing code, then polls that owned pairing while visible and waiting. The agent confirms the exact cash amount before issuing. The receipt appears automatically with agent-attested cash evidence and one explicit redemption action. Only the paired account can retrieve its receipt/voucher; neither appears in the URL. |
 | Online checkout | Enabled methods, exact price and provider limits are loaded from the API. An unfinished checkout restores its original details after a lost response or reload. Hosted checkout links must use HTTPS. Only authoritative fulfillment status is presented as a verified purchase; reversal and accounting review have separate messages. An expired unused quote can be closed only by the server under the same order lock as payment initiation, with no attempts, charges or entitlement; only that verified durable fence releases the saved purchase for a fresh quote. |
-| Recovery and handoff | Recovery keys and two-minute one-use browser handoff codes remain in component memory. A handoff uses a clean `/handoff` page and separately pasted code with explicit consent. Both recovery and handoff verify the resulting customer cookie before accepting the account. |
+| Account | A guest or signed-out customer sees **Sign in**, **Sign up** and **Forgot password?**; a member sees **Sign out** and account deletion. A new account always gets what a guest bought in this browser, so there is no separate choice for it; a login that already has an account is asked about first. See [Guests who sign in](#guests-who-sign-in). The hotspot build also shows signed-out visitors its links to vouchers, help, terms and privacy here. |
+| Reminder after buying | Once a guest has bought or redeemed something, one reminder sits directly under the balance on Usage, with **Sign up** (or **Sign in** when the service offers no direct sign-up). It does not appear at all while sign-in is unavailable. |
+| Browser handoff | A two-minute one-use code moves a signed-in account to another browser. It stays in component memory, uses a clean `/handoff` page and a separately pasted code with explicit consent, and verifies the resulting customer cookie before accepting the account. |
 | Live remaining data | Whole-account remaining/used GB, an accessible usage meter, activated allowance and queued allowance. Totals cover all valid bundles, including exhausted ones, regardless of history pagination. Updates run every five seconds while visible and online; router report receipt time and balance-check time are distinct. |
 | Network status | Sign-in credentials remain in memory and expire. Preparing credentials never means connected. Connectivity consumes the same consistent snapshot as the balance and requires the service's recent verified hotspot accounting state; there is no duplicate connection poll. A disconnect request remains pending until the service reports the final result. |
-| Sign out | The server must revoke the current session successfully. Then account views, recovery/purchase retry state and tab-local operation drafts are cleared. Signing out of the account does not imply an active hotspot session has ended. |
+| Sign out | The server must revoke the current session successfully. Then account views, purchase retry state and tab-local operation drafts are cleared. Signing out of the account does not imply an active hotspot session has ended. |
 
-A customer session is anonymous until the customer saves recovery details. Keep those details before signing out. The app never asks customers to give recovery keys or authenticator secrets to an agent or support worker.
+A guest session belongs to one browser until the customer signs in or signs up. Guests have no Sign out, because leaving that session would lose their purchases. The website never asks customers to give passwords, voucher codes or authenticator secrets to an agent or support worker. Recovery keys no longer appear on any screen; the identity service still accepts them from older apps, and account deletion still reads `/api/recovery/status` for its `authentication` and `closure` values.
+
+### Guests who sign in
+
+Every sign-in and sign-up tells the identity service what to do with the guest session in this browser:
+
+| The page sends | When | What the service does |
+| --- | --- | --- |
+| `claimGuest: true` | It knows about a guest. | Ties the sign-in to that guest. |
+| `leaveGuest: false` | It found no guest, or could not check. A sign-in resumed after registration sends this too. | Looks at the session cookie itself, and ties the sign-in to a guest it finds. |
+| `leaveGuest: true` | The customer chose **Sign in anyway**. | Leaves the guest behind. |
+
+A request with neither field comes from an older website and is never tied to a guest. The full rules are in the [identity service README](../../pasofi-backend/services/identity-service/README.md).
+
+Somebody without a session can still buy in another tab while the sign-in page is open. The service then answers `409 guest_session_changed` before it uses the sign-in, and the return page shows **Please sign in again**. The guest and the new bundle stay, and the next sign-in knows about them.
+
+A login without a PasoFi account takes over the guest's customer ID and purchases. Two existing accounts are never merged, so a login that already has one needs a decision:
+
+1. Before leaving, `src/guest-purchases.ts` checks whether the guest still holds something. Any doubt counts as yes. A read that fails for a moment is tried again after 0.6 and 1.5 seconds; if the whole check has no answer within eight seconds, that also counts as yes.
+
+   | Read | Counts as something left |
+   | --- | --- |
+   | `/api/usage` | Remaining data, or a running or waiting unlimited bundle. The service decides this with its own clock, not the phone's. |
+   | `/api/customer/invoices?limit=100` | An invoice with a `pairingId`: a voucher paid in cash that is not redeemed yet. |
+   | `/api/orders` and each unpaid order's status | An EcoCash payment by phone that waits for its code or for staff (`awaiting_code`, `to_check`, `not_found`), however old. Any other payment attempt that has not failed or been reversed, unless it is still `pending` more than an hour after it was started, by the service's clock. |
+   | This browser's storage | A cash code requested in the last ten minutes, in any tab (one `pasofi.cashCode.<request>` note for each request). Cancelling the code removes this note once the service has accepted the cancellation, and a code the service refuses (any 4xx) leaves the note as it was. |
+   | This browser's storage | A request that buys, pays for or redeems something and has no answer yet, in any tab (one `pasofi.buying.<request>` note for each request, for at most 15 seconds). |
+
+2. If nothing is left, the page stores the sign-in's `state` under `pasofi-onesa-open-existing` in `localStorage`. The return page, `public/onesa-callback.js`, uses that note once, for that sign-in only: it sends `openExisting: true` to `/api/onesa/complete`, and the existing account opens. While the check runs, a `checking:` marker holds the note's place, and the note is written only if that marker is still there. `src/purchase-notes.ts` removes both before and after every request that can buy, pay for or redeem something, so a purchase in any tab, during the check or after it, brings the question back. The card form talks to Stripe alone, so `src/StripeCheckout.tsx` reports a payment itself.
+3. Otherwise the service answers `409 guest_transfer_requires_review`. The return page shows **You already have a PasoFi account** with **Back to my purchase** first, which opens Usage, and **Sign in anyway** second. The second starts a sign-in with `leaveGuest: true`, which leaves the guest's purchases behind.
+
+On the hotspot, a phone that is not online yet cannot reach the sign-in page. A guest is told to connect first and then sign in there, because the purchase is saved in that window. Somebody without purchases is told how to sign in with mobile data instead. After signing up from the reminder, the customer always returns to the balance (`/#usage`), whichever screen it was on. A sign-in from any other screen returns to that screen, on the hotspot too, with the bundle that was chosen last. A sign-in that is still being prepared when the customer opens another screen is given up, so the sign-in page never opens over something else.
+
+### Codes for paying an agent
+
+The bundle on the screen decides what the code is for. A code from before stays open while the customer looks at another bundle. **Get a code for the agent** first cancels it and then asks for a new one, so one tab never has two open codes. Only the newest request decides what is on the screen: a slow answer for an earlier code is ignored. If the agent has already been paid for the earlier code, that bundle is added and no new code is made. From the tap on, the answer of a regular check that is still under way no longer counts. If the earlier code has run out, the same tap gets a new one. If the cancellation fails, the earlier code stays and the customer can try again. The website and the app follow the same rule.
 
 ### Live usage semantics
 
@@ -155,7 +192,7 @@ node pasofi-backend/local-tools/verify.mjs --integration --browser
 
 Follow [the isolated database setup](../../pasofi-backend/docs/TESTING.md) first. The runner owns temporary API/Vite processes, applies migrations and passes matching origins. Set `PAMOFI_CHROME_PATH` when using an installed compatible Chromium executable.
 
-The complete web suite includes real demo purchase/recovery/sign-out journeys, mocked response-loss and permission failures, and a real three-browser commerce journey: administrator MFA, new staff application and MFA, approval, site allocation, agent cash attestation, private customer receipt, voucher redemption into a queued allowance, and an automatically observed cumulative usage update from an isolated service-owned accounting fixture. Disposable staff identities use unique `@staff.pamofi.test` addresses; no mailbox or live email is involved. The commerce test requires `PAMOFI_TEST_CONFIRM_ISOLATED=1`, the isolated identity/prepaid URLs and the same `STAFF_MFA_ENCRYPTION_KEY` as the API. It invokes service-owned guarded fixture CLIs in separate processes, never imports backend source, and removes only its uniquely named fixtures. It fails rather than silently skipping when the isolated configuration is missing.
+The complete web suite includes real demo purchase and sign-out journeys, mocked response-loss and permission failures, and a real three-browser commerce journey: administrator MFA, new staff application and MFA, approval, site allocation, agent cash attestation, private customer receipt, voucher redemption into a queued allowance, and an automatically observed cumulative usage update from an isolated service-owned accounting fixture. Disposable staff identities use unique `@staff.pamofi.test` addresses; no mailbox or live email is involved. The commerce test requires `PAMOFI_TEST_CONFIRM_ISOLATED=1`, the isolated identity/prepaid URLs and the same `STAFF_MFA_ENCRYPTION_KEY` as the API. It invokes service-owned guarded fixture CLIs in separate processes, never imports backend source, and removes only its uniquely named fixtures. It fails rather than silently skipping when the isolated configuration is missing.
 
 For focused UI fault checks against an existing local Vite server:
 

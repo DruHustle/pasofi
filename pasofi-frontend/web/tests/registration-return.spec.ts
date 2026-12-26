@@ -62,3 +62,23 @@ test('a current administrator return uses the approved staff OIDC entry exactly 
   await page.goto('/#staff');
   expect(await page.evaluate(() => sessionStorage.getItem('pasofi.registration'))).toBeNull();
 });
+
+test('a customer who finished signing up returns to the same screen without losing a guest purchase', async ({page}) => {
+  const starts:unknown[]=[];
+  await page.goto('/#account');
+  await page.evaluate(() => sessionStorage.setItem('pasofi.registration',JSON.stringify({
+    path:'/#bundles',expires:Date.now()+60_000,
+  })));
+  await page.route('**/api/onesa/availability', route =>
+    route.fulfill({json:{origin:new URL(route.request().url()).origin}}));
+  await page.route('**/api/onesa/start', route => {
+    starts.push(route.request().postDataJSON());
+    return route.fulfill({json:{authorizationUrl:'https://auth.onesa.eu/authorize?account=synthetic'}});
+  });
+  await page.route('https://auth.onesa.eu/authorize?account=synthetic', route =>
+    route.fulfill({contentType:'text/html',body:'Synthetic authorization endpoint'}));
+  await page.goto('/?registration=complete');
+  await page.waitForURL('https://auth.onesa.eu/authorize?account=synthetic');
+  // This page has not looked for a guest, so it leaves that to the service and gives nothing up.
+  expect(starts).toEqual([{returnTo:'/#bundles',leaveGuest:false}]);
+});

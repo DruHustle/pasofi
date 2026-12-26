@@ -74,9 +74,10 @@ refused login falls back to the visible **Connect to Wi-Fi** button. If an older
 connection still holds the bundle, the portal offers **Move my Wi-Fi to this
 phone** and never disconnects automatically.
 
-The phone's captive sign-in window can drop its cookies when it closes, so the
-portal warns guest buyers there to sign in to their PasoFi account (or save
-recovery details) before buying or redeeming. The welcome trial still uses
+The phone's captive sign-in window can drop its cookies when it closes. Buying
+and redeeming start without a warning; once a guest there has a bundle, the
+portal shows **Keep your bundle if this window closes.** with **Sign up** under
+the balance. That needs internet, so the phone connects first. The welcome trial still uses
 `T-$(mac)`; a rotated address can receive another ten-minute trial, which is
 the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
 for the phone, so a bundle holder taps **I already have a bundle** on the

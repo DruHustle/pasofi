@@ -17,7 +17,7 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByRole('heading', { name: 'Service terms', exact: true })).toBeVisible();
     await expect(policy.getByText('Operated by Onesa', { exact: true })).toBeVisible();
     await expect(policy.getByText('3964 98th Crescent Kuwadzana 5', { exact: true })).toBeVisible();
-    await expect(policy.getByText('Version 1.2 · Updated 6 December 2026', { exact: true })).toBeVisible();
+    await expect(policy.getByText('Version 1.3 · Updated 26 December 2026', { exact: true })).toBeVisible();
     const refund = policy.locator('summary').filter({ hasText: 'Refunds, failed connections and complaints' });
     await refund.focus(); await page.keyboard.press('Enter');
     await expect(policy.getByText('A request is not automatic approval', { exact: false })).toBeVisible();
@@ -27,6 +27,8 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByText('reopen the same order instead of starting a new purchase', { exact: false })).toBeVisible();
     await expect(policy.getByRole('link', { name: 'Submit a POTRAZ complaint (opens a new tab)', exact: true })).toHaveAttribute('href', 'https://www.potraz.gov.zw/?page_id=987');
     await expect(policy).not.toContainText('finalized before service launch');
+    await expect(policy.getByText('Sign in with the same account to use it on another device', { exact: false })).toHaveCount(1);
+    await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`terms-${width}.png`), fullPage: true });
     await page.getByRole('link', { name: 'Privacy', exact: true }).click();
@@ -35,6 +37,10 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByText('Frankfurt, Germany', { exact: false })).toBeVisible();
     await expect(policy.getByText('Amsterdam, Netherlands', { exact: false })).toBeVisible();
     await expect(policy.getByText('Stripe processes your card or wallet details', { exact: false })).toBeVisible();
+    await expect(policy.getByText('Sign in to keep your purchases.', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('sign-in and device records', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('while your account or purchases remain active', { exact: false })).toHaveCount(1);
+    await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     await page.reload();
     await expect(policy.getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();
     expect(mutations).toEqual([]);
@@ -65,7 +71,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   });
   await page.goto('/#receipt?bundle=flex');
   await page.getByRole('button', { name: 'Get a code for the agent', exact: false }).click();
-  await expect(page.getByText('Your cash reference request is saved.', { exact: false })).toBeVisible();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
   const saved = await page.evaluate(() => JSON.stringify(sessionStorage));
   const notice = page.locator('.pasofi-policy-notice');
   await notice.locator(':scope > summary').click();
@@ -117,15 +123,15 @@ test('frontend policy answers supersede older API copy and searches stay local',
     if (new URL(route.request().url()).pathname === '/api/help') return json(route, { articles: [
       { id: 'bundle-start', question: 'An older start question', answer: 'Outdated policy text must not be shown.' },
       { question: 'Will my bundle renew automatically?', answer: 'An older answer must not be shown.' },
-      { question: 'How do I recover?', answer: 'Use your account reference and recovery key.' },
+      { question: 'I forgot my password. What do I do?', answer: 'Open Account and choose Forgot password.' },
     ] });
     return json(route, { error: 'unavailable' }, 503);
   });
   await page.goto('/#help');
-  await expect(page.locator('.pf-faq').getByText('How do I recover?', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-faq').getByText('I forgot my password. What do I do?', { exact: true })).toBeVisible();
   await expect(page.locator('.pf-faq')).not.toContainText('An older');
   await page.getByLabel('Find a quick answer').fill('refund');
   await expect(page.locator('.pf-faq').getByText('How do I request a cash refund or report a connection problem?', { exact: true })).toBeVisible();
-  await expect(page.locator('.pf-faq').getByText('How do I recover?', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.pf-faq').getByText('I forgot my password. What do I do?', { exact: true })).toHaveCount(0);
   expect(requests.some(url => url.includes('refund'))).toBe(false);
 });

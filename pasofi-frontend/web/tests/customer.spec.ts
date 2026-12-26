@@ -19,23 +19,24 @@ for (const width of [320, 360, 1280]) {
     await expect(page.getByText('Queued · not connected')).toBeVisible();
   });
 }
-test('recovery key restores a demo purchase in a separate browser context', async ({browser, baseURL}) => {
+test('a demo purchase stays in the browser that made it', async ({browser, baseURL}) => {
   const first=await browser.newContext(), page=await first.newPage();
   await page.goto(baseURL!);
   await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
-  await page.getByRole('button',{name:'Create recovery key'}).click();
-  const reference=await page.getByTestId('account-reference').innerText();
-  const key=await page.getByTestId('recovery-key').innerText();
   await page.getByRole('button',{name:'Create demo order'}).click();
   await page.getByRole('button',{name:'Confirm simulation'}).click();
   await expect(page.getByRole('heading',{name:'Simulated payment confirmed'})).toBeVisible();
-  const second=await browser.newContext(), recovered=await second.newPage();
-  await recovered.goto(baseURL!);
-  await recovered.getByRole('button',{name:'Recover',exact:true}).click();
-  await recovered.getByLabel('Account reference').fill(reference);
-  await recovered.getByLabel('Recovery key').fill(key);
-  await recovered.getByRole('button',{name:'Recover access'}).click();
-  await expect(recovered.getByText('Queued · not connected')).toBeVisible();
+  // Another browser has its own session: it sees nothing of the purchase and is offered no key to fetch it.
+  const second=await browser.newContext(), other=await second.newPage();
+  await other.goto(baseURL!);
+  await other.getByRole('button',{name:'My demo access'}).click();
+  await expect(other.getByRole('alert')).toHaveText('There is no active demo session in this browser. Try a bundle to start one.');
+  await expect(other.getByText('Queued · not connected')).toHaveCount(0);
+  await expect(other.getByRole('button',{name:/recover/i})).toHaveCount(0);
+  await expect(other.getByLabel(/recovery key|account reference/i)).toHaveCount(0);
+  await page.getByRole('button',{name:'View demo access'}).click();
+  await expect(page.getByText('Queued · not connected')).toBeVisible();
+  await expect(page.getByText(/recovery key|account reference/i)).toHaveCount(0);
   await first.close();await second.close();
 });
 test('a lost first response retries the same customer session', async ({page}, testInfo) => {
@@ -94,21 +95,24 @@ test('a rejected cookie keeps the retry secret until the session is confirmed', 
   expect(await page.evaluate(()=>sessionStorage.getItem('pamofi.sessionCreationRetry'))).toBeNull();
 });
 
-test('signing out revokes this browser session and saved recovery restores its purchase', async ({ page }) => {
+test('signing out revokes this browser session and clears its purchase from view', async ({ page }) => {
   await page.goto('/'); await page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' }).click();
-  await page.getByRole('button', { name: 'Create recovery key' }).click();
-  const reference = await page.getByTestId('account-reference').innerText();
-  const key = await page.getByTestId('recovery-key').innerText();
   await page.getByRole('button', { name: 'Create demo order' }).click();
   await page.getByRole('button', { name: 'Confirm simulation' }).click();
   await page.getByRole('button', { name: 'View demo access' }).click();
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign out of this device' }).click();
-  await expect(page.getByText('Signed out of this device. Use Recover to return to your saved demo account.')).toBeVisible();
-  expect((await page.request.get('/api/session')).status()).toBe(401);
-  await page.getByRole('button', { name: 'Recover', exact: true }).click();
-  await page.getByLabel('Account reference').fill(reference);
-  await page.getByLabel('Recovery key').fill(key);
-  await page.getByRole('button', { name: 'Recover access' }).click();
   await expect(page.getByText('Queued · not connected')).toBeVisible();
+  const session = (await page.context().cookies()).filter(cookie => cookie.httpOnly);
+  expect(session.length).toBeGreaterThan(0);
+  expect((await page.request.get('/api/session')).status()).toBe(200);
+  // One tap signs out; there is no key to save first.
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByText('Signed out of this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Queued · not connected')).toHaveCount(0);
+  expect((await page.request.get('/api/session')).status()).toBe(401);
+  // The old cookie is revoked on the server too, not only dropped by this browser.
+  await page.context().addCookies(session);
+  expect((await page.request.get('/api/session')).status()).toBe(401);
+  await page.getByRole('button', { name: 'My demo access' }).click();
+  await expect(page.getByRole('alert')).toHaveText('There is no active demo session in this browser. Try a bundle to start one.');
+  await expect(page.getByText('Queued · not connected')).toHaveCount(0);
 });

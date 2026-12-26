@@ -116,7 +116,7 @@ test('an expired customer session clears the mobile EcoCash checkout form', asyn
 
   customerSessionExpired = true;
   await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   await expect(walletNumber).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toHaveCount(0);
   expect(checkoutRequests).toBe(1);
@@ -255,7 +255,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
   });
 }
 
-test('connected mobile account keeps paused vouchers inactive and preserves account recovery', async ({ page, configuredBaseURL }) => {
+test('connected mobile account keeps paused vouchers inactive and still offers sign-in', async ({ page, configuredBaseURL }) => {
   const mutations: string[] = [];
   await mock(page, async (_route, path, method, reply) => {
     if (method !== 'GET') mutations.push(path);
@@ -270,11 +270,12 @@ test('connected mobile account keeps paused vouchers inactive and preserves acco
     return false;
   });
   await open(page, configuredBaseURL);
-  await expect(page.getByText('No account is active in this browser.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   const redeem = page.getByRole('button', { name: 'Redeem a voucher', exact: true });
   await expect(redeem).toHaveCount(0, { timeout: 3000 });
   await expect(page.getByText('You can buy or redeem as a guest.', { exact: false })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Recover an existing account' })).toBeVisible();
+  await expect(page.locator('.customer-session-notice').getByRole('link', { name: 'Continue to PasoFi account on the web', exact: true })).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
+  await expect(page.getByRole('main').getByText(/recover/i)).toHaveCount(0);
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
   expect(mutations).toEqual([]);
 });
@@ -282,7 +283,7 @@ test('connected mobile account keeps paused vouchers inactive and preserves acco
 test('a configured HTTPS gateway still fails closed until native cookie access is qualified', async ({ page, configuredBaseURL }) => {
   const requested: string[] = [];
   await mock(page, async (_route, path, _method, reply) => { requested.push(path); if (path === '/api/capabilities') { await reply({ ...capabilities, mobileCookies: false }); return true; } return false; });
-  await page.goto(configuredBaseURL); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click(); await expect(page.getByText('Mobile account access is not enabled', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
+  await page.goto(configuredBaseURL); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click(); await expect(page.getByText('Your account cannot be opened in this app yet', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Use a voucher' })).toHaveCount(0); expect(requested.length).toBeGreaterThan(0); // Only the public catalogue and capability reads; no session or account endpoint before qualification.
   expect([...new Set(requested)].every(path => ['/api/capabilities', '/api/bundles'].includes(path))).toBe(true); expect(requested).toContain('/api/capabilities'); await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await expect(page.getByRole('button', { name: 'Browse bundles' })).toBeVisible(); await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
 });
 
@@ -518,7 +519,7 @@ test('qualified mobile balance refreshes automatically, pauses offline, and clea
   await page.setViewportSize({ width: 320, height: 900 }); await open(page, configuredBaseURL); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB'); used = '2000000000'; await page.clock.runFor(5_000); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.getByTestId('live-usage').screenshot({ path: testInfo.outputPath('mobile-live-usage-320.png') });
   await context.setOffline(true); await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible(); const before = reads; used = '3000000000'; await page.clock.runFor(15_000); expect(reads).toBe(before); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
-  changed = true; await page.clock.runFor(5_000); await expect(page.getByTestId('live-usage')).toHaveCount(0); await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible(); const stopped = reads; await page.clock.runFor(15_000); expect(reads).toBe(stopped);
+  changed = true; await page.clock.runFor(5_000); await expect(page.getByTestId('live-usage')).toHaveCount(0); await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible(); const stopped = reads; await page.clock.runFor(15_000); expect(reads).toBe(stopped);
 });
 
 test('mobile paid invoices stay compact and download over the configured credentialed gateway', async ({ page, configuredBaseURL }, testInfo) => {
@@ -815,7 +816,7 @@ test('mobile hotspot preparation handles unavailable tab storage without issuing
   expect(state.requests).toHaveLength(2);
 });
 
-test('a mobile guest who already redeemed a voucher can view bundles or recover the earlier account', async ({ page, configuredBaseURL }) => {
+test('a mobile guest who already redeemed a voucher can view their bundles without a recovery key', async ({ page, configuredBaseURL }) => {
   const writes: string[] = [];
   await mock(page, async (_route, path, method, reply) => {
     if (method !== 'GET' && path !== '/api/session') writes.push(path); // A guest session may renew itself.
@@ -825,9 +826,10 @@ test('a mobile guest who already redeemed a voucher can view bundles or recover 
   });
   await open(page, configuredBaseURL);
   await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Recover an existing account', exact: true }).click();
-  await expect(page.getByLabel('Account reference')).toBeVisible();
-  await expect(page.getByLabel('Recovery key')).toBeVisible();
+  // The closed policy text below still names what the service records.
+  await expect(page.getByRole('main').getByText(/recover|account reference/i).filter({ visible: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toBeVisible();
   expect(writes).toEqual([]);
 });

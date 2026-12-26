@@ -222,7 +222,7 @@ paths:
     get:
       summary: Read the configured Onesa customer sign-in origin and handoff capability
       responses:
-        '200': {description: "Canonical customer origin or null, plus the exact optional hotspotOrigin when commissioned. In managed mode native names the public app client and, for PasoFi's own login, its connection."}
+        '200': {description: "Canonical customer origin or null, plus the exact optional hotspotOrigin when commissioned. signup is true, and otherwise absent, while /v1/onesa/start accepts signup. In managed mode native names the public app client and, for PasoFi's own login, its connection."}
   /v1/onesa/close-account:
     post:
       summary: Delete a PasoFi-login customer account and its login
@@ -248,8 +248,8 @@ paths:
         '200': {description: "closed true, loginRemoved, and an optional endSessionUrl for the browser"}
         '401': {description: No live session}
         '403': {description: Origin rejected}
-        '409': {description: Account was made with the shared Onesa login, or the provider user is not a PasoFi customer login}
-        '503': {description: Closure not configured, or the provider is unavailable; nothing was changed}
+        '409': {description: "Account was made with the shared Onesa login, or the provider user is not a PasoFi customer login"}
+        '503': {description: "Closure not configured, or the provider is unavailable; nothing was changed"}
   /v1/onesa/verification-email:
     post:
       summary: Ask for a new verification email for a PasoFi-login sign-up
@@ -291,16 +291,31 @@ paths:
                 platform: {type: string, enum: [ios, android]}
                 accessToken: {type: string, minLength: 100, maxLength: 12000, writeOnly: true}
                 refreshToken: {type: string, minLength: 1, maxLength: 3000, writeOnly: true}
-                claimGuest: {type: boolean, description: Keep the presented guest session's purchases by linking that guest to this new account}
+                claimGuest: {type: boolean, default: false, description: "Keep the presented guest session's purchases by making that guest the account of this login. Without it, a request that presents a current session is refused."}
       responses:
-        '200': {description: Original customer ID and a separate host-only native session cookie}
-        '401': {description: Token, platform client or customer access rejected}
-        '403': {description: Origin rejected}
-        '409': {description: 'Existing session requires explicit sign-out, or the guest cannot be claimed (guest_session_changed, guest_transfer_requires_review)'}
+        '200': {description: Customer ID and a separate host-only native session cookie}
+        '400': {description: Malformed or unknown body field; leaveGuest and openExisting are not accepted here}
+        '401': {description: "Token, platform client or customer access rejected"}
+        '403':
+          description: >-
+            Origin rejected (origin_rejected), a PasoFi staff account that must use the staff sign-in
+            (staff_sign_in_required), or a deleted account (account_closed)
+        '409':
+          description: >-
+            A current session is presented without claimGuest and must be signed out first
+            (session_already_exists), claimGuest without a current guest session
+            (guest_session_changed), or this login already has an account and two accounts are never
+            merged (guest_transfer_requires_review). The presented session is unchanged.
         '503': {description: Managed client or database unavailable}
   /v1/onesa/start:
     post:
       summary: Start a browser-bound Onesa customer flow with PKCE and nonce
+      description: >-
+        With claimGuest true or leaveGuest false, a current guest session in the session cookie is
+        tied to the sign-in, and the provider is then asked for a fresh password (max_age 0).
+        leaveGuest true, or neither field, starts an ordinary sign-in and leaves the guest as it is.
+        An expired or ended guest session, a signed-in customer's session or no session also starts
+        an ordinary sign-in, unless claimGuest is true.
       requestBody:
         required: true
         content:
@@ -310,13 +325,54 @@ paths:
               additionalProperties: false
               properties:
                 returnTo: {type: string, maxLength: 100}
+                claimGuest:
+                  type: boolean
+                  default: false
+                  description: >-
+                    The page expects to keep the purchases of its guest. The sign-in is refused with
+                    guest_session_changed when the browser holds no current guest session. False is
+                    the same as absent.
+                leaveGuest:
+                  type: boolean
+                  description: >-
+                    True: the customer has agreed to sign in without the guest's purchases. The guest
+                    session and its purchases stay as they are, and a login without an account gets a
+                    separate new one. Takes precedence over claimGuest when a current guest session is
+                    presented. False: the page found no guest or could not check, so the session cookie
+                    decides, now and when the sign-in completes. Absent, without claimGuest: an older
+                    page; the guest is never tied to the sign-in.
+                signup:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Open the provider's sign-up page. Only while availability reports signup; a current
+                    guest session is treated in the same way as when signing in.
       responses:
-        '200': {description: Authorization URL and HttpOnly browser-binding cookie; destination is server allowlisted}
-        '403': {description: Origin does not match registered callback}
+        '200':
+          description: Authorization URL and HttpOnly browser-binding cookie; destination is server allowlisted
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [authorizationUrl, expiresIn]
+                properties:
+                  authorizationUrl: {type: string, format: uri}
+                  expiresIn: {type: integer, const: 900, description: Seconds until this sign-in can no longer be completed}
+        '400': {description: Malformed or unknown body field; no sign-in is started}
+        '403': {description: "Origin does not match a registered callback (origin_rejected), or signup while sign-up is not offered (onesa_signup_unavailable)"}
+        '409': {description: claimGuest without a current guest session (guest_session_changed); no sign-in is started}
+        '429': {description: Too many sign-ins started from this browser or address}
         '503': {description: Identity or Portal configuration unavailable}
   /v1/onesa/complete:
     post:
       summary: Open an Onesa-backed customer session without merging guest identities
+      description: >-
+        When the sign-in was tied to a guest session, a login without an account takes over that guest:
+        the customer ID keeps its purchases and its guest sessions end. A login that already has an
+        account is never merged with the guest. The browser must still present the guest session the
+        sign-in was tied to. A sign-in that was started with leaveGuest false and without a guest is
+        refused when the browser holds a current guest session by now, before the code is used.
       requestBody:
         required: true
         content:
@@ -329,16 +385,36 @@ paths:
                 code: {type: string, minLength: 1, maxLength: 2048}
                 state: {type: string, minLength: 43, maxLength: 43}
                 iss: {type: string, maxLength: 1024}
+                openExisting:
+                  type: boolean
+                  default: false
+                  description: >-
+                    The guest has nothing left to use, so open the account this login already has
+                    instead of answering guest_transfer_requires_review. The guest session and its
+                    purchases stay as they are. No effect on a login without an account.
       responses:
-        '200': {description: Authenticated customerId, allowlisted returnTo and secure session cookie; same issuer/subject retains the customer}
-        '401': {description: Browser binding, callback or live customer grant rejected}
-        '403': {description: Origin rejected}
+        '200': {description: "Authenticated customerId, allowlisted returnTo and secure session cookie; same issuer/subject retains the customer"}
+        '400': {description: Malformed or unknown body field}
+        '401': {description: "Browser binding, callback, guest session of this sign-in or live customer grant rejected (onesa_sign_in_rejected)"}
+        '403':
+          description: >-
+            Origin rejected (origin_rejected), a PasoFi staff account that must use the staff sign-in
+            (staff_sign_in_required), or a deleted account (account_closed). No session is opened and a
+            guest session stays as it is.
+        '409':
+          description: >-
+            This login already has an account and openExisting is not true
+            (guest_transfer_requires_review), or the guest session ended during the sign-in, or one
+            appeared that a sign-in started with leaveGuest false must not leave behind
+            (guest_session_changed). Nothing is merged, opened or ended, and no session cookie is set.
+            This sign-in cannot be completed again; start a new one.
+        '429': {description: Too many completed sign-ins from this browser or address}
         '503': {description: Database or Portal unavailable}
   /v1/staff/onesa/availability:
     get:
       summary: Read the configured Onesa staff sign-in origin
       responses:
-        '200': {description: Canonical staff origin, or null when unconfigured}
+        '200': {description: "Canonical staff origin, or null when unconfigured"}
         '503': {description: Identity service unavailable}
   /v1/staff/onesa/start:
     post:
@@ -539,7 +615,7 @@ paths:
         '200': {description: Pending staff record with old access revoked}
         '401': {description: Current staff session required}
         '403': {description: Administrator or valid Origin required}
-        '409': {description: Self-recovery, unavailable recovery or stale version}
+        '409': {description: "Self-recovery, unavailable recovery or stale version"}
   /v1/staff/password-reset/availability:
     get:
       summary: Check whether a qualified staff password-recovery delivery channel is configured
@@ -580,7 +656,7 @@ paths:
                 password: {type: string, minLength: 18, maxLength: 128}
       responses:
         '200': {description: Password reset; existing MFA remains required}
-        '400': {description: Invalid, expired or already consumed recovery material}
+        '400': {description: "Invalid, expired or already consumed recovery material"}
         '503': {description: Qualified recovery delivery is not configured}
   /v1/staff/audit:
     get:

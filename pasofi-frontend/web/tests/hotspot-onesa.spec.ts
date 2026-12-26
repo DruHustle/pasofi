@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, preview, type PreviewServer } from 'vite';
+import { usageSnapshot } from './usage-fixture';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const captive = 'https://hotspot.pasofi.example.invalid';
@@ -11,6 +13,7 @@ const canonical = 'https://pasofi.example.invalid';
 const state = 'h'.repeat(43);
 const authorize = 'https://auth.onesa.eu/authorize?state=' + state;
 const signInCheck = 'https://auth.onesa.eu/test';
+const guestNeedsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Connect first, then sign in here to keep what you bought.';
 const customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true,
   receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -29,6 +32,8 @@ test.beforeAll(async () => {
   }
   server = await preview({ root, configFile: false, logLevel: 'error', build: { outDir },
     preview: { host: '127.0.0.1', port: 0 } });
+  // A test can pause for longer than Node keeps an idle connection. Without this the next file read may use one that is just closing.
+  (server.httpServer as Server).keepAliveTimeout = 60_000;
   const address = server.httpServer.address();
   if (!address || typeof address === 'string') throw Error('Expected isolated loopback preview');
   fixture = 'http://127.0.0.1:' + address.port;
@@ -47,6 +52,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   let completed = false;
   const returns: string[] = [];
   const signupRequests: boolean[] = [];
+  const guestAnswers: unknown[] = [];
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
@@ -56,6 +62,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
         expect(route.request().method()).toBe('POST');
         returns.push(route.request().postDataJSON().returnTo);
         signupRequests.push(route.request().postDataJSON().signup === true);
+        guestAnswers.push([route.request().postDataJSON().claimGuest, route.request().postDataJSON().leaveGuest]);
         return route.fulfill({ json: { authorizationUrl: authorize } });
       case '/portal-api/onesa/complete':
         expect(route.request().postDataJSON()).toEqual({ code: 'isolated-code', state });
@@ -108,7 +115,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(completed).toBe(true);
 
   completed = false;
-  await page.goto(captive + '/connect#bundles');
+  await page.goto('about:blank'); await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(page.getByText('You appear to be offline.', { exact: false })).toHaveCount(0);
@@ -152,7 +159,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(signupRequests.every(value => !value)).toBe(true);
   completed = false;
   signupEnabled = true;
-  await page.goto(captive + '/connect#bundles');
+  await page.goto('about:blank'); await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
   await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
@@ -163,19 +170,223 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/connect#bundles');
   expect(completed).toBe(true);
+  // Without a known guest every sign-in and sign-up leaves that to the service, and never gives one up.
+  expect(guestAnswers).toEqual(returns.map(() => [undefined, false]));
   expect(accountVisits).toBe(0);
   // Static assets may still be in flight through the fixture route.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+// The captive portal keeps the same promise as the website: what a guest bought is
+// kept, two accounts are never merged, and the customer stays on the portal.
+const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entitlementId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
+  // `left` is the data the server says this guest can still use. `account` is who a sign-in opens.
+  const portal = { left, signedIn: false, account: customerId, startBy: Date.now() + 86400_000, starts: [] as Record<string, unknown>[], completions: [] as Record<string, unknown>[], redeemed: 0, checks: 0 };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(captive + '/**', async route => {
+    const url = new URL(route.request().url());
+    switch (url.pathname) {
+      case '/portal-api/onesa/availability': portal.checks++; return route.fulfill({ json: { origin: canonical, ...(signIn ? { hotspotOrigin: captive, signup: true } : {}) } });
+      case '/portal-api/onesa/start':
+        portal.starts.push(route.request().postDataJSON());
+        return route.fulfill({ json: { authorizationUrl: authorize } });
+      case '/portal-api/onesa/complete': {
+        const body = route.request().postDataJSON();
+        portal.completions.push(body);
+        // As the identity service decides: a sign-in that keeps the guest either turns the
+        // guest into the new account, or is refused when the login has an account already.
+        const start = portal.starts.at(-1)!, keeps = start.leaveGuest !== true && (start.claimGuest === true || start.leaveGuest === false);
+        if (keeps && !start.signup && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+        portal.account = keeps && start.signup ? guestId : customerId;
+        portal.signedIn = true;
+        return route.fulfill({ json: { authenticated: true, customerId: portal.account, returnTo: start.returnTo } });
+      }
+      case '/portal-api/vouchers/redeem': portal.redeemed++; portal.left = '1000000000'; return route.fulfill({ json: { entitlementId, replayed: false } });
+      case '/portal-api/session': return route.fulfill({ json: { customerId: portal.signedIn ? portal.account : guestId, guest: !portal.signedIn } });
+      case '/portal-api/usage': {
+        const owner = portal.signedIn ? portal.account : guestId;
+        return route.fulfill({ json: usageSnapshot('0', { customerId: owner, allowanceBytes: owner === guestId ? portal.left : '0', entitlementId }) });
+      }
+      case '/portal-api/access': return route.fulfill({ json: { customerId: guestId, entitlements: [{ id: entitlementId, bundle_id: 'day', byte_limit: '1000000000',
+        consumed_bytes: '0', validity_seconds: 86400, activated_at: null, revoked_at: null, start_by: new Date(portal.startBy).toISOString() }], hasMore: false, nextOffset: null } });
+      case '/portal-api/orders': return route.fulfill({ json: { customerId: guestId, orders: [] } });
+      case '/portal-api/customer/invoices': return route.fulfill({ json: { invoices: [], hasMore: false, nextOffset: null } });
+      case '/portal-api/capabilities': return route.fulfill({ json: capabilities });
+      case '/portal-api/bundles': return route.fulfill({ json: { candidate: false, products: [] } });
+      case '/portal-api/help': return route.fulfill({ json: { articles: [] } });
+      case '/onesa-callback.html': return route.fulfill({ response: await page.request.get(fixture + '/hotspot-onesa-callback.html') });
+      default:
+        if (url.pathname.startsWith('/portal-api/')) return route.fulfill({ status: 404, json: { error: 'not_found' } });
+        return route.fulfill({ response: await page.request.get(fixture + url.pathname) });
+    }
+  });
+  await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => route.fulfill({ contentType: 'text/html',
+    body: '<a href="' + captive + '/onesa-callback.html?code=isolated-code&amp;state=' + state + '">Continue fixture sign-in</a>' }));
+  await page.route(signInCheck, route => route.fulfill({ json: {} }));
+  return portal;
+}
+const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+test('a guest on the Wi-Fi portal opens an existing account only when no bundle is left behind', async ({ page }) => {
+  const portal = await guestPortal(page, { left: '1000000000' });
+  const signIn = async () => {
+    await page.goto(captive + '/connect');
+    await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  };
+
+  // An unused bundle: the return page asks, and going back opens that bundle on the portal.
+  await signIn();
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
+  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#usage');
+  expect(await fits(page)).toBe(true);
+  await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  await expect(page).toHaveURL(captive + '/connect#usage');
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
+  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  expect(portal.signedIn).toBe(false);
+
+  await signIn();
+  await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
+  await expect(page).toHaveURL(authorize);
+  expect(portal.starts).toEqual([{ returnTo: '/connect', claimGuest: true }, { returnTo: '/connect', claimGuest: true }, { returnTo: '/connect', leaveGuest: true }]);
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/connect');
+  expect(portal.signedIn).toBe(true);
+
+  // The bundle can no longer be started: the account opens without a question.
+  portal.signedIn = false; portal.startBy = Date.now() - 3600_000; portal.left = '0';
+  await signIn();
+  await expect(page).toHaveURL(captive + '/connect');
+  expect(portal.signedIn).toBe(true);
+  expect(portal.starts.at(-1)).toEqual({ returnTo: '/connect', claimGuest: true });
+  const plain = { code: 'isolated-code', state };
+  expect(portal.completions).toEqual([plain, plain, plain, { ...plain, openExisting: true }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+type Portal = Awaited<ReturnType<typeof guestPortal>>;
+async function redeem(page: Page, portal: Portal) {
+  await page.goto(captive + '/connect');
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher' }).click();
+  await page.getByRole('textbox', { name: 'Voucher code' }).fill('ABCD-EFGH-JKLM-NPQR');
+  // The welcome and voucher screens have both asked whether sign-in works here.
+  await expect.poll(() => portal.checks).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
+  const checks = portal.checks;
+  await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page).toHaveURL(captive + '/#usage');
+  await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
+  // The reminder itself asks again before it shows anything.
+  await expect.poll(() => portal.checks).toBeGreaterThan(checks);
+}
+
+test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up, once the phone is online', async ({ page }) => {
+  const portal = await guestPortal(page);
+  let online = false;
+  await page.route(signInCheck, route => online ? route.fulfill({ json: {} }) : route.abort('connectionrefused'));
+  await redeem(page, portal);
+  // One reminder, straight under the balance, with one way to act on it.
+  const reminder = page.locator('.live-usage + .customer-recovery-reminder');
+  await expect(reminder.getByText('Keep your bundle on any device.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-recovery-reminder')).toHaveCount(1);
+  await expect(reminder.getByRole('button')).toHaveText(['Sign up']);
+  expect(await fits(page)).toBe(true);
+
+  // Before login the router refuses the sign-in page. The bundle is in this window,
+  // so the guest is told to connect here first, never to change to another browser.
+  const signUp = reminder.getByRole('button', { name: 'Sign up', exact: true });
+  await signUp.click();
+  await expect(reminder.getByRole('alert')).toHaveText(guestNeedsInternet);
+  await expect(signUp).toBeEnabled();
+  await expect(page.getByText('Turn off Wi-Fi', { exact: false })).toHaveCount(0);
+  await expect(page).toHaveURL(captive + '/#usage');
+  expect(portal.starts).toEqual([]);
+  expect(await fits(page)).toBe(true);
+
+  // Online, the same reminder starts a sign-up that takes the bundle along.
+  online = true;
+  await signUp.click();
+  await expect(page).toHaveURL(authorize);
+  expect(portal.starts).toEqual([{ returnTo: '/#usage', claimGuest: true, signup: true }]);
+  expect(portal.redeemed).toBe(1);
+
+  // Offline again, Account and its menu say the same to a guest.
+  online = false;
+  await page.goto(captive + '/#account');
+  const account = page.getByRole('main');
+  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
+  for (const name of ['Sign in', 'Sign up', 'Forgot password?']) {
+    await account.getByRole('button', { name, exact: true }).click();
+    await expect(account.getByRole('alert')).toHaveText(guestNeedsInternet);
+    await expect(account.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
+  await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Your account' });
+  await menu.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await expect(page.getByRole('banner').getByRole('alert')).toHaveText(guestNeedsInternet);
+  expect(portal.starts).toHaveLength(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('signing up from the reminder on the Wi-Fi portal returns to the balance with the bundle', async ({ page }) => {
+  const portal = await guestPortal(page);
+  await redeem(page, portal);
+  const reminder = page.locator('.customer-recovery-reminder');
+  await reminder.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  // Back on the screen the customer came from, on the portal, with the same bundle.
+  await expect(page).toHaveURL(captive + '/#usage');
+  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
+  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // The bundle is safe in the account now, so nothing asks to keep it.
+  await expect(reminder).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(portal.starts).toEqual([{ returnTo: '/#usage', claimGuest: true, signup: true }]);
+  expect(portal.completions).toEqual([{ code: 'isolated-code', state }]);
+  expect([portal.signedIn, portal.account, portal.redeemed]).toEqual([true, guestId, 1]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('signing up from Account on the Wi-Fi portal returns to Account', async ({ page }) => {
+  const portal = await guestPortal(page);
+  await page.goto(captive + '/#account');
+  const main = page.getByRole('main');
+  await main.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/#account');
+  await expect(main.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(portal.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('the reminder stays away on the Wi-Fi portal when nobody can sign in there', async ({ page }) => {
+  await redeem(page, await guestPortal(page, { signIn: false }));
+  // The bundle can be used, and nothing asks for a sign-in that cannot happen.
+  await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
+  await expect(page.getByText('Keep your bundle', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Sign-in unavailable', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('button', { name: /^Sign (?:in|up)$/ })).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 // Before login, and once the free welcome time ends, the router refuses every
 // host except the portal. Sign in must then keep the customer on PasoFi.
-async function signedOutPortal(page: Page, headers: Record<string, string> = {}) {
+async function signedOutPortal(page: Page, headers: Record<string, string> = {}, signIn = true) {
   const calls = { starts: 0, visits: 0 };
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
     switch (url.pathname) {
-      case '/portal-api/onesa/availability': return route.fulfill({ json: { origin: canonical, hotspotOrigin: captive, signup: true } });
+      case '/portal-api/onesa/availability': return route.fulfill({ json: { origin: canonical, ...(signIn ? { hotspotOrigin: captive, signup: true } : {}) } });
       case '/portal-api/onesa/start': calls.starts++; return route.fulfill({ json: { authorizationUrl: authorize } });
       case '/portal-api/session': return route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
       case '/portal-api/capabilities': return route.fulfill({ json: capabilities });
@@ -191,7 +402,8 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {})
   await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => { calls.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
   return calls;
 }
-const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers and recovery keys work here without signing in.';
+// For somebody who bought nothing here. A guest reads the other message: the purchase is in this window.
+const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.';
 
 test('Sign in and Sign up stay on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -228,5 +440,32 @@ test('a slow sign-in host or an older security policy never stops sign-in', asyn
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible({ timeout: 10_000 });
   expect(older.starts).toBe(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+for (const signIn of [true, false]) test(`Account on the Wi-Fi portal shows its links to a signed-out visitor ${signIn ? 'under Sign in' : 'when nobody can sign in there'}`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedOutPortal(page, {}, signIn);
+  await page.route(signInCheck, route => route.fulfill({ json: {} }));
+  await page.goto(captive + '/connect');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page).toHaveURL(captive + '/#account');
+  const main = page.getByRole('main'), links = main.getByRole('navigation', { name: 'More from your account' });
+  await expect(links.getByRole('listitem')).toHaveText(['Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  for (const name of ['Sign in', 'Sign up', 'Forgot password?']) await expect(main.getByRole('button', { name, exact: true })).toHaveCount(signIn ? 1 : 0);
+  if (signIn) expect((await links.boundingBox())!.y).toBeGreaterThan((await main.getByRole('button', { name: 'Forgot password?', exact: true }).boundingBox())!.y);
+  // Nothing on it belongs to an account, and nothing speaks of purchases that are not there.
+  await expect(main.getByRole('button', { name: /^(?:Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
+  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  expect(await fits(page)).toBe(true);
+  for (const [name, heading] of [['Help', 'Here to help.'], ['Service terms', 'Service terms'], ['Privacy', 'Privacy information']]) {
+    await links.getByRole('link', { name, exact: true }).click();
+    await expect(main.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(captive + '/#account');
+  }
+  await links.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await expect(page).toHaveURL(captive + '/connect#voucher');
+  await expect(main.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

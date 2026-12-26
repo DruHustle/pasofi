@@ -152,7 +152,7 @@ for (const outcome of ['confirmed', 'withdrawn', 'unreachable'] as const) {
     } else {
       await expect(view).toHaveCount(0);
       await expect(page.locator('.customer-profile-card')).toHaveCount(0);
-      await expect(page.getByText(outcome === 'withdrawn' ? 'Mobile account access is not enabled' : 'choose PasoFi. The sign-in window opens there.', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(outcome === 'withdrawn' ? 'Your account cannot be opened in this app yet' : 'choose PasoFi. The sign-in window opens there.', { exact: false }).first()).toBeVisible();
     }
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });

@@ -90,6 +90,9 @@ test('public guest conversation uses only dedicated Onesa authority and actual p
     assert.deepEqual(Object.keys(event.body).sort(), ['messages', 'model_id']); assert.equal(event.body.model_id, 'default');
     assert.equal(event.body.messages[0].role, 'system'); assert.match(event.body.messages[0].content, /no tools/i);
     assert.match(event.body.messages[0].content, /without an account, email address or phone number/);
+    assert.match(event.body.messages[0].content, /Never ask for or repeat passwords, payment details, voucher codes or other private credentials/);
+    for (const id of ['other-device', 'forgot-password', 'sign-out']) assert.ok(event.body.messages[0].content.includes(articles.find(article => article.id === id).answer), id);
+    assert.doesNotMatch(event.body.messages[0].content, /recovery key|account reference/i);
     assert.deepEqual(event.body.messages.slice(1, -1), history);
     assert.deepEqual(event.body.messages.at(-1), { role: 'user', content: 'What if my payment is pending?' });
     assert.ok(event.body.messages.reduce((total, message) => total + [...message.content].length, 0) < 32000);
@@ -180,6 +183,8 @@ test('strict genuine-result parser rejects contradictory or missing model/usage 
   ]) assert.throws(() => completedAnswer(value), /help_chat_unavailable/);
   assert.equal(validText('😀', 1), true); assert.equal(validText('\ud800', 1), false);
   assert.ok(relatedHelp('voucher').every(source => articles.some(article => article.id === source.id && article.question === source.question)));
+  assert.equal(relatedHelp('I forgot my password')[0].id, 'forgot-password');
+  assert.equal(relatedHelp('Use my bundles on another device')[0].id, 'other-device');
 });
 
 test('provider has a total bounded deadline and explicit cancellation, without automatic retries', async () => {

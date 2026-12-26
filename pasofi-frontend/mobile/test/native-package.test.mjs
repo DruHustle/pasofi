@@ -39,3 +39,33 @@ test('iOS names the app PasoFi in its own prompts, such as the sign-in one', () 
   const plist = read('ios/App/App/Info.plist');
   for (const key of ['CFBundleName', 'CFBundleDisplayName']) assert.match(plist, new RegExp(`<key>${key}</key>\\s*<string>PasoFi</string>`));
 });
+
+// Before an existing account opens, the app checks what a guest still holds. A
+// read that the installed app refuses would count as a purchase for everyone.
+test('both installed apps let the guest purchase check through their request rules', () => {
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const check = read('src/guest-purchases.ts');
+  const reads = [...check.matchAll(/apiRead<.+?>\(['`](\/api\/[^'`]+)['`], signal\)/g)].map(match => match[1].replace('${order.id}', id));
+  // Every read repeats itself on a bad line and ends with the check; none goes past it.
+  assert.equal([...check.matchAll(/\/api\//g)].length, reads.length);
+  assert.deepEqual([...reads].sort(), ['/api/customer/invoices?limit=100', '/api/orders', `/api/orders/${id}/status`, '/api/usage']);
+  const swift = read('ios/App/App/CustomerApiPolicy.swift'), java = read('android/app/src/main/java/onesa/pasofi/CustomerApiPolicy.java');
+  const uuid = swift.match(/static let uuid = "([^"]+)"/)[1];
+  // The rules themselves are string expressions that both languages share with JavaScript.
+  const appleRoutes = new Function('uuid', 'return ' + swift.match(/let getPatterns = (\[.+\])/)[1])(uuid).map(rule => new RegExp(`^(?:${rule})$`));
+  const androidRules = [...java.matchAll(/if \(method\.equals\("GET"\)\) return ([^;]+);/g)].map(match => new Function('path', 'UUID', 'return ' + match[1]));
+  assert.equal(androidRules.length, 2);
+  const android = path => androidRules[path.startsWith('/api/v2/') ? 0 : 1]({ equals: value => path === value, matches: rule => new RegExp(rule).test(path) }, uuid);
+  // The bundle routes have a second version; receipts have one.
+  for (const path of reads.flatMap(path => [path, ...(path.includes('/invoices') ? [] : [path.replace('/api/', '/api/v2/')])])) {
+    const [route, query] = path.split('?');
+    assert.ok(appleRoutes.some(rule => rule.test(route)), `iOS refuses ${route}`);
+    assert.ok(android(route), `Android refuses ${route}`);
+    assert.ok(query === undefined || query === 'limit=100', query);
+  }
+  assert.ok(!appleRoutes.some(rule => rule.test('/api/staff/sales'))); assert.ok(!android('/api/staff/sales'));
+  assert.match(swift, /\["\/api\/access", "\/api\/customer\/invoices", "\/api\/usage"\]\.contains\(route\), \["limit", "offset"\]\.contains\(name\)/);
+  assert.match(swift, /name == "limit" \? \(1\.\.\.100\)\.contains\(number\)/);
+  assert.match(java, /path\.equals\("\/api\/customer\/invoices"\)\) \{ fields\.put\("limit", limit\)/);
+  assert.match('100', new RegExp(`^${java.match(/String limit = "([^"]+)"/)[1]}$`));
+});

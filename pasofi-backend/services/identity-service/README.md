@@ -26,9 +26,13 @@ never selects, links or merges an account.
 
 Configure a distinct, secret, persistent `SESSION_CREATION_SECRET` of at least 32 bytes for each environment; do not reuse the demo value. The server derives the cookie using HMAC so it can reissue it without retaining plaintext. Changing that secret while requests are in flight makes their retries unavailable; already issued cookies continue to work. Coordinate rotation after the 24-hour retry period or implement a versioned key ring before production. Set `APP_ENV=demo` only locally. Production requires an HTTPS origin and rejects the demo secret.
 
-`DELETE /v1/session` requires the configured `Origin`, revokes only the current device's session, and clears its cookie after the database update succeeds. The response is idempotent `204` and is not cached. Other sessions and recovery credentials remain valid; a retained creation retry secret cannot revive the revoked session. Before offering sign-out to an anonymous customer, explain that they need their saved recovery reference and key to return to the same account. Clients must clear temporary retry credentials only after logout is confirmed and keep their state intact when the API is unavailable.
+`DELETE /v1/session` requires the configured `Origin`, revokes only the current device's session, and clears its cookie after the database update succeeds. The response is idempotent `204` and is not cached. Other sessions remain valid, and so does a recovery key saved in an older app; a retained creation retry secret cannot revive the revoked session. A guest has no login to come back with, so the website and app offer Sign out to signed-in customers only: ending a guest session leaves its purchases out of reach. Clients must clear temporary retry credentials only after logout is confirmed and keep their state intact when the API is unavailable.
 
 The canonical web client may send `X-PasoFi-End-Session: onesa` on customer or staff session deletion. A freshly revoked managed session can then return `200 { endSessionUrl }` after the database update and cookie clear. The browser visits the exact Onesa Auth0 logout endpoint and returns to the configured public home. Commission the exact public home URL with a trailing slash in the managed application's Auth0 Allowed Logout URLs and verify sign-out in a real browser. Requests without the preference, native clients, origin aliases and product-local sessions use the ordinary `204` response.
+
+### Recovery keys (older apps only)
+
+`POST /v1/recovery/setup`, `POST /v1/recovery/rotate` and `POST /v1/recovery` create, replace and redeem a guest's account reference and recovery key. No current website or app screen shows or asks for them: customers keep their purchases by signing in or signing up. The endpoints remain for older installed apps only and must keep working until those are retired. Do not build new customer features or help text on them. `GET /v1/recovery/status` is still read by current clients, for `authentication` and `closure` on a signed-in account.
 
 ## Staff authentication and approval
 
@@ -111,17 +115,19 @@ Migration 011 adds immutable `(issuer, subject)` customer mapping, expiring flow
 state and encrypted provider credentials. Federated cookies live only in
 `customer_onesa_sessions`, so a pre-feature runtime rollback cannot reinterpret
 them as anonymous customer sessions. Repeat login reuses one local customer;
-email and existing guest purchases are never automatically merged. Guests should
-save their recovery details before switching accounts. Apply the updated least-
-privilege runtime grant manifest with the schema migration.
+accounts are never merged, by email or otherwise. A guest's purchases join a login
+that has no PasoFi account yet; see
+[What signing in does with a guest's purchases](#what-signing-in-does-with-a-guests-purchases).
+Apply the updated least-privilege runtime grant manifest with the schema migration.
 
 The customer grant is `onesa_product_roles.pasofi=customer`; global administrators
 retain their separately checked MFA/admin path. Every protected customer-session
 resolution introspects the Portal token and fences a concurrent local sign-out.
 Missing configuration, expired/revoked grants or an unavailable Portal fail closed.
 Guest recovery/handoff cannot create an authenticated Portal customer session.
-Portal customers recover through Onesa; their guest-style recovery setup returns
-`409 onesa_sign_in_required`, and status identifies `authentication: onesa`.
+Signed-in customers reset a forgotten password on the sign-in page. A recovery setup
+request for their account returns `409 onesa_sign_in_required`, and status identifies
+`authentication: onesa`.
 
 Migration 012 isolates Portal handoff codes in `customer_onesa_handoffs`. The native
 client opens only its compiled PasoFi origin in the system browser. After signing
@@ -147,7 +153,7 @@ With migration 015 and `PASOFI_ONESA_STAFF_ONBOARDING=true`, a verified first st
 
 On the pilot PasoFi service set `PASOFI_ONESA_MODE=managed`, `PASOFI_ONESA_ISSUER=https://auth.onesa.eu/`, the registered confidential client ID and secret, and `PASOFI_ONESA_AUDIENCE=https://api.pasofi.mobile.onesa.eu`. Keep the exact registered customer/staff callback and allowed PasoFi origin. Pin the verified public RSA signing keys in `PASOFI_ONESA_PUBLIC_JWKS`. Stage current and next keys before provider rotation and remove retired keys after the last valid token expires. Discover authorization, token and ID-token signing endpoints using the issuer. Keep access tokens at or below 300 seconds.
 
-Set `PASOFI_ONESA_RECORD_ISSUER` to the original Portal issuer written into this environment's customer associations and staff bindings. Export and reconcile those records before rollout. The provider-signed stable Onesa user UUID selects the existing PasoFi customer ID in that namespace. The provider subject must match the signed ID token at exchange. Repeated logins and simultaneous cutover workers reuse the same association. A guest account requires its explicit guest recovery credentials. Staff need a matching local approved, owner-bound staff record, the same PasoFi role at Identity, and provider MFA within five minutes. Reconcile staff bindings and site assignments before switching. Do not promote an old global administrator to product administrator without a supported PasoFi approval and binding.
+Set `PASOFI_ONESA_RECORD_ISSUER` to the original Portal issuer written into this environment's customer associations and staff bindings. Export and reconcile those records before rollout. The provider-signed stable Onesa user UUID selects the existing PasoFi customer ID in that namespace. The provider subject must match the signed ID token at exchange. Repeated logins and simultaneous cutover workers reuse the same association. A guest account is reached only through its own guest session. Staff need a matching local approved, owner-bound staff record, the same PasoFi role at Identity, and provider MFA within five minutes. Reconcile staff bindings and site assignments before switching. Do not promote an old global administrator to product administrator without a supported PasoFi approval and binding.
 
 Apply migration 014 and the reviewed runtime grants before deploying renewal. Enable `PASOFI_ONESA_SESSION_RENEWAL=true` after the PasoFi API permits offline access, the confidential web client and enabled native clients allow rotating refresh tokens, and the Onesa policy Action rechecks the PasoFi role during refresh. The service caps each access token's authorization at five minutes and each renewed PasoFi session at eight hours. `PASOFI_ONESA_CUSTOMER_SESSION_DAYS` (whole days, at most 30) lets customers stay signed in longer while staff keep eight hours; `PASOFI_ONESA_SESSION_DAYS` sets both. Either needs renewal, a refresh token at every sign-in and rotating refresh tokens, and the provider's refresh-token lifetimes still apply. A handoff shares the same encrypted, serialized renewal grant within the original expiry. Refresh cannot renew the staff MFA timestamp. Sensitive actions still request a new check when that timestamp is five minutes old.
 
@@ -169,4 +175,34 @@ Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` fir
 
 `POST /v1/onesa/verification-email` lets a customer who never received the confirmation email ask for another from the sign-in return page. It always answers 202 for a well-formed address, so it reveals nothing about who has signed up; in the background it sends an email only to exactly one unverified PasoFi-login user with that address whose login was not closed, at most once every ten minutes per address. Emails to an address the email provider has suppressed after a bounce are still dropped there.
 
-Guests may explicitly link the active browser account on their first PasoFi sign-in with Onesa. The original customer ID keeps its purchases, and existing guest credentials for that ID expire at conversion. When both the guest and the Onesa account already have separate PasoFi records, the link leaves both balances intact and asks the customer to save their guest recovery details. Guest purchases are never reassigned by email or during ordinary sign-in.
+### What signing in does with a guest's purchases
+
+A current guest session is one that has not expired or ended and whose customer has no login yet. `POST /v1/onesa/start` reads it from the session cookie and combines it with what the page sends. A sign-in that is tied to the guest asks the provider for a fresh password (`max_age=0`), with or without `signup: true`.
+
+| Sent to `start` | With a current guest session | Without one | A guest session appears before `complete` |
+| --- | --- | --- | --- |
+| `claimGuest: true` | Tied to the guest | `409 guest_session_changed`; nothing starts | Already tied to one |
+| `leaveGuest: false` | Tied to the guest | Ordinary sign-in | `409 guest_session_changed` |
+| `leaveGuest: true` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in | Ordinary sign-in |
+| neither, or only `claimGuest: false` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in | Ordinary sign-in |
+
+- **`claimGuest: true`** says that the page knows about a guest, so a session that ended in the meantime is reported instead of ignored.
+- **`leaveGuest: false`** comes from a page that found no guest or could not check. The cookie decides, so such a page never drops what a guest bought.
+- **`leaveGuest: true`** is sent only after the customer has agreed to leave the purchases behind. With a current guest session it wins over `claimGuest: true`.
+- **Neither field** comes from a website from before `leaveGuest`. It has no way to agree, so it keeps the rule it was built for.
+
+The `409` in the last column protects a purchase made in another tab while the sign-in page was open. The service answers before it exchanges the code, sets no session and leaves the guest alone. That sign-in cannot be finished any more; the customer signs in once more, and the new sign-in knows about the guest. An expired or ended guest session, or a signed-in customer's session, never causes it.
+
+What a sign-in that is tied to a guest does on `POST /v1/onesa/complete`:
+
+- **The login has no PasoFi account yet:** the guest becomes that account. The original customer ID keeps its purchases, and its guest sessions end.
+- **The login already has a PasoFi account:** two accounts are never merged. The answer is `409 guest_transfer_requires_review`, and both stay as they were. The customer can go back to their purchase or choose **Sign in anyway**, which starts again with `leaveGuest: true`.
+- **Same, with `openExisting: true` on `complete`:** the service opens the existing account and leaves the guest session and its purchases untouched. The website sends this only when its guest has nothing left to use. It has no effect on a login without an account, and never reopens a deleted one (`403 account_closed`).
+
+After `leaveGuest: true`, a login with an account opens that account, and a login without one gets a new, separate account. The guest's records do not change, but the browser's guest cookie is replaced by the new session, so the customer can no longer reach those purchases.
+
+`POST /v1/onesa/native-session` applies the same claim rules, but only when the app sends `claimGuest: true`; it has no `leaveGuest` or `openExisting`. Without `claimGuest`, a request that presents a current session is refused with `409 session_already_exists`, so a guest is never dropped by accident. When the guest has nothing left to use, or the customer chose **Sign in anyway**, the app ends its guest session with `DELETE /v1/session` and repeats the request without `claimGuest`.
+
+Apply migration 017 before deploying this service. It adds `customer_onesa_flows.keeps_guest`, which is false unless a sign-in promised to keep a guest, so sign-ins that are already open finish as before. The runtime grants stay the same, and the service from before the migration also works with the column, so an application rollback leaves it in place.
+
+Release this service before the website that sends `leaveGuest` and `openExisting`: an older service answers unknown fields with `400`. The older website keeps working with this service. Its **Open my PasoFi account** sends neither field and opens the account. To go back to an older service after that, roll back the website first, because the newer website sends `leaveGuest` with almost every sign-in.

@@ -81,10 +81,10 @@ struct CustomerApiPolicyTests {
         for invalid in ["http://pasofi.example.test", "https://user@pasofi.example.test", "https://pasofi.example.test/", "https://pasofi.example.test/api", "https://pasofi.example.test:8443", "https://127.0.0.1", "https://pasofi.local", "https://sub.localhost", "https://pasofi.example.test?route=evil"] {
             check(CustomerApiPolicy.origin(invalid) == nil && CustomerApiPolicy.browserSignInURL(invalid) == nil, "Unexpected origin rejected")
         }
-        for path in ["/api/capabilities", "/api/session", "/api/access?offset=0&limit=100", "/api/orders?requestKey=" + retry, "/api/payments/methods?siteId=" + id + "&bundleId=flex", "/api/usage?entitlementIds=" + id + "%2C" + other, "/api/customer/invoices?orderId=" + id + "&limit=1"] {
+        for path in ["/api/capabilities", "/api/session", "/api/access?offset=0&limit=100", "/api/orders?requestKey=" + retry, "/api/payments/methods?siteId=" + id + "&bundleId=flex", "/api/usage?entitlementIds=" + id + "%2C" + other, "/api/customer/invoices?orderId=" + id + "&limit=1", "/api/customer/invoices?limit=100"] {
             _ = try request(path); checks += 1
         }
-        for path in ["https://evil.example/api/session", "//evil.example/api/session", "/api/staff/session", "/api/admin/routers", "/api/customer/invoices/../staff", "/api/%73ession", "/api/session#fragment", "/api/session?path=staff/session", "/api/session?__pamofi_path=staff/session", "/api/access?offset=0&offset=1", "/api/access?limit=101", "/api/access?offset=1000001", "/api/usage?entitlementIds=" + id + ",", "/api/orders?requestKey=short", "/api/help?q=%00", "/api/help?q=%zz", "/api/session\n"] {
+        for path in ["https://evil.example/api/session", "//evil.example/api/session", "/api/staff/session", "/api/admin/routers", "/api/customer/invoices/../staff", "/api/%73ession", "/api/session#fragment", "/api/session?path=staff/session", "/api/session?__pamofi_path=staff/session", "/api/access?offset=0&offset=1", "/api/access?limit=101", "/api/customer/invoices?limit=101", "/api/access?offset=1000001", "/api/usage?entitlementIds=" + id + ",", "/api/orders?requestKey=short", "/api/help?q=%00", "/api/help?q=%zz", "/api/session\n"] {
             rejects("Host/path/query escape rejected") { _ = try request(path) }
         }
         for query in ["view=activity", "view=activity&limit=25", "view=activity&offset=0", "limit=100&view=activity&offset=1000000", "view=%61ctivity&limit=1&offset=0"] {

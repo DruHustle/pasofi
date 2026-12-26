@@ -232,3 +232,217 @@ test('a used-up code no longer shows a QR code, and a failed activation keeps th
   await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible();
   expect(redeemed).toHaveLength(2);
 });
+
+const day = { id: 'unlimited-1d-v1', allowance_type: 'time_only', price_minor: 200, currency: 'USD', byte_limit: null, validity_seconds: 86400 };
+const cheap = { ...mini, allowance_type: 'metered' };
+const quoteOf = (bundleId: string) => { const item = bundleId === cheap.id ? cheap : day; return { bundleId, siteId: null, siteName: null, priceMinor: item.price_minor, currency: 'USD', byteLimit: item.byte_limit, validitySeconds: item.validity_seconds, allowanceType: item.allowance_type }; };
+const paidAnswer = (bundleId: string) => ({ status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, ...quoteOf(bundleId),
+  payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: now } }, voucher: { id: saleId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } });
+/** The service's own rules for cash codes: one per request key, for one bundle, and none is cancelled after it was paid. */
+async function cashDesk(page: Page) {
+  const codes: { key: string; id: string; code: string; bundleId: string; status: string }[] = [], cancels: string[] = [], redeemed: string[] = [], customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const desk = { codes, cancels, redeemed, cancelFails: false };
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname.replace('/api/v2/', '/api/');
+    if (path === '/api/capabilities') return json(route, { ...capabilities, invoices: false, allowanceContractVersion: 2 });
+    if (path === '/api/bundles') return json(route, { products: [cheap, day] });
+    if (path === '/api/sites') return json(route, { sites: [kuwadzana] });
+    if (path === '/api/session' || path === '/api/session/guest') return json(route, { customerId, guest: true });
+    if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
+    if (path === '/api/vouchers/redeem') { redeemed.push(request.postDataJSON().code); return json(route, { entitlementId: saleId, replayed: false }); }
+    const found = /^\/api\/receipt-pairings(?:\/([^/]+))?(\/cancel)?$/.exec(path);
+    if (!found) return json(route, { error: 'not_found' }, 404);
+    if (!found[1]) {
+      const { bundleId } = request.postDataJSON() as { bundleId: string }, key = request.headers()['idempotency-key'];
+      let row = codes.find(item => item.key === key);
+      if (row && row.bundleId !== bundleId) return json(route, { error: 'idempotency_conflict' }, 409);
+      if (!row) codes.push(row = { key, id: `cccccccc-cccc-4ccc-8ccc-${String(codes.length + 1).padStart(12, '0')}`, code: `CODE${'ABCDEFGH'[codes.length].repeat(6)}`, bundleId, status: 'pending' });
+      return json(route, { pairing: { id: row.id, code: row.code, expiresAt: soon(), status: row.status, quote: quoteOf(row.bundleId) } }, 201);
+    }
+    const row = codes.find(item => item.id === found[1])!;
+    if (found[2]) {
+      cancels.push(row.id);
+      if (desk.cancelFails) return json(route, { error: 'service_unavailable' }, 503);
+      if (row.status === 'ready') return json(route, { error: 'pairing_already_paid' }, 409);
+      row.status = 'cancelled'; return json(route, { status: 'cancelled' });
+    }
+    // The payment shows only once its cancel was tried, so a slow run cannot see it earlier in the regular check.
+    const seen = row.status === 'ready' && !cancels.includes(row.id) ? 'pending' : row.status;
+    return json(route, seen === 'ready' ? paidAnswer(row.bundleId) : { status: seen, quote: quoteOf(row.bundleId) });
+  });
+  return desk;
+}
+const bundlesTab = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name: 'Bundles', exact: true });
+async function chooseInCatalogue(page: Page, item: { id: string }) {
+  await bundlesTab(page).click();
+  if (item.id === day.id) await page.getByRole('tab', { name: 'Unlimited Bundles' }).click();
+  await page.locator(`[data-bundle-id="${item.id}"]`).getByRole('button', { name: /^Buy/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Cash bundle' }).or(page.locator('.pairing-card')).first()).toBeVisible();
+}
+const getCode = (page: Page) => page.getByRole('button', { name: 'Get a code for the agent' });
+const codeCard = (page: Page) => page.locator('.pairing-card');
+const chosen = (page: Page) => page.getByRole('combobox', { name: 'Cash bundle' });
+
+for (const [name, before] of [
+  ['is still open', async () => {}],
+  ['has expired', async (page: Page, desk: Awaited<ReturnType<typeof cashDesk>>) => {
+    // It runs out after its screen was left, so nothing here has noticed yet.
+    await bundlesTab(page).click(); await expect(codeCard(page)).toHaveCount(0); desk.codes[0].status = 'expired';
+  }],
+  ['is still open after a reload', async (page: Page) => { await page.reload(); }],
+] as const) test(`the agent’s code is for the bundle just chosen when an earlier code ${name}`, async ({ page }) => {
+  const desk = await cashDesk(page); await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$0.50');
+  await before(page, desk);
+  await chooseInCatalogue(page, day);
+  await expect(getCode(page)).toBeEnabled(); await expect(chosen(page)).toHaveValue(day.id);
+  await expect(page.locator('.customer-order-summary')).toContainText('$2.00');
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByText(desk.codes[0].code)).toHaveCount(0);
+  await getCode(page).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); await expect(codeCard(page)).not.toContainText('$0.50');
+  expect(await readShownCode(page)).toBe(cashCodeUrl('CODEBBBBBB'));
+  expect(desk.codes.map(item => item.bundleId)).toEqual([cheap.id, day.id]);
+  expect(desk.codes[0].status).toBe(name === 'has expired' ? 'expired' : 'cancelled');
+  // A reload keeps the new code.
+  await page.reload(); await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes).toHaveLength(2);
+});
+test('a bundle changed on the cash screen keeps its code after a reload', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/#receipt?bundle=mini'); await expect(getCode(page)).toBeEnabled();
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00');
+  await page.reload(); await expect(codeCard(page).getByText('CODEAAAAAA', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes).toHaveLength(1); expect(desk.cancels).toEqual([]);
+});
+test('an earlier code the agent was just paid for is kept, and its bundle is added', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  desk.codes[0].status = 'ready'; await getCode(page).click();
+  await expect(page.getByText('Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  expect(desk.codes).toHaveLength(1); expect(desk.redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
+});
+test('no second code is made while the earlier one could not be cancelled', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  desk.cancelFails = true; await getCode(page).click();
+  await expect.poll(() => desk.cancels.length).toBe(1); await expect(getCode(page)).toBeEnabled();
+  await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(1);
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
+  desk.cancelFails = false; await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+
+/** Lets the service answer one request for a code at once, and delivers that answer only later. */
+async function slowAnswer(page: Page, desk: Awaited<ReturnType<typeof cashDesk>>, row: number) {
+  let release!: () => void, asked = false;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/receipt-pairings', async route => {
+    if (asked) return route.fallback();
+    asked = true; const { id, code, bundleId, status } = desk.codes[row];
+    await released;
+    await json(route, { pairing: { id, code, expiresAt: soon(), status, quote: quoteOf(bundleId) } }, 201);
+  });
+  return { asked: () => asked, release };
+}
+test('a slow answer for the earlier code never replaces the new one', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toContainText('$0.50');
+  // The screen asks for the saved code again when it opens, and this answer takes its time.
+  const slow = await slowAnswer(page, desk, 0);
+  await page.reload(); await expect.poll(slow.asked).toBe(true);
+  await chooseInCatalogue(page, day); await getCode(page).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  const late = page.waitForResponse(response => response.url().endsWith('/receipt-pairings')); slow.release(); await late;
+  await page.waitForTimeout(500);
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
+  expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+  // The request for the new code is still saved, so the agent's payment reaches the customer.
+  await page.reload(); await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); expect(desk.codes).toHaveLength(2);
+});
+/** Holds the regular check of the first code, taps for a code, and lets the check answer before the tap's own session read. */
+async function tapDuringCheck(page: Page, desk: Awaited<ReturnType<typeof cashDesk>>, settled: 'expired' | 'ready') {
+  let answer!: () => void, session!: () => void, checking = false, tapped = false, sessionAsked = false;
+  const answered = new Promise<void>(resolve => { answer = resolve; }), sessionBack = new Promise<void>(resolve => { session = resolve; }), { id } = desk.codes[0];
+  await page.route(url => url.pathname.endsWith(`/receipt-pairings/${id}`), async route => {
+    if (checking) return route.fallback();
+    checking = true; await answered;
+    await json(route, settled === 'ready' ? paidAnswer(cheap.id) : { status: settled, quote: quoteOf(cheap.id) });
+  });
+  await page.route(url => url.pathname === '/api/session', async route => {
+    if (!tapped || sessionAsked) return route.fallback();
+    sessionAsked = true; await sessionBack; await route.fallback();
+  });
+  await expect.poll(() => checking, { timeout: 15_000 }).toBe(true);
+  desk.codes[0].status = settled; tapped = true;
+  await getCode(page).click(); await expect.poll(() => sessionAsked).toBe(true);
+  const late = page.waitForResponse(response => response.url().endsWith(`/receipt-pairings/${id}`)); answer(); await late;
+  await page.waitForTimeout(300); session();
+}
+test('a code that closes while the customer asks for another bundle never shows its price there', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  let fail!: () => void, asked = false; const failed = new Promise<void>(resolve => { fail = resolve; });
+  await page.route('**/receipt-pairings', async route => { asked = true; await failed; await route.abort('connectionreset'); }, { times: 1 });
+  await tapDuringCheck(page, desk, 'expired');
+  await expect.poll(() => asked).toBe(true);
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Cancel this code' })).toHaveCount(0);
+  fail();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Get my code again' }).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.bundleId)).toEqual([cheap.id, day.id]);
+});
+test('a code paid while the customer asks for another bundle is the only one, and its bundle is added', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  await tapDuringCheck(page, desk, 'ready');
+  await expect(page.getByText('Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  expect(desk.codes).toHaveLength(1); expect(desk.redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
+});
+for (const first of ['the check', 'the tap'] as const) test(`one tap is enough after a code has run out, when ${first} is answered first`, async ({ page }) => {
+  // Five minutes pass at once by the page's own clock.
+  await page.addInitScript(() => { const real = performance.now.bind(performance), page = window as unknown as { skip: number }; page.skip = 0; performance.now = () => real() + page.skip; });
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  const runOut = () => page.evaluate(() => { (window as unknown as { skip: number }).skip = 301_000; });
+  if (first === 'the check') { await runOut(); await tapDuringCheck(page, desk, 'expired'); }
+  else {
+    let answer!: () => void, checking = false; const answered = new Promise<void>(resolve => { answer = resolve; });
+    await page.route(/\/receipt-pairings\/[^/]+$/, async route => { if (checking) return route.fallback(); checking = true; await answered; await route.fallback(); });
+    desk.codes[0].status = 'expired'; await runOut(); await expect.poll(() => checking, { timeout: 15_000 }).toBe(true);
+    await getCode(page).click(); await expect.poll(() => desk.codes.length).toBe(2); answer();
+  }
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$0.50'); expect(desk.codes.map(item => item.status)).toEqual(['expired', 'pending']);
+});
+test('choosing no bundle while a code is open keeps the bundle list on the screen', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  await chosen(page).selectOption('');
+  await expect(chosen(page)).toBeEnabled(); await expect(getCode(page)).toBeDisabled(); await expect(codeCard(page)).toHaveCount(0);
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+test('an expired code does not stand in for the one being fetched', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  desk.codes[0].status = 'expired'; await expect(codeCard(page)).toContainText('Code expired', { timeout: 15_000 });
+  let fail!: () => void; const failed = new Promise<void>(resolve => { fail = resolve; });
+  await page.route('**/receipt-pairings', async route => { await failed; await route.abort('connectionreset'); }, { times: 1 });
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(getCode(page).or(page.getByRole('button', { name: 'Get my code again' }))).toBeDisabled();
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Cancel this code' })).toHaveCount(0);
+  fail();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Get my code again' }).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
+});

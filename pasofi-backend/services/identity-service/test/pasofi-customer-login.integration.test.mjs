@@ -37,7 +37,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
 
   // Synthetic provider: the shared Onesa login, PasoFi's own login and the
   // tenant's Management API.
-  let issue, query;
+  let issue, query, flowCookie;
   const tokenRequests = [], refreshTokens = new Map(), users = new Map(), managementCalls = [];
   const accounts = [], verificationJobs = [];
   let managementDown = false, deleteFails = false;
@@ -110,13 +110,28 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
   const own = sub => ({sub,claims:{azp:customerClient,[ns+'user_id']:pasofiCustomerId(sub),[ns+'products']:['pasofi'],
     [ns+'roles']:['customer'],[ns+'realm']:'pasofi-customer'}});
   const shared = (sub,stable) => ({sub,claims:{azp:sharedClient,[ns+'user_id']:stable,[ns+'products']:['pasofi'],[ns+'roles']:['customer']}});
-  async function signIn(provider) {
+  // `ask` is what the page sends about the guest: by default it asks to keep one it knows of.
+  // `appeared` is a guest this browser got only while it was signing in.
+  async function signIn(provider,{guest,signup=false,openExisting,ask=guest ? {claimGuest:true} : {},flow,appeared}={}) {
     issue = provider;
-    const start = await request('POST','onesa/start',{returnTo:'/#account'});
+    const start = await request('POST','onesa/start',{returnTo:'/#account',...ask,...(signup ? {signup:true} : {})},
+      [guest,flow].filter(Boolean).join('; ') || undefined);
     assert.equal(start.statusCode,200,start.body);
     query = new URL(start.json().authorizationUrl).searchParams;
-    return request('POST','onesa/complete',{code:'synthetic',state:query.get('state')},cookieOf(start,'onesa_customer_flow'));
+    // Keeping a guest means that the provider must check the password again.
+    const keeps = ask.leaveGuest === undefined ? ask.claimGuest === true : ask.leaveGuest === false;
+    assert.equal(query.get('max_age'),guest && keeps ? '0' : null);
+    assert.equal(query.get('prompt'),'login');
+    flowCookie = cookieOf(start,'onesa_customer_flow');
+    return request('POST','onesa/complete',{code:'synthetic',state:query.get('state'),...(openExisting === undefined ? {} : {openExisting})},
+      [appeared ?? guest,flowCookie].filter(Boolean).join('; '));
   }
+  const newGuest = async () => {
+    process.env.SESSION_CREATION_SECRET = 'DEMO_ONLY_isolated_guest_claim_secret_123456789';
+    const created = await request('POST','session',undefined,undefined,{origin,'idempotency-key':randomBytes(32).toString('base64url')});
+    assert.equal(created.statusCode,201,created.body);
+    return {id:created.json().customerId,cookie:cookieOf(created,'demo_session')};
+  };
   const mappings = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count);
 
   // An account made with the shared Onesa login before the change.
@@ -187,6 +202,85 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal(again.json().customerId,customer,'the same login opens the same account');
   });
 
+  await t.test('signing up with PasoFi\'s own login keeps a guest\'s purchases; an existing account is only opened', async () => {
+    const guest = await newGuest(), newSubject = 'auth0|' + randomBytes(12).toString('hex');
+    process.env.PASOFI_ONESA_DIRECT_SIGNUP = 'true';
+    try {
+      const signedUp = await signIn(own(newSubject),{guest:guest.cookie,signup:true});
+      assert.equal(signedUp.statusCode,200,signedUp.body);
+      assert.equal(query.get('client_id'),customerClient);
+      assert.equal(query.get('connection'),'pasofi-customers');
+      assert.equal(query.get('screen_hint'),'signup');
+      assert.equal(query.get('max_age'),'0');
+      assert.equal(signedUp.json().customerId,guest.id);
+      const mapped = await db.query('SELECT issuer,subject FROM customer_onesa_identities WHERE customer_id=$1',[guest.id]);
+      assert.deepEqual(mapped.rows,[{issuer:issuer+'#pasofi-customer',subject:pasofiCustomerId(newSubject)}]);
+    } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
+    const later = await newGuest();
+    const review = await signIn(own(newSubject),{guest:later.cookie});
+    assert.equal(review.statusCode,409,review.body);
+    assert.deepEqual(review.json(),{error:'guest_transfer_requires_review'});
+    const opened = await signIn(own(newSubject),{guest:later.cookie,openExisting:true});
+    assert.equal(opened.statusCode,200,opened.body);
+    assert.equal(opened.json().customerId,guest.id);
+    assert.deepEqual((await request('GET','session',undefined,later.cookie)).json(),{customerId:later.id,guest:true},'the later guest is left as it was');
+  });
+
+  await t.test('a page that could not check the guest still keeps it; only leaving it opens the account of this login', async () => {
+    const mapped = async id => (await db.query('SELECT issuer,subject FROM customer_onesa_identities WHERE customer_id=$1',[id])).rows;
+    const guestRows = async id => (await db.query('SELECT * FROM customer_sessions WHERE customer_id=$1 ORDER BY token_hash',[id])).rows;
+    const first = await newGuest(), login = 'auth0|' + randomBytes(12).toString('hex');
+    process.env.PASOFI_ONESA_DIRECT_SIGNUP = 'true';
+    try {
+      const signedUp = await signIn(own(login),{guest:first.cookie,ask:{leaveGuest:false},signup:true});
+      assert.equal(signedUp.statusCode,200,signedUp.body);
+      assert.equal(signedUp.json().customerId,first.id,'the new login becomes the guest that bought here');
+      assert.deepEqual(await mapped(first.id),[{issuer:issuer+'#pasofi-customer',subject:pasofiCustomerId(login)}]);
+      assert.equal((await request('GET','session',undefined,first.cookie)).statusCode,401);
+    } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
+    // The same browser buys again as a guest, then signs in with that login: "Sign in anyway" is the only way on.
+    const later = await newGuest(), before = await guestRows(later.id), count = await mappings();
+    const review = await signIn(own(login),{guest:later.cookie,ask:{leaveGuest:false}});
+    assert.equal(review.statusCode,409,review.body);
+    assert.deepEqual(review.json(),{error:'guest_transfer_requires_review'});
+    assert.equal(cookieOf(review,'demo_session'),undefined,'a refusal sets no session');
+    assert.deepEqual((await request('GET','session',undefined,later.cookie)).json(),{customerId:later.id,guest:true});
+    const anyway = await signIn(own(login),{guest:later.cookie,ask:{leaveGuest:true},flow:flowCookie});
+    assert.equal(anyway.statusCode,200,anyway.body);
+    assert.equal(anyway.json().customerId,first.id);
+    assert.equal(query.get('client_id'),customerClient);
+    assert.equal(query.get('connection'),'pasofi-customers');
+    assert.deepEqual((await request('GET','session',undefined,cookieOf(anyway,'demo_session'))).json(),
+      {customerId:first.id,guest:false,email:'customer@example.invalid'});
+    assert.deepEqual(await guestRows(later.id),before,'the guest session row is untouched');
+    assert.deepEqual(await mapped(later.id),[]);
+    // The website from before leaveGuest sends neither, and its "Open my PasoFi account" must not end in a 409 again.
+    const older = await signIn(own(login),{guest:later.cookie,ask:{},flow:flowCookie});
+    assert.equal(older.statusCode,200,older.body);
+    assert.equal(older.json().customerId,first.id);
+    assert.deepEqual(await guestRows(later.id),before);
+    // The purchase came after this sign-in had started: it stays with the guest and nothing is sent to the provider.
+    const exchanges = tokenRequests.length;
+    for (const openExisting of [undefined,true]) {
+      const late = await signIn(own(login),{ask:{leaveGuest:false},appeared:later.cookie,openExisting});
+      assert.equal(late.statusCode,409,late.body);
+      assert.deepEqual(late.json(),{error:'guest_session_changed'});
+      assert.equal(cookieOf(late,'demo_session'),undefined,'a refusal sets no session');
+    }
+    assert.equal(tokenRequests.length,exchanges);
+    assert.deepEqual(await guestRows(later.id),before);
+    assert.equal(await mappings(),count,'no account is created or linked');
+    // A login nobody has used yet gets an account of its own, not the guest that was left.
+    const unknown = 'auth0|' + randomBytes(12).toString('hex');
+    const separate = await signIn(own(unknown),{guest:later.cookie,ask:{leaveGuest:true}});
+    assert.equal(separate.statusCode,200,separate.body);
+    assert.ok(![first.id,later.id,customer].includes(separate.json().customerId));
+    assert.deepEqual(await mapped(separate.json().customerId),[{issuer:issuer+'#pasofi-customer',subject:pasofiCustomerId(unknown)}]);
+    assert.deepEqual(await mapped(later.id),[]);
+    assert.deepEqual(await guestRows(later.id),before);
+    assert.deepEqual((await request('GET','session',undefined,later.cookie)).json(),{customerId:later.id,guest:true});
+  });
+
   await t.test('only a genuine PasoFi customer token opens a PasoFi-login account', async () => {
     const count = await mappings();
     const forged = [
@@ -224,6 +318,14 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
       assert.equal(sent.statusCode,403,JSON.stringify(provider.claims)+' '+sent.body);
       assert.deepEqual(sent.json(),{error:'staff_sign_in_required'});
       assert.equal(sent.cookies.some(cookie=>cookie.name.endsWith('demo_session')),false,'no customer session is set');
+    }
+    // A guest in the same browser is neither claimed by a staff account nor ended by the refusal.
+    const guest = await newGuest();
+    for (const ask of [{},{claimGuest:true},{leaveGuest:false},{leaveGuest:true}]) {
+      const sent = await signIn(staff(['agent']),{guest:guest.cookie,ask});
+      assert.equal(sent.statusCode,403,JSON.stringify(ask)+' '+sent.body);
+      assert.deepEqual(sent.json(),{error:'staff_sign_in_required'});
+      assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true});
     }
     const native = await request('POST','onesa/native-session',{platform:'android',accessToken:await sign(staff(['agent']).claims,audience,staffSubject)});
     assert.equal(native.statusCode,403,native.body);
@@ -322,6 +424,13 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     const reopened = await signIn(own(subject));
     assert.equal(reopened.statusCode,403,reopened.body);
     assert.deepEqual(reopened.json(),{error:'account_closed'});
+    const guest = await newGuest();
+    for (const options of [{openExisting:true},{ask:{}},{ask:{leaveGuest:false}},{ask:{leaveGuest:true}}]) {
+      const withGuest = await signIn(own(subject),{guest:guest.cookie,...options});
+      assert.equal(withGuest.statusCode,403,JSON.stringify(options)+' '+withGuest.body);
+      assert.deepEqual(withGuest.json(),{error:'account_closed'},'opening the existing account never reopens a deleted one');
+    }
+    assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true});
     assert.equal((await request('POST','onesa/close-account',{confirm:'delete-account'},customerCookie)).statusCode,401);
     assert.equal((await db.query('SELECT 1 FROM customers WHERE id=$1',[customer])).rowCount,1,'purchase records keep their account reference');
     assert.equal((await request('GET','session',undefined,legacyCookie)).statusCode,200,'other accounts are unaffected');

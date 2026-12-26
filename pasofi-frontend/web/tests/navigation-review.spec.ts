@@ -83,7 +83,7 @@ for (const failure of ['transient', 'persistent', 'storage unavailable'] as cons
     await page.route(url => url.pathname === '/src/main.tsx', async route => {
       const response = await route.fetch();
       const source = await response.text();
-      const stale = source.replace(/import\((['"])\/src\/CustomerAccess\.tsx\1\)/, `import(${JSON.stringify(asset)})`);
+      const stale = source.replace(/import\((['"])\/src\/CustomerAccess\.tsx(?:\?[^'"]*)?\1\)/, `import(${JSON.stringify(asset)})`);
       expect(stale).not.toBe(source);
       await route.fulfill({ response, body: stale });
     }, failure === 'transient' ? { times: 1 } : undefined);

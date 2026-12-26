@@ -225,7 +225,7 @@ test('malformed checkout links fail closed without exposing their token in a req
 test('changing customer ownership clears the private offer before any order or payment', async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL); await openOffer(page, checkoutBaseURL);
   f.state.owner = otherCustomer; await prepare(page);
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
 });
@@ -236,7 +236,7 @@ if (!mobile) test('Onesa sign-in receives only the bare checkout return and rest
   await openOffer(page, checkoutBaseURL);
   await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
-  expect(f.calls.signIns).toEqual([{ returnTo: '/#checkout' }]);
+  expect(f.calls.signIns).toEqual([{ returnTo: '/#checkout', leaveGuest: false }]);
   f.state.owner = customerId; await page.goto(checkoutBaseURL + '/#checkout');
   await expect(page.getByRole('heading', { name: 'Agent checkout', exact: true })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();

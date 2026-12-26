@@ -32,9 +32,11 @@ const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 
 const questions = [
   ...policyHelpArticles.map(article => ({ q: article.question, a: article.answer })),
   { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle and My PasoFi shows the ways to pay that the service currently offers.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
-  { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; recorded usage is still shown.' },
-  { q: 'How will I use a voucher?', a: 'When the service is available, you can enter your private voucher in your account. Redeeming adds a bundle; a hotspot must confirm your connection before you have internet access.' },
-  { q: 'Can I use more than one device?', a: 'The service is designed for one active device per customer. Supported device access depends on the configured service.' },
+  { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; your usage is still shown.' },
+  { q: 'How will I use a voucher?', a: 'Choose Redeem voucher and enter the code from your voucher. The bundle is added for you; then connect at a PasoFi hotspot.' },
+  { q: 'Can I use more than one device?', a: 'Yes. Sign in with the same account on the other device. One device can be connected at a time. Without an account, a bundle stays on the device where you bought it.' },
+  { q: 'I forgot my password. What do I do?', a: 'Open Account and choose Forgot password. If you are still signed in, sign out first. On the sign-in page, choose Reset password and enter your email address. We send you an email with a link to set a new password.' },
+  { q: 'How do I sign out?', a: 'Open Account and choose Sign out. Your bundles stay in your account for the next time you sign in.' },
 ];
 const navigation: { id: MainTab; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
@@ -56,7 +58,7 @@ class AccountRenderBoundary extends Component<{ close: () => void; children: Rea
         <button type="button" onClick={this.props.close}>← Back to PasoFi</button>
       </div>
       <div className="mobile-notice">
-        <p>Mobile account access is not enabled by this deployment yet. You can still browse bundles and help.</p>
+        <p>Your account cannot be opened in this app yet. You can still browse bundles and help.</p>
       </div>
     </section>;
   }
@@ -230,7 +232,7 @@ export default function MobileApp() {
             <span><strong>Agent sales and receipts</strong><small>Opens the staff workspace in your browser</small></span>
             <Icon name="arrow" />
           </a>}
-        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a private voucher, password or recovery key.</small></div>
+        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a voucher code or password.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p></details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
       </section>}
       {(tab === 'help' || tab === 'bundles') && <PolicyNotice/>}

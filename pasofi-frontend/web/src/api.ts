@@ -1,3 +1,4 @@
+import { notePurchase } from './purchase-notes';
 import { allowanceApiPath, allowanceContractVersion, decodeAllowanceResponse, isAllowanceRoute, observeAllowanceCapabilities } from './allowance-contract';
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public retryAfterMs?: number) { super(code); }
@@ -43,7 +44,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const capabilityRevision = path === '/api/capabilities' ? ++capabilityRead : null;
   const version = path.startsWith('/api/v2/') ? 2 : allowanceContractVersion();
   const endpoint = allowanceApiPath(path, version);
-  const value = await request<T>(endpoint, init, async response => response.status === 204 ? undefined as T : await response.json());
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const over = notePurchase(path, method, new Headers(init?.headers).get('Idempotency-Key'));
+  let outcome: 'accepted' | 'refused' | 'unknown' = 'unknown';
+  const value = await request<T>(endpoint, init, async response => { outcome = 'accepted'; return response.status === 204 ? undefined as T : await response.json(); })
+    .catch(error => { if (error instanceof ApiError && error.status < 500) outcome = 'refused'; throw error; })
+    .finally(() => over(outcome));
   if (capabilityRevision === capabilityRead && !init?.signal?.aborted) observeAllowanceCapabilities(value);
   if (!isAllowanceRoute(endpoint)) return value;
   try { return decodeAllowanceResponse(value, version); }

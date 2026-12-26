@@ -32,6 +32,7 @@ async function setup(page: Page, { signedIn = true, connectedAt = null as string
     if (path === '/api/session') return signedIn ? json(route, { customerId, guest: true }) : json(route, { error: 'not_authenticated' }, 401);
     if (path === '/api/bundles') return json(route, { products: [] });
     if (path === '/api/help') return json(route, { articles: [] });
+    if (path === '/api/onesa/availability') return json(route, { origin: new URL(request.url()).origin });
     if (path === '/api/sites') return json(route, { sites: [] });
     if (path === '/api/access') return json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: future() }], hasMore: false, nextOffset: null });
     if (path === '/api/network/sites') return json(route, { accessPoints: [kuwadzana, lawfield] });
@@ -142,7 +143,7 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
   // Members can still sign in right here.
-  await expect(page.getByText('Recover an existing account', { exact: false })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await card.getByRole('button', { name: 'Copy link for Safari' }).click();
   await expect(card.getByRole('status')).toHaveText('Link copied. Now tap Cancel, then Use Without Internet.');
   const link = await page.evaluate(() => navigator.clipboard.readText());

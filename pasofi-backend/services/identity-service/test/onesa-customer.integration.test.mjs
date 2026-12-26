@@ -171,5 +171,7 @@ test('customer destinations cannot redirect outside PasoFi',()=>{
   assert.equal(customerReturnTo(value,true),value);
  }
  assert.equal(customerReturnTo('/#connect'),'/#connect');
+ // The return page's way back to a purchase, on the website and on the Wi-Fi page.
+ for(const hotspot of [false,true]) assert.equal(customerReturnTo('/#usage',hotspot),'/#usage');
  assert.equal(customerReturnTo('/#checkout?bundle=week'),'/#checkout?bundle=week');
 });

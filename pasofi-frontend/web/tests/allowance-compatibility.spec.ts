@@ -82,7 +82,7 @@ test('mixed account balances label fixed GB separately from queued unlimited tim
   await expect(page.getByText('An earlier eligible bundle is used first;', { exact: false })).toBeVisible();
 });
 
-test('legacy upgrade refusal stops polling but preserves verified disconnect, invoices and recovery', async ({ page }) => {
+test('legacy upgrade refusal stops polling but preserves verified disconnect, invoices and account tools', async ({ page }) => {
   let usageReads = 0, invoiceReads = 0; const paths: string[] = [], disconnects: unknown[] = [];
   await page.clock.install();
   await mock(page, async (route, path) => {
@@ -91,7 +91,7 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
     if (path === '/api/network/session') { await json(route, { customerId, session: { id: timedId, state: 'active', disconnectRequested: false } }); return true; }
     if (path === '/api/network/disconnect') { disconnects.push(route.request().postDataJSON()); await json(route, { requested: true }); return true; }
     if (path === '/api/customer/invoices') { invoiceReads++; await json(route, { invoices: [], hasMore: false, nextOffset: null }); return true; }
-    if (path === '/api/recovery/status') { await json(route, { configured: false }); return true; }
+    if (path === '/api/recovery/status') { await json(route, { configured: false, authentication: 'onesa', closure: 'in-app' }); return true; }
     return false;
   }, 1);
   await openUsage(page);
@@ -105,9 +105,10 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
   expect(disconnects).toEqual([{ grantId: timedId }]);
   await page.locator('summary').filter({ hasText: /^Paid invoices PDF copies$/ }).click();
   await expect(page.getByText('No paid invoices are available for this account yet.')).toBeVisible(); expect(invoiceReads).toBe(1);
-  await page.getByRole('button', { name: 'Account and recovery' }).click();
+  await page.getByRole('button', { name: 'Open Account', exact: true }).click();
   await expect(page.locator('#customer-heading')).toHaveText('Your account');
-  await expect(page.getByRole('button', { name: 'Create recovery key', exact: true })).toBeEnabled();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Delete account…', exact: true })).toBeEnabled();
   expect(paths.some(path => path.startsWith('/api/v2/'))).toBe(false);
   expect(paths.filter(path => path.endsWith('/network/credentials'))).toHaveLength(0);
 });

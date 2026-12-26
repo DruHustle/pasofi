@@ -223,7 +223,7 @@ test('malformed checkout links fail closed without exposing their token in a req
 test('changing customer ownership clears the private offer before any order or payment', async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL); await openOffer(page, checkoutBaseURL);
   f.state.owner = otherCustomer; await prepare(page);
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   expect(f.calls.orders).toHaveLength(0); expect(f.calls.checkouts).toHaveLength(0);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
 });

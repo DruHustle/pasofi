@@ -17,18 +17,22 @@ const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const identityRoute = /^\/api\/(?:session|onesa\/|recovery|handoff|staff\/)/;
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 type Account = { email: string; password: string };
-type LabEvent = { type: string; ok?: boolean; client?: string; prompt?: string; screenHint?: string; connection?: string; sso?: boolean; rotated?: boolean; email?: string; method?: string };
+type LabEvent = { type: string; ok?: boolean; client?: string; prompt?: string; screenHint?: string; maxAge?: string; connection?: string; sso?: boolean; rotated?: boolean; email?: string; method?: string };
 
 test.beforeAll(() => { if (!issuer) throw Error('Run through pasofi-backend/local-tools/onesa-signin-lab/run.mjs'); });
 // The app keeps checking the session in the background; let a check still in
 // flight when a journey ends finish without failing it.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
-async function services(page: Page) {
-  const seen = { customerId: '' };
+// Two tabs of one browser share what they have `seen`.
+async function services(page: Page, seen = {
+  // What the open account holds. A journey sets this to give a guest a bundle.
+  // sessionFails: the page cannot read its session, while the service still has it.
+  customerId: '', entitlements: [] as object[], sessionFails: false }) {
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/api/session') {
+      if (seen.sessionFails) return json(route, { error: 'unavailable' }, 503);
       const response = await route.fetch();
       if (route.request().method() === 'GET' && response.status() === 200) seen.customerId = (await response.json()).customerId ?? seen.customerId;
       return route.fulfill({ response });
@@ -41,10 +45,12 @@ async function services(page: Page) {
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/network/session') return json(route, { customerId: seen.customerId, session: null, purchaseContext: purchaseContext(sites) });
     if (path === '/api/network/sites') return json(route, { accessPoints: [] });
-    if (path === '/api/access') return json(route, { customerId: seen.customerId, entitlements: [] });
+    if (path === '/api/access') return json(route, { customerId: seen.customerId, entitlements: seen.entitlements, hasMore: false, nextOffset: null });
     if (path === '/api/usage' && url.searchParams.get('view') === 'activity') return json(route, accountActivity(seen.customerId));
-    if (path === '/api/usage') return json(route, usageSnapshot('0', { customerId: seen.customerId }));
+    if (path === '/api/usage') { const held = seen.entitlements.length ? '5000000000' : '0'; return json(route, usageSnapshot('0', { customerId: seen.customerId, allowanceBytes: held, queuedBytes: held })); }
+    if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
     if (path === '/api/orders') return json(route, { customerId: seen.customerId, orders: [] });
+    if (path === '/api/vouchers/redeem') { const bundle = unusedBundle(); seen.entitlements = [bundle]; return json(route, { entitlementId: bundle.id, replayed: false }); }
     return json(route, { error: 'not_in_lab' }, 404);
   });
   return seen;
@@ -249,29 +255,194 @@ test('an expired access token is renewed with a rotated refresh token for 30 day
   expect(Number(after.remaining)).toBeLessThanOrEqual(Number(before.remaining));
 });
 
-test('a guest keeps this browser\'s purchases by signing in', async ({ page }) => {
-  await services(page);
-  const account = await labAccount(page);
+// The same guest session the app makes before a guest purchase.
+async function startAsGuest(page: Page) {
   await page.goto('/#account');
-  // The same guest session the app makes before a guest purchase.
   const created = await page.request.post('/api/session', { headers: { origin: new URL(page.url()).origin, 'Idempotency-Key': randomBytes(32).toString('base64url') } });
   expect(created.ok(), await created.text()).toBe(true);
-  const guest = (await session(page)).customerId;
+  const guest = (await session(page)).customerId!;
   await page.reload();
-  await page.getByRole('button', { name: 'Keep these purchases', exact: true }).click();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  return guest;
+}
+const openLogin = (page: Page, name: 'Sign in' | 'Sign up' = 'Sign in') => page.getByRole('main').getByRole('button', { name, exact: true }).click();
+const unusedBundle = () => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
+  activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400_000).toISOString() });
+
+test('a guest keeps this browser\'s purchases by signing in', async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, account);
+  // This login had no PasoFi account yet, so the guest becomes it.
   await signedInToAccount(page);
+  expect((await session(page)).customerId).toBe(guest);
+  await signOut(page);
+  // The purchases now belong to the login, on any device.
+  await signIn(page, account);
   expect((await session(page)).customerId).toBe(guest);
   await signOut(page);
 });
 
-test('Account & devices deletes the account and its login, and the email can sign up again', async ({ page }) => {
+test('a guest keeps this browser\'s purchases by signing up', async ({ page }) => {
+  const seen = await services(page);
+  const account = dummyAccount();
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page, 'Sign up');
+  await atLogin(page, 'Sign up');
+  expect((await labEvents(page)).filter(e => e.type === 'authorize').at(-1)).toMatchObject({ client: 'customer', ok: true, screenHint: 'signup', prompt: 'login', maxAge: '0' });
+  await submit(page, account);
+  // Until the email is confirmed this browser is still the same guest.
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
+  await expect(page.getByRole('heading', { name: 'Verify your email first' })).toBeVisible();
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
+  await page.getByRole('link', { name: 'Verify my email' }).click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  await signIn(page, account);
+  expect((await session(page)).customerId).toBe(guest);
+  await signOut(page);
+});
+
+test('a guest with nothing left opens the account that already exists', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const member = (await session(page)).customerId;
+  await signOut(page);
+
+  const guest = await startAsGuest(page);
+  expect(guest).not.toBe(member);
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
+  expect((await session(page)).customerId).toBe(member);
+  await signOut(page);
+});
+
+test('a guest with a bundle is asked before the account that already exists opens', async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const member = (await session(page)).customerId;
+  await signOut(page);
+
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  // Nothing changed: the browser is still the guest, with its bundle.
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  await expect(page).toHaveURL(/\/#usage$/);
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+
+  // The same login asks again, and signing in anyway leaves the guest behind.
+  await page.goto('/#account');
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/#usage');
+
+  await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
+  expect((await session(page)).customerId).toBe(member);
+  await signOut(page);
+});
+
+// The cookie decides, not the page: a page that could not check its session says
+// leaveGuest:false, and the guest's purchases must still be kept or asked about.
+for (const existing of [false, true]) test(`a guest whose session check fails ${existing ? 'is still asked before an existing account opens' : 'still keeps the purchases'}`, async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  if (existing) { await signIn(page, account); await signOut(page); }
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  seen.sessionFails = true;
+  await page.reload();
+  const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onesa/start');
+  await openLogin(page);
+  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account', leaveGuest: false });
+  await atLogin(page, 'Log in');
+  seen.sessionFails = false;
+  await submit(page, account);
+  if (existing) await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  else await signedInToAccount(page);
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+});
+
+// This browser has no session when the sign-in starts, and buys something in another
+// tab before it is finished. Finishing would take the browser away from that purchase.
+for (const existing of [false, true]) test(`a visitor who becomes a guest in another tab signs in again and ${existing ? 'is asked about' : 'keeps'} the bundle`, async ({ page, context }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  if (existing) { await signIn(page, account); await signOut(page); }
+  await page.goto('/#account');
+  expect((await session(page)).status).toBe(401);
+  const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onesa/start');
+  await openLogin(page);
+  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account', leaveGuest: false });
+  await atLogin(page, 'Log in');
+
+  const other = await context.newPage();
+  await services(other, seen);
+  await other.goto('/#voucher');
+  await other.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await other.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(other).toHaveURL(/\/#usage$/);
+  await expect(other.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  const guest = (await session(other)).customerId;
+  expect(guest).toMatch(/^[0-9a-f-]{36}$/);
+  await other.unrouteAll({ behavior: 'ignoreErrors' });
+  await other.close();
+
+  const signIns = async () => (await labEvents(page)).filter(e => e.type === 'token').length;
+  const accounts = () => database(async query => Number((await query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count));
+  const before = [await signIns(), await accounts()];
+  await submit(page, account);
+  await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
+  // Refused before the sign-in was used: no account was made, and the guest is still here.
+  expect([await signIns(), await accounts()]).toEqual(before);
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
+  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+
+  // The second sign-in knows about the guest.
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  if (existing) {
+    await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+    await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  } else {
+    await signedInToAccount(page);
+    await page.goto('/#usage');
+  }
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+  expect(await accounts()).toBe(before[1] + (existing ? 0 : 1));
+});
+
+test('Account deletes the account and its login, and the email can sign up again', async ({ page }) => {
   await services(page);
   const account = await labAccount(page);
   await signIn(page, account);
   await page.getByRole('button', { name: 'Your account' }).click();
-  await page.getByRole('menuitem', { name: 'Account & devices' }).click();
+  await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Delete account…' }).click();
   await page.getByRole('button', { name: 'Delete my account' }).click();
   await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();

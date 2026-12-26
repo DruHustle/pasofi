@@ -56,9 +56,8 @@ def locate(label, exact=False, nodes=None):
 
 
 def guest_account_ready(nodes):
-    # React can expose the platform word ("app") as a separate node.
-    # Require the stable guest text and the native-only sign-in control.
-    return (locate("No account is active in this", nodes=nodes) is not None
+    # Require the signed-out text and the native-only sign-in control.
+    return (locate("You are not signed in.", exact=True, nodes=nodes) is not None
             and locate("Sign in", exact=True, nodes=nodes) is not None)
 
 
@@ -428,20 +427,9 @@ def open_bundles():
 
 
 def verify_onesa_sign_in_launch():
+    # One tap opens the hosted sign-in page in Chrome.
     tap_content("Sign in")
-    end = time.monotonic() + 40
-    while time.monotonic() < end:
-        nodes = [node for node in screen() if node.get("package") == PACKAGE]
-        if locate("Open PasoFi on the web", exact=True, nodes=nodes):
-            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
-        if locate("PasoFi will reopen this screen when you sign in.", exact=True, nodes=nodes):
-            tap_content("Sign in")
-            break
-        time.sleep(1)
-    else:
-        raise RuntimeError("The installed native Onesa sign-in control did not become ready")
-
-    end = time.monotonic() + 60
+    end = time.monotonic() + 100
     guest_setup_steps = 0
     nodes = []
     while time.monotonic() < end:
@@ -450,7 +438,7 @@ def verify_onesa_sign_in_launch():
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
             visible("Close sign-in", exact=True)
             tap_content("Close sign-in")
-            visible("No account is active in this")
+            visible("You are not signed in.", exact=True)
             print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
             return
         guest_setup = chrome_guest_setup(nodes)
@@ -463,6 +451,8 @@ def verify_onesa_sign_in_launch():
         app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
         if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
             raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
+        if locate("Open PasoFi on the web", exact=True, nodes=app_nodes):
+            raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
         time.sleep(1)
     report_browser_observation(nodes)
     raise RuntimeError("Chrome did not display the hosted Onesa sign-in form from installed PasoFi")
@@ -545,7 +535,7 @@ def account_return_state():
             print("Installed app opened the account handoff form from the OS return intent.", flush=True)
             return
         for gate in (
-            "Mobile account access is not enabled by this deployment yet",
+            "Your account cannot be opened in this app yet",
             "PasoFi did not respond in time",
             "PasoFi could not be reached",
         ):
@@ -580,7 +570,7 @@ if __name__ == "__main__":
             labels = [node.get(key) for node in nodes for key in ("text", "content-desc") if node.get(key)]
             if labels:
                 last_labels = list(dict.fromkeys(labels))
-            if locate("Mobile account access is not enabled by this deployment yet", nodes=nodes):
+            if locate("Your account cannot be opened in this app yet", nodes=nodes):
                 unavailable("Installed configured app reports mobile account access disabled before checkout.")
             if locate("Account access is paused for this app", nodes=nodes):
                 unavailable("Installed configured app reports account access paused before checkout.")

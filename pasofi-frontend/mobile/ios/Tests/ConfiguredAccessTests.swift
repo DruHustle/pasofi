@@ -400,7 +400,7 @@ final class ConfiguredAccessTests: XCTestCase {
             format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@",
             "Sign in", "Sign in",
             "Continue to PasoFi account on the web", "Continue to PasoFi account on the web",
-            "Mobile account access is not enabled", "Mobile account access is not enabled",
+            "Your account cannot be opened in this app yet", "Your account cannot be opened in this app yet",
             "did not respond in time", "did not respond in time",
             "PasoFi could not be reached", "PasoFi could not be reached"
         )).firstMatch
@@ -410,7 +410,7 @@ final class ConfiguredAccessTests: XCTestCase {
             let status = expectedGate.label.lowercased() + " " + String(describing: expectedGate.value).lowercased()
             if signIn.exists {
                 print("PASOFI_NATIVE_SIGN_IN_AVAILABLE")
-            } else if status.contains("mobile account access is not enabled") {
+            } else if status.contains("your account cannot be opened in this app yet") {
                 print("PASOFI_PUBLISHED_ACCOUNT_GATE_CONFIRMED")
             } else if status.contains("did not respond in time") {
                 print("PASOFI_GATEWAY_TIMED_OUT")
@@ -464,14 +464,9 @@ final class ConfiguredAccessTests: XCTestCase {
             #endif
         }
         guard show(signIn, in: app) else { XCTFail("The account Sign in control could not be tapped"); return }
+        // One tap opens the system sign-in sheet; the app's own screen waits behind it.
         signIn.tap()
         let modalReady = text(app, "PasoFi will reopen this screen when you sign in.", exact: true)
-        guard modalReady.waitForExistence(timeout: 20), show(signIn, in: app), signIn.isEnabled else {
-            capture(app, "PasoFi sign-in modal did not become ready")
-            XCTFail("The installed sign-in modal did not offer its enabled Sign in control")
-            return
-        }
-        signIn.tap()
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let authSheet = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")

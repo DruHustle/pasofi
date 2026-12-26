@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import type {Wallet} from './PaymentChoices';
+import {notePurchase} from './purchase-notes';
 
 export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
  merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
@@ -46,7 +47,9 @@ export default function StripeCheckout({payment,wallet,owner,amount,disabled,ver
   setBusy(true);onBusy(true);setMessage('');
   try{
    const id=await verify();if(!current()||id!==owner)return;
-   sent=true;const result=await native.present(options);
+   // The payment sheet talks to Stripe alone, so a sign-in is told here.
+   const answered=notePurchase('/api/orders','POST');
+   sent=true;const result=await native.present(options).finally(answered);
    if(!current())return;
    if(result.status==='cancelled'){setMessage('Payment cancelled. You can retry the same saved checkout.');return;}
    if(result.status!=='completed'){setMessage(uncertain);onUncertain();return;}

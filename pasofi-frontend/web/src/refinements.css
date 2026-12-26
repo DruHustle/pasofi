@@ -46,6 +46,8 @@
 
 /* Direct sign-in: one button, the provider page offers sign-up. */
 .pf-onesa-sign-in-hint { flex: 1 1 220px; margin: 0; font-size: 13px; line-height: 1.5; color: #405d69; }
+.pf-onesa-sign-in-prominent > .pf-onesa-sign-in-forgot { width: auto; min-height: 44px; margin: -12px auto 0 0; padding: 0; font-size: 14px; font-weight: 650; }
+.pf-onesa-sign-in-kept { flex-basis: 100%; margin: -4px 0 0; font-size: 13px; line-height: 1.5; color: #405d69; }
 .pf-onesa-sign-in-unavailable { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; font-size: 14px; color: #624715; }
 .pf-onesa-sign-in-unavailable .text-button, .pf-onesa-sign-in-compact .text-button { min-height: 44px; padding: 0 4px; font-size: 14px; font-weight: 650; }
 .pf-onesa-sign-in-compact { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
