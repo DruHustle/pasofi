@@ -3,8 +3,9 @@ import { api, ApiError, hotspotPortal } from './api';
 import { currentSession, signOutCustomer } from './session';
 import type { LogoutResponse } from './onesa-browser-logout';
 import { OffsiteText, offsiteLink } from './offsite-link';
+import RecoveryKey, { type KeyStatus } from './RecoveryKey';
 
-type Status = { authentication?: 'onesa'; closure?: 'in-app' | 'onesa-account' };
+type Status = KeyStatus & { authentication?: 'onesa'; closure?: 'in-app' | 'onesa-account'; recoveryKey?: 'available' | 'sign-in-required' };
 type Closed = { closed: true; loginRemoved: boolean; endSessionUrl?: string };
 export type AccountDeleted = (logout: LogoutResponse) => void;
 // A PasoFi login is deleted here, with a confirmation step. An account made
@@ -61,8 +62,8 @@ function AccountClosure({ inApp = false, onDeleted }: { inApp?: boolean; onDelet
       </div></>}
   </section>;
 }
-/** Account deletion, for a signed-in customer. */
-export function DeleteAccount({ verifySession = currentSession, onAccountDeleted }: { verifySession?: () => Promise<string>; onAccountDeleted: AccountDeleted }) {
+/** The recovery key and account deletion, for a signed-in customer only. */
+export function AccountSafety({ verifySession = currentSession, onAccountDeleted }: { verifySession?: () => Promise<string>; onAccountDeleted: AccountDeleted }) {
   const [status, setStatus] = useState<Status | null>(null), [failed, setFailed] = useState(false), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
@@ -74,7 +75,12 @@ export function DeleteAccount({ verifySession = currentSession, onAccountDeleted
     })().catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [attempt]);
-  if (failed) return <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Load account deletion</button>;
+  if (failed) return <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Load more account options</button>;
   if (status?.authentication !== 'onesa') return null;
-  return <AccountClosure inApp={status.closure === 'in-app'} onDeleted={onAccountDeleted} />;
+  // Whoever opened the account with the key alone can use it, but not take it over.
+  if (status.recoveryKey === 'sign-in-required') return <p className="notice customer-opened-with-key">You opened this account with your recovery key. Keep the key: it opens this account again. To replace it or delete the account, sign out and sign in with your email and password.</p>;
+  return <>
+    {status.recoveryKey === 'available' && <RecoveryKey initial={status} verify={verifySession} />}
+    <AccountClosure inApp={status.closure === 'in-app'} onDeleted={onAccountDeleted} />
+  </>;
 }

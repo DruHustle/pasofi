@@ -8,7 +8,7 @@ import { api, ApiError, usesNativeCustomerApi } from './api';
 import { readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, guestRenewalDue, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration } from './business';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
-import { DeleteAccount } from './AccountClosure';
+import { AccountSafety } from './AccountClosure';
 import NetworkAccess, { type SuggestedHotspot } from './NetworkAccess';
 import { type ReconnectRequest } from './reconnect';
 import { PolicyNotice } from './Policies';
@@ -131,6 +131,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [problem, setProblem] = useState(''), [now, setNow] = useState(Date.now());
   // A message that reports a failure is shown as one, never in the success colour.
   const showProblem = (text: string) => { setProblem(text); setMessage(text); };
+  // Says what is still waiting. A guest's Account shows neither this text nor the button it belongs to.
+  const waitingNote = useRef(''), noteWaiting = (text: string) => waitingNote.current = text;
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [voucherCode, setVoucherCode] = useState(''), [pairing, setPairing] = useState<Pairing | null>(null), [pairingState, setPairingState] = useState(''), [receipt, setReceipt] = useState<Receipt | null>(null), [paidNow, setPaidNow] = useState(false), [cardReady, setCardReady] = useState(false);
   const [products, setProducts] = useState<Product[]>([]), [selection, setBundleId] = useState(selectedBundle?.id ?? requestedBundleId ?? ''), [siteId, setSiteId] = useState('');
@@ -334,7 +336,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           // A deliberately opened screen (History, Voucher, Wi-Fi, cash receipt) stays open;
           // its saved-checkout banner leads back. Only the default entry resumes checkout.
           if (initialTab === 'access' || initialTab === 'purchase') selectTab('purchase', draft.bundleId);
-          setMessage('You have an unfinished checkout. Continue it or cancel it before buying something else.'); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) showProblem(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.')); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
+          setMessage(noteWaiting('You have an unfinished checkout. Continue it or cancel it before buying something else.')); void restoreSavedOrder(id, revision, draft.bundleId).catch(error => { if (isCurrent(revision)) showProblem(noteWaiting(customerMessage(error, 'Your checkout is still saved. Its order could not be loaded. Retry the saved-order check before starting another payment.'))); }); } } catch { /* Storage is required and checked before a new checkout request. */ }
         // The app was closed: tab storage is empty, but the service still has an open payment.
         if (!purchaseDetails.current) void recoverUnfinishedOrder(id, revision, initialTab === 'access' || initialTab === 'purchase').catch(() => { /* Checked again before a new checkout starts. */ });
         const reopened = restoreCashReference(id);
@@ -347,7 +349,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             if (draft.siteId || agentCashPairingAvailable) {
               const answer = await createReference(id, draft, revision).catch(error => { if (picked && picked !== draft.bundleId && codeNeverIssued(error)) return null; throw error; });
               if (answer === 'waiting' && reopened && initialTab === 'access' && isCurrent(revision) && !orderRecord.current) { setBundleId(draft.bundleId); selectTab('receipt', draft.bundleId); }
-            } else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+            } else setMessage(noteWaiting('Your cash reference is saved. Try again when private cash pairing is available.'));
           } else {
             finishReference(id);
           }
@@ -564,7 +566,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       const payload = saved ? JSON.parse(JSON.parse(saved).payload) as CashPairingDetails : { bundleId: selection };
       if (!agentCashPairingAvailable && !payload.siteId) {
-        setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
+        setMessage(noteWaiting('Your cash reference is saved. Try again when private cash pairing is available.'));
         return;
       }
       // A closed code, with its own price, must not stand in for the one being fetched.
@@ -640,7 +642,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (!value.attempts.length || paymentIsSettled(value)) continue;
       orderRecord.current = value.order; setOrder(value.order); setPayment(value); watchPayment(value.order.id, 'restored'); applyEcoCashManual(value.ecocashManual);
       if (show && messageTab.current === initialTab) selectTab('purchase');
-      setMessage(validEcoCashManual(value.ecocashManual) ? '' : 'Your earlier payment is still open. PasoFi is checking whether it was paid.');
+      setMessage(validEcoCashManual(value.ecocashManual) ? '' : noteWaiting('Your earlier payment is still open. PasoFi is checking whether it was paid.'));
       return true;
     }
     ordersCheckedFor.current = id;
@@ -922,6 +924,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     : (tab === 'receipt' || tab === 'purchase') && agentPurchaseAvailable && capabilities.paymentCheckout
       ? [{ tab: 'receipt', label: 'Cash with an agent' }, { tab: 'purchase', label: 'Online payment' }] : [];
   const guest = !!owner && (sessionProfile?.customerId === owner ? sessionProfile.guest === true : knownGuest.current === owner);
+  const showWaiting = tab !== 'recovery' || (!!owner && !guest);
   const currentSection = tab === 'wifi' ? 'access' : tab;
   // Signed out, both History sections show the same sign-in card, so the switch steps aside.
   const hideSwitch = historyArea && !loading && !owner;
@@ -977,7 +980,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {sectionNavigation}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
-    {message && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
+    {message && (showWaiting || message !== waitingNote.current) && <p ref={feedback} className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
     {!loading && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
     {!loading && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice"><p>You are not signed in.</p>{authEntry}</div>}
@@ -987,9 +990,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {catalogueLoaded && !products.length && <div className="notice"><p role="status">No bundles are available to buy yet. Ask a PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setCatalogueAttempt(value => value + 1)}>Refresh purchase options</button></div>}
     </>}
     {catalogueLoaded && bundleId && !product && showPurchaseOptions && <p className="notice" role="status">{checkoutPending || order ? 'This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.' : 'The selected bundle is no longer published. Choose an available bundle before continuing.'}</p>}
-    {(checkoutPending || (recoveredOrder && !paymentSettled)) && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>{ecocashStep ? pendingEcoCashText(ecocashStep.state).title : 'Your checkout is saved'}</strong><small>{ecocashStep ? pendingEcoCashText(ecocashStep.state).detail : 'Check its status before starting another payment.'}</small></span><CustomerGlyph name="arrow" /></button>}
-    {(referencePending || pairingOpen) && !flow && !upgradeRequired && <button className="customer-pending-checkout" onClick={() => { const bundle = codeBundleId || selection; setBundleId(bundle); selectTab('receipt', bundle); }}><CustomerGlyph name="receipt" /><span><strong>Your cash purchase is waiting</strong><small>Show your code to the agent, or cancel it.</small></span><CustomerGlyph name="arrow" /></button>}
-    {pendingEcoCash && !order && !checkoutPending && !upgradeRequired && <button className="customer-pending-checkout" disabled={busy} onClick={openPendingEcoCash}><CustomerGlyph name="receipt" /><span><strong>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).title}</strong><small>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).detail}</small></span><CustomerGlyph name="arrow" /></button>}
+    {/* What a guest still has waiting is in History; their Account only shows how to sign in. */}
+    {showWaiting && (checkoutPending || (recoveredOrder && !paymentSettled)) && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>{ecocashStep ? pendingEcoCashText(ecocashStep.state).title : 'Your checkout is saved'}</strong><small>{ecocashStep ? pendingEcoCashText(ecocashStep.state).detail : 'Check its status before starting another payment.'}</small></span><CustomerGlyph name="arrow" /></button>}
+    {showWaiting && (referencePending || pairingOpen) && !flow && !upgradeRequired && <button className="customer-pending-checkout" onClick={() => { const bundle = codeBundleId || selection; setBundleId(bundle); selectTab('receipt', bundle); }}><CustomerGlyph name="receipt" /><span><strong>Your cash purchase is waiting</strong><small>Show your code to the agent, or cancel it.</small></span><CustomerGlyph name="arrow" /></button>}
+    {showWaiting && pendingEcoCash && !order && !checkoutPending && !upgradeRequired && <button className="customer-pending-checkout" disabled={busy} onClick={openPendingEcoCash}><CustomerGlyph name="receipt" /><span><strong>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).title}</strong><small>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).detail}</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && <>
       {owner ? <LiveUsage usage={usage} onBuyData={buyData} onConnect={capabilities.networkAccess ? connectHere : undefined} connectLabel={suggestedHotspot ? `Connect at ${suggestedHotspot.siteName}` : undefined} /> : !loading && <section className="customer-welcome-card"><span className="customer-welcome-icon"><CustomerGlyph name="wifi" /></span><div className="eyebrow">A WORLD OF POSSIBILITY</div><h3>Make yourself at home.</h3><p>{capabilities.vouchers ? 'Choose a bundle or redeem a voucher.' : 'Explore the published bundles.'} Your data balance and connection will appear right here.</p><button className="primary" onClick={buyData}>Explore bundles<CustomerGlyph name="arrow" /></button><small>No registration form to get started.</small></section>}
@@ -1061,13 +1065,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </section>}
 
     {tab === 'recovery' && <>
-      {(owner || loading) && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{guest ? 'Not signed in' : owner ? 'Your PasoFi account' : 'Welcome to PasoFi'}</h3><p>{owner ? sessionProfile?.guest === false ? 'Signed in' : guest ? `Your purchases are saved in this ${usesNativeCustomerApi ? 'app' : 'browser'}.` : (usesNativeCustomerApi ? 'Your account is available in this app.' : 'Signed in on this device.') : 'Sign in to see your account details.'}</p>{owner && sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
+      {/* Only for a signed-in customer. Everyone else sees how to sign in. */}
+      {owner && !guest && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>Your PasoFi account</h3><p>Signed in</p>{sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && usesNativeCustomerApi && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this app, sign up to keep it.</p></section>}
+      {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this {usesNativeCustomerApi ? 'app' : 'browser'}, sign up to keep it.</p></section>}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>
-        <DeleteAccount verify={identity} onAccountDeleted={accountDeleted} />
+        <AccountSafety verify={identity} onAccountDeleted={accountDeleted} />
       </>}
     </>}
     {tab !== 'access' && tab !== 'recovery' && keepReminder}

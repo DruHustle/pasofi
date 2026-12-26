@@ -26,13 +26,21 @@ never selects, links or merges an account.
 
 Configure a distinct, secret, persistent `SESSION_CREATION_SECRET` of at least 32 bytes for each environment; do not reuse the demo value. The server derives the cookie using HMAC so it can reissue it without retaining plaintext. Changing that secret while requests are in flight makes their retries unavailable; already issued cookies continue to work. Coordinate rotation after the 24-hour retry period or implement a versioned key ring before production. Set `APP_ENV=demo` only locally. Production requires an HTTPS origin and rejects the demo secret.
 
-`DELETE /v1/session` requires the configured `Origin`, revokes only the current device's session, and clears its cookie after the database update succeeds. The response is idempotent `204` and is not cached. Other sessions remain valid, and so does a recovery key saved in an older app; a retained creation retry secret cannot revive the revoked session. A guest has no login to come back with, so the website and app offer Sign out to signed-in customers only: ending a guest session leaves its purchases out of reach. Clients must clear temporary retry credentials only after logout is confirmed and keep their state intact when the API is unavailable.
+`DELETE /v1/session` requires the configured `Origin`, revokes only the current device's session, and clears its cookie after the database update succeeds. The response is idempotent `204` and is not cached. Other sessions remain valid, and so does a saved recovery key; a retained creation retry secret cannot revive the revoked session. A guest has no login to come back with, so the website and app offer Sign out to signed-in customers only: ending a guest session leaves its purchases out of reach. Clients must clear temporary retry credentials only after logout is confirmed and keep their state intact when the API is unavailable.
 
 The canonical web client may send `X-PasoFi-End-Session: onesa` on customer or staff session deletion. A freshly revoked managed session can then return `200 { endSessionUrl }` after the database update and cookie clear. The browser visits the exact Onesa Auth0 logout endpoint and returns to the configured public home. Commission the exact public home URL with a trailing slash in the managed application's Auth0 Allowed Logout URLs and verify sign-out in a real browser. Requests without the preference, native clients, origin aliases and product-local sessions use the ordinary `204` response.
 
-### Recovery keys (older apps only)
+### Recovery keys
 
-`POST /v1/recovery/setup`, `POST /v1/recovery/rotate` and `POST /v1/recovery` create, replace and redeem a guest's account reference and recovery key. No current website or app screen shows or asks for them: customers keep their purchases by signing in or signing up. The endpoints remain for older installed apps only and must keep working until those are retired. Do not build new customer features or help text on them. `GET /v1/recovery/status` is still read by current clients, for `authentication` and `closure` on a signed-in account.
+A customer who is signed in with PasoFi's own login can create a recovery key in Account. The account reference and the key together open that account in another browser or app when the email or password cannot be used any more. The key is shown once; only its SHA-256 hash is stored.
+
+- `POST /v1/recovery/setup` creates the key and `POST /v1/recovery/rotate` replaces it. For an account with a login, both need a session that was opened with the email and password. Replacing the key also changes the account reference. For an account with a login it ends every session that was opened with a key, including one that is being opened at that moment; sessions opened with a guest's key from an older app stay open.
+- `POST /v1/recovery` opens the account for 30 days. That session is the account and not a guest, but it carries no provider token, so it has no email address. It is not extended by visits. It cannot create or replace a key or make a sign-in code (`409 onesa_sign_in_required`), and it cannot delete the account (`401 not_authenticated`). Whoever has only the key can use the account but cannot take it over.
+- `GET /v1/recovery/status` tells a signed-in account in `recoveryKey` whether the key can be managed now (`available`) or only after signing in (`sign-in-required`). The field is missing where the account cannot have a key.
+- Closing the account ends its key and every session.
+- The key keeps working after a password reset. A customer who suspects someone else replaces the key too; Help says so. If a login is blocked or deleted by hand at the provider, end its key as well: give the account's `customer_recovery` row a new random `key_hash`, then revoke its `customer_sessions` rows with `recovered`.
+
+Accounts made with the shared Onesa login never have a recovery key (`409 onesa_sign_in_required`), and nor does an account opened by one. A key that a guest made in an older app works while there is no login. It never opens the account that guest signs up for: `customer_recovery.member` marks the keys that signed-in customers made. The website and app show nothing about recovery keys to a guest in Account.
 
 ## Staff authentication and approval
 
@@ -119,15 +127,19 @@ accounts are never merged, by email or otherwise. A guest's purchases join a log
 that has no PasoFi account yet; see
 [What signing in does with a guest's purchases](#what-signing-in-does-with-a-guests-purchases).
 Apply the updated least-privilege runtime grant manifest with the schema migration.
+Sessions opened with a recovery key are in `customer_sessions`. A release from before
+them that knows `customer_onesa_identities` answers such a session with `401`, so rolling
+back asks for the normal sign-in and never treats the customer as a guest.
 
 The customer grant is `onesa_product_roles.pasofi=customer`; global administrators
 retain their separately checked MFA/admin path. Every protected customer-session
 resolution introspects the Portal token and fences a concurrent local sign-out.
 Missing configuration, expired/revoked grants or an unavailable Portal fail closed.
 Guest recovery/handoff cannot create an authenticated Portal customer session.
-Signed-in customers reset a forgotten password on the sign-in page. A recovery setup
-request for their account returns `409 onesa_sign_in_required`, and status identifies
-`authentication: onesa`.
+Signed-in customers reset a forgotten password on the sign-in page. For an account made
+with the shared Onesa login, a recovery setup request returns `409 onesa_sign_in_required`,
+and status identifies `authentication: onesa`. For PasoFi's own login, see
+[Recovery keys](#recovery-keys).
 
 Migration 012 isolates Portal handoff codes in `customer_onesa_handoffs`. The native
 client opens only its compiled PasoFi origin in the system browser. After signing

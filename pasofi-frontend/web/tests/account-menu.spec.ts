@@ -291,14 +291,17 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   await expect(signIn).toBeVisible();
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  // Nothing else: the shortcuts, like the profile, are for a signed-in customer.
+  await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign in', 'Forgot password?']);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('link')).toHaveText(['Sign up']);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
   // Signing out and deleting an account belong to a signed-in customer.
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
   await expect(page.locator('.customer-profile-email')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Resume checkout', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Resume/ })).toHaveCount(0);
   expect(await page.evaluate(key => sessionStorage.getItem(key), checkoutKey)).toBe('synthetic-saved-checkout');
 
   await button.click();

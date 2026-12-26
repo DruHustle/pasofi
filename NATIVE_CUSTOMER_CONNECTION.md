@@ -33,9 +33,9 @@ WebView and Capacitor's shared cookie stores. App restart can reuse a session or
 retry an ambiguous creation with the original private key. A successful creation
 is confirmed by a subsequent session read before its retry key is discarded.
 Other customer operation keys retain their existing owner-bound retry behavior.
-Customers keep or return to their purchases by signing in or signing up. No app
-screen shows or asks for a recovery key; the recovery routes stay allowed for older
-installed apps, and deleting an account still reads the recovery status. Handoff
+Customers keep or return to their purchases by signing in or signing up. A signed-in
+customer can also save a recovery key in Account, and Help leads to the screen that
+opens the account with it. A guest is never offered one. Handoff
 codes remain available. None of these is substituted for the server session authority.
 
 Identity changes fence older requests and cookie writes. Logout records its
@@ -84,7 +84,7 @@ With either flag off, all other marked customer requests fail closed with
 | --- | --- |
 | Capabilities, bundles, sites, usage, access history, help, payment methods | `GET`; only each route's bounded documented query fields |
 | Session | `GET`, `POST`, `DELETE`; creation retry key generated and retained natively |
-| Recovery status / setup / rotation / recovery | Existing `GET` status, read before deleting an account; `POST` mutations for older installed apps only |
+| Recovery status / setup / rotation / recovery | `GET` status, read for the account options; `POST` creates or replaces a signed-in customer's key and opens an account with one |
 | Explicit handoff | `POST` creation or redemption |
 | Orders | `GET` owner-bound list/recovery; `POST` creation; exact UUID status, checkout and unused-order closure routes |
 | Customer invoices | `GET` owner-bound list/detail/PDF; existing `POST` private invoice-download token flow |

@@ -329,8 +329,9 @@ for (const delayedOperation of ['lookup', 'quote closure'] as const) {
       await expect.poll(() => delayedStarted).toBe(true);
       const navigation = page.getByRole('navigation', { name: 'Main navigation' });
       await navigation.getByRole('button', { name: 'Bundles', exact: true }).click();
-      await navigation.getByRole('button', { name: 'Account', exact: true }).click();
-      await page.getByRole('button', { name: 'Resume checkout', exact: true }).click();
+      await navigation.getByRole('button', { name: 'History', exact: true }).click();
+      // The check that runs meanwhile finds the checkout closed; History leads back to it.
+      await page.getByRole('button', { name: 'View checkout status', exact: true }).click();
     }
     // The automatic check finds the closed checkout without another tap.
     await page.getByRole('button', { name: 'Buy another bundle', exact: true }).click();

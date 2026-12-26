@@ -91,8 +91,7 @@ test('public guest conversation uses only dedicated Onesa authority and actual p
     assert.equal(event.body.messages[0].role, 'system'); assert.match(event.body.messages[0].content, /no tools/i);
     assert.match(event.body.messages[0].content, /without an account, email address or phone number/);
     assert.match(event.body.messages[0].content, /Never ask for or repeat passwords, payment details, voucher codes or other private credentials/);
-    for (const id of ['other-device', 'forgot-password', 'sign-out']) assert.ok(event.body.messages[0].content.includes(articles.find(article => article.id === id).answer), id);
-    assert.doesNotMatch(event.body.messages[0].content, /recovery key|account reference/i);
+    for (const id of ['other-device', 'forgot-password', 'recovery-key', 'sign-out']) assert.ok(event.body.messages[0].content.includes(articles.find(article => article.id === id).answer), id);
     assert.deepEqual(event.body.messages.slice(1, -1), history);
     assert.deepEqual(event.body.messages.at(-1), { role: 'user', content: 'What if my payment is pending?' });
     assert.ok(event.body.messages.reduce((total, message) => total + [...message.content].length, 0) < 32000);

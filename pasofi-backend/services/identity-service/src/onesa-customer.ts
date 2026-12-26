@@ -91,6 +91,9 @@ export class OnesaCustomer extends OnesaStaff {
   }
   issuerFor(identity: Admin) { return identity.realm ? this.realmIssuer : this.recordIssuer; }
   private knownIssuer(issuer: unknown) { return issuer === this.recordIssuer || issuer === this.realmIssuer; }
+  // Only accounts of PasoFi's own login can have a recovery key. An account made with
+  // the shared Onesa login is never opened without that login.
+  allowsRecoveryKey(issuer: unknown) { return Boolean(this.config.managed?.customer) && issuer === this.realmIssuer; }
   // Keep the opaque member locator after provider authorization expires. Its
   // database privileges still end at expires_at and it cannot create a guest.
   private cookieAge(expires: number) {
@@ -296,7 +299,8 @@ export class OnesaCustomer extends OnesaStaff {
       LEFT JOIN customer_onesa_sessions s ON s.token_hash=$2 AND s.customer_id=i.customer_id AND s.revoked_at IS NULL AND s.expires_at>now()
       WHERE i.customer_id=$1`, [customerId, hash])).rows[0];
     if (!row) return { customerId };
-    if (!this.knownIssuer(row.issuer) || !row.access_ciphertext) return null;
+    if (!this.knownIssuer(row.issuer)) return null;
+    if (!row.access_ciphertext) return this.allowsRecoveryKey(row.issuer) && await this.openedWithKey(db, hash, customerId) ? { customerId } : null;
     let identity: Admin;
     let access: string;
     try {
@@ -326,6 +330,13 @@ export class OnesaCustomer extends OnesaStaff {
       WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
         AND i.issuer=$3 AND i.subject=$4`, [hash, customerId, this.issuerFor(identity), identity.subject]);
     return current.rowCount ? { customerId, ...(email ? { email } : {}) } : null;
+  }
+
+  /** Whether this session was opened with the account's recovery key, and still counts. */
+  private async openedWithKey(db: pg.Pool, hash: Buffer, customerId: string) {
+    return !!(await db.query(`SELECT 1 FROM customer_sessions s
+      WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.recovered AND s.revoked_at IS NULL AND s.expires_at>now()
+        AND NOT EXISTS (SELECT 1 FROM customer_account_closures c WHERE c.customer_id=s.customer_id)`, [hash, customerId])).rowCount;
   }
 
   // In-app account deletion for customers who use PasoFi's own login.
@@ -439,8 +450,9 @@ export class OnesaCustomer extends OnesaStaff {
       await client.query("UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now()),access_ciphertext='' WHERE customer_id=$1", [customerId]);
       await client.query('UPDATE customer_onesa_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
       await client.query('UPDATE customer_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
-      await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1', [customerId]);
+      // The key before the sessions, in the same order as replacing the key.
       await client.query('UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now() WHERE customer_id=$1', [customerId, randomBytes(32)]);
+      await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1', [customerId]);
       await client.query('COMMIT');
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     return { loginRemoved: await this.removeProviderUser(db, customerId, identity.providerSubject) };
