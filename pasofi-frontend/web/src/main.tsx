@@ -1,5 +1,6 @@
 import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
+import { captureCashCode } from './cash-code';
 import { capturePrintedVoucher } from './printed-voucher';
 import { captureReconnectRequest, type ReconnectRequest } from './reconnect';
 import { captureHotspotHint } from './hotspot-hint';
@@ -179,7 +180,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   }, []);
   useEffect(() => {
     const sync = () => {
-      captureHotspotHint();
+      captureHotspotHint(); captureCashCode();
       const voucher = capturePrintedVoucher(), returning = captureReconnectRequest();
       captureAgentCheckoutLocation();
       if (returning) setReconnect(returning);
@@ -347,6 +348,7 @@ document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
 clearLoginRouteIssuer();
 // Before the other captures: a router link's hotspot id is read, then removed.
 captureHotspotHint();
+captureCashCode();
 const initialPrintedVoucher = capturePrintedVoucher(), initialReconnect = captureReconnectRequest();
 captureAgentCheckoutLocation();
 resumeRegistration();

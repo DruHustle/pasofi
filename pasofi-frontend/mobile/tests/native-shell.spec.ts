@@ -152,7 +152,7 @@ for (const outcome of ['confirmed', 'withdrawn', 'unreachable'] as const) {
     } else {
       await expect(view).toHaveCount(0);
       await expect(page.getByTestId('usage-remaining')).toHaveCount(0);
-      await expect(page.getByText(outcome === 'withdrawn' ? 'Mobile account access is not enabled' : 'open the Wi-Fi sign-in page to reconnect', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(outcome === 'withdrawn' ? 'Mobile account access is not enabled' : 'choose PasoFi. The sign-in window opens there.', { exact: false }).first()).toBeVisible();
     }
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
@@ -183,7 +183,7 @@ test('an unreachable service explains how to reconnect on PasoFi Wi-Fi', async (
   await nativeApp(page, 'android', () => reply({ error: 'unavailable' }, 503));
   await page.goto(appURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-  await expect(page.getByText('The configured PasoFi service could not be reached. If this phone is on PasoFi Wi-Fi and pages have stopped loading, open the Wi-Fi sign-in page to reconnect.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi could not be reached. If this phone is on PasoFi Wi-Fi, open Wi-Fi in your phone’s settings and choose PasoFi. The sign-in window opens there.', { exact: false })).toBeVisible();
 });
 
 test('a balance that was never loaded is not described as the last confirmed one', async ({ page, appURL }) => {

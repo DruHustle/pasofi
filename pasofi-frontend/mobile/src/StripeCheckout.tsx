@@ -6,14 +6,16 @@ export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:
 export type StripeCheckoutProps={payment:StripePayment;owner:string;amount:string;disabled:boolean;
  verify:()=>Promise<string>;onBusy:(busy:boolean)=>void;onSubmitted:()=>Promise<void>;
  // The payment may have gone through although its reply was lost.
- onUncertain:()=>void};
+ onUncertain:()=>void;
+ // While this can take the payment, the page offers no second way to continue.
+ onReady:(ready:boolean)=>void};
 type WalletOptions=Omit<StripePayment,'provider'|'clientSecret'|'merchantDisplayName'>;
 const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{applePay:boolean;googlePay:boolean}>;
  present:(options:Omit<StripePayment,'provider'>)=>Promise<{status:'completed'|'cancelled'|'failed'}>}>('PasoFiStripe');
 
 const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
-export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain}:StripeCheckoutProps){
- const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
+export default function StripeCheckout({payment,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
+ const opened=useRef(false),mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [wallets,setWallets]=useState({applePay:false,googlePay:false});
  useEffect(()=>{
@@ -27,6 +29,10 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
   }
   return()=>{current=false;mounted.current=false;};
  },[payment.clientSecret,payment.publishableKey,payment.testMode,payment.merchantCountryCode,payment.merchantDisplayName,payment.applePayMerchantId,payment.googlePay,owner]);
+ useEffect(()=>{onReady(ready);return()=>onReady(false);},[ready]);
+ // The customer has just chosen to pay. Open the payment sheet once without asking
+ // again; nothing is charged until they confirm in the sheet itself.
+ useEffect(()=>{if(!ready||disabled||opened.current)return;opened.current=true;void pay();},[ready,disabled]);
  async function pay(){
   if(operation.current||busy||disabled||!ready)return;
   let sent=false;const revision=generation.current,token={};operation.current=token;
@@ -46,11 +52,7 @@ export default function StripeCheckout({payment,owner,amount,disabled,verify,onB
  return <section className="form-grid stripe-checkout" aria-label="Secure app payment">
   <h4>Pay securely</h4>
   {payment.testMode&&<p role="status">Stripe test payment · no real money is collected.</p>}
-  {ready&&<ul className="checkout-payment-methods" aria-label="Available payment methods">
-   {wallets.applePay&&<li>Apple Pay</li>}
-   {wallets.googlePay&&<li>Google Pay</li>}
-   <li>Card</li>
-  </ul>}
+  {ready&&(wallets.applePay||wallets.googlePay)&&<p>{[wallets.applePay&&'Apple Pay',wallets.googlePay&&'Google Pay','card'].filter(Boolean).join(' or ')}</p>}
   <button className="primary" disabled={busy||disabled||!ready} onClick={pay}>{busy?'Confirming payment…':`Pay ${amount}`}</button>
   {message&&<p role="status">{message}</p>}
  </section>;

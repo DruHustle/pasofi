@@ -1,0 +1,234 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+import jsQR from 'jsqr';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { QRCodeSVG } from 'qrcode.react';
+import type { Capabilities, Staff } from '../src/business';
+import { cashCodeFromScan, cashCodeUrl } from '../src/cash-code';
+import { printedVoucherUrl } from '../src/printed-voucher';
+
+const kuwadzana = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Kuwadzana', cashSalesApproved: true };
+const lawfield = { id: 'eeeeeeee-dddd-4ddd-8ddd-dddddddddddd', name: 'Lawfield Farm', cashSalesApproved: true };
+const agent: Staff = { staffId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', email: 'agent@staff.invalid', displayName: 'Tendai', status: 'approved', role: 'agent', siteIds: [], version: 1, mfaVerified: true, mfaEnrolled: true };
+const product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
+const mini = { ...product, id: 'mini', price_minor: 50, byte_limit: '2000000000', validity_seconds: 259200 };
+const terms = { priceMinor: 50, currency: 'USD', byteLimit: '2000000000', validitySeconds: 259200, allowanceType: 'metered' };
+const capabilities: Capabilities = {
+  demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true,
+  paperCashReceipts: true, voucherCards: true, voucherCardPrinting: true, deliverySms: false, networkAccess: false, mobileCookies: false,
+  invoices: true, invoiceEmail: true,
+};
+const code = 'ABCDEFGHJK', pairingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', saleId = 'ffffffff-eeee-4eee-8eee-eeeeeeeeeeee';
+const soon = () => new Date(Date.now() + 300_000).toISOString(), now = new Date().toISOString();
+const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+const link = (value = code) => { const url = new URL(cashCodeUrl(value)); return url.pathname + url.hash; };
+const stored = (page: Page) => page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
+const cashTick = (page: Page) => page.getByRole('checkbox', { name: /received .*0\.50 in cash/i });
+const confirmSale = (page: Page) => page.getByRole('button', { name: 'Confirm cash and issue voucher' });
+
+/** A fake rear camera that films a QR code; iPhone Safari's decoder reads it. */
+async function cameraShowing(page: Page, value: string) {
+  const markup = renderToStaticMarkup(createElement(QRCodeSVG, { value, size: 360, marginSize: 4, level: 'M' }));
+  const svg = markup.includes('xmlns=') ? markup : markup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+  await page.addInitScript(svg => {
+    delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+    const getUserMedia = async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 480; canvas.height = 640;
+      const context = canvas.getContext('2d')!, image = new Image();
+      image.src = `data:image/svg+xml;base64,${btoa(svg)}`; await image.decode();
+      const draw = () => { context.fillStyle = '#fff'; context.fillRect(0, 0, 480, 640); context.drawImage(image, 60, 140, 360, 360); };
+      draw(); setInterval(draw, 50);
+      return canvas.captureStream(20);
+    };
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  }, svg);
+}
+
+type Agent = { staff?: Staff; signedIn?: () => boolean; sites?: typeof kuwadzana[]; shiftAt?: string; lookup?: (body: { code: string; siteId: string }) => [unknown, number?] };
+async function agentApi(page: Page, { staff = agent, signedIn = () => true, sites = [kuwadzana], shiftAt, lookup }: Agent = {}) {
+  const sales: unknown[] = [], lookups: { code: string; siteId: string }[] = [], addresses: string[] = [];
+  page.on('request', request => addresses.push(request.url()));
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname, method = request.method();
+    if (path === '/api/capabilities') return json(route, capabilities);
+    if (path === '/api/staff/session') return signedIn() ? json(route, staff) : json(route, { error: 'staff_session_required' }, 401);
+    if (path === '/api/staff/onesa/availability') return json(route, { origin: null });
+    if (path === '/api/staff/sites' || path === '/api/sites') return json(route, { sites });
+    if (path === '/api/bundles') return json(route, { products: [product, mini] });
+    if (path === '/api/staff/inventory') return json(route, { inventory: [{ agentId: agent.staffId, bundleId: 'flex', quantity: 3 }, { agentId: agent.staffId, bundleId: 'mini', quantity: 3 }] });
+    if (path === '/api/staff/cash-shifts') return json(route, { shifts: shiftAt ? [{ id: saleId, agentId: agent.staffId, siteId: shiftAt, currency: 'USD', openingMinor: '500', openedAt: now, closedAt: null, countedMinor: null, expectedMinor: '500', differenceMinor: null,
+      closeNote: null, saleCount: '0', salesMinor: '0', commissionMinor: '0', refundsMinor: '0', commissionReversedMinor: '0' }] : [], currencies: ['USD'] });
+    if (path === '/api/staff/cash-refunds') return json(route, { refunds: [] });
+    if (path === '/api/staff/cash-references/lookup') {
+      const body = request.postDataJSON(); lookups.push(body);
+      const [answer, status] = lookup?.(body) ?? [{ status: 'pending', expiresAt: soon(), quote: { bundleId: 'mini', siteId: body.siteId, siteName: sites.find(site => site.id === body.siteId)!.name, ...terms } }];
+      return json(route, answer, status);
+    }
+    if (path === '/api/staff/sales' && method === 'POST') {
+      const body = request.postDataJSON(); sales.push(body);
+      return json(route, { replayed: false, invoice: null, sale: { id: saleId, agentId: agent.staffId, siteId: body.siteId, siteName: 'Kuwadzana', bundleId: 'mini', commissionMinor: 0, commissionBps: 0, ...terms,
+        soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: now, confirmedBy: agent.staffId } } }, 201);
+    }
+    if (path === '/api/staff/sales') return json(route, { sales: [], hasMore: false, nextOffset: null });
+    return json(route, { error: 'not_found' }, 404);
+  });
+  return { sales, lookups, addresses };
+}
+const soldTo = (siteId: string) => ({ siteId, bundleId: 'mini', delivery: 'receipt', pairingCode: code, invoiceDelivery: { channel: 'download' }, payment: { method: 'cash', confirmed: true, amountMinor: 50, currency: 'USD' } });
+
+test('only a PasoFi staff link or a bare code counts as a customer’s code', () => {
+  expect(cashCodeUrl('abcde-fghjk')).toBe(`https://pasofi.mobile.onesa.eu/admin#cash?code=${code}`);
+  expect(cashCodeFromScan(cashCodeUrl(code))).toBe(code);
+  expect(cashCodeFromScan(' abcde-fghjk ')).toBe(code);
+  for (const other of [printedVoucherUrl('ABCDEFGHJKLMNPQR'), 'ABCDEFGHJKLMNPQR', 'https://example.com/#cash?code=' + code, `http://pasofi.mobile.onesa.eu/admin#cash?code=${code}`,
+    `https://pasofi.mobile.onesa.eu/admin#cash?code=${code}&code=${code}`, `https://pasofi.mobile.onesa.eu/admin?code=${code}`, 'SHORT', '']) expect(cashCodeFromScan(other)).toBeNull();
+});
+
+test('an agent scans the customer’s screen, takes the cash and sells without typing anything', async ({ page }) => {
+  await cameraShowing(page, cashCodeUrl(code));
+  const state = await agentApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Scan customer’s code' }).click();
+  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.card-scanner')).toHaveCount(0);
+  expect(state.lookups).toEqual([{ code, siteId: kuwadzana.id }]);
+  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('mini');
+  // The scan alone sells nothing: the agent still confirms the cash, which is now in view.
+  await expect(cashTick(page)).toBeInViewport(); await expect(cashTick(page)).not.toBeChecked();
+  await expect(confirmSale(page)).toBeDisabled(); expect(state.sales).toEqual([]);
+  await cashTick(page).check(); await confirmSale(page).click();
+  await expect(page.getByText('Sale confirmed: $0.50.', { exact: false })).toBeVisible();
+  expect(state.sales).toEqual([soldTo(kuwadzana.id)]);
+  // Ready for the next customer, who may have no code.
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
+  expect(await stored(page)).not.toContain(code);
+});
+
+test('the voucher card button also accepts a customer’s code', async ({ page }) => {
+  await cameraShowing(page, cashCodeUrl(code));
+  const state = await agentApi(page);
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Scan a voucher card' }).click();
+  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
+  expect(state.lookups).toHaveLength(1);
+});
+
+test('a code opened with the phone’s camera is checked at the site of the open shift and leaves no trace in the address', async ({ page }) => {
+  const state = await agentApi(page, { sites: [kuwadzana, lawfield], shiftAt: lawfield.id });
+  await page.goto(link());
+  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  expect(state.lookups).toEqual([{ code, siteId: lawfield.id }]);
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await stored(page)).not.toContain(code);
+  expect(state.addresses.filter(address => new URL(address).pathname.startsWith('/api')).join()).not.toContain(code);
+  await cashTick(page).check(); await confirmSale(page).click();
+  await expect.poll(() => state.sales).toEqual([soldTo(lawfield.id)]);
+});
+
+test('an agent without an open shift chooses the site first; the code is then checked by itself', async ({ page }) => {
+  const state = await agentApi(page, { sites: [kuwadzana, lawfield] });
+  await page.goto(link());
+  await expect(page.getByText('The customer’s code is ready. Choose the location where you’re selling.')).toBeVisible();
+  expect(state.lookups).toEqual([]);
+  await page.getByLabel('Sale site').selectOption(kuwadzana.id);
+  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  expect(state.lookups).toEqual([{ code, siteId: kuwadzana.id }]);
+});
+
+test('a code scanned before signing in waits for the agent, and a second scan replaces the first', async ({ page }) => {
+  let signedIn = false;
+  const state = await agentApi(page, { signedIn: () => signedIn });
+  await page.goto(link());
+  await expect(page.getByText('PasoFi agents: sign in within five minutes', { exact: false })).toBeVisible();
+  expect(state.lookups).toEqual([]);
+  // Sign-in leaves this page and comes back to it.
+  signedIn = true; await page.goto('/admin');
+  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  await cashTick(page).check();
+  await page.evaluate(hash => { location.hash = hash; }, new URL(cashCodeUrl('LMNPQRSTUV')).hash);
+  await expect.poll(() => state.lookups.map(item => item.code)).toEqual([code, 'LMNPQRSTUV']);
+  await expect(cashTick(page)).not.toBeChecked(); expect(state.sales).toEqual([]);
+});
+
+test('an old code is refused, a broken link is ignored, and another role is told to use an agent account', async ({ page }) => {
+  let role: Staff['role'] = 'agent';
+  const state = await agentApi(page, { lookup: () => [{ error: 'pairing_unavailable' }, 409] });
+  await page.goto(link());
+  await expect.poll(() => state.lookups.length).toBe(1);
+  await expect(confirmSale(page)).toBeDisabled();
+  await page.goto('about:blank'); await page.goto('/admin#cash?code=not-a-code');
+  await expect(page.getByRole('button', { name: 'Scan customer’s code' })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(''); expect(state.lookups).toHaveLength(1);
+  role = 'support';
+  await page.route('**/api/staff/session', route => json(route, { ...agent, role }));
+  await page.goto('about:blank'); await page.goto(link());
+  await expect(page.getByText('Only an agent account can complete the sale.', { exact: false })).toBeVisible();
+  expect(state.lookups).toHaveLength(1);
+});
+
+async function customerApi(page: Page, state: { status: string; redeemFails?: boolean }) {
+  const redeemed: string[] = [], customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/capabilities') return json(route, { ...capabilities, invoices: false });
+    if (path === '/api/bundles') return json(route, { products: [product, mini] });
+    if (path === '/api/sites') return json(route, { sites: [kuwadzana] });
+    if (path === '/api/session' || path === '/api/session/guest') return json(route, { customerId, guest: true });
+    if (path === '/api/receipt-pairings') return json(route, { pairing: { id: pairingId, code, expiresAt: soon(), status: 'pending', quote: { bundleId: 'mini', siteId: null, siteName: null, ...terms } } }, 201);
+    if (path === `/api/receipt-pairings/${pairingId}`) return json(route, state.status === 'ready' ? { status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', bundleId: 'mini', soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, ...terms,
+      payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: now } }, voucher: { id: saleId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } } : { status: state.status });
+    if (path === '/api/vouchers/redeem') { redeemed.push(request.postDataJSON().code); return state.redeemFails ? json(route, { error: 'service_unavailable' }, 503) : json(route, { entitlementId: saleId, replayed: false }); }
+    if (path === '/api/access') return json(route, { customerId, entitlements: redeemed.length && !state.redeemFails ? [{ id: saleId, bundle_id: 'mini', byte_limit: '2000000000', consumed_bytes: '0', validity_seconds: 259200, activated_at: null, revoked_at: null, start_by: soon() }] : [], hasMore: false, nextOffset: null });
+    return json(route, { error: 'not_found' }, 404);
+  });
+  return redeemed;
+}
+/** What a camera would read from the QR code on the customer's screen. */
+async function readShownCode(page: Page) {
+  const shot = await page.locator('.pairing-qr').screenshot();
+  const { data, width, height } = await page.evaluate(async source => {
+    const image = new Image(); image.src = `data:image/png;base64,${source}`; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d')!; context.drawImage(image, 0, 0);
+    return { data: [...context.getImageData(0, 0, canvas.width, canvas.height).data], width: canvas.width, height: canvas.height };
+  }, shot.toString('base64'));
+  return jsQR(new Uint8ClampedArray(data), width, height, { inversionAttempts: 'dontInvert' })?.data;
+}
+
+for (const width of [320, 390]) test(`a customer shows a readable QR code with the written code under it at ${width} px, and the bundle arrives by itself`, async ({ page }) => {
+  const state = { status: 'pending' }, redeemed = await customerApi(page, state);
+  await page.setViewportSize({ width, height: 700 });
+  await page.goto('/#receipt?bundle=mini');
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  const card = page.locator('.pairing-card'), qr = card.locator('.pairing-qr');
+  await expect(card.getByText(code, { exact: true })).toBeVisible();
+  expect(await readShownCode(page)).toBe(cashCodeUrl(code));
+  const [picture, written, frame] = await Promise.all([qr.boundingBox(), card.locator('strong').boundingBox(), card.boundingBox()]);
+  expect(picture!.width).toBeGreaterThanOrEqual(192); expect(written!.y).toBeGreaterThanOrEqual(picture!.y + picture!.height);
+  expect(picture!.x).toBeGreaterThanOrEqual(frame!.x); expect(picture!.x + picture!.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  expect(redeemed).toEqual([]);
+  state.status = 'ready';
+  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
+});
+
+test('a used-up code no longer shows a QR code, and a failed activation keeps the receipt', async ({ page }) => {
+  const state = { status: 'expired', redeemFails: true }, redeemed = await customerApi(page, state);
+  await page.goto('/#receipt?bundle=mini');
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByText('Code expired · get a new code', { exact: true })).toBeVisible();
+  await expect(page.locator('.pairing-qr')).toHaveCount(0);
+  state.status = 'ready';
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByLabel('Private voucher')).toHaveValue('ABCDEFGHJKLMNPQR');
+  await expect.poll(() => redeemed.length).toBe(1);
+  const retry = page.getByRole('button', { name: "Redeem this receipt's voucher" });
+  await expect(retry).toBeEnabled();
+  state.redeemFails = false; await retry.click();
+  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible();
+  expect(redeemed).toHaveLength(2);
+});

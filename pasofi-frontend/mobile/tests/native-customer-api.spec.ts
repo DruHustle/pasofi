@@ -2025,7 +2025,7 @@ for (const platform of ['ios', 'android'] as const) {
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
       await expect(page.getByRole('status').filter({ hasText: 'This feature is currently unavailable in the app.' })).toBeVisible();
       await expect(page.getByRole('link', { name: action, exact: true })).toHaveAttribute('href', `https://pasofi.mobile.onesa.eu/${path}`);
-      await expect(page.getByRole('button', { name: 'Retry service connection' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
       await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
       await expect.poll(() => calls.filter(call => call.method === 'request' && call.options.path === '/api/bundles').length).toBe(['Redeem voucher', 'Check usage'].indexOf(title) + 1);
     }
@@ -2047,7 +2047,7 @@ test('unresponsive native capabilities request returns to offline preview withou
   const serviceReads = calls.filter(call => callPath(call) === '/api/capabilities').length;
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await expect(page.locator('section[aria-labelledby="pending-customer-heading"]')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry service connection' })).toBeVisible({ timeout: 16000 });
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible({ timeout: 16000 });
   await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
   await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
@@ -2231,7 +2231,7 @@ test('unavailable native capabilities keep the read-only fallback and do not imp
   const calls = await nativeBridge(page, () => reply({ error: 'unavailable' }, 503));
   await page.goto(configuredBaseURL); await afterLaunchReads(calls, callPath);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-  await expect(page.getByText('The configured PasoFi service could not be reached.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi could not be reached.', { exact: false })).toBeVisible();
   await expect(page.getByText('A request may still have completed', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Start a new customer account' })).toHaveCount(0);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && call.options.path === '/api/capabilities')).toBe(true);
@@ -2450,7 +2450,7 @@ for (const outcome of ['kept', 'existing'] as const) {
       await expect(page.getByText('You already have a PasoFi account', { exact: false })).toBeVisible();
       // The sign-in screen starts afresh, and nothing suggests the service is down.
       await expect(page.getByText('Complete sign-in in your browser', { exact: false })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Retry service connection', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
     }
     expect(signOuts).toEqual([]);
   });

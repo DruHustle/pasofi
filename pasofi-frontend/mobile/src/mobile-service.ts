@@ -7,9 +7,9 @@ import { onSessionChange } from './session';
 // purchases and credentials still belong to the freshly mounted account view.
 const reuseForMs = 15_000;
 type ServiceSnapshot = { capabilities: Capabilities | null; loading: boolean; message: string; receivedAt: number; rechecking?: boolean };
-// The welcome time or a bundle ending stops this app as well as the browser;
-// only the router's own sign-in page still opens then.
-const reconnectHint = 'If this phone is on PasoFi Wi-Fi and pages have stopped loading, open the Wi-Fi sign-in page to reconnect.';
+// The welcome time or a bundle ending stops this app as well as the browser. Then
+// only the router's own sign-in window still opens, from the phone's Wi-Fi settings.
+const reconnectHint = 'If this phone is on PasoFi Wi-Fi, open Wi-Fi in your phone’s settings and choose PasoFi. The sign-in window opens there.';
 export type MobileService = ServiceSnapshot & { qualified: boolean; ensureFresh: () => void; refresh: () => void };
 const qualifiedCapabilities = (value: Capabilities | null) => !!value && value.mobileCookies === true
   && (!usesNativeCustomerApi || value.nativeCustomerApiVersion === 1);
@@ -34,13 +34,13 @@ export function useMobileService(accountOpen: boolean): MobileService {
     const timeout = setTimeout(() => {
       if (!active()) return;
       controller.abort(); request.current = null;
-      publish({ capabilities: null, loading: false, message: 'The configured PasoFi service did not respond in time. ' + reconnectHint + ' You can still browse bundles and help.', receivedAt: 0 });
+      publish({ capabilities: null, loading: false, message: 'PasoFi did not respond in time. ' + reconnectHint + ' You can still browse bundles and help.', receivedAt: 0 });
     }, 12000);
     void api<Capabilities>('/api/capabilities', { signal: controller.signal }).then(value => {
       if (!value || typeof value !== 'object') throw Error('invalid_capabilities');
       if (active()) publish({ capabilities: value, loading: false, message: '', receivedAt: Date.now() });
     }).catch(error => {
-      if (active()) publish({ capabilities: null, loading: false, message: messageFor(error, 'The configured PasoFi service could not be reached. ' + reconnectHint + ' You can still browse bundles and help.', { readOnly: true }), receivedAt: 0 });
+      if (active()) publish({ capabilities: null, loading: false, message: messageFor(error, 'PasoFi could not be reached. ' + reconnectHint + ' You can still browse bundles and help.', { readOnly: true }), receivedAt: 0 });
     }).finally(() => {
       clearTimeout(timeout);
       if (request.current === controller) request.current = null;

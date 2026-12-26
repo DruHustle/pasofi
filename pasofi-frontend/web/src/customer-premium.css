@@ -209,6 +209,7 @@
 .customer-workspace .customer-payment-status.is-confirmed .customer-status-tag{background:#d8efdf;color:#286341}
 .customer-workspace .customer-payment-status.is-reversed{background:#fff3ef;border-color:#f1d6cb}
 .customer-workspace .customer-payment-status.is-reversed .customer-status-tag{background:#fae2d8;color:#974c33}
+.customer-workspace .customer-payment-status>small{display:block;margin-bottom:14px}
 .customer-workspace .customer-payment-status .quote-expiry{border-top:1px solid #e8dcc5;padding-top:14px;margin-top:20px}
 .customer-workspace .customer-payment-status .quote-expiry p{font-size:11px}
 .customer-workspace .customer-profile-card{display:flex;align-items:center;gap:18px;border:1px solid #e0ebe5;border-radius:22px;background:#eef7f2;padding:24px;margin-bottom:24px}
@@ -355,6 +356,8 @@
 .customer-workspace .cash-path { background: #fff3db; border-color: #ead4a6; }
 .customer-workspace .cash-path > .customer-record-icon { background: #a5e6bb; color: var(--customer-forest); }
 .customer-workspace .pairing-card { border-top: 4px solid var(--customer-emerald); }
+/* Dark on white with a clear edge, so an agent's camera reads it in poor light. */
+.customer-workspace .pairing-qr { justify-self: center; padding: 8px; border-radius: 14px; background: #fff; line-height: 0; }
 @media (max-width: 480px) {
   .customer-workspace .customer-quick-actions { gap: 7px; }
   .customer-workspace .customer-quick-actions button { padding: 12px 3px; font-size: 12px; }

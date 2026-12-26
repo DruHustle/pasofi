@@ -2,6 +2,7 @@ import { requestAccessUrl, staffEntry, startProductSignIn } from './registration
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from './api';
+import { waitingCashCode } from './cash-code';
 import { followOnesaLogout, onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 import { type Capabilities, type Staff, discardStaffDrafts, announceStaffSession, onStaffSessionChange, messageFor } from './business';
 import { signOutCustomerAccount } from './session';
@@ -198,6 +199,8 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     <div className="purchase-head"><div><div className="eyebrow">PASOFI TEAM</div><h2 id="staff-heading" ref={heading} tabIndex={-1}>Staff workspace</h2></div><button className="close-button" aria-label="Close staff workspace" onClick={close}>×</button></div>
     {capabilities?.demo && <p className="notice">Demo environment. Transactions here are simulations and do not send real payments or connect customers.</p>}
     {message && <p className="feedback" role="status">{message}</p>}
+    {step === 'login' && waitingCashCode() && <p className="notice">This is a customer’s code for paying with cash. PasoFi agents: sign in within five minutes to complete the sale. Customers: let your agent scan it.</p>}
+    {step === 'workspace' && staff?.status === 'approved' && staff.role !== 'agent' && waitingCashCode() && <p className="notice">You scanned a customer’s code for paying with cash. Only an agent account can complete the sale.</p>}
     {step === 'loading' && <p role="status">Checking your staff session…</p>}
     {step === 'unavailable' && <button className="secondary" onClick={load} disabled={busy}>Retry staff connection</button>}
     {(step === 'login' || step === 'unavailable') && onesaOrigin && <button className="secondary" disabled={busy} onClick={() => startOnesa()}>Sign in</button>}
