@@ -48,6 +48,8 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   // PasoFi's own login creates accounts on its own sign-in page.
   const ownLogin = Boolean(native?.connection);
   const [creating, setCreating] = useState(signUp);
+  // Until the service has answered, the screen goes by what was pressed.
+  const signingUp = creating && (loading || ownLogin);
   async function openBrowser(reauthenticate: boolean, browserMode?: 'system', create = creating && ownLogin) {
     if (busy || !available || !mobileApiOrigin || !direct || !native || !platform || (browserMode && !canUseSystemBrowser)) return;
     setBusy(true); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
@@ -78,8 +80,8 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     finally { setBusy(false); }
   }
   return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
-    <div className="purchase-head"><h2 id="onesa-app-heading">{creating && ownLogin ? 'Create your PasoFi account' : 'Sign in'}</h2><button className="close-button" onClick={close} aria-label={creating && ownLogin ? 'Close sign-up' : 'Close sign-in'}>×</button></div>
-    {loading ? <p role="status">Preparing sign-in…</p> : !available || !direct
+    <div className="purchase-head"><h2 id="onesa-app-heading">{signingUp ? 'Create your PasoFi account' : 'Sign in'}</h2><button className="close-button" onClick={close} aria-label={signingUp ? 'Close sign-up' : 'Close sign-in'}>×</button></div>
+    {loading ? <p role="status">{signingUp ? 'Preparing sign-up…' : 'Preparing sign-in…'}</p> : !available || !direct
       ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>Try again</button></>
       : creating && ownLogin

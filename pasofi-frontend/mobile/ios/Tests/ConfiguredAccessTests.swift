@@ -400,7 +400,7 @@ final class ConfiguredAccessTests: XCTestCase {
             format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@",
             "Sign in", "Sign in",
             "Continue to PasoFi account on the web", "Continue to PasoFi account on the web",
-            "Mobile account access is not enabled", "Mobile account access is not enabled",
+            "Your account cannot be opened in this app yet", "Your account cannot be opened in this app yet",
             "did not respond in time", "did not respond in time",
             "PasoFi could not be reached", "PasoFi could not be reached"
         )).firstMatch
@@ -410,7 +410,7 @@ final class ConfiguredAccessTests: XCTestCase {
             let status = expectedGate.label.lowercased() + " " + String(describing: expectedGate.value).lowercased()
             if signIn.exists {
                 print("PASOFI_NATIVE_SIGN_IN_AVAILABLE")
-            } else if status.contains("mobile account access is not enabled") {
+            } else if status.contains("your account cannot be opened in this app yet") {
                 print("PASOFI_PUBLISHED_ACCOUNT_GATE_CONFIRMED")
             } else if status.contains("did not respond in time") {
                 print("PASOFI_GATEWAY_TIMED_OUT")

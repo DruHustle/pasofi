@@ -331,6 +331,59 @@ test('no second code is made while the earlier one could not be cancelled', asyn
   desk.cancelFails = true; await getCode(page).click();
   await expect.poll(() => desk.cancels.length).toBe(1); await expect(getCode(page)).toBeEnabled();
   await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(1);
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
   desk.cancelFails = false; await getCode(page).click();
   await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+
+/** Lets the service answer one request for a code at once, and delivers that answer only later. */
+async function slowAnswer(page: Page, desk: Awaited<ReturnType<typeof cashDesk>>, row: number) {
+  let release!: () => void, asked = false;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/receipt-pairings', async route => {
+    if (asked) return route.fallback();
+    asked = true; const { id, code, bundleId, status } = desk.codes[row];
+    await released;
+    await json(route, { pairing: { id, code, expiresAt: soon(), status, quote: quoteOf(bundleId) } }, 201);
+  });
+  return { asked: () => asked, release };
+}
+test('a slow answer for the earlier code never replaces the new one', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toContainText('$0.50');
+  // The screen asks for the saved code again when it opens, and this answer takes its time.
+  const slow = await slowAnswer(page, desk, 0);
+  await page.reload(); await expect.poll(slow.asked).toBe(true);
+  await chooseInCatalogue(page, day); await getCode(page).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  const late = page.waitForResponse(response => response.url().endsWith('/receipt-pairings')); slow.release(); await late;
+  await page.waitForTimeout(500);
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
+  expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+  // The request for the new code is still saved, so the agent's payment reaches the customer.
+  await page.reload(); await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); expect(desk.codes).toHaveLength(2);
+});
+test('choosing no bundle while a code is open keeps the bundle list on the screen', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  await chosen(page).selectOption('');
+  await expect(chosen(page)).toBeEnabled(); await expect(getCode(page)).toBeDisabled(); await expect(codeCard(page)).toHaveCount(0);
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+test('an expired code does not stand in for the one being fetched', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  desk.codes[0].status = 'expired'; await expect(codeCard(page)).toContainText('Code expired', { timeout: 15_000 });
+  let fail!: () => void; const failed = new Promise<void>(resolve => { fail = resolve; });
+  await page.route('**/receipt-pairings', async route => { await failed; await route.abort('connectionreset'); }, { times: 1 });
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(getCode(page).or(page.getByRole('button', { name: 'Get my code again' }))).toBeDisabled();
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Cancel this code' })).toHaveCount(0);
+  fail();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Get my code again' }).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
 });

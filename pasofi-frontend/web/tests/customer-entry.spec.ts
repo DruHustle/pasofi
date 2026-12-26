@@ -193,7 +193,7 @@ test('Forgot password? on Account opens the sign-in page for a signed-out custom
 // Two accounts are never merged. The note lets the return page open an account that
 // already exists without asking, so it is written only when the guest would lose nothing.
 // Every tab shares it, because every tab can buy.
-const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', existingNote = 'pasofi-onesa-open-existing', cashNote = 'pasofi.cashCode';
+const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', existingNote = 'pasofi-onesa-open-existing', tabNote = 'pasofi.tab', cashNote = 'pasofi.cashCode.earlier';
 const guestState = 'n'.repeat(43), siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', pairingId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 // The service's clock. The phone's own clock is wrong in some of the cases below.
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -389,9 +389,35 @@ test('a cash code shown in another tab is not given up, until it is cancelled th
   // Only the shared note told this tab about the code.
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Unpaid reference cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', `POST /api/receipt-pairings/${pairingId}/cancel`]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
+});
+
+test('cancelling a code in one tab does not hide the open code of another', async ({ page }) => {
+  const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
+  await askForCashCode(first); await askForCashCode(second);
+  for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
+    await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
+    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    expect(await signInAsGuest(page, calls)).toBe(outcome);
+  }
+});
+
+/** Back can show a page exactly as it was left. Chromium switches that off under test, so only its event is sent here. */
+const comeBack = (page: Page, persisted: boolean) => page.evaluate(persisted => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted })); }, persisted);
+for (const from of ['Account', 'the account menu'] as const) test(`the sign-in buttons on ${from} work again after Back from the sign-in page`, async ({ page }) => {
+  await guestService(page, {}, selling); await holdBack(page, '/api/onesa/start');
+  const inMenu = from === 'the account menu', role = inMenu ? 'menuitem' : 'button', area = inMenu ? page.getByRole('menu') : page.getByRole('main');
+  await page.goto('/#account');
+  if (inMenu) await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
+  await area.getByRole(role, { name: 'Sign in', exact: true }).click();
+  const opening = area.getByRole(role, { name: 'Opening sign-in…', exact: true });
+  await expect(opening).toBeDisabled();
+  // An ordinary load says nothing about a page that was left.
+  await comeBack(page, false); await expect(opening).toBeDisabled();
+  await comeBack(page, true);
+  await expect(area.getByRole(role, { name: 'Sign in', exact: true })).toBeEnabled(); await expect(area.getByRole(role, { name: inMenu ? 'Sign up' : 'Forgot password?', exact: true })).toBeEnabled();
 });
 
 test('a cash code that could not be cancelled is not given up', async ({ page }) => {
@@ -408,7 +434,7 @@ test('a cash code that could not be cancelled is not given up', async ({ page })
   expect(await signInAsGuest(page, calls)).toBe('asks first');
   failing = false;
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Unpaid reference cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', cancel, cancel]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
@@ -423,11 +449,12 @@ for (const [answer, status, earlier, outcome] of [
     ? route.fulfill({ status, json: { error: status === 409 ? 'sales_paused' : 'unavailable' } }) : selling(route, path, method));
   const other = await page.context().newPage();
   await other.goto('/#receipt?bundle=flex');
-  if (earlier) await other.evaluate(key => localStorage.setItem(key, String(Date.now() - 3 * 60_000)), cashNote);
+  // The same tab asked for it, so a refusal has to put exactly this note back.
+  if (earlier) await other.evaluate(([tab, key]) => { sessionStorage.setItem(tab, 'earlier'); localStorage.setItem(key, String(Date.now() - 3 * 60_000)); }, [tabNote, cashNote]);
   const answered = other.waitForResponse(response => response.url().endsWith('/receipt-pairings'));
   await other.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
   expect((await answered).status()).toBe(status);
-  await expect.poll(() => other.evaluate(() => localStorage.getItem('pasofi.buying'))).toBeNull();
+  await expect.poll(() => other.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('pasofi.buying.')))).toEqual([]);
   expect(await signInAsGuest(page, calls)).toBe(outcome);
 });
 

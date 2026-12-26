@@ -56,8 +56,8 @@ A login without a PasoFi account takes over the guest's customer ID and purchase
    | `/api/usage` | Remaining data, or a running or waiting unlimited bundle. The service decides this with its own clock, not the phone's. |
    | `/api/customer/invoices?limit=100` | An invoice with a `pairingId`: a voucher paid in cash that is not redeemed yet. |
    | `/api/orders` and each unpaid order's status | An EcoCash payment by phone that waits for its code or for staff (`awaiting_code`, `to_check`, `not_found`), however old. Any other payment attempt that has not failed or been reversed, unless it is still `pending` more than an hour after it was started, by the service's clock. |
-   | This browser's storage | A cash code requested in the last ten minutes, in any tab (`pasofi.cashCode`). Cancelling the code removes this note once the service has accepted the cancellation, and a code the service refuses (any 4xx) leaves the note as it was. |
-   | This browser's storage | A request that buys, pays for or redeems something and has no answer yet, in any tab (`pasofi.buying`, for at most 15 seconds). |
+   | This browser's storage | A cash code requested in the last ten minutes, in any tab (one `pasofi.cashCode.<tab>` note for each tab). Cancelling the code removes this note once the service has accepted the cancellation, and a code the service refuses (any 4xx) leaves the note as it was. |
+   | This browser's storage | A request that buys, pays for or redeems something and has no answer yet, in any tab (one `pasofi.buying.<request>` note for each request, for at most 15 seconds). |
 
 2. If nothing is left, the page stores the sign-in's `state` under `pasofi-onesa-open-existing` in `localStorage`. The return page, `public/onesa-callback.js`, uses that note once, for that sign-in only: it sends `openExisting: true` to `/api/onesa/complete`, and the existing account opens. While the check runs, a `checking:` marker holds the note's place, and the note is written only if that marker is still there. `src/purchase-notes.ts` removes both before and after every request that can buy, pay for or redeem something, so a purchase in any tab, during the check or after it, brings the question back. The card form talks to Stripe alone, so `src/StripeCheckout.tsx` reports a payment itself.
 3. Otherwise the service answers `409 guest_transfer_requires_review`. The return page shows **You already have a PasoFi account** with **Back to my purchase** first, which opens Usage, and **Sign in anyway** second. The second starts a sign-in with `leaveGuest: true`, which leaves the guest's purchases behind.
@@ -66,7 +66,7 @@ On the hotspot, a phone that is not online yet cannot reach the sign-in page. A 
 
 ### Codes for paying an agent
 
-The bundle on the screen decides what the code is for. A code from before stays open while the customer looks at another bundle. **Get a code for the agent** first cancels it and then asks for a new one, so an agent never sees two open codes from one customer. If the agent has already been paid for the earlier code, that bundle is added and no new code is made. If the cancellation fails, the earlier code stays and the customer can try again. The website and the app follow the same rule.
+The bundle on the screen decides what the code is for. A code from before stays open while the customer looks at another bundle. **Get a code for the agent** first cancels it and then asks for a new one, so one tab never has two open codes. Only the newest request decides what is on the screen: a slow answer for an earlier code is ignored. If the agent has already been paid for the earlier code, that bundle is added and no new code is made. If the cancellation fails, the earlier code stays and the customer can try again. The website and the app follow the same rule.
 
 ### Live usage semantics
 

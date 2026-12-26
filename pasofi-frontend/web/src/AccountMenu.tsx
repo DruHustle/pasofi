@@ -6,6 +6,7 @@ import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
 import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, screenChanged, startProductSignIn } from './registration';
 import { signInProblem } from './signin-reachability';
+import { usePageRestored } from './page-restored';
 import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
@@ -25,6 +26,7 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
+  usePageRestored(() => { setBusy(''); setError(''); });
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const check = useRef(0), profileRevision = useRef(0), background = useRef(0);
   // The last confirmed member email, held only while the menu is mounted.

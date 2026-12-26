@@ -161,6 +161,10 @@ export function mutationIntent(owner: string, operation: string, payload: unknow
   sessionStorage.setItem(storage, JSON.stringify({ key, payload: fingerprint }));
   return key;
 }
+/** Whether this request is still the saved one. A newer request may have replaced it since. */
+export function isSavedMutation(owner: string, operation: string, key: string) {
+  try { return (JSON.parse(sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`) ?? 'null') as { key?: string } | null)?.key === key; } catch { return false; }
+}
 export function finishMutation(owner: string, operation: string) { sessionStorage.removeItem(`pamofi.operation:${owner}:${operation}`); }
 export function discardStaffDrafts(preserveStaffId?: string) {
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pamofi.operation:staff:') && (!preserveStaffId || !key.startsWith(`pamofi.operation:staff:${preserveStaffId}:`))) sessionStorage.removeItem(key); } catch { /* Private data remains memory-only if browser storage is disabled. */ }

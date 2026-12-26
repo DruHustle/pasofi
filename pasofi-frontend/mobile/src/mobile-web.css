@@ -139,6 +139,9 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 /* Pill buttons and white shortcut tiles, as on the website. */
 .pf-card-button{border-radius:999px}
 .pf-card-button:disabled{background:#c9d3df;color:#4a5868}
+/* "Unavailable" is longer than "Buy" and has to fit the same button. */
+.pf-card-button:disabled,.pf-catalogue--preview .pf-card-button:disabled{padding-inline:4px;font-size:12px;letter-spacing:-.01em}
+@media (max-width:359px){.pf-card-button:disabled{padding-inline:0;font-size:11px}}
 .mobile-app .mobile-quick-actions button.is-primary{background:#fff;border-color:#dfe6ee}
 .mobile-app .mobile-quick-actions button{color:#0a1628}
 .mobile-app .mobile-icon-button[aria-current=page]{background:#0070f2;border-radius:999px}

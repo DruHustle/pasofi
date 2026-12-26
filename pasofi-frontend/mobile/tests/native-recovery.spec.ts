@@ -260,7 +260,7 @@ test('a waiting cash code comes back after the app was closed without being stor
   expect(created.length).toBeGreaterThanOrEqual(2);
   expect(new Set(created.map(request => request.idempotencyKey)).size).toBe(1); expect(new Set(created.map(request => request.data)).size).toBe(1);
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Unpaid reference cancelled.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
 test('signing out forgets a waiting cash code, and another customer never receives it', async ({ page, appURL }) => {
@@ -434,8 +434,90 @@ test('no second code is made while the earlier one could not be cancelled', asyn
   desk.refuseCancel = reply({ error: 'service_unavailable' }, 503); await getCode(page).click();
   await expect.poll(() => desk.cancels.length).toBe(1); await expect(getCode(page)).toBeEnabled();
   await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(1);
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
   desk.refuseCancel = null; await getCode(page).click();
   await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+/** Holds back the next answer about a new code. The service has already dealt with the request. */
+function slowAnswers(desk: ReturnType<typeof cashDesk>) {
+  let release!: (dropped?: boolean) => void;
+  const slow = { next: false, waiting: false, release: (dropped = false) => release(dropped), respond: async (request: Sent): Promise<Reply | null> => {
+    const answer = desk.respond(request);
+    if (!slow.next || request.method !== 'POST' || !/\/receipt-pairings$/.test(request.path)) return answer;
+    slow.next = false; slow.waiting = true;
+    const kept = JSON.parse(JSON.stringify(answer)) as Reply, dropped = await new Promise<boolean>(resolve => { release = value => resolve(value === true); });
+    slow.waiting = false;
+    return dropped ? reply({ error: 'service_unavailable' }, 503) : kept;
+  } };
+  return slow;
+}
+for (const platform of ['ios', 'android'] as const) test(`${platform}: a slow answer for the earlier code never replaces the new one`, async ({ page, appURL }) => {
+  const desk = cashDesk(), slow = slowAnswers(desk); await nativeApp(page, slow.respond, { platform });
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click(); await expect(codeCard(page)).toContainText('$0.50');
+  // The screen asks for the saved code again when it opens, and this answer takes its time.
+  slow.next = true; await chooseInCatalogue(page, unlimited); await expect.poll(() => slow.waiting).toBe(true);
+  await expect(getCode(page)).toBeEnabled(); await getCode(page).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  slow.release(); await page.waitForTimeout(500);
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
+  await expect(codeCard(page)).toContainText('1 day after activation');
+  // The agent is paid for the code on the screen, and the bundle arrives.
+  desk.codes[1].status = 'ready'; desk.cancels.push(desk.codes[1].id);
+  await expect.poll(() => desk.redeemed.length, { timeout: 15_000 }).toBe(1);
+  expect(desk.codes.map(item => item.bundleId)).toEqual([small.id, unlimited.id]);
+});
+test('a button that says Unavailable fits its word on a small phone', async ({ page, appURL }) => {
+  // Without an answer about the service, the older bundle list is asked for. It has no unlimited bundles.
+  await nativeApp(page, request => request.path === '/api/capabilities' ? reply({ error: 'service_unavailable' }, 503)
+    : request.path === '/api/bundles' ? reply({ products: [small] }) : null);
+  await page.setViewportSize({ width: 412, height: 800 }); await page.goto(appURL);
+  const button = page.locator('.pf-card-button').filter({ hasText: /^Unavailable$/, visible: true }).first();
+  for (const screen of ['Home', 'Bundles']) {
+    await anyNavigation(page).getByRole('button', { name: screen, exact: true }).click(); await expect(button).toBeDisabled();
+    for (const width of [320, 360, 412]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await button.evaluate(node => {
+        const word = document.createRange(); word.selectNodeContents(node);
+        const text = word.getBoundingClientRect(), box = node.getBoundingClientRect();
+        return text.left >= box.left && text.right <= box.right && text.height < 24;
+      }), `${screen} at ${width}px`).toBe(true);
+    }
+  }
+});
+test('a purchase screen that loads on the second try no longer shows the earlier problem', async ({ page, appURL }) => {
+  const desk = cashDesk(); let down = false;
+  await nativeApp(page, request => down && !/capabilities/.test(request.path) ? reply({ error: 'service_unavailable' }, 503) : desk.respond(request));
+  await page.goto(appURL); await anyNavigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
+  await page.getByRole('tab', { name: 'Unlimited Bundles' }).click();
+  const buy = page.getByRole('button', { name: 'Buy 1 day unlimited bundle', exact: true }); await expect(buy).toBeEnabled();
+  down = true; await buy.click();
+  const retry = page.getByRole('button', { name: 'Retry purchase options', exact: true }), problem = page.getByText('The service is temporarily unavailable.', { exact: false });
+  await expect(retry).toBeEnabled({ timeout: 15_000 }); await expect(problem).toBeVisible();
+  down = false; await retry.click();
+  await expect(chosen(page)).toHaveValue(unlimited.id); await expect(getCode(page)).toBeEnabled(); await expect(problem).toHaveCount(0);
+});
+test('choosing no bundle while a code is open keeps the bundle list on the screen', async ({ page, appURL }) => {
+  const desk = cashDesk(); await nativeApp(page, desk.respond);
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, unlimited); await expect(getCode(page)).toBeEnabled();
+  await chosen(page).selectOption('');
+  await expect(chosen(page)).toBeEnabled(); await expect(getCode(page)).toBeDisabled(); await expect(codeCard(page)).toHaveCount(0);
+  await chosen(page).selectOption(unlimited.id); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
+test('an expired code does not stand in for the one being fetched', async ({ page, appURL }) => {
+  const desk = cashDesk(), slow = slowAnswers(desk); await nativeApp(page, slow.respond);
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  desk.codes[0].status = 'expired'; await expect(codeCard(page)).toContainText('Code expired', { timeout: 15_000 });
+  slow.next = true; await chosen(page).selectOption(unlimited.id); await getCode(page).click();
+  await expect.poll(() => slow.waiting).toBe(true);
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Cancel this code' })).toHaveCount(0);
+  slow.release(true);
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible(); await expect(codeCard(page)).toHaveCount(0);
+  // The service had made the code; asking again shows that same one.
+  await page.getByRole('button', { name: 'Get my code again' }).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible(); await expect(codeCard(page)).toContainText('$2.00');
+  expect(desk.codes).toHaveLength(2);
 });
 test('a bundle changed on the cash screen keeps its code while another screen is open', async ({ page, appURL }) => {
   const desk = cashDesk(); await nativeApp(page, desk.respond);
@@ -614,7 +696,7 @@ test('the page shown when the router cannot open works alone and leads back into
   await page.getByRole('link', { name: 'Return to PasoFi' }).click();
   // Straight back to where Connect to Wi-Fi is, and only once.
   await expect(page.getByRole('heading', { name: 'My WiFi' }).first()).toBeVisible();
-  expect(new URL(page.url()).hash).toBe('');
+  await expect.poll(() => new URL(page.url()).hash).toBe('');
 });
 
 const approvalCode = 'PP261226.1327.P50037';

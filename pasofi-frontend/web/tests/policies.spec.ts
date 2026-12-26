@@ -71,7 +71,7 @@ test('reading inline policies preserves a saved cash request and its safe retry'
   });
   await page.goto('/#receipt?bundle=flex');
   await page.getByRole('button', { name: 'Get a code for the agent', exact: false }).click();
-  await expect(page.getByText('Your cash reference request is saved.', { exact: false })).toBeVisible();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Check your connection and try again.', { exact: true })).toBeVisible();
   const saved = await page.evaluate(() => JSON.stringify(sessionStorage));
   const notice = page.locator('.pasofi-policy-notice');
   await notice.locator(':scope > summary').click();

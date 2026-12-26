@@ -38,10 +38,10 @@ export function currentCustomerScreen() {
   return path === '/connect' ? '/#connect' : '/' + (location.hash || '#home');
 }
 
-/** Tells whether the customer has opened another screen since a button was pressed. */
+/** Tells whether the customer has opened another screen since a button was pressed. The bundle in the address is not a screen. */
 export function screenChanged() {
-  const screen = location.pathname + location.hash;
-  return () => location.pathname + location.hash !== screen;
+  const screen = () => location.pathname + location.hash.split('?')[0], before = screen();
+  return () => screen() !== before;
 }
 
 function destination(value:string) {

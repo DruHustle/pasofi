@@ -3,6 +3,7 @@ import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rem
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
 import { captiveBrowser } from './reconnect';
+import { usePageRestored } from './page-restored';
 import { inspectBrowserSession, onSessionChange } from './session';
 import './onesa-customer-sign-in.css';
 
@@ -19,6 +20,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
   const opening = `Opening ${busy}…`;
+  usePageRestored(() => { setBusy(null); setError(''); });
   const [availabilityAttempt, setAvailabilityAttempt] = useState(0);
   // A caller that already knows this browser holds a guest session passes it in,
   // so the guest line is part of the first paint instead of pushing content down.

@@ -74,8 +74,8 @@ export default function StripeCheckout({payment,wallet:chosen,owner,amount,disab
    // Stripe owns card collection, wallet authorization and 3DS.
    // Client completion never grants access; read the authoritative order next.
    // The form talks to Stripe alone, so a sign-in in another tab is told here.
-   notePurchase('/api/orders','POST');
-   sent=true;const result=await client.confirmPayment({elements:form,redirect:'if_required'}).finally(()=>notePurchase('/api/orders','POST','unknown'));
+   const over=notePurchase('/api/orders','POST');
+   sent=true;const result=await client.confirmPayment({elements:form,redirect:'if_required'}).finally(()=>over('unknown'));
    if(!current())return;
    if(result.error){
     wallet?.paymentFailed({reason:'fail'});
