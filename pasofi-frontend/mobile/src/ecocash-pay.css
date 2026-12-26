@@ -1,0 +1,28 @@
+.ecocash-pay{display:grid;gap:14px;margin:14px 0 16px;text-align:left;color:#173a31}
+.ecocash-pay p{margin:0;font-size:14px;line-height:1.5}
+.ecocash-pay small{font-size:12px;line-height:1.5;color:#48635a}
+.ecocash-pay .ecocash-steps{list-style:none;counter-reset:ecocash;display:grid;gap:20px;margin:0;padding:0}
+.ecocash-pay .ecocash-steps>li{counter-increment:ecocash;position:relative;display:grid;gap:9px;min-width:0;padding-left:38px}
+.ecocash-pay .ecocash-steps>li::before{content:counter(ecocash);position:absolute;left:0;top:0;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#103c35;color:#fff;font-size:13px;font-weight:700}
+.ecocash-pay .ecocash-steps>li>strong{font-size:16px;line-height:26px}
+.ecocash-pay dl{display:grid;gap:0;margin:0;border:1px solid #cfe0d6;border-radius:12px;background:#fff;overflow:hidden}
+.ecocash-pay dl>div{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:6px 14px}
+.ecocash-pay dl>div+div{border-top:1px solid #e3ece7}
+.ecocash-pay dt{flex:none;font-size:13px;color:#48635a}
+.ecocash-pay dd{display:flex;align-items:center;gap:12px;margin:0;min-width:0;font-size:16px;font-weight:700;text-align:right;overflow-wrap:anywhere}
+.ecocash-pay .ecocash-copy{justify-self:start;width:auto;min-height:36px;margin:0;padding:0;font-size:14px;font-weight:600}
+.ecocash-code-form{display:grid;gap:7px;min-width:0;max-width:520px}
+.ecocash-code-form>label{font-size:13px;font-weight:600}
+.ecocash-code-row{display:flex;flex-wrap:wrap;gap:10px}
+.ecocash-code-row>input{flex:1 1 210px;box-sizing:border-box;min-width:0;min-height:48px;margin:0;padding:10px 14px;border:1px solid #9bb5a8;border-radius:12px;background:#fff;color:#173a31;font:inherit;font-size:16px;letter-spacing:.4px}
+.ecocash-code-row>input::placeholder{color:#6f857c}
+.ecocash-code-row>input:focus-visible{outline:3px solid #0070f2;outline-offset:1px}
+.ecocash-pay .ecocash-code-row>.primary{flex:0 1 auto;width:auto;min-width:140px;min-height:48px;margin:0}
+.ecocash-pay .ecocash-problem{color:#9a2c1f;font-weight:600}
+.ecocash-pay .ecocash-sent{display:grid;gap:2px;padding:12px 14px;border:1px solid #cfe0d6;border-radius:12px;background:#fff}
+.ecocash-pay .ecocash-sent>span{font-size:12px;color:#48635a}
+.ecocash-pay .ecocash-sent>strong{font-size:17px;letter-spacing:.4px;overflow-wrap:anywhere}
+.ecocash-support{display:grid;gap:8px;justify-items:start}
+.ecocash-support a{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:14px;font-weight:600;color:#174f46}
+.ecocash-support svg{flex:none;width:20px;height:20px}
+@media(max-width:480px){.ecocash-pay .ecocash-code-row>.primary{flex:1 1 100%}.ecocash-pay .ecocash-steps>li{padding-left:0}.ecocash-pay .ecocash-steps>li>strong{padding-left:36px}}

@@ -18,6 +18,10 @@ import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveU
 import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
+import EcoCashPay from './EcoCashPay';
+import { Clipboard } from '@capacitor/clipboard';
+import { pendingEcoCashText, validEcoCashManual, withEcoCashManual, type EcoCashManualPayment } from './ecocash-manual';
+import WhatsAppHelp from './WhatsAppHelp';
 import './customer-premium.css';
 
 const voucherCharacters = /^[A-HJ-NP-Z2-9]{16}$/;
@@ -39,7 +43,7 @@ type PaymentMethod = { code: string; name: string; currency: string; minMinor: n
 // The answer belongs to one site and bundle. Until it arrives the methods are still
 // being checked, so the page never says that none exist before the server has said so.
 type MethodsAnswer = { key: string; methods: PaymentMethod[]; unavailable: string; failed: boolean };
-type PaymentMethods = { enabled: boolean; methods: PaymentMethod[]; unavailableReason?: string | null; minimumMinor?: number; maximumMinor?: number; currency?: string };
+type PaymentMethods = { enabled: boolean; methods: PaymentMethod[]; manualMethods?: PaymentMethod[]; unavailableReason?: string | null; minimumMinor?: number; maximumMinor?: number; currency?: string };
 function paymentUnavailableMessage(value: PaymentMethods) {
   const validCurrency = typeof value.currency === 'string' && /^[A-Z]{3}$/.test(value.currency);
   if (value.unavailableReason === 'amount_below_minimum' && validCurrency && Number.isSafeInteger(value.minimumMinor) && value.minimumMinor! > 0) return `Online payments start at ${money(value.minimumMinor!, value.currency)}.`;
@@ -48,10 +52,13 @@ function paymentUnavailableMessage(value: PaymentMethods) {
   if (value.unavailableReason === 'site_not_qualified') return 'Online payments are unavailable for this bundle right now.';
   return 'No online payment method is currently available for this bundle.';
 }
-type PaymentStatus = { order: Order; attempts: { id: string; state: string; failureCode?: string | null }[]; entitlementId: string | null; simulation: boolean; fulfillmentState: 'unconfirmed' | 'fulfilled' | 'reversed' | 'pending_review'; entitlementRevokedAt: string | null; safeToRequote?: boolean };
+type PaymentStatus = { order: Order; attempts: { id: string; state: string; failureCode?: string | null }[]; entitlementId: string | null; simulation: boolean; fulfillmentState: 'unconfirmed' | 'fulfilled' | 'reversed' | 'pending_review'; entitlementRevokedAt: string | null; safeToRequote?: boolean; ecocashManual?: EcoCashManualPayment | null };
+type PendingOrder = Order & { created_at?: string; ecocash_manual_state?: string };
 // Once a payment may have been made, its status is read automatically: quickly at
 // first, then less often, and never for longer than an unattended page needs.
 const paymentWatchMs = 15 * 60_000, paymentWatchFastMs = 2 * 60_000, paymentWatchSlowMs = 20_000, paymentReadsBeforeNotice = 3;
+// A person checks an EcoCash code, so its page keeps looking for longer.
+const codeCheckWatchMs = 2 * 60 * 60_000;
 // 'submitted' is only claimed once a payment was sent. A reopened order, or a
 // payment whose reply was lost, is checked the same way without that claim.
 type PaymentWatch = { orderId: string; since: number; kind: 'submitted' | 'uncertain' | 'restored' };
@@ -131,8 +138,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [paymentWatch, setPaymentWatch] = useState<PaymentWatch | null>(null);
   const watching = useRef(false), lastWatched = useRef(0);
   const paymentReads = useRef({ sent: 0, applied: 0 }), [failedReads, setFailedReads] = useState(0);
+  const [ecocashManual, setEcocashManual] = useState<EcoCashManualPayment | null>(null), [pendingEcoCash, setPendingEcoCash] = useState<PendingOrder | null>(null);
+  // The customer's EcoCash step replaces the general payment text while it is open.
+  const codeSent = !!ecocashManual && ['to_check', 'not_found', 'confirmed'].includes(ecocashManual.state);
   const watchKind = order && paymentWatch?.orderId === order.id && !checkoutBlockedBy(payment) ? paymentWatch.kind : null;
-  const awaitingPayment = !!watchKind && !!paymentWatch && now - paymentWatch.since < paymentWatchMs;
+  const awaitingPayment = !!watchKind && !!paymentWatch && now - paymentWatch.since < (codeSent ? codeCheckWatchMs : paymentWatchMs);
   function watchPayment(orderId: string, kind: PaymentWatch['kind']) { lastWatched.current = Date.now(); setFailedReads(0); setPaymentWatch({ orderId, since: Date.now(), kind }); }
   const [agentEntry, setAgentEntry] = useState<AgentCheckoutEntry | null>(readAgentCheckout);
   const [agentPreview, setAgentPreview] = useState<AgentCheckoutPreview | null>(null), [agentPreviewLoading, setAgentPreviewLoading] = useState(false), [agentPreviewError, setAgentPreviewError] = useState(''), [agentPreviewAttempt, setAgentPreviewAttempt] = useState(0);
@@ -225,7 +235,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     if (!nextBundleId || previousBundle.current === nextBundleId) return;
     previousBundle.current = nextBundleId;
     if (referencePending) { selectTab('receipt'); setMessage('Your cash reference is still saved. Cancel it or check its receipt before choosing another bundle.'); return; }
-    if (order || checkoutPending) { selectTab('purchase'); setMessage('Your earlier checkout is still saved. Finish or cancel it before choosing a different bundle.'); return; }
+    if (ecocashManual?.state === 'to_check') leaveEcoCashOrder();
+    else if (order || checkoutPending) { selectTab('purchase'); setMessage('Your earlier checkout is still saved. Finish or cancel it before choosing a different bundle.'); return; }
     if (agentEntry) { selectTab('purchase'); setMessage('The agent checkout fixes this bundle and location. Remove the agent link before choosing another offer.'); return; }
     // Explicit checkout/receipt routes own the screen; a changed ID only updates selection.
     setBundleId(nextBundleId);
@@ -247,7 +258,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     orderRecord.current = null; clearAgentPurchase();
     ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; clearSessionSecrets();
     if (live.current) { setSessionProfile(null); setMemberSignInRequired(false); }
-    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
+    if (live.current) { setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setMessage('Your customer session changed or expired. Sign in or recover your account to check its balance again.'); }
   }
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
@@ -368,7 +379,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setMethodCode('');
     if (!methodsKey) { setMethodsAnswer(null); return; }
     const controller = new AbortController();
-    api<PaymentMethods>(`/api/payments/methods?siteId=${encodeURIComponent(purchaseSiteId)}&bundleId=${encodeURIComponent(bundleId)}`, { signal: controller.signal }).then(result => {
+    api<PaymentMethods>(`/api/payments/methods?siteId=${encodeURIComponent(purchaseSiteId)}&bundleId=${encodeURIComponent(bundleId)}`, { signal: controller.signal }).then(withEcoCashManual).then(result => {
       if (typeof result?.enabled !== 'boolean' || !Array.isArray(result.methods) || !result.methods.every(item => item && typeof item.code === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(item.code) && typeof item.name === 'string' && item.name.trim().length > 0 && typeof item.currency === 'string' && /^[A-Z]{3}$/.test(item.currency) && Number.isSafeInteger(item.minMinor) && item.minMinor >= 0 && Number.isSafeInteger(item.maxMinor) && item.maxMinor >= item.minMinor)) throw Error('invalid_payment_methods');
       if (controller.signal.aborted) return;
       const offered = result.enabled ? result.methods.filter(item => !agentMode || item.code === 'STRIPE_CARD') : [];
@@ -543,7 +554,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (!/^[0-9a-f-]{36}$/i.test(found.id) || found.bundle_id !== originalBundle || found.purchase_mode !== 'checkout'
         || !Number.isSafeInteger(found.price_minor) || found.price_minor < 1 || !/^[A-Z]{3}$/.test(found.currency) || !Number.isFinite(Date.parse(found.quote_expires_at))) throw Error('invalid_saved_order');
       verifyOrderSource(found, purchase); adoptPurchase(purchase); orderRecord.current = found;
-      setOrder(found); watchPayment(found.id, 'restored'); setMessage('Your saved checkout is open again. PasoFi is checking whether it was paid.');
+      setOrder(found); watchPayment(found.id, 'restored'); setMessage(purchase.methodCode === 'ECOCASH_MANUAL' ? '' : 'Your saved checkout is open again. PasoFi is checking whether it was paid.');
     } catch (error) { if (sameIntent()) throw error; }
   }
   // The system can end the app while a payment is being approved, and this tab's
@@ -552,11 +563,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function recoverUnfinishedOrder(id: string, revision: number, show = true): Promise<boolean> {
     if (!usesNativeCustomerApi || ordersCheckedFor.current === id) return false;
     const current = () => isCurrent(revision) && ownerRef.current === id;
-    const result = await api<{ customerId: string; orders: (Order & { purchase_mode?: string; created_at?: string })[] }>('/api/orders');
+    const result = await api<{ customerId: string; orders: (PendingOrder & { purchase_mode?: string })[] }>('/api/orders');
     if (!current()) return false;
     if (result?.customerId !== id || !Array.isArray(result.orders)) throw Error('invalid_order_list');
-    const recent = result.orders.filter(item => item?.purchase_mode === 'checkout' && item.status === 'awaiting_payment' && orderIdPattern.test(item.id)
-      && !(Date.now() - Date.parse(item.created_at ?? '') > unfinishedOrderMs)).slice(0, unfinishedOrderLimit);
+    // A code that is being checked needs nothing from the customer and blocks nothing.
+    setPendingEcoCash(result.orders.find(item => item?.ecocash_manual_state === 'to_check' && orderIdPattern.test(item.id)) ?? null);
+    const recent = result.orders.filter(item => item?.ecocash_manual_state !== 'to_check' && item?.purchase_mode === 'checkout' && item.status === 'awaiting_payment' && orderIdPattern.test(item.id)
+      && (item.ecocash_manual_state === 'not_found' || !(Date.now() - Date.parse(item.created_at ?? '') > unfinishedOrderMs))).slice(0, unfinishedOrderLimit);
     for (const item of recent) {
       const value = await api<PaymentStatus>(`/api/orders/${item.id}/status`);
       if (!current()) return false;
@@ -564,9 +577,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (purchaseDetails.current) return false;
       if (value?.order?.id !== item.id || value.order.bundle_id !== item.bundle_id || !Array.isArray(value.attempts)) throw Error('invalid_order_status');
       if (!value.attempts.length || paymentIsSettled(value)) continue;
-      orderRecord.current = value.order; setOrder(value.order); setPayment(value); watchPayment(value.order.id, 'restored');
+      orderRecord.current = value.order; setOrder(value.order); setPayment(value); watchPayment(value.order.id, 'restored'); applyEcoCashManual(value.ecocashManual);
       if (show && messageTab.current === initialTab) selectTab('purchase');
-      setMessage('Your earlier payment is still open. PasoFi is checking whether it was paid.');
+      setMessage(validEcoCashManual(value.ecocashManual) ? '' : 'Your earlier payment is still open. PasoFi is checking whether it was paid.');
       return true;
     }
     ordersCheckedFor.current = id;
@@ -601,7 +614,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         || !sameAgentSource(result.order.agentCheckout, original.agentCheckout)) throw new ApiError(409, 'agent_checkout_source_mismatch');
       paymentReads.current.applied = read; setFailedReads(0); orderRecord.current = result.order; setOrder(result.order);
       if (cardPaymentNotStarted(result)) { setPayment(null); setPaymentWatch(null); showProblem(paymentNotStartedMessage); return; }
-      setPayment(result);
+      setPayment(result); applyEcoCashManual(result.ecocashManual);
       if (result.fulfillmentState === 'fulfilled' && result.entitlementId) setRecoveryReminder(true);
       const settled = paymentIsSettled(result);
       if (settled && ownerRef.current) { clearAgentPurchase(); finishMutation(`customer:${ownerRef.current}`, `order:${result.order.bundle_id}`); finishMutation(`customer:${ownerRef.current}`, `checkout:${result.order.id}`); finishMutation(`customer:${ownerRef.current}`, 'purchase-details'); setCheckoutPending(false); setRedirectUrl(''); setStripePayment(null); setEcocashPayment(null); }
@@ -610,7 +623,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   useEffect(() => {
     if (!awaitingPayment || !paymentWatch || busy || upgradeRequired || watching.current || document.hidden || !navigator.onLine) return;
-    const at = Date.now(), interval = at - paymentWatch.since < paymentWatchFastMs && failedReads < paymentReadsBeforeNotice ? 0 : paymentWatchSlowMs;
+    const at = Date.now(), interval = !codeSent && at - paymentWatch.since < paymentWatchFastMs && failedReads < paymentReadsBeforeNotice ? 0 : paymentWatchSlowMs;
     if (at - lastWatched.current < interval) return;
     watching.current = true; lastWatched.current = at;
     const revision = generation.current;
@@ -629,6 +642,46 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     document.addEventListener('visibilitychange', resume); window.addEventListener('online', resume);
     return () => { document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', resume); };
   }, []);
+  function applyEcoCashManual(value: unknown) {
+    const next = validEcoCashManual(value) ? value : null;
+    setEcocashManual(next);
+    // Nothing can change before a code is sent, so there is nothing to look for yet.
+    if (next?.state === 'awaiting_code') setPaymentWatch(null);
+  }
+  function forgetSavedCheckout(value: Order) {
+    if (ownerRef.current) for (const operation of [`order:${value.bundle_id}`, `checkout:${value.id}`, 'purchase-details']) finishMutation(`customer:${ownerRef.current}`, operation);
+    clearAgentPurchase(); setCheckoutPending(false);
+  }
+  // A code can wait until morning. Its order steps aside so another bundle can be bought meanwhile.
+  function leaveEcoCashOrder() {
+    if (!order || ecocashManual?.state !== 'to_check') return;
+    setPendingEcoCash({ ...order, ecocash_manual_state: 'to_check' }); forgetSavedCheckout(order);
+    orderRecord.current = null; restoredMethod.current = ''; setOrder(null); setPayment(null); setPaymentWatch(null); setEcocashManual(null); setMessage('');
+  }
+  async function submitApprovalCode(code: string) {
+    if (busy || !order) return '';
+    const revision = generation.current, orderId = order.id; setBusy(true); setMessage('');
+    try {
+      await identity();
+      const result = await api<{ ecocashManual: unknown }>(`/api/orders/${orderId}/ecocash-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+      if (!isCurrent(revision) || orderRecord.current?.id !== orderId) return '';
+      // A status read from before this answer must not bring the form back.
+      paymentReads.current.applied = ++paymentReads.current.sent;
+      applyEcoCashManual(result.ecocashManual); watchPayment(orderId, 'submitted'); setRecoveryReminder(true);
+      // The order list finds this order from now on; nothing has to be started again.
+      forgetSavedCheckout(order);
+      return '';
+    } catch (error) {
+      if (!isCurrent(revision)) return '';
+      if (error instanceof ApiError && ['ecocash_payment_closed', 'ecocash_code_being_checked'].includes(error.code)) void checkPayment(orderId).catch(() => { /* The message below already says what to do. */ });
+      return customerMessage(error, 'Your code was not sent. Check your connection and send it again; you will not pay twice.');
+    } finally { if (isCurrent(revision)) setBusy(false); }
+  }
+  function openPendingEcoCash() {
+    if (!pendingEcoCash || busy || order || checkoutPending) return;
+    orderRecord.current = pendingEcoCash; setOrder(pendingEcoCash); setBundleId(pendingEcoCash.bundle_id); setPendingEcoCash(null); setPayment(null);
+    watchPayment(pendingEcoCash.id, 'restored'); selectTab('purchase', pendingEcoCash.bundle_id); setMessage('');
+  }
   async function expireUnusedQuote() {
     if (busy || !order) return;
     const revision = generation.current; setBusy(true); setMessage('');
@@ -638,7 +691,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (result.orderId !== order.id || result.state !== 'expired_unused' || result.safeToRequote !== true) throw Error('unverified_quote_expiry');
       if (!isCurrent(revision) || ownerRef.current !== id) return;
       finishMutation(`customer:${id}`, `order:${order.bundle_id}`); finishMutation(`customer:${id}`, `checkout:${order.id}`); finishMutation(`customer:${id}`, 'purchase-details');
-      if (isCurrent(revision)) { orderRecord.current = null; clearAgentPurchase(); setCheckoutPending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setMessage('Your unpaid checkout was cancelled. Nothing was charged. You can choose another bundle or pay cash with an agent.'); }
+      if (isCurrent(revision)) { orderRecord.current = null; clearAgentPurchase(); setCheckoutPending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setEcocashManual(null); setMessage(ecocashManual ? 'Your order was cancelled. If you already sent the money, choose the same bundle again and enter your approval code.' : 'Your unpaid checkout was cancelled. Nothing was charged. You can choose another bundle or pay cash with an agent.'); }
     } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error, 'Quote closure could not be verified. The original purchase details are preserved; retry this same closure or check payment status.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
@@ -695,17 +748,20 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         return;
       }
       const checkoutPayload = { siteId: details.siteId, methodCode: details.methodCode, ...(details.payerMsisdn ? { payerMsisdn: details.payerMsisdn } : {}) }, checkoutKey = mutationIntent(purchaseOwner, `checkout:${created.order.id}`, checkoutPayload);
-      const result = await api<{ attemptId: string; state: string; failureCode?: string | null; redirectUrl: string | null; simulation: boolean; stripe?: StripePayment | null; ecocash?: EcoCashPayment | null }>(`/api/orders/${created.order.id}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': checkoutKey }, body: JSON.stringify(checkoutPayload) });
+      const result = await api<{ attemptId: string; state: string; failureCode?: string | null; redirectUrl: string | null; simulation: boolean; stripe?: StripePayment | null; ecocash?: EcoCashPayment | null; ecocashManual?: unknown }>(`/api/orders/${created.order.id}/checkout`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': checkoutKey }, body: JSON.stringify(checkoutPayload) });
       if (result.redirectUrl) {
         const url = new URL(result.redirectUrl);
         if (url.protocol !== 'https:' || url.username || url.password) throw Error('invalid_checkout_url');
         if (isCurrent(revision)) setRedirectUrl(url.href);
       }
       if (isCurrent(revision)) {
-        setStripePayment(result.stripe??null); setEcocashPayment(result.ecocash ?? null);
+        setStripePayment(result.stripe??null); setEcocashPayment(result.ecocash ?? null); applyEcoCashManual(result.ecocashManual);
         // A card form still has to be completed here; every other path is decided elsewhere.
         if (!result.stripe && !result.simulation && result.state !== 'failed') watchPayment(created.order.id, 'submitted'); else setPaymentWatch(null);
-        if (result.state === 'failed' && result.failureCode === 'amount_too_small' && !result.stripe && !result.ecocash) {
+        if (validEcoCashManual(result.ecocashManual)) {
+          setPayment(null); setMessage('');
+          if (result.ecocashManual.state === 'awaiting_code') setPaymentWatch(null); else watchPayment(created.order.id, 'submitted');
+        } else if (result.state === 'failed' && result.failureCode === 'amount_too_small' && !result.stripe && !result.ecocash) {
           await checkPayment(created.order.id);
         } else if (result.state === 'failed' && !result.failureCode && details.methodCode === 'STRIPE_CARD' && !result.stripe && !result.redirectUrl) {
           finishMutation(purchaseOwner, `checkout:${created.order.id}`);
@@ -759,7 +815,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const paymentBelowMinimum = paymentFailed && payment.attempts.every(attempt => attempt.state === 'failed' && attempt.failureCode === 'amount_too_small');
   // A card is only sent from its form, so a reopened card order is not a payment
   // yet. Every other method sends its request as soon as checkout is prepared.
-  const paymentSent = watchKind === 'submitted' || (watchKind === 'restored' && !!payment?.attempts.length && !!savedPurchase && savedPurchase.methodCode !== 'STRIPE_CARD');
+  const paymentSent = watchKind === 'submitted' || (watchKind === 'restored' && !!payment?.attempts.length && !!savedPurchase && !['STRIPE_CARD', 'ECOCASH_MANUAL'].includes(savedPurchase.methodCode));
   const paymentText = awaitingPayment && failedReads >= paymentReadsBeforeNotice ? 'PasoFi can’t check this payment right now and will keep trying. If you have paid, do not pay again.'
     : paymentSent && awaitingPayment ? 'Confirming your payment. This page updates by itself; do not pay again.'
     : watchKind === 'uncertain' && awaitingPayment ? 'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.'
@@ -780,7 +836,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // customer to see it before a payment is prepared.
   const shownPrice = order ? { priceMinor: order.price_minor, currency: order.currency } : product ? { priceMinor: product.price_minor, currency: product.currency } : null;
   const method = methods.find(item => item.code === methodCode);
-  const minimumApplies = capabilities.paymentMode === 'production' && !order && !checkoutPending;
+  const minimumApplies = capabilities.paymentMode === 'production' && !capabilities.ecocashManual && !order && !checkoutPending;
   const belowOnlineMinimum = (item: Product) => minimumApplies && item.currency === 'USD' && item.price_minor < 100;
   const belowMinimum = product && belowOnlineMinimum(product);
   // Saved checkout replay uses the original method. Its offer may have left the catalogue.
@@ -809,21 +865,26 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     : 'No bundles are shown yet. Purchases and voucher redemption are not available yet. Browse bundles to check current availability.';
   // An order carries only its bundle ID; name it by the published terms when the catalogue has them.
   const orderTerms = (bundleId: string) => { const item = products.find(bundle => bundle.id === bundleId); return item ? bundleTerms(item, item.validity_seconds) : planName(bundleId); };
+  const ecocashStep = ecocashManual && !['cancelled', 'reversed'].includes(ecocashManual.state) && !checkoutBlocked && !paymentVerified ? ecocashManual : null;
+  const ecocashLabel = ecocashStep?.state === 'to_check' ? 'Being checked' : ecocashStep?.state === 'not_found' ? 'Payment not found' : ecocashStep?.state === 'confirmed' ? 'Payment received' : 'Not paid yet';
   const orderCard = order && <div className={`payment-status customer-payment-status ${paymentVerified ? 'is-confirmed' : payment?.fulfillmentState === 'reversed' || paymentFailed ? 'is-reversed' : ''}`}>
-    <span className="customer-status-tag">{paymentLabel}</span>
+    <span className="customer-status-tag">{ecocashStep ? ecocashLabel : paymentLabel}</span>
     <h4>{orderTerms(order.bundle_id)} · {money(order.price_minor, order.currency)}</h4>
     <small>Order {order.id.slice(0, 8)}{order.agentCheckout ? ` · Agent checkout · ${order.agentCheckout.siteName}` : ''}</small>
     {paymentVerified ? <>
       <p role="status">{payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle is ready, and its time starts when you first connect.</p>
       <button className="primary" onClick={() => selectTab(capabilities.networkAccess ? 'wifi' : 'access')}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
-    </> : payment ? <p role="status">{payment.safeToRequote === true ? 'This checkout is closed. Nothing was charged.' : payment.fulfillmentState === 'reversed' ? 'This payment was reversed, so its bundle can no longer be used.' : payment.fulfillmentState === 'pending_review' ? 'This payment is being reviewed. Do not pay again; ask an agent for help if you need to get online now.' : paymentBelowMinimum ? belowCardMinimumMessage : paymentFailed ? 'This payment did not go through. Choose “Buy another bundle” to try again.' : paymentText}</p>
+    </> : ecocashStep ? <EcoCashPay payment={ecocashStep} busy={busy} submit={submitApprovalCode} copy={text => Clipboard.write({ string: text })} support={<WhatsAppHelp />} />
+      : payment ? <p role="status">{payment.safeToRequote === true ? 'This checkout is closed. Nothing was charged.' : payment.fulfillmentState === 'reversed' ? 'This payment was reversed, so its bundle can no longer be used.' : payment.fulfillmentState === 'pending_review' ? 'This payment is being reviewed. Do not pay again; ask an agent for help if you need to get online now.' : paymentBelowMinimum ? belowCardMinimumMessage : paymentFailed ? 'This payment did not go through. Choose “Buy another bundle” to try again.' : paymentText}</p>
       : paymentText ? <p role="status">{paymentText}</p> : null}
-    {!checkoutBlocked && <button className="secondary" disabled={busy} onClick={check}>Check payment now</button>}
+    {!checkoutBlocked && ecocashStep?.state !== 'awaiting_code' && <button className="secondary" disabled={busy} onClick={check}>Check payment now</button>}
     {payment?.fulfillmentState === 'pending_review' && <button className="secondary" disabled={busy} onClick={check}>Check payment now</button>}
     {capabilities.paymentMode === 'mock' && !checkoutBlocked && <div className="purchase-actions"><button className="secondary" disabled={busy} onClick={() => mock('success')}>Simulate successful payment</button><button className="secondary" disabled={busy} onClick={() => mock('failed')}>Simulate failed payment</button></div>}
     {owner && capabilities.invoices && paymentVerified && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} orderId={order.id} disabled={busy} />}
-    {!checkoutBlocked && <div className="quote-expiry"><p>Changed your mind? You can cancel before you pay. This price is held until {localDate(order.quote_expires_at)}.</p><button className="secondary" disabled={busy} onClick={expireUnusedQuote}>Cancel this unpaid checkout</button></div>}
-    {paymentSettled && <button className="secondary" disabled={busy} onClick={() => { orderRecord.current = null; clearAgentPurchase(); setOrder(null); setPayment(null); setPaymentWatch(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setInvoiceDelivery({ channel: 'download' }); setMessage(''); }}>Buy another bundle</button>}
+    {ecocashStep?.state === 'to_check' && <button className="text-button" disabled={busy} onClick={leaveEcoCashOrder}>Buy another bundle</button>}
+    {!checkoutBlocked && (ecocashStep ? ['awaiting_code', 'not_found'].includes(ecocashStep.state) && <div className="quote-expiry"><p>{ecocashStep.state === 'awaiting_code' ? 'Changed your mind? Cancel only if you have not sent the money.' : 'Never sent the money? You can cancel this order.'}</p><button className="secondary" disabled={busy} onClick={expireUnusedQuote}>Cancel this order</button></div>
+      : <div className="quote-expiry"><p>Changed your mind? You can cancel before you pay. This price is held until {localDate(order.quote_expires_at)}.</p><button className="secondary" disabled={busy} onClick={expireUnusedQuote}>Cancel this unpaid checkout</button></div>)}
+    {paymentSettled && <button className="secondary" disabled={busy} onClick={() => { orderRecord.current = null; clearAgentPurchase(); setOrder(null); setPayment(null); setPaymentWatch(null); setRedirectUrl(''); setStripePayment(null); setEcocashManual(null); restoredMethod.current = ''; setInvoiceDelivery({ channel: 'download' }); setMessage(''); }}>Buy another bundle</button>}
   </div>;
   const bundleList = (history = false) => upgradeRequired ? null : <section className="workspace-card customer-bundles-panel">
     <div className="workspace-section-head"><div><div className="eyebrow">{history ? 'YOUR ACCOUNT ACTIVITY' : 'READY FOR YOUR EVERYDAY'}</div><h3>{history ? 'Bundle history' : 'Your bundles'}</h3></div>{owner && <button className="text-button" disabled={busy} onClick={() => reloadBundles()}>Refresh bundles</button>}</div>
@@ -859,7 +920,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {catalogueLoaded && !products.length && <div className="notice"><p role="status">No bundles are available to buy yet. Ask a PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setCatalogueAttempt(value => value + 1)}>Refresh purchase options</button></div>}
     </>}
     {catalogueLoaded && bundleId && !product && showPurchaseOptions && <p className="notice" role="status">{checkoutPending || order ? 'This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.' : 'The selected bundle is no longer published. Choose an available bundle before continuing.'}</p>}
-    {(checkoutPending || (recoveredOrder && !paymentSettled)) && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>Your checkout is saved</strong><small>Check its status before starting another payment.</small></span><CustomerGlyph name="arrow" /></button>}
+    {(checkoutPending || (recoveredOrder && !paymentSettled)) && tab !== 'purchase' && <button className="customer-pending-checkout" onClick={() => selectTab('purchase')}><CustomerGlyph name="receipt" /><span><strong>{ecocashStep ? pendingEcoCashText(ecocashStep.state).title : 'Your checkout is saved'}</strong><small>{ecocashStep ? pendingEcoCashText(ecocashStep.state).detail : 'Check its status before starting another payment.'}</small></span><CustomerGlyph name="arrow" /></button>}
+    {pendingEcoCash && !order && !checkoutPending && !upgradeRequired && <button className="customer-pending-checkout" disabled={busy} onClick={openPendingEcoCash}><CustomerGlyph name="receipt" /><span><strong>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).title}</strong><small>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).detail}</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && <>
       {owner ? <LiveUsage usage={usage} onBuyData={buyData} onConnect={capabilities.networkAccess ? connectHere : undefined} connectLabel={suggestedHotspot ? `Connect at ${suggestedHotspot.siteName}` : undefined} /> : !loading && <section className="customer-welcome-card"><span className="customer-welcome-icon"><CustomerGlyph name="wifi" /></span><div className="eyebrow">A WORLD OF POSSIBILITY</div><h3>Make yourself at home.</h3><p>{capabilities.vouchers ? 'Choose a bundle or redeem a voucher.' : 'Explore the published bundles.'} Your data balance and connection will appear right here.</p><button className="primary" onClick={buyData}>Explore bundles<CustomerGlyph name="arrow" /></button><small>No registration form to get started.</small></section>}
@@ -921,7 +983,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           <label>Payment method<select required disabled={methodsLoading || methodsFailed || !methods.length} aria-describedby={belowMinimum ? 'minimum-notice' : methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} value={methodCode} onChange={event => { setMethodCode(event.target.value); }}><option value="">{methodsLoading ? 'Checking payment methods…' : 'Choose method'}</option>{methods.map(item => <option key={item.code} value={item.code}>{item.code === 'STRIPE_CARD' ? 'Card' : item.name}</option>)}</select></label>{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!belowMinimum && !methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}{method && product && (product.price_minor < method.minMinor || product.price_minor > method.maxMinor) && <small>Provider limits: {money(method.minMinor, method.currency)} to {money(method.maxMinor, method.currency)}.</small>}
           {methodCode === 'ECOCASH' && <><label>EcoCash number<input type="tel" inputMode="tel" autoComplete="tel" required maxLength={16} value={payerMsisdn} onChange={event => setPayerMsisdn(event.target.value)} aria-describedby="ecocash-pin-note" placeholder="077 123 4567" /></label><small id="ecocash-pin-note">PasoFi never asks for your EcoCash PIN. You approve the charge on your own phone.</small></>}
           {capabilities.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { setInvoiceDelivery(value); }} disabled={busy || !!order || checkoutPending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}
-        </fieldset>{showContinue && !cardReady && <button className={stripePayment || paymentSent || watchKind === 'uncertain' ? 'secondary' : 'primary'} disabled={!canSubmitCheckout}>{order || checkoutPending ? 'Continue saved checkout' : shownPrice ? `Continue to pay ${money(shownPrice.priceMinor, shownPrice.currency)}` : 'Continue to payment'}</button>}</form>
+        </fieldset>{showContinue && !cardReady && !ecocashManual && <button className={stripePayment || paymentSent || watchKind === 'uncertain' ? 'secondary' : 'primary'} disabled={!canSubmitCheckout}>{order || checkoutPending ? 'Continue saved checkout' : shownPrice ? `Continue to pay ${money(shownPrice.priceMinor, shownPrice.currency)}` : 'Continue to payment'}</button>}</form>
         {redirectUrl && <a className="primary button-link" href={redirectUrl} target="_blank" rel="noopener noreferrer">Continue to payment provider ↗</a>}
         {ecocashPayment?.awaitingApproval === true && order && <div className="notice customer-ecocash-approval" role="status"><h4>Approve on your phone</h4><p>EcoCash sent a payment prompt to the number ending {ecocashPayment.payerHint}. Approve it there. This page updates by itself; do not pay a second time.</p></div>}
         {!!stripePayment && orderCard}

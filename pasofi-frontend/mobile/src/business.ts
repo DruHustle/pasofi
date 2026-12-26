@@ -7,7 +7,7 @@ export type { AllowanceTerms, CamelAllowanceTerms, AllowanceType } from './allow
 export type Capabilities = {
   allowanceContractVersion?: 2;
   demo: boolean; paymentMode: 'disabled' | 'mock' | 'sandbox' | 'production';
-  paymentCheckout: boolean; ecocashCheckout?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
+  paymentCheckout: boolean; ecocashCheckout?: boolean; ecocashManual?: boolean; ecocashManualReview?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean; nativeCustomerApiVersion?: number;
 };
@@ -113,6 +113,12 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
     session_already_exists: usesNativeCustomerApi ? 'This app already has a customer account. Sign out of that account before accepting a handoff.' : 'This browser already has a customer account. Sign out of that account before accepting a handoff.',
+    invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',
+    ecocash_code_being_checked: 'We are already checking the code you sent for this order.',
+    ecocash_payment_closed: 'This order is closed. If you sent money for it, choose the same bundle again and enter your approval code there.',
+    ecocash_code_limit: 'You have used all your tries for this order. Contact PasoFi and keep your EcoCash message ready.',
+    ecocash_checks_waiting: 'Three of your EcoCash payments are still being checked. Send this code when one of them is done.',
+    ecocash_payments_paused: 'EcoCash payments are paused. Do not send money. Choose another payment method.',
     invalid_handoff: 'The handoff code has expired, was already used, or could not be verified. Create a new one on the original device.',
   };
   return messages[error.code] ?? (error.status >= 500 && !options.readOnly ? 'The service is temporarily unavailable. A request may still have completed; check its status before retrying.' : fallback);

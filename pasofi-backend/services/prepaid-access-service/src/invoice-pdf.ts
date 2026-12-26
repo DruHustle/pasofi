@@ -6,7 +6,7 @@ type InvoiceBase={
  number:string;issuedAt:string;paidAt:string;
  operator:{name:string;brand:string;address:string;supportPhone:string;taxId?:string;issuerConfirmed?:boolean};
  source:{type:'cash'|'digital';id:string;siteName:string|null};
- payment:{method:string;evidence:'agent_attestation'|'provider_verified';reference:string;provider:string|null};
+ payment:{method:string;evidence:'agent_attestation'|'provider_verified'|'wallet_checked';reference:string;provider:string|null};
  currency:string;totalMinor:number;simulation:boolean;notice:string;
 };
 type InvoiceLine={bundleId:string;description:string;quantity:1;validitySeconds:number;unitAmountMinor:number;totalMinor:number};
@@ -78,7 +78,7 @@ export async function renderInvoicePdf(snapshot:InvoiceSnapshot):Promise<Buffer>
  page.drawRectangle({x:left,y:437,width,height:52,color:pale});
  text(snapshot.simulation?'SIMULATED TOTAL':'TOTAL PAID',left+14,457,11,true,blue);text(amount,right-14-bold.widthOfTextAtSize(amount,19),454,19,true,blue);
  let y=410;text('PAYMENT RECORD',left,y,9,true,muted);y-=22;
- y=paragraph(snapshot.payment.evidence==='agent_attestation'?'Cash received and confirmed by the issuing agent.':`Verified ${snapshot.payment.provider??'digital'} payment (${snapshot.payment.method}).`,y,10,ink);
+ y=paragraph(snapshot.payment.evidence==='agent_attestation'?'Cash received and confirmed by the issuing agent.':snapshot.payment.evidence==='wallet_checked'?'EcoCash payment received and checked by PasoFi.':`Verified ${snapshot.payment.provider??'digital'} payment (${snapshot.payment.method}).`,y,10,ink);
  y=paragraph(`Paid ${snapshot.paidAt.replace('T',' ').slice(0,19)} UTC`,y,10,ink);
  // Source/provider references are identifiers, never payment credentials.
  y=paragraph(`Payment reference: ${snapshot.payment.reference}`,y,9,muted);

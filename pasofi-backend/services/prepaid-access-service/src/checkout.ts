@@ -9,6 +9,7 @@ import {processPaymentReconciliation,createPaymentMaintenance} from './payment-r
 import {StripeAdapter,stripeMethod,stripeConfiguration,stripePresentation,registerStripeWebhook} from './stripe.js';
 import {AgentCheckoutError,assertCurrentCheckoutAgent,withAgentCheckoutSources} from './agent-checkouts.js';
 import {ECOCASH_METHOD,EcoCashCheckoutAdapter,EcoCashCheckoutError,ecocashCheckoutConfiguration,ecocashPresentation,payerNumber,persistEcoCashContext} from './ecocash-checkout.js';
+import {ECOCASH_MANUAL_METHOD,EcoCashManualAdapter,EcoCashManualError,ecocashManualConfiguration,ecocashManualPresentation,openEcoCashManualPayment,submitApprovalCode} from './ecocash-manual.js';
 import {SIMULATED_PROVIDERS} from './payment-provider.js';
 import {clientRateLimits} from './client-rate-limits.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -25,7 +26,10 @@ export function paymentConfiguration(demo:boolean):Configuration {
  // is never selected through PAMOFI_PAYMENT_PROVIDER, so a provider typo can
  // never turn it on. Its gates are evaluated in ecocashCheckoutConfiguration.
  const ecocash=ecocashCheckoutConfiguration(demo);
- const ecocashMode:Configuration|null=ecocash?.newCheckout?{enabled:true,mode:ecocash.live?'production':'sandbox'}:null;
+ // EcoCash Send Money checked by staff has another switch of its own; its gates
+ // are evaluated in ecocashManualConfiguration.
+ const open=[ecocash,ecocashManualConfiguration(demo)].find(item=>item?.newCheckout);
+ const ecocashMode:Configuration|null=open?{enabled:true,mode:open.live?'production':'sandbox'}:null;
  if(provider==='stripe'){
   const stripe=stripeConfiguration(demo);if(!stripe)return ecocashMode??{enabled:false,mode:'disabled'};
   // These are new-sale gates only. Keep the Stripe adapter configured for
@@ -45,16 +49,20 @@ export function paymentConfiguration(demo:boolean):Configuration {
 export function ecocashCheckoutAvailable(demo:boolean):boolean{
  return paymentConfiguration(demo).enabled&&ecocashCheckoutConfiguration(demo)?.newCheckout===true;
 }
+// New EcoCash Send Money payments, which staff check in the wallet history.
+export function ecocashManualAvailable(demo:boolean):boolean{
+ return paymentConfiguration(demo).enabled&&ecocashManualConfiguration(demo)?.newCheckout===true;
+}
 // This selects sale attribution only. A qualified online sale location does
 // not restrict the locations where the resulting entitlement can be used.
 export function paymentSiteQualifier(demo:boolean):(siteId:string)=>boolean{
- const config=paymentConfiguration(demo),stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo);
+ const config=paymentConfiguration(demo),stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo),manual=ecocashManualConfiguration(demo);
  return siteId=>config.enabled&&(config.mode==='mock'||stripe?.siteIds.has(siteId)===true
-  ||(ecocash?.newCheckout===true&&ecocash.siteIds.has(siteId)));
+  ||(ecocash?.newCheckout===true&&ecocash.siteIds.has(siteId))||(manual?.newCheckout===true&&manual.siteIds.has(siteId)));
 }
 type MethodItem={active:boolean;code:string;name:string;currencies:string[];minimumAmount:string;maximumAmount:string};
 type Offered={adapter:PaymentAdapter;item:MethodItem;siteQualified:(siteId:string)=>boolean};
-function offered(adapters:PaymentAdapter[],ecocashOpen:boolean):Offered[]{
+function offered(adapters:PaymentAdapter[],ecocashOpen:boolean,manualOpen:boolean):Offered[]{
  const list:Offered[]=[];
  for(const adapter of adapters){
   if(adapter instanceof StripeAdapter)list.push({adapter,item:stripeMethod(adapter.config),siteQualified:siteId=>adapter.config.siteIds.has(siteId)});
@@ -62,6 +70,7 @@ function offered(adapters:PaymentAdapter[],ecocashOpen:boolean):Offered[]{
    const item=adapter.config.live?{...ECOCASH_METHOD,minimumAmount:'1.00'}:ECOCASH_METHOD;
    list.push({adapter,item,siteQualified:siteId=>adapter.config.siteIds.has(siteId.toLowerCase())});
   }
+  else if(adapter instanceof EcoCashManualAdapter&&manualOpen)list.push({adapter,item:ECOCASH_MANUAL_METHOD,siteQualified:siteId=>adapter.config.siteIds.has(siteId.toLowerCase())});
   else if(adapter.provider==='mock')list.push({adapter,item:{active:true,code:'MOCKPAY',name:'Simulated payment',currencies:['USD'],minimumAmount:'0.01',maximumAmount:'10000000.00'},siteQualified:()=>true});
  }
  return list;
@@ -78,14 +87,15 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
  const config=paymentConfiguration(demo);if(!pool)return async()=>{};
  // Counted per customer session: a site's customers share one address.
  const limits=clientRateLimits(app,demo);
- const stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo),ecocashOpen=ecocashCheckoutAvailable(demo);
+ const stripe=stripeConfiguration(demo),ecocash=ecocashCheckoutConfiguration(demo),ecocashOpen=ecocashCheckoutAvailable(demo),manual=ecocashManualConfiguration(demo);
  // Pausing new sales must not stop signed callbacks or reconciliation of money already received.
  const adapters:PaymentAdapter[]=[];
  if(stripe)adapters.push(new StripeAdapter(stripe,demo?demoStripeClient:undefined));else if(config.enabled&&config.mode==='mock')adapters.push(mockAdapter(pool));
  if(ecocash)adapters.push(new EcoCashCheckoutAdapter(ecocash,pool));
+ if(manual)adapters.push(new EcoCashManualAdapter(manual,pool));
  const stripeAdapter=adapters.find((a):a is StripeAdapter=>a instanceof StripeAdapter);
  const mock=adapters.find(a=>a.provider==='mock');
- const offers=offered(adapters,ecocashOpen);
+ const offers=offered(adapters,ecocashOpen,ecocashManualAvailable(demo));
  const adapter=adapters[0]??null;
  if(stripeAdapter)registerStripeWebhook(app,pool,stripeAdapter);
  async function account(request:FastifyRequest,reply:FastifyReply){if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
@@ -110,14 +120,18 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
     else if(bounds.length&&bounds.every(b=>product.price_minor>b.max)){unavailableReason='amount_above_maximum';maximumMinor=Math.max(...bounds.map(b=>b.max));}
     else unavailableReason='no_qualified_method';
    }
+   const present=(m:typeof list.items[number])=>({code:m.code,name:m.name,currency:product.currency,minMinor:parseMinorUnits(m.minimumAmount),maxMinor:parseMinorUnits(m.maximumAmount)});
+   // Apart from `methods`: apps from before Send Money could neither show the number nor take the code.
+   const manualMethods=available.filter(m=>m===ECOCASH_MANUAL_METHOD).map(present);
    return {enabled:true,mode:config.mode,simulation:config.mode!=='production',unavailableReason,
     ...(minimumMinor!==undefined?{minimumMinor,currency:product.currency}:{}),...(maximumMinor!==undefined?{maximumMinor,currency:product.currency}:{}),
-    methods:available.map(m=>({code:m.code,name:m.name,currency:product.currency,minMinor:parseMinorUnits(m.minimumAmount),maxMinor:parseMinorUnits(m.maximumAmount)}))};
+    methods:available.filter(m=>m!==ECOCASH_MANUAL_METHOD).map(present),
+    ...(manualMethods.length?{manualMethods}:{})};
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_methods_unavailable'});}
  });
  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/checkout`,{
   onRequest:limits.customer(10),
-  preValidation:async(_request,reply)=>{if(!adapter||(!config.enabled&&!stripeAdapter))return reply.code(404).send({error:'payments_disabled'});},
+  preValidation:async(_request,reply)=>{if(!adapter||(!config.enabled&&!stripeAdapter&&!manual))return reply.code(404).send({error:'payments_disabled'});},
   schema:{body:{type:'object',required:['siteId','methodCode'],additionalProperties:false,properties:{siteId:{type:'string'},methodCode:{type:'string',maxLength:40},payerMsisdn:{type:'string',maxLength:16}}}},
  },async(request,reply)=>{
   if(!adapter)return reply.code(404).send({error:'payments_disabled'});
@@ -145,6 +159,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    }else{
     let persist:((client:import('pg').PoolClient,attemptId:string)=>Promise<void>)|undefined;
     if(chosen instanceof EcoCashCheckoutAdapter&&!previous){const msisdn=payerNumber(b.payerMsisdn);persist=(client,attemptId)=>persistEcoCashContext(client,chosen.config,attemptId,msisdn);}
+    if(chosen instanceof EcoCashManualAdapter)persist=(client,attemptId)=>openEcoCashManualPayment(client,chosen.config,attemptId);
     result=await beginProviderPayment(pool,id,request.params.id,key,b.siteId,b.methodCode,{method,merchantEnabledCodes:list.merchant,siteQualifiedCodes:list.site},chosen,persist,row=>assertCurrentCheckoutAgent(request,demo,row),async client=>
      !!(await client.query('SELECT id FROM sales_locations WHERE id=$1 AND enabled FOR SHARE',[b.siteId])).rowCount,version);
    }
@@ -155,10 +170,12 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    return {...result,redirectUrl:null,simulation:SIMULATED_PROVIDERS.includes(chosen.provider),
     ...(chosen instanceof StripeAdapter?{stripe:card}:{}),
     ...(chosen instanceof EcoCashCheckoutAdapter?{ecocash:await ecocashPresentation(pool,id,result.attemptId)}:{}),
+    ...(chosen instanceof EcoCashManualAdapter?{ecocashManual:await ecocashManualPresentation(pool,manual,id,request.params.id)}:{}),
    };
   }catch(error){
    if(allowanceFailure(reply,error))return reply;
    if(error instanceof EcoCashCheckoutError)return reply.code(400).send({error:error.code});
+   if(error instanceof EcoCashManualError)return reply.code(error.status).send({error:error.code});
    return reply.code(error instanceof AgentCheckoutError?error.status:error instanceof PaymentError?409:503).send({error:error instanceof PaymentError||error instanceof AgentCheckoutError?error.code:'payment_unavailable'});
   }
  });
@@ -175,7 +192,8 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const review=(await pool.query("SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL AND reason<>'partial_refund' LIMIT 1",[order.id])).rowCount;
    const charges=(await pool.query('SELECT state,fulfilled_entitlement_id FROM verified_charges WHERE order_id=$1',[order.id])).rows;
    const fulfillmentState=review?'pending_review':e?.revoked_at?'reversed':charges.some(c=>c.state==='succeeded'&&c.fulfilled_entitlement_id===e?.id)?'fulfilled':charges.some(c=>c.state==='reversed')?'reversed':'unconfirmed';
-   return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,simulation:order.purchase_mode==='demo'||provenance.simulated};
+   return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,
+    ...(attempts.some(a=>a.provider.startsWith('ecocash_manual'))?{ecocashManual:await ecocashManualPresentation(pool,manual,id,order.id)}:{}),simulation:order.purchase_mode==='demo'||provenance.simulated};
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}
  });
  for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/expire-unused`,{onRequest:limits.customer(10),schema:{body:{type:'object',additionalProperties:false}}},async(request,reply)=>{
@@ -183,6 +201,20 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
   if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
   try{return await expireUnusedOrder(pool,id,request.params.id,version,{providers:adapters,beforeExpiry:true});}
   catch(error){return allowanceFailure(reply,error)??reply.code(error instanceof PaymentError?(error.code==='order_not_found'?404:409):503).send({error:error instanceof PaymentError?error.code:'payment_unavailable'});}
+ });
+ // The code stays accepted while new payments are paused: the money may already
+ // have been sent. It is a claim for staff to check and settles nothing.
+ if(manual)for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/ecocash-code`,{onRequest:limits.customer(10),
+  schema:{body:{type:'object',required:['code'],additionalProperties:false,properties:{code:{type:'string',maxLength:64}}}}},async(request,reply)=>{
+  const id=await account(request,reply);if(!id)return;
+  if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
+  try{
+   const order=(await pool.query('SELECT allowance_type FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
+   if(!order)return reply.code(404).send({error:'order_not_found'});
+   assertAllowanceContract(order,version);
+   await submitApprovalCode(pool,id,request.params.id,object(request.body).code);
+   return {ecocashManual:await ecocashManualPresentation(pool,manual,id,request.params.id)};
+  }catch(error){return allowanceFailure(reply,error)??reply.code(error instanceof EcoCashManualError?error.status:503).send({error:error instanceof EcoCashManualError?error.code:'payment_unavailable'});}
  });
  if(mock)for(const version of [1,2] as const) app.post<{Params:{id:string}}>(`/v${version}/orders/:id/mock-payment`,{onRequest:limits.customer(10)},async(request,reply)=>{const id=await account(request,reply);if(!id)return;const b=object(request.body);if(!uuid.test(request.params.id)||!['success','failed','reversed'].includes(b.outcome))return reply.code(400).send({error:'invalid_mock_outcome'});try{const target=(await pool.query('SELECT m.reference,m.state,a.id AS attempt_id,o.allowance_type FROM mock_provider_payments m JOIN provider_payment_attempts a ON a.provider_reference=m.reference JOIN purchase_orders o ON o.id=m.order_id WHERE o.id=$1 AND o.customer_id=$2 AND o.purchase_mode=\'checkout\' AND a.provider=\'mock\' ORDER BY a.created_at DESC LIMIT 1',[request.params.id,id])).rows[0];if(!target)return reply.code(404).send({error:'order_not_found'});assertAllowanceContract(target,version);const next=b.outcome==='success'?'verified_success':b.outcome;if(target.state==='reversed'&&next!=='reversed')return reply.code(409).send({error:'reversal_is_final'});await pool.query("UPDATE mock_provider_payments SET state=$2 WHERE reference=$1 AND (state<>'reversed' OR $2='reversed')",[target.reference,next]);return {...await reconcileProviderPayment(pool,target.attempt_id,mock),simulation:true};}catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}});
  let running:Promise<void>|undefined,timer:ReturnType<typeof setInterval>|undefined;

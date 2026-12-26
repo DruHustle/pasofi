@@ -1,3 +1,4 @@
+import {withEcoCashManualStates} from './ecocash-manual.js';
 import {allowanceRow,allowanceType,assertAllowanceContract,assertAllowanceSale,assertOwnedAllowanceContract,timeOnlySalesEnabled,allowanceFailure} from './allowances.js';
 import { publicOrigins } from './public-origins.js';
 import Fastify, { type FastifyRequest } from 'fastify';
@@ -96,10 +97,10 @@ export function buildApp(demoStripeClient?: Stripe) {
         // Recover only this customer's original quote, even if its bundle or
         // checkout is now unavailable. A lookup never creates or retries payment.
         const rows=await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 AND idempotency_key=$2 LIMIT 1',[id,requestKey]);
-        return {customerId:id,lookupKey:requestKey,orders:await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version)))};
+        return {customerId:id,lookupKey:requestKey,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version))))};
       }
       const rows = await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[id]);
-      return { customerId:id,orders:await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version))) };
+      return { customerId:id,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version)))) };
     } catch(error) { return allowanceFailure(reply,error)??reply.code(503).send({error:'unavailable'}); }
   });
   for(const version of [1,2] as const) app.get<{Querystring:{limit:number;offset:number}}>(`/v${version}/access`, {

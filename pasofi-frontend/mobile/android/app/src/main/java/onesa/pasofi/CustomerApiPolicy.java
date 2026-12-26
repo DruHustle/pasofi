@@ -96,7 +96,7 @@ final class CustomerApiPolicy {
                 path.matches("^/api/v2/orders/" + UUID + "/status$") || path.matches("^/api/v2/receipt-pairings/" + UUID + "$");
             if (!method.equals("POST")) return false;
             return path.matches("^/api/v2/(orders|agent-checkouts/preview|receipt-pairings|vouchers/redeem|network/credentials)$") ||
-                path.matches("^/api/v2/orders/" + UUID + "/(checkout|mock-payment|expire-unused)$") ||
+                path.matches("^/api/v2/orders/" + UUID + "/(checkout|mock-payment|expire-unused|ecocash-code)$") ||
                 path.matches("^/api/v2/receipt-pairings/" + UUID + "/cancel$");
         }
 
@@ -106,7 +106,7 @@ final class CustomerApiPolicy {
             path.matches("^/api/receipt-pairings/" + UUID + "$" );
         if (!method.equals("POST")) return false;
         return path.matches("^/api/(help/chat|agent-checkouts/preview|orders|onesa/native-session|onesa/close-account|recovery(?:/(setup|rotate))?|handoff(?:/redeem)?|invoice-downloads|receipt-pairings|vouchers/redeem|network/credentials|network/disconnect)$") ||
-            path.matches("^/api/orders/" + UUID + "/(checkout|mock-payment|expire-unused)$") ||
+            path.matches("^/api/orders/" + UUID + "/(checkout|mock-payment|expire-unused|ecocash-code)$") ||
             path.matches("^/api/customer/invoices/" + UUID + "/resend$") ||
             path.matches("^/api/receipt-pairings/" + UUID + "/cancel$");
     }

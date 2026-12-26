@@ -378,7 +378,10 @@ export async function reconcileProviderPayment(pool:Pool,attemptId:string,adapte
    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[a.customer_id]);
    const entitlement=charge.fulfilled_entitlement_id?await client.query('SELECT * FROM purchase_entitlements WHERE id=$1 FOR UPDATE',[charge.fulfilled_entitlement_id]):{rowCount:0,rows:[]};
    const grants=entitlement.rowCount?await client.query("SELECT id FROM access_grants WHERE entitlement_id=$1 AND state <> 'closed'",[entitlement.rows[0].id]):{rowCount:0};
-   const safe=entitlement.rowCount && !entitlement.rows[0].activated_at && BigInt(entitlement.rows[0].consumed_bytes)===0n && !grants.rowCount;
+   // An admin reverses a staff-checked EcoCash payment by name and with a reason.
+   // That decision is the review, so it must not wait for a second one.
+   const decided=a.provider==='ecocash_manual'||a.provider==='ecocash_manual_test';
+   const safe=decided||(entitlement.rowCount && !entitlement.rows[0].activated_at && BigInt(entitlement.rows[0].consumed_bytes)===0n && !grants.rowCount);
    if(entitlement.rowCount) {
      // A reversed charge no longer funds future traffic, whether or not its
      // allowance has already been used. Review records are not access gates.

@@ -1,0 +1,19 @@
+# Optional, reviewed deployment overlay for EcoCash Send Money checked by staff.
+# Complete services/prepaid-access-service/ECOCASH_MANUAL.md before adding it to
+# the running stack. It needs no provider credentials and no outbound network.
+# New payments stay closed until PAMOFI_ECOCASH_MANUAL_ENABLED=true, the wallet,
+# its checking hours, an approved location list and every physical
+# customer-network gate are set.
+#
+# To pause, set PAMOFI_ECOCASH_MANUAL_ENABLED=false and KEEP this overlay: staff
+# can then still check payments that customers have already sent.
+services:
+  prepaid-access:
+    environment:
+      PAMOFI_PAYMENTS_ENABLED: '${PAMOFI_PAYMENTS_ENABLED:-false}'
+      PAMOFI_PAYMENT_MODE: production
+      PAMOFI_ECOCASH_MANUAL_ENABLED: '${PAMOFI_ECOCASH_MANUAL_ENABLED:-false}'
+      PAMOFI_ECOCASH_MANUAL_NUMBER: '${PAMOFI_ECOCASH_MANUAL_NUMBER:?Set the EcoCash number that receives payments}'
+      PAMOFI_ECOCASH_MANUAL_NAME: '${PAMOFI_ECOCASH_MANUAL_NAME:?Set the exact name EcoCash shows for that number}'
+      PAMOFI_ECOCASH_MANUAL_HOURS: '${PAMOFI_ECOCASH_MANUAL_HOURS:?Set the daily checking hours in Zimbabwe, for example 07:00-21:00}'
+      PAMOFI_ECOCASH_MANUAL_SITE_IDS_JSON: '${PAMOFI_ECOCASH_MANUAL_SITE_IDS_JSON:-[]}'

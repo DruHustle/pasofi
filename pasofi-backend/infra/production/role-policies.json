@@ -49,6 +49,7 @@
     "payment_reconciliation_jobs": ["SELECT", "INSERT", "UPDATE"],
     "stripe_webhook_events": ["SELECT", "INSERT"],
     "ecocash_checkout_contexts": ["SELECT", "INSERT", "UPDATE (ecocash_reference)"],
+    "ecocash_manual_payments": ["SELECT", "INSERT", "UPDATE (state, approval_code, code_key, submissions, submitted_at, not_found_reason, checked_by, checked_at, check_key, received_minor, reversal_kind, reversal_note, reversed_by, reversed_at, reverse_key, updated_at)"],
     "sales_locations": ["SELECT", "INSERT", "UPDATE"],
     "agent_site_inventory": ["SELECT", "INSERT", "UPDATE"],
     "agent_stock": ["SELECT", "INSERT", "UPDATE (quantity)"],

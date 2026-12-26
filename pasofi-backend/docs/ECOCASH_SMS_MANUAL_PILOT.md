@@ -2,6 +2,8 @@
 
 **Status: controlled manual reconciliation design; not activated for live automated vouchers.** This is distinct from cash sales, and does not create a provider integration or declare the merchant account ready. The customer-facing dual-path EcoCash UI remains provider-gated until real settlement acceptance.
 
+> **Update 2026-12-26:** a simpler path is now built and switched off: customers use ordinary **Send Money** to the PasoFi wallet and type the approval code, and an admin or support member checks the wallet's own history before the bundle is added. It has its own ledger identity (`ecocash_manual`), one-use codes and an audit record. See [EcoCash Send Money, checked by staff](../services/prepaid-access-service/ECOCASH_MANUAL.md). The voucher journey described below is still not built.
+
 ## Intended temporary journey
 
 1. Customer selects the published PasoFi bundle and site; the system quotes an immutable amount/currency and shows a unique customer payment reference. Do not show an EcoCash merchant code that has not been formally approved.

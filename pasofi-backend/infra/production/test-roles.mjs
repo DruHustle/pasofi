@@ -138,6 +138,14 @@ async function main() {
         query(runtimeEnv, "UPDATE ecocash_checkout_contexts SET payer_hint='000' WHERE false", true);
         query(runtimeEnv, "UPDATE ecocash_checkout_contexts SET merchant_code='forbidden' WHERE false", true);
         query(runtimeEnv, 'DELETE FROM ecocash_checkout_contexts WHERE false', true);
+        // EcoCash Send Money: runtime records codes and decisions, never the price, order or wallet that was shown.
+        query(runtimeEnv, 'SELECT attempt_id FROM ecocash_manual_payments WHERE false FOR UPDATE');
+        query(runtimeEnv, 'UPDATE ecocash_manual_payments SET state=state,approval_code=approval_code,checked_by=checked_by WHERE false');
+        for (const column of ['attempt_id', 'order_id', 'amount_minor', 'currency', 'wallet_number', 'wallet_name', 'created_at']) {
+          query(runtimeEnv, `UPDATE ecocash_manual_payments SET ${column}=${column} WHERE false`, true);
+        }
+        query(runtimeEnv, 'DELETE FROM ecocash_manual_payments WHERE false', true);
+        query(runtimeEnv, 'TRUNCATE ecocash_manual_payments', true);
       }
       if (service === 'network') {
         const nas = randomUUID(), site = randomUUID();

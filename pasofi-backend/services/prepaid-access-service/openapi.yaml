@@ -160,6 +160,8 @@ paths:
                   paymentMode: {type: string, enum: [disabled, mock]}
                   paymentCheckout: {type: boolean}
                   ecocashCheckout: {type: boolean, description: New EcoCash checkout is open. False unless PAMOFI_ECOCASH_CHECKOUT_ENABLED and every EcoCash activation gate pass (see ECOCASH_ACTIVATION.md). Independent of the EcoCash Pay Merchant journey.}
+                  ecocashManual: {type: boolean, description: New EcoCash Send Money payments checked by staff are open (see ECOCASH_MANUAL.md).}
+                  ecocashManualReview: {type: boolean, description: The EcoCash checking list exists. Stays true while new payments are paused so sent payments can still be checked.}
                   vouchers: {type: boolean, description: Voucher redemption can remain enabled during a new-sales pause only with the explicit PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED recovery flag, database and keys. Never implies payment or RADIUS access.}
                   receiptPairing: {type: boolean}
                   cashReceiptRecovery: {type: boolean, description: Existing paid receipts and exact agent sale retries can be recovered.}
@@ -185,7 +187,7 @@ paths:
         - {in: query, name: siteId, required: true, schema: {type: string, format: uuid}}
         - {in: query, name: bundleId, required: true, schema: {type: string}}
       responses:
-        '200': {description: 'enabled, mode, simulation and methods array of code/name/currency/integer minMinor/maxMinor'}
+        '200': {description: 'enabled, mode, simulation and methods array of code/name/currency/integer minMinor/maxMinor. manualMethods has the same shape and appears only when EcoCash Send Money is offered; apps that do not know it ignore it'}
         '404': {description: Checkout disabled or site/bundle unavailable}
   /v1/orders/{id}/checkout:
     parameters:
@@ -208,7 +210,7 @@ paths:
                 methodCode: {type: string}
                 payerMsisdn: {type: string, maxLength: 16, description: Required for methodCode ECOCASH on a new attempt. The customer's own EcoCash wallet number (07x / 2637x). Never a PIN. Sealed before the provider charge is requested.}
       responses:
-        '200': {description: 'attemptId, state, nullable redirectUrl and simulation'}
+        '200': {description: 'attemptId, state, nullable redirectUrl, simulation and, for methodCode ECOCASH_MANUAL, ecocashManual (EcoCashManualPayment)'}
         '409': {description: 'Idempotency conflict or quote/method/payment cannot be initiated. checkout_expired: an unpaid card intent on a quote older than 24 hours was cancelled; checkout_paused: an unpaid card intent was cancelled because new payments or the site are paused. Start a new order.'}
   /v1/orders/{id}/status:
     parameters:
@@ -232,7 +234,116 @@ paths:
                   entitlementRevokedAt: {type: [string, 'null'], format: date-time}
                   safeToRequote: {type: boolean, description: True only after durable server closure of an expired quote with no prior payment attempt}
                   simulation: {type: boolean}
+                  ecocashManual: {$ref: '#/components/schemas/EcoCashManualPayment'}
         '404': {description: Order not owned}
+  /v1/orders/{id}/ecocash-code:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{CustomerSession: []}]
+      summary: Record or correct the approval code of a customer-owned EcoCash Send Money payment
+      description: Exact origin required. The code is a claim that staff compare with the wallet history; it never adds a bundle. At most five submissions per payment and three waiting payments per customer. Sending the same code again changes nothing. Stays available while new payments are paused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              additionalProperties: false
+              properties:
+                code: {type: string, maxLength: 64, description: 'EcoCash approval code, for example PP261226.1327.P50037. Never a PIN or phone number.'}
+      responses:
+        '200':
+          description: The recorded payment
+          content: {application/json: {schema: {type: object, required: [ecocashManual], properties: {ecocashManual: {$ref: '#/components/schemas/EcoCashManualPayment'}}}}}
+        '400': {description: invalid_ecocash_code}
+        '404': {description: Order not owned or not an EcoCash Send Money payment}
+        '409': {description: 'ecocash_payment_closed, ecocash_code_being_checked, ecocash_code_limit or ecocash_checks_waiting'}
+  /v1/staff/ecocash-payments:
+    get:
+      security: [{StaffSession: []}]
+      summary: List EcoCash Send Money payments to check, or those already checked
+      description: Admin and support only; selling agents are refused. Absent unless the option is configured. The first checked page adds totals per day in Zimbabwe for comparison with the wallet history.
+      parameters:
+        - {in: query, name: view, schema: {type: string, enum: [waiting, checked], default: waiting}}
+        - {in: query, name: code, schema: {type: string, maxLength: 64}}
+        - {in: query, name: before, schema: {type: string, format: uuid}, description: Payment ID that ended the previous page}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50}}
+      responses:
+        '200': {description: 'open, simulation, hours, waitingCount, payments, nextCursor and optional days'}
+        '403': {description: Admin or support role required}
+  /v1/staff/ecocash-payments/{id}/confirm:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Confirm that the wallet history shows this approval code and at least the price
+      description: Exact origin required. Adds the bundle once. A code confirms one payment only.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submission, receivedMinor, confirmed]
+              additionalProperties: false
+              properties:
+                submission: {type: integer, minimum: 1, maximum: 5, description: The submission the checker looked at. A newer code is never decided by accident.}
+                receivedMinor: {type: integer, minimum: 1, maximum: 50000, description: US cents shown in the wallet history}
+                confirmed: {const: true}
+      responses:
+        '200': {description: 'payment and replayed'}
+        '409': {description: 'ecocash_code_used, ecocash_code_changed, ecocash_amount_too_low, ecocash_payment_already_checked or ecocash_payment_closed'}
+  /v1/staff/ecocash-payments/{id}/not-found:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Tell the customer that the payment was not found
+      description: Exact origin required. The customer may correct the code. Staff may still confirm the same payment later.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submission, reason]
+              additionalProperties: false
+              properties:
+                submission: {type: integer, minimum: 1, maximum: 5}
+                reason: {type: string, enum: [code_not_found, wrong_amount, code_used]}
+      responses:
+        '200': {description: 'payment and replayed'}
+        '409': {description: 'ecocash_code_changed, ecocash_payment_already_checked or ecocash_payment_closed'}
+  /v1/admin/ecocash-payments/{id}/reverse:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      security: [{StaffSession: []}]
+      summary: Withdraw a confirmed payment and its bundle
+      description: Admin with a recent second step only. Records that money was returned or that the confirmation was a mistake; it never moves money. A returned payment's code stays used.
+      parameters:
+        - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, note]
+              additionalProperties: false
+              properties:
+                kind: {type: string, enum: [money_returned, confirmed_by_mistake]}
+                note: {type: string, minLength: 10, maxLength: 500}
+      responses:
+        '200': {description: 'payment and replayed'}
+        '409': {description: 'ecocash_payment_not_confirmed or ecocash_payment_already_reversed'}
+        '428': {description: A recent second step is required}
   /v1/orders/{id}/expire-unused:
     parameters:
       - {$ref: '#/components/parameters/Id'}
@@ -1235,6 +1346,27 @@ components:
               revoked_at: {type: [string, 'null'], format: date-time}
               start_by: {type: string, format: date-time}
               expires_at: {type: [string, 'null'], format: date-time}
+    EcoCashManualPayment:
+      type: object
+      description: The customer's own view of one EcoCash Send Money payment. Show number and name as payable only while open is true and state is awaiting_code or not_found.
+      required: [state, amountMinor, currency, number, name, open, hours, code, reason, submittedAt, submissionsLeft]
+      properties:
+        state: {type: string, enum: [awaiting_code, to_check, not_found, confirmed, cancelled, reversed]}
+        amountMinor: {type: integer, minimum: 1}
+        currency: {type: string, const: USD}
+        number: {type: string, description: 'EcoCash number that receives the payment, for example 077xxxxxxx'}
+        name: {type: string, description: Name EcoCash shows for that number before the customer enters their PIN}
+        open: {type: boolean, description: False when new payments are paused or this wallet is no longer in use}
+        hours:
+          type: [object, 'null']
+          description: Daily checking hours in Zimbabwe
+          properties:
+            from: {type: string}
+            to: {type: string}
+        code: {type: [string, 'null']}
+        reason: {type: [string, 'null'], enum: [code_not_found, wrong_amount, code_used, null]}
+        submittedAt: {type: [string, 'null'], format: date-time}
+        submissionsLeft: {type: integer, minimum: 0, maximum: 5}
     CashConfirmation:
       type: object
       description: Required for a new agent sale; omitted only to recover a matching historical committed request. Amount/currency must match immutable server terms. Demo retains simulation=true.

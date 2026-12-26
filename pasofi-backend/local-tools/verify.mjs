@@ -323,18 +323,21 @@ async function main() {
       PAMOFI_TEST_AGENT_STRIPE_CONTROL_PORT:String(control.port),
       PAMOFI_TEST_AGENT_STRIPE_CONTROL_URL:`http://127.0.0.1:${control.port}`,
       PAMOFI_TEST_AGENT_STRIPE_CONTROL_SECRET:randomBytes(32).toString('hex'),PAMOFI_AGENT_COMMISSION_BPS:'1000',
+      // EcoCash Send Money at the reserved Online location, with a wallet that does not exist.
+      PAMOFI_ECOCASH_MANUAL_ENABLED:'true',PAMOFI_ECOCASH_MANUAL_NUMBER:'0771234567',PAMOFI_ECOCASH_MANUAL_NAME:'PasoFi Test Wallet',PAMOFI_ECOCASH_MANUAL_HOURS:'07:00-21:00',
+      PAMOFI_ECOCASH_MANUAL_SITE_IDS_JSON:'["0a11e000-0000-4000-8000-000000000001"]',
     };
     await control.release();
     servers[prepaidIndex]=launch('prepaid-access: isolated Stripe browser fixture',process.execPath,['test/fixtures/agent-payment-browser.mjs'],serviceDirectory('prepaid-access'),stripeFixtureEnv);
     await ready(servers[prepaidIndex],`${address('prepaid-access')}/health/ready`,'prepaid-access');
     const paymentReport=join(frontendDirectory('web'),'test-results','payment-verification-summary.json');
-    await run('web: real-service Stripe payment journeys',process.execPath,['node_modules/@playwright/test/cli.js','test','--config=playwright.payment.config.ts','--reporter=line,json'],frontendDirectory('web'),{
+    await run('web: real-service payment journeys',process.execPath,['node_modules/@playwright/test/cli.js','test','--config=playwright.payment.config.ts','--reporter=line,json'],frontendDirectory('web'),{
       ...stripeFixtureEnv,PAMOFI_BASE_URL:address('web'),PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity,
       PAMOFI_CHROME_PATH:process.env.PAMOFI_CHROME_PATH,PLAYWRIGHT_JSON_OUTPUT_FILE:paymentReport,
     });
     const paymentStats=JSON.parse(await readFile(paymentReport,'utf8')).stats;
-    if(!paymentStats||!['expected','unexpected','skipped','flaky'].every(field=>Number.isInteger(paymentStats[field]))||paymentStats.expected<1||paymentStats.unexpected||paymentStats.skipped||paymentStats.flaky)throw Error('Stripe service browser gate requires passing tests with no skipped or flaky cases');
-    counts.push({project:'Stripe service browser',tests:paymentStats.expected,passed:paymentStats.expected,skipped:0,todo:0});
+    if(!paymentStats||!['expected','unexpected','skipped','flaky'].every(field=>Number.isInteger(paymentStats[field]))||paymentStats.expected<1||paymentStats.unexpected||paymentStats.skipped||paymentStats.flaky)throw Error('Payment service browser gate requires passing tests with no skipped or flaky cases');
+    counts.push({project:'Payment service browser',tests:paymentStats.expected,passed:paymentStats.expected,skipped:0,todo:0});
   }
   checkChildren(servers);
   say(`Integration verification passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. Browser acceptance ${browser ? 'passed for web and mobile' : 'was not requested'}.`);
