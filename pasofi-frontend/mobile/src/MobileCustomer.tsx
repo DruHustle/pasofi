@@ -39,9 +39,11 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   // Choosing Sign in or Sign up opens the sign-in page at once, without a second button.
   const openSignIn = (create = false) => { setSignUp(create); setOpenNow(true); setScreen('onesa'); };
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
+  // The last bundle the customer chose, here or in the catalogue. A sign-in screen in between keeps it.
+  const [bundle, setBundle] = useState(requestedBundleId);
   // A deliberate shared-header entry can revisit the same destination without
   // remounting the account or discarding its selected/saved checkout state.
-  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
+  useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setBundle(requestedBundleId); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
   useEffect(() => { if (checkoutEntryVersion) { dropExistingNotice(); setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   useEffect(()=>{
@@ -128,7 +130,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing the secure sign-in return…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={requestedBundleId} onNavigate={setActiveTab} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} close={close} authEntry={authEntry} /> : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
       <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>

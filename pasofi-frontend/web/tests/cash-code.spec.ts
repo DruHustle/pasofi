@@ -232,3 +232,99 @@ test('a used-up code no longer shows a QR code, and a failed activation keeps th
   await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible();
   expect(redeemed).toHaveLength(2);
 });
+
+const day = { id: 'unlimited-1d-v1', allowance_type: 'time_only', price_minor: 200, currency: 'USD', byte_limit: null, validity_seconds: 86400 };
+const cheap = { ...mini, allowance_type: 'metered' };
+const quoteOf = (bundleId: string) => { const item = bundleId === cheap.id ? cheap : day; return { bundleId, siteId: null, siteName: null, priceMinor: item.price_minor, currency: 'USD', byteLimit: item.byte_limit, validitySeconds: item.validity_seconds, allowanceType: item.allowance_type }; };
+/** The service's own rules for cash codes: one per request key, for one bundle, and none is cancelled after it was paid. */
+async function cashDesk(page: Page) {
+  const codes: { key: string; id: string; code: string; bundleId: string; status: string }[] = [], cancels: string[] = [], redeemed: string[] = [], customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const desk = { codes, cancels, redeemed, cancelFails: false };
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname.replace('/api/v2/', '/api/');
+    if (path === '/api/capabilities') return json(route, { ...capabilities, invoices: false, allowanceContractVersion: 2 });
+    if (path === '/api/bundles') return json(route, { products: [cheap, day] });
+    if (path === '/api/sites') return json(route, { sites: [kuwadzana] });
+    if (path === '/api/session' || path === '/api/session/guest') return json(route, { customerId, guest: true });
+    if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
+    if (path === '/api/vouchers/redeem') { redeemed.push(request.postDataJSON().code); return json(route, { entitlementId: saleId, replayed: false }); }
+    const found = /^\/api\/receipt-pairings(?:\/([^/]+))?(\/cancel)?$/.exec(path);
+    if (!found) return json(route, { error: 'not_found' }, 404);
+    if (!found[1]) {
+      const { bundleId } = request.postDataJSON() as { bundleId: string }, key = request.headers()['idempotency-key'];
+      let row = codes.find(item => item.key === key);
+      if (row && row.bundleId !== bundleId) return json(route, { error: 'idempotency_conflict' }, 409);
+      if (!row) codes.push(row = { key, id: `cccccccc-cccc-4ccc-8ccc-${String(codes.length + 1).padStart(12, '0')}`, code: `CODE${'ABCDEFGH'[codes.length].repeat(6)}`, bundleId, status: 'pending' });
+      return json(route, { pairing: { id: row.id, code: row.code, expiresAt: soon(), status: row.status, quote: quoteOf(row.bundleId) } }, 201);
+    }
+    const row = codes.find(item => item.id === found[1])!;
+    if (found[2]) {
+      cancels.push(row.id);
+      if (desk.cancelFails) return json(route, { error: 'service_unavailable' }, 503);
+      if (row.status === 'ready') return json(route, { error: 'pairing_already_paid' }, 409);
+      row.status = 'cancelled'; return json(route, { status: 'cancelled' });
+    }
+    return json(route, row.status !== 'ready' ? { status: row.status, quote: quoteOf(row.bundleId) } : { status: 'ready', receipt: { sale: { id: saleId, siteName: 'Kuwadzana', soldAt: now, startBy: soon(), delivery: 'receipt', simulation: false, ...quoteOf(row.bundleId),
+      payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 50, currency: 'USD', confirmedAt: now } }, voucher: { id: saleId, code: 'ABCDEFGHJKLMNPQR', state: 'valid' } } });
+  });
+  return desk;
+}
+async function chooseInCatalogue(page: Page, item: { id: string }) {
+  await page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name: 'Bundles', exact: true }).click();
+  if (item.id === day.id) await page.getByRole('tab', { name: 'Unlimited Bundles' }).click();
+  await page.locator(`[data-bundle-id="${item.id}"]`).getByRole('button', { name: /^Buy/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Cash bundle' }).or(page.locator('.pairing-card')).first()).toBeVisible();
+}
+const getCode = (page: Page) => page.getByRole('button', { name: 'Get a code for the agent' });
+const codeCard = (page: Page) => page.locator('.pairing-card');
+const chosen = (page: Page) => page.getByRole('combobox', { name: 'Cash bundle' });
+
+for (const [name, before] of [
+  ['is still open', async () => {}],
+  ['has expired', async (_page: Page, desk: Awaited<ReturnType<typeof cashDesk>>) => { desk.codes[0].status = 'expired'; }],
+  ['is still open after a reload', async (page: Page) => { await page.reload(); }],
+] as const) test(`the agent’s code is for the bundle just chosen when an earlier code ${name}`, async ({ page }) => {
+  const desk = await cashDesk(page); await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$0.50');
+  await before(page, desk);
+  await chooseInCatalogue(page, day);
+  await expect(getCode(page)).toBeEnabled(); await expect(chosen(page)).toHaveValue(day.id);
+  await expect(page.locator('.customer-order-summary')).toContainText('$2.00');
+  await expect(codeCard(page)).toHaveCount(0); await expect(page.getByText(desk.codes[0].code)).toHaveCount(0);
+  await getCode(page).click();
+  await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); await expect(codeCard(page)).not.toContainText('$0.50');
+  expect(await readShownCode(page)).toBe(cashCodeUrl('CODEBBBBBB'));
+  expect(desk.codes.map(item => item.bundleId)).toEqual([cheap.id, day.id]);
+  expect(desk.codes[0].status).toBe(name === 'has expired' ? 'expired' : 'cancelled');
+  // A reload keeps the new code.
+  await page.reload(); await expect(codeCard(page).getByText('CODEBBBBBB', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes).toHaveLength(2);
+});
+test('a bundle changed on the cash screen keeps its code after a reload', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/#receipt?bundle=mini'); await expect(getCode(page)).toBeEnabled();
+  await chosen(page).selectOption(day.id); await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00');
+  await page.reload(); await expect(codeCard(page).getByText('CODEAAAAAA', { exact: true })).toBeVisible();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes).toHaveLength(1); expect(desk.cancels).toEqual([]);
+});
+test('an earlier code the agent was just paid for is kept, and its bundle is added', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  desk.codes[0].status = 'ready'; await getCode(page).click();
+  await expect(page.getByText('Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  expect(desk.codes).toHaveLength(1); expect(desk.redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
+});
+test('no second code is made while the earlier one could not be cancelled', async ({ page }) => {
+  const desk = await cashDesk(page);
+  await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+  await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
+  desk.cancelFails = true; await getCode(page).click();
+  await expect.poll(() => desk.cancels.length).toBe(1); await expect(getCode(page)).toBeEnabled();
+  await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(1);
+  desk.cancelFails = false; await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
+});
