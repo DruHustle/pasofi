@@ -851,6 +851,24 @@ test('a sign-out that could not finish stays on Account and can be repeated', as
   await expect(signedOutText).toHaveCount(0); await expect(signOut).toHaveCount(0);
 });
 
+test('Sign out finishes even while a session check is under way', async ({ page, appURL }) => {
+  let signedOut = false, reading = 0, hold = false;
+  await nativeApp(page, async ({ path, method }) => {
+    if (path === '/api/session' && method === 'DELETE') { await new Promise(resolve => setTimeout(resolve, 500)); signedOut = true; return reply(null, 204); }
+    if (path === '/api/session' && hold) { reading++; await new Promise(resolve => setTimeout(resolve, 3_000)); }
+    return signedOut && /^\/api\/(session|usage|access|orders|recovery)/.test(path) ? reply({ error: 'not_authenticated' }, 401) : null;
+  });
+  await page.goto(appURL); await openAccount(page);
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeEnabled(); hold = true;
+  // Opening the screen again starts its own check.
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
+  await expect(signOut).toBeEnabled(); await expect.poll(() => reading).toBeGreaterThan(0);
+  await signOut.click();
+  await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled(); await expect(signOut).toHaveCount(0);
+});
+
 test('a guest whose session has ended can redeem a voucher on the same screen and sign in with it', async ({ page, appURL }) => {
   const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', redeemed = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   let owner: string | null = customerId;

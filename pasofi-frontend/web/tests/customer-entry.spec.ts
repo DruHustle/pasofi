@@ -478,10 +478,12 @@ for (const [answer, status, earlier, outcome] of [
     ? route.fulfill({ status, json: { error: status === 409 ? 'sales_paused' : 'unavailable' } }) : selling(route, path, method));
   const other = await page.context().newPage();
   await other.goto('/#receipt?bundle=flex');
+  const ask = other.getByRole('button', { name: 'Get a code for the agent', exact: true });
+  await expect(ask).toBeEnabled();
   // The same request may have made it, so a refusal has to put exactly this note back.
   if (earlier) await other.evaluate(([request, note]) => { sessionStorage.setItem(request, JSON.stringify({ key: 'earlier', payload: JSON.stringify({ bundleId: 'flex' }) })); localStorage.setItem(note, String(Date.now() - 3 * 60_000)); }, [`pamofi.operation:customer:${guestId}:receipt-pairing`, cashNote]);
   const answered = other.waitForResponse(response => response.url().endsWith('/receipt-pairings'));
-  await other.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
+  await ask.click();
   expect((await answered).status()).toBe(status);
   await expect.poll(() => other.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('pasofi.buying.')))).toEqual([]);
   expect(await signInAsGuest(page, calls)).toBe(outcome);

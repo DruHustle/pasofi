@@ -250,6 +250,26 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
 
+test('Sign out leaves Account and ends the provider session, even while a session check is under way', async ({ page }) => {
+  const state = await fixture(page, 'member'); state.closure = 'in-app';
+  let reading = 0, providerLogouts = 0;
+  await page.route('https://auth.onesa.eu/**', route => { providerLogouts++; return route.fulfill({ body: 'Synthetic provider sign-out' }); });
+  await page.route(url => url.pathname === '/api/session', async route => {
+    if (route.request().method() === 'DELETE') {
+      // The check ends first; only then is the sign-out confirmed.
+      await expect.poll(() => reading).toBe(0); await page.waitForTimeout(300);
+      state.deletes++; state.session = 'signed-out';
+      return json(route, { endSessionUrl: 'https://auth.onesa.eu/v2/logout?client_id=syntheticclient000&returnTo=' + encodeURIComponent(new URL(page.url()).origin + '/') });
+    }
+    reading++; await page.waitForTimeout(1_000); reading--; await route.fallback();
+  });
+  await page.goto('/#account');
+  const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+  await expect(signOut).toBeVisible(); await expect.poll(() => reading).toBeGreaterThan(0);
+  await signOut.click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.onesa\.eu\/v2\/logout/);
+  expect(providerLogouts).toBe(1); expect(state.deletes).toBe(1);
+});
 test('a guest finds only Sign in and Sign up on Account, and signing in keeps the purchases', async ({ page }) => {
   const state = await fixture(page, 'guest');
   const checkoutKey = `pamofi.operation:customer:${customerId}:purchase-details`;

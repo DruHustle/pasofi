@@ -239,6 +239,7 @@ test('a cash code stays open on a phone whose clock is wrong, until its five min
   await expect(page.getByText('Waiting for the agent', { exact: false })).toBeVisible();
   await page.clock.runFor(65_000);
   await expect(page.getByText('Code expired · get a new code', { exact: true })).toBeVisible();
+  await expect(page.getByText('ABCD234567', { exact: true })).toHaveCount(0);
   await ask.click();
   await expect(page.getByText('Waiting for the agent', { exact: false })).toBeVisible();
   state = 'expired'; await page.clock.runFor(10_000);
