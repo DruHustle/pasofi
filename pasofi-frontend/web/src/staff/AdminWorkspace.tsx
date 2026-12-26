@@ -2,6 +2,7 @@ import { allowanceDataLabel } from '../business';
 import { planName } from '../planName';
 import CashRefunds from './CashRefunds';
 import CashShifts from './CashShifts';
+import EcoCashChecks from './EcoCashChecks';
 import AgentOnboarding from './AgentOnboarding';
 import StaffAccessRequests from './StaffAccessRequests';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ const tabLabels = {
   overview: 'Overview',
   sales: 'Sales',
   cash: 'Cash and refunds',
+  ecocash: 'EcoCash payments',
   inventory: 'Agent stock',
   cards: 'Voucher cards',
   catalogue: 'Bundles',
@@ -40,6 +42,7 @@ const tabPurpose: Record<AdminTab, string> = {
   overview: 'What needs your attention, and what customers can buy right now.',
   sales: 'Every sale with its receipt, voucher delivery and invoice.',
   cash: 'Refund requests to settle and agent cash shifts to reconcile.',
+  ecocash: 'Check customers’ EcoCash payments against the account’s own history, and compare the daily totals.',
   inventory: 'Give agents voucher stock to sell and see what each agent holds.',
   cards: 'Print A4 sheets of voucher cards. Each card stays inactive until an agent scans it and records the cash.',
   catalogue: 'Bundle prices and terms, and which bundles are on sale.',
@@ -53,7 +56,7 @@ const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.sli
 // Grouped by the owner's jobs: selling every day, setting the business up, and the network.
 const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
   { name: null, tabs: ['overview'] },
-  { name: 'Selling', tabs: ['sales', 'cash', 'inventory', 'cards'] },
+  { name: 'Selling', tabs: ['sales', 'cash', 'ecocash', 'inventory', 'cards'] },
   { name: 'Setup', tabs: ['catalogue', 'sites', 'printers', 'people'] },
   { name: 'Network', tabs: ['routers', 'network'] },
 ];
@@ -61,9 +64,9 @@ const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
 const loadedPages = new Set<AdminTab>(['overview', 'inventory', 'catalogue', 'sites', 'printers', 'people']);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-function AdminOverview({ users, morePeople, sites, products, stock, failures, capabilities, busy, open, retry }: {
+function AdminOverview({ users, morePeople, sites, products, stock, failures, ecocashWaiting, capabilities, busy, open, retry }: {
   users: Staff[]; morePeople: boolean; sites: Site[]; products: (Product & { published: boolean })[]; stock: Stock[];
-  failures: Partial<Record<SetupSection, string>>; capabilities: Capabilities | null; busy: boolean; open: (tab: AdminTab) => void; retry: () => void;
+  failures: Partial<Record<SetupSection, string>>; ecocashWaiting: number | null; capabilities: Capabilities | null; busy: boolean; open: (tab: AdminTab) => void; retry: () => void;
 }) {
   const pending = users.filter(user => user.status === 'pending').length;
   const drafts = products.filter(product => !product.published).length;
@@ -71,6 +74,7 @@ function AdminOverview({ users, morePeople, sites, products, stock, failures, ca
   const agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const withoutStock = agents.filter(agent => !stock.some(item => item.agentId === agent.staffId && item.quantity > 0)).length;
   const items: { key: string; text: string; tab: AdminTab; action: string }[] = [];
+  if (ecocashWaiting) items.push({ key: 'ecocash', text: `${plural(ecocashWaiting, 'EcoCash payment')} to check`, tab: 'ecocash', action: 'Check payments' });
   if (!failures.people && pending) items.push({ key: 'team', text: `${plural(pending, 'team member')}${morePeople ? '+' : ''} waiting for approval`, tab: 'people', action: 'Review team' });
   if (!failures.catalogue && drafts) items.push({ key: 'drafts', text: `${plural(drafts, 'draft bundle')} not on sale`, tab: 'catalogue', action: 'Open bundles' });
   if (!failures.sites && paused.length) items.push({ key: 'paused', text: `New sales paused at ${paused.map(site => site.name).join(', ')}`, tab: 'sites', action: 'Open sites' });
@@ -99,7 +103,7 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
     ['Cash vouchers', capabilities?.staffSales],
     ['Voucher redemption', capabilities?.vouchers],
     ['Card checkout', capabilities?.paymentCheckout],
-    ['EcoCash checkout', capabilities?.ecocashCheckout],
+    ['EcoCash', capabilities?.ecocashManual || capabilities?.ecocashCheckout],
     ['Customer Wi-Fi', capabilities?.networkAccess],
   ] as const;
   return <section className="workspace-card" aria-labelledby="purchase-availability-heading">
@@ -114,7 +118,7 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
 }
 export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
   const [tab, openTab] = useStaffTab(staff.staffId, Object.keys(tabLabels) as AdminTab[], () => 'overview', () => { setMenuOpen(false); setMessage(''); setPublishingId(''); setPublicationReason(''); });
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false), [ecocashWaiting, setEcocashWaiting] = useState<number | null>(null);
   const [publishingId, setPublishingId] = useState(''), [historyShown, setHistoryShown] = useState(false);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [users, setUsers] = useState<Staff[]>([]), [cursor, setCursor] = useState<string | null>(null);
@@ -146,11 +150,18 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     setNewData(returned.newData ?? ''); setNewDays(returned.newDays ?? ''); setCatalogueReason(returned.catalogueReason ?? '');
     if (returned.newAllowanceType) setNewAllowanceType(returned.newAllowanceType); if (returned.validityUnit) setValidityUnit(returned.validityUnit);
   }, []);
+  // Customers are waiting for these, so the overview counts them each time it opens.
+  useEffect(() => {
+    if (tab !== 'overview' || !loaded || !capabilities?.ecocashManualReview) { setEcocashWaiting(null); return; }
+    let current = true;
+    api<{ waitingCount: number }>('/api/staff/ecocash-payments?view=waiting&limit=1').then(result => { if (current) setEcocashWaiting(result.waitingCount); }).catch(() => { /* The EcoCash page reports its own failures. */ });
+    return () => { current = false; };
+  }, [tab, loaded, busy, capabilities?.ecocashManualReview]);
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
   // The overview reports its own failures inside Needs attention.
   const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
-  const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting);
+  const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting) && (value !== 'ecocash' || !!capabilities?.ecocashManualReview);
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
   async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); } throw error; } }
   async function load() {
@@ -294,9 +305,10 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
-    {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
+    {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} ecocashWaiting={ecocashWaiting} capabilities={capabilities} busy={busy} open={openTab} retry={load} />}
     {tab === 'sales' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}
     {tab === 'cash' && <><CashRefunds staff={staff} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} /></>}
+    {tab === 'ecocash' && capabilities?.ecocashManualReview && <EcoCashChecks staff={staff} users={users} />}
     {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
       agents={users.filter(user => user.role === 'agent' && user.status === 'approved')} />}
     {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Allocate bundle stock</h3><p>{capabilities?.demo ? 'Demo inventory is for verification only.' : 'Allocation changes what an agent is authorized to sell. It does not record payment from a customer.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can allocate stock to approved agents without collecting cash or issuing vouchers.' : 'Stock allocation is unavailable; sites, staff access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}><fieldset disabled={busy || pendingAllocation || !canAllocate}>

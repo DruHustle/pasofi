@@ -469,3 +469,53 @@ test('the page shown when the router cannot open works alone and leads back into
   await expect(page.getByRole('heading', { name: 'My WiFi' }).first()).toBeVisible();
   expect(new URL(page.url()).hash).toBe('');
 });
+
+const approvalCode = 'PP261226.1327.P50037';
+const ecocashMethod = { enabled: true, methods: [], manualMethods: [{ code: 'ECOCASH_MANUAL', name: 'EcoCash', currency: 'USD', minMinor: 50, maxMinor: 50000 }] };
+function ecocashAccount(start: { state: string; exists?: boolean }) {
+  const now = { state: start.state, exists: !!start.exists, code: null as string | null, submittedAt: null as string | null };
+  const manual = () => ({ state: now.state, amountMinor: 100, currency: 'USD', number: '0771234567', name: 'PasoFi Example', open: true, hours: null, code: now.code, reason: null, submittedAt: now.submittedAt, submissionsLeft: 5 });
+  const second = { ...order, id: '99999999-9999-4999-8999-999999999999', bundle_id: 'plus', price_minor: 300 };
+  const respond = ({ path, method, data }: Sent): Reply | null => {
+    if (path === '/api/capabilities') return reply({ ...capabilities, ecocashManual: true, ecocashManualReview: true });
+    if (path.startsWith('/api/payments/methods')) return reply(ecocashMethod);
+    if (path === '/api/orders' && method === 'GET') return reply({ customerId, orders: now.exists ? [{ ...order, ecocash_manual_state: now.state }] : [] });
+    if (path === '/api/orders' && method === 'POST') { const other = JSON.parse(data ?? '{}').bundleId === 'plus'; if (!other) now.exists = true; return reply({ order: other ? second : order }, 201); }
+    if (path === `/api/orders/${orderId}/checkout`) return reply({ attemptId, state: 'pending', redirectUrl: null, simulation: false, ecocashManual: manual() });
+    if (path === `/api/orders/${orderId}/ecocash-code`) { now.state = 'to_check'; now.code = JSON.parse(data ?? '{}').code; now.submittedAt = inFuture(0); return reply({ ecocashManual: manual() }); }
+    if (path === `/api/orders/${orderId}/status`) return reply(now.state === 'confirmed' ? statusOf([{ state: 'succeeded' }], { entitlementId: '11111111-1111-4111-8111-111111111111', fulfillmentState: 'fulfilled', ecocashManual: manual() }) : statusOf([{ state: 'pending' }], { ecocashManual: manual() }));
+    return null;
+  };
+  return { now, respond };
+}
+test('the app shows how to send EcoCash and adds the bundle once the code is checked', async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const account = ecocashAccount({ state: 'awaiting_code' }), requests = await nativeApp(page, account.respond);
+  await openCheckout(page, appURL); await pay(page).click();
+  await expect(page.getByText('Send $1.00 with EcoCash')).toBeVisible(); await expect(page.getByText('077 123 4567')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Continue/ })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('app-ecocash-send.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.getByLabel('Approval code').fill(`Approval Code: ${approvalCode}. New wallet balance: USD 7.42`); await page.getByRole('button', { name: 'Send code' }).click();
+  await expect(page.getByText('We are checking your payment.')).toBeVisible();
+  expect(sent(requests, 'POST', `/api/orders/${orderId}/ecocash-code`).map(request => request.data)).toEqual([JSON.stringify({ code: approvalCode })]);
+  account.now.state = 'confirmed'; await page.getByRole('button', { name: 'Check payment now' }).click();
+  await expect(page.getByText('Your bundle is ready', { exact: false })).toBeVisible();
+});
+test('the app closed while paying opens again at the approval code', async ({ page, appURL }) => {
+  const account = ecocashAccount({ state: 'awaiting_code' }), requests = await nativeApp(page, account.respond);
+  await openCheckout(page, appURL); await pay(page).click(); await expect(page.getByLabel('Approval code')).toBeVisible();
+  await closedBySystem(page); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  await expect(page.getByLabel('Approval code')).toBeVisible(); await expect(page.getByText('Your earlier payment is still open.', { exact: false })).toHaveCount(0);
+  await page.getByLabel('Approval code').fill(approvalCode); await page.getByRole('button', { name: 'Send code' }).click();
+  await expect(page.getByText('We are checking your payment.')).toBeVisible(); expect(sent(requests, 'POST', '/api/orders')).toHaveLength(1);
+});
+test('a code that is being checked does not block another purchase in the app', async ({ page, appURL }) => {
+  const account = ecocashAccount({ state: 'to_check', exists: true }), requests = await nativeApp(page, account.respond);
+  await page.goto(appURL); await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  const banner = page.getByRole('button', { name: /We are checking your EcoCash payment/ }); await expect(banner).toBeVisible();
+  await banner.click(); await expect(page.getByText('We are checking your payment.')).toBeVisible();
+  await page.getByRole('button', { name: 'Buy another bundle' }).click(); await expect(banner).toBeVisible();
+  await expect(pay(page)).toBeEnabled(); await pay(page).click();
+  await expect.poll(() => sent(requests, 'POST', '/api/orders').length).toBe(1);
+});

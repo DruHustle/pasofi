@@ -117,7 +117,7 @@ export const queueQueries={
   (SELECT count(*)::int FROM provider_payment_attempts WHERE state IN ('unknown','review')) AS payment_review,
   (SELECT count(*)::int FROM verified_charges c
     JOIN provider_payment_attempts a ON a.id=c.attempt_id
-    WHERE c.state='succeeded' AND a.provider NOT IN ('mock','stripe_test','ecocash_test')
+    WHERE c.state='succeeded' AND a.provider NOT IN ('mock','stripe_test','ecocash_test','ecocash_manual_test')
       AND NOT EXISTS (SELECT 1 FROM purchase_entitlements e WHERE e.id=c.fulfilled_entitlement_id
         AND e.order_id=c.order_id AND e.order_id=a.order_id AND e.customer_id=a.customer_id)) AS paid_unfulfilled,
   (SELECT count(*)::int FROM network_account_holds) AS account_holds,

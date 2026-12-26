@@ -12,6 +12,8 @@ Zimswitch is a payment network and online-gateway route onboarded through an acq
 
 The gate regression checks cover Pesepay, EcoCash, InnBucks, Stanbic, CBZ, ZB, CABS and Zimswitch across unsupported sandbox/production modes and attempted mock fallback. They assert disabled public capabilities, unavailable checkout/callback routes, and no outbound HTTP calls. These are local boundary tests; they do not certify a bank integration or enable a digital payment method.
 
+> **Update 2026-12-26:** a third, manual path is built and switched off: Send Money to the PasoFi wallet, checked by staff. See [ECOCASH_MANUAL.md](ECOCASH_MANUAL.md).
+
 ## Two independent EcoCash customer journeys
 
 PasoFi supports the product design for **both** journeys and must enable them independently.

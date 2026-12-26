@@ -172,7 +172,7 @@ test('customer session, recovery, purchases, vouchers, network and invoices reta
     const allowed = [['POST', '/api/agent-checkouts/preview'], ['GET', '/api/session'], ['POST', '/api/session'], ['DELETE', '/api/session'], ['GET', '/api/recovery/status'],
       ['POST', '/api/recovery'], ['POST', '/api/recovery/setup'], ['POST', '/api/recovery/rotate'], ['POST', '/api/handoff'], ['POST', '/api/handoff/redeem'], ['POST', '/api/onesa/native-session'], ['POST', '/api/onesa/close-account'],
       ['GET', '/api/orders'], ['POST', '/api/orders'], ['GET', `/api/orders/${id}/status`], ['POST', `/api/orders/${id}/checkout`],
-      ['POST', `/api/orders/${id}/expire-unused`], ['POST', '/api/vouchers/redeem'], ['POST', '/api/receipt-pairings'],
+      ['POST', `/api/orders/${id}/expire-unused`], ['POST', `/api/orders/${id}/ecocash-code`], ['POST', `/api/v2/orders/${id}/ecocash-code`], ['POST', '/api/vouchers/redeem'], ['POST', '/api/receipt-pairings'],
       ['GET', `/api/receipt-pairings/${id}`], ['POST', `/api/receipt-pairings/${id}/cancel`], ['GET', '/api/network/sites'],
       ['GET', '/api/network/session'], ['POST', '/api/network/credentials'], ['POST', '/api/network/disconnect'],
       ['GET', '/api/customer/invoices'], ['GET', `/api/customer/invoices/${id}`], ['POST', '/api/invoice-downloads']];

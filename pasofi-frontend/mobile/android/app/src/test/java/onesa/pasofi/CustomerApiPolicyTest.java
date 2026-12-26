@@ -96,7 +96,8 @@ public class CustomerApiPolicyTest {
         }
         for (String path : new String[]{"/api/v2/orders", "/api/v2/agent-checkouts/preview", "/api/v2/receipt-pairings",
             "/api/v2/receipt-pairings/" + ID + "/cancel", "/api/v2/vouchers/redeem", "/api/v2/network/credentials",
-            "/api/v2/orders/" + ID + "/checkout", "/api/v2/orders/" + ID + "/mock-payment", "/api/v2/orders/" + ID + "/expire-unused"}) {
+            "/api/v2/orders/" + ID + "/checkout", "/api/v2/orders/" + ID + "/mock-payment", "/api/v2/orders/" + ID + "/expire-unused",
+            "/api/v2/orders/" + ID + "/ecocash-code"}) {
             assertNotNull(path, request("POST", path)); assertNull(path, request("POST", path + "?customerId=" + ID));
         }
         assertTrue(request("GET", "/api/v2/bundles").publicRead());
@@ -120,7 +121,7 @@ public class CustomerApiPolicyTest {
             {"POST", "/api/session"}, {"DELETE", "/api/session"}, {"GET", "/api/recovery/status"}, {"POST", "/api/recovery"},
             {"POST", "/api/recovery/setup"}, {"POST", "/api/recovery/rotate"}, {"POST", "/api/handoff"}, {"POST", "/api/handoff/redeem"},
             {"GET", "/api/orders"}, {"POST", "/api/orders"}, {"GET", "/api/orders/" + ID + "/status"}, {"POST", "/api/orders/" + ID + "/checkout"},
-            {"POST", "/api/orders/" + ID + "/expire-unused"}, {"POST", "/api/vouchers/redeem"}, {"POST", "/api/receipt-pairings"},
+            {"POST", "/api/orders/" + ID + "/expire-unused"}, {"POST", "/api/orders/" + ID + "/ecocash-code"}, {"POST", "/api/vouchers/redeem"}, {"POST", "/api/receipt-pairings"},
             {"GET", "/api/receipt-pairings/" + ID}, {"POST", "/api/receipt-pairings/" + ID + "/cancel"}, {"GET", "/api/network/sites"},
             {"GET", "/api/network/session"}, {"POST", "/api/network/credentials"}, {"POST", "/api/network/disconnect"},
             {"GET", "/api/customer/invoices"}, {"GET", "/api/customer/invoices/" + ID}, {"GET", "/api/customer/invoices/" + ID + "/pdf"},
@@ -137,6 +138,9 @@ public class CustomerApiPolicyTest {
             "/api/session?path=session", "/api/gateway?__pamofi_path=session"}) assertNull(path, request("GET", path));
         assertNull(request("GET", "/api/session?"));
         assertNull(request("POST", "/api/orders/" + ID + "/demo-confirm"));
+        assertNull(request("GET", "/api/orders/" + ID + "/ecocash-code"));
+        assertNull(request("GET", "/api/staff/ecocash-payments"));
+        assertNull(request("POST", "/api/staff/ecocash-payments/" + ID + "/confirm"));
         assertNull(request("POST", "/api/staff/login"));
         assertNull(request("POST", "/api/admin/routers/" + ID + "/changes"));
     }

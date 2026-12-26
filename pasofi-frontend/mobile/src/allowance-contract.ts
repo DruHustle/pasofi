@@ -48,7 +48,7 @@ export function observeAllowanceCapabilities(value: unknown) {
 const uuid = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const allowanceRoutes = [
   /^\/api\/(?:bundles|access|usage|orders|payments\/methods|agent-checkouts\/preview|receipt-pairings|vouchers\/redeem|network\/credentials)$/,
-  new RegExp(`^/api/orders/${uuid}/(?:status|checkout|mock-payment|expire-unused|demo-confirm)$`),
+  new RegExp(`^/api/orders/${uuid}/(?:status|checkout|mock-payment|expire-unused|ecocash-code|demo-confirm)$`),
   new RegExp(`^/api/receipt-pairings/${uuid}(?:/cancel)?$`),
   /^\/api\/staff\/(?:inventory|sales|agent-checkouts|cash-references\/lookup)$/,
   new RegExp(`^/api/staff/sales/${uuid}/receipt$`),

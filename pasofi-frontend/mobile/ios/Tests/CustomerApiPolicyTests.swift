@@ -117,7 +117,8 @@ struct CustomerApiPolicyTests {
         }
         for path in ["/api/v2/orders", "/api/v2/agent-checkouts/preview", "/api/v2/receipt-pairings",
                      "/api/v2/receipt-pairings/" + id + "/cancel", "/api/v2/vouchers/redeem", "/api/v2/network/credentials",
-                     "/api/v2/orders/" + id + "/checkout", "/api/v2/orders/" + id + "/mock-payment", "/api/v2/orders/" + id + "/expire-unused"] {
+                     "/api/v2/orders/" + id + "/checkout", "/api/v2/orders/" + id + "/mock-payment", "/api/v2/orders/" + id + "/expire-unused",
+                     "/api/orders/" + id + "/ecocash-code", "/api/v2/orders/" + id + "/ecocash-code"] {
             _ = try request(path, "POST"); checks += 1
             rejects("No versioned mutation queries") { _ = try request(path + "?customerId=" + id, "POST") }
         }

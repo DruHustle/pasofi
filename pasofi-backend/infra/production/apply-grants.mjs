@@ -11,6 +11,8 @@ const prepaidUpdates = {
   receipt_print_jobs: 'UPDATE (status, started_at, lease_expires_at, claim_token_hash, completed_at, error_code)',
   receipt_native_print_handoffs: 'UPDATE (ticket_hash, issued_at, expires_at, claimed_at)',
   agent_stock: 'UPDATE (quantity)',
+  // The price, order and wallet shown to the customer never change.
+  ecocash_manual_payments: 'UPDATE (state, approval_code, code_key, submissions, submitted_at, not_found_reason, checked_by, checked_at, check_key, received_minor, reversal_kind, reversal_note, reversed_by, reversed_at, reverse_key, updated_at)',
   // A card is sold or voided once; its code, batch and number never change.
   voucher_cards: 'UPDATE (state, sale_id, sold_at, voided_at, voided_by, void_reason)'
 };

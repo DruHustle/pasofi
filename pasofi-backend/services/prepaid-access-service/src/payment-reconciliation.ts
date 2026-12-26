@@ -90,6 +90,7 @@ export async function processPaymentReconciliation(pool: Pool, adapter: PaymentA
 //   when Stripe proves it was never created, so its order is not stuck;
 // - abandoned agent card links are cancelled at Stripe so the worker releases
 //   their reserved stock; intents still in progress are rechecked later;
+// - EcoCash payments left without a code for a week are closed;
 // - invoices deferred during fulfillment are issued.
 // Each step is independent: one failing step never blocks the others.
 export const STALE_INITIATION_SECONDS=300;
@@ -111,6 +112,8 @@ export function createPaymentMaintenance(pool:Pool,adapters:readonly PaymentAdap
     for(const id of [...swept.inProgress,...swept.unavailable])recheckAfter.set(id,now+AGENT_SWEEP_RECHECK_MS);
     if(swept.unavailable.length)console.error('Abandoned agent checkout cancellation unavailable');
    }catch{console.error('Abandoned agent checkout sweep unavailable');}
+   try{await adapter.maintain?.();}
+   catch{console.error('Payment provider housekeeping unavailable');}
   }
   try{await retryDeferredInvoices(pool);}
   catch{console.error('Deferred invoice retry unavailable');}

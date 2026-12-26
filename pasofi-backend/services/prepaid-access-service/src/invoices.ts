@@ -115,13 +115,17 @@ export async function issueCashInvoice(client:PoolClient,saleId:string,input:unk
 // Call only after the verified charge and the exact entitlement are linked in
 // the fulfillment transaction. Pending/failed/browser-return paths never call it.
 export async function issueDigitalInvoice(client:PoolClient,chargeId:string){
- const row=(await client.query(`SELECT o.*,c.created_at AS paid_at,a.provider,a.method_code,a.provider_reference,a.site_id
+ const row=(await client.query(`SELECT o.*,c.created_at AS paid_at,a.provider,a.method_code,a.provider_reference,a.site_id,m.approval_code
   FROM verified_charges c JOIN purchase_orders o ON o.id=c.order_id JOIN provider_payment_attempts a ON a.id=c.attempt_id
+  LEFT JOIN ecocash_manual_payments m ON m.attempt_id=a.id AND m.state='confirmed'
   JOIN purchase_entitlements e ON e.id=c.fulfilled_entitlement_id AND e.order_id=o.id AND e.customer_id=o.customer_id
   WHERE c.id=$1 AND c.state='succeeded' AND c.amount_minor=o.price_minor AND c.currency=o.currency AND o.status='payment_confirmed'
    AND ROW(e.bundle_id,e.byte_limit,e.validity_seconds,e.allowance_type) IS NOT DISTINCT FROM ROW(o.bundle_id,o.byte_limit,o.validity_seconds,o.allowance_type)`,[chargeId])).rows[0];
  if(!row)throw new InvoiceError('invoice_payment_unconfirmed');
- return issue(client,{type:'digital',id:row.id,customerId:row.customer_id,agentId:null,siteId:row.site_id,siteName:null,paidAt:row.paid_at,priceMinor:row.price_minor,currency:row.currency,bundleId:row.bundle_id,...invoiceAllowance(row),validitySeconds:row.validity_seconds,simulation:SIMULATED_PROVIDERS.includes(row.provider)||row.purchase_mode==='demo',payment:{method:row.method_code,evidence:'provider_verified',reference:row.provider_reference,provider:row.provider}},await orderDelivery(client,row.id),loadDeliveryKeys());
+ return issue(client,{type:'digital',id:row.id,customerId:row.customer_id,agentId:null,siteId:row.site_id,siteName:null,paidAt:row.paid_at,priceMinor:row.price_minor,currency:row.currency,bundleId:row.bundle_id,...invoiceAllowance(row),validitySeconds:row.validity_seconds,simulation:SIMULATED_PROVIDERS.includes(row.provider)||row.purchase_mode==='demo',payment:row.approval_code
+  // The approval code is how the customer and the wallet history name this payment.
+  ?{method:row.method_code,evidence:'wallet_checked',reference:row.approval_code,provider:row.provider}
+  :{method:row.method_code,evidence:'provider_verified',reference:row.provider_reference,provider:row.provider}},await orderDelivery(client,row.id),loadDeliveryKeys());
 }
 export function invoiceDto(row:Record<string,any>){return {id:row.id,number:row.number,issuedAt:row.issued_at,paidAt:row.paid_at,currency:row.currency,totalMinor:row.total_minor,sourceType:row.source_type,saleId:row.sale_id,orderId:row.order_id,simulation:row.simulation,requestedChannel:row.channel??'download'};}
 export function invoiceDeliveryDetails(row:Record<string,any>,demo:boolean){
