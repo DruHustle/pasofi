@@ -202,14 +202,20 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     try {
       const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
       const owner=await keyOwner(request,id);if(owner==='refused')return reply.code(409).send({error:'onesa_sign_in_required'});
-      const recoveryKey=randomBytes(32).toString('base64url');
-      // Whoever opened the account with the earlier key is signed out with it.
-      const result=await pool.query(`WITH changed AS (UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now()
-          WHERE customer_id=$1 AND version=$3 AND member=$4 RETURNING customer_id,account_reference),
-        ended AS (UPDATE customer_sessions SET revoked_at=now() WHERE recovered AND revoked_at IS NULL AND customer_id IN (SELECT customer_id FROM changed))
-        SELECT account_reference FROM changed`,[id,tokenHash(recoveryKey),request.body.expectedVersion,owner==='member']);
-      if(!result.rowCount)return reply.code(409).send({error:'recovery_changed'});
-      return {accountReference:result.rows[0].account_reference,recoveryKey};
+      // The reference changes too, so tries with the earlier one cannot use up the new key's tries.
+      const accountReference=randomBytes(10).toString('base64url'), recoveryKey=randomBytes(32).toString('base64url');
+      const client=await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const changed=await client.query(`UPDATE customer_recovery SET account_reference=$2,key_hash=$3,version=version+1,updated_at=now()
+          WHERE customer_id=$1 AND version=$4 AND member=$5`,[id,accountReference,tokenHash(recoveryKey),request.body.expectedVersion,owner==='member']);
+        if(!changed.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'recovery_changed'});}
+        // Whoever opened the account with the earlier key is signed out with it. This must be its own
+        // statement: only then does it see a session that was being opened while the update waited.
+        await client.query('UPDATE customer_sessions SET revoked_at=now() WHERE customer_id=$1 AND recovered AND revoked_at IS NULL',[id]);
+        await client.query('COMMIT');
+      } catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
+      return {accountReference,recoveryKey};
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
   });
   app.post<{Body:{accountReference:string;recoveryKey:string}}>('/v1/recovery', {
@@ -228,7 +234,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const client=await pool.connect();
       try {
         await client.query('BEGIN');
-        const found=await client.query('SELECT customer_id,key_hash,member FROM customer_recovery WHERE account_reference=$1 FOR UPDATE',[request.body.accountReference]);
+        const found=await client.query(`SELECT r.customer_id,r.key_hash,r.member FROM customer_recovery r WHERE r.account_reference=$1
+          AND NOT EXISTS (SELECT 1 FROM customer_account_closures c WHERE c.customer_id=r.customer_id) FOR UPDATE OF r`,[request.body.accountReference]);
         const supplied=tokenHash(request.body.recoveryKey), stored=found.rowCount?found.rows[0].key_hash:Buffer.alloc(32);
         if(!timingSafeEqual(supplied,stored) || !found.rowCount){await client.query('ROLLBACK');return reply.code(401).send({error:'invalid_recovery'});}
         const token=randomBytes(32).toString('base64url'), customerId=found.rows[0].customer_id as string;

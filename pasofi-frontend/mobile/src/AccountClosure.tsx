@@ -52,7 +52,7 @@ export function AccountSafety({ verify = currentSession, onAccountDeleted }: { v
   if (failed) return <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Load more account options</button>;
   if (status?.authentication !== 'onesa') return null;
   // Whoever opened the account with the key alone can use it, but not take it over.
-  if (status.recoveryKey === 'sign-in-required') return <p className="notice customer-opened-with-key">You opened this account with your recovery key. To replace the key or delete the account, sign out and sign in with your email and password.</p>;
+  if (status.recoveryKey === 'sign-in-required') return <p className="notice customer-opened-with-key">You opened this account with your recovery key. Keep the key: it opens this account again. To replace it or delete the account, sign out and sign in with your email and password.</p>;
   return <>{status.recoveryKey === 'available' && <RecoveryKey initial={status} verify={verify} />}{status.closure === 'in-app' ? <AccountDeletion onDeleted={onAccountDeleted} />
     : <section className="customer-danger-zone" aria-labelledby="account-deletion-heading">
       <h3 id="account-deletion-heading">Delete your account</h3>

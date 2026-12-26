@@ -84,7 +84,7 @@ With either flag off, all other marked customer requests fail closed with
 | --- | --- |
 | Capabilities, bundles, sites, usage, access history, help, payment methods | `GET`; only each route's bounded documented query fields |
 | Session | `GET`, `POST`, `DELETE`; creation retry key generated and retained natively |
-| Recovery status / setup / rotation / recovery | Existing `GET` status, read before deleting an account; `POST` mutations for older installed apps only |
+| Recovery status / setup / rotation / recovery | `GET` status, read for the account options; `POST` creates or replaces a signed-in customer's key and opens an account with one |
 | Explicit handoff | `POST` creation or redemption |
 | Orders | `GET` owner-bound list/recovery; `POST` creation; exact UUID status, checkout and unused-order closure routes |
 | Customer invoices | `GET` owner-bound list/detail/PDF; existing `POST` private invoice-download token flow |

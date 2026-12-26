@@ -263,6 +263,22 @@ test('a waiting cash code comes back after the app was closed without being stor
   await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
+test('a guest finds a waiting cash code in History, while Account only shows how to sign in', async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true }) : path === '/api/receipt-pairings' ? reply({ pairing })
+    : path === `/api/receipt-pairings/${pairing.id}` ? reply({ status: 'pending', quote: null }) : null);
+  await openCash(page, appURL);
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
+  await closedBySystem(page);
+  await openAccount(page);
+  await expect(page.getByRole('region', { name: 'Sign in', exact: true })).toBeVisible();
+  const waiting = page.getByRole('button', { name: /^Your cash purchase is waiting/ });
+  await expect(waiting).toHaveCount(0);
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await waiting.click();
+  await expect(page.getByText(pairing.code, { exact: true })).toBeVisible();
+});
+
 test('signing out forgets a waiting cash code, and another customer never receives it', async ({ page, appURL }) => {
   let owner = customerId;
   const requests = await nativeApp(page, ({ path, method }) => {
@@ -889,7 +905,12 @@ for (const holds of [false, true]) test(`Help opens the account with a recovery 
     await page.getByRole('button', { name: 'Open the account anyway', exact: true }).click();
   }
   await expect(page.getByRole('alert')).toHaveText('The reference and key do not match. Check both and try again.');
-  await page.getByLabel('Recovery key', { exact: true }).fill(key);
+  // Exactly what "Copy both" copied, pasted into one field.
+  await page.getByLabel('Recovery key', { exact: true }).fill('');
+  await page.getByLabel('Account reference').fill('');
+  await page.evaluate(text => document.execCommand('insertText', false, text), `PasoFi account reference: ${reference}\nPasoFi recovery key: ${key}`);
+  await expect(page.getByLabel('Account reference')).toHaveValue(reference);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue(key);
   await open.click();
   if (holds) await page.getByRole('button', { name: 'Open the account anyway', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your PasoFi account', exact: true })).toBeVisible();

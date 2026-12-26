@@ -157,7 +157,6 @@ test('Help leads to the screen that opens the account with the key', async ({ pa
   await open.click();
   await expect(page.getByRole('alert')).toHaveText('Enter the whole account reference and the whole recovery key you saved.');
   expect(state.calls).toEqual([]);
-  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveAttribute('type', 'password');
   expect(await fits(page)).toBe(true);
   await page.screenshot({ path: info.outputPath('use-recovery-key.png') });
 
@@ -171,7 +170,7 @@ test('Help leads to the screen that opens the account with the key', async ({ pa
   await expect(page.getByRole('heading', { name: 'Your PasoFi account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   // The key alone opens the account, but does not replace itself or delete anything.
-  await expect(page.getByText('You opened this account with your recovery key. To replace the key or delete the account, sign out and sign in with your email and password.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You opened this account with your recovery key. Keep the key: it opens this account again. To replace it or delete the account, sign out and sign in with your email and password.', { exact: true })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
   expect(state.calls.at(-1)).toEqual({ path: '/api/recovery', body: { accountReference: reference, recoveryKey: firstKey } });
@@ -203,8 +202,104 @@ test('a guest with nothing left opens the account at once, and a signed-in custo
   await fill();
   await expect(page).toHaveURL(/#account$/);
   expect(state.calls).toHaveLength(1);
+  // Said before anything is typed, with the way on.
   await page.goto('/#recover');
-  await fill();
-  await expect(page.getByRole('alert')).toHaveText('You are already signed in here. Sign out first to open another account.');
+  await expect(page.getByText('You are already signed in here. To open another account, sign out in Account first.', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open Account', exact: true }).click();
+  await expect(page).toHaveURL(/#account$/);
   expect(state.calls).toHaveLength(1);
+});
+
+for (const field of ['Account reference', 'Recovery key']) test(`what "Copy both" copied opens the account when it is pasted into ${field}`, async ({ page }) => {
+  const state = await fixture(page, 'member', { key: { version: 4, key: firstKey } });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { sessionStorage.setItem('copied', text); } } }));
+  await page.goto('/#account');
+  await card(page).getByRole('button', { name: 'Replace recovery key', exact: true }).click();
+  await card(page).getByRole('button', { name: 'Create new key', exact: true }).click();
+  await card(page).getByRole('button', { name: 'Copy both', exact: true }).click();
+  await expect(card(page).getByText('Copied. Paste them somewhere private.', { exact: true })).toBeVisible();
+  const copied = await page.evaluate(() => { const text = sessionStorage.getItem('copied')!; sessionStorage.removeItem('copied'); return text; });
+  state.session = 'signed-out';
+  await page.goto('/#recover'); await page.reload();
+  const input = page.getByLabel(field, { exact: true });
+  await input.focus();
+  // A real paste: the browser itself joins the lines and keeps to the field's length.
+  await page.evaluate(text => document.execCommand('insertText', false, text), copied);
+  await expect(page.getByLabel('Account reference')).toHaveValue(reference);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue(secondKey);
+  await page.getByRole('button', { name: 'Open my account', exact: true }).click();
+  await expect(page).toHaveURL(/#account$/);
+  expect(state.calls.at(-1)).toEqual({ path: '/api/recovery', body: { accountReference: reference, recoveryKey: secondKey } });
+});
+
+test('one copied line goes into its own field', async ({ page }) => {
+  await fixture(page, 'signed-out');
+  await page.goto('/#recover');
+  await page.getByLabel('Account reference').fill(`PasoFi recovery key: ${firstKey}`);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue(firstKey);
+  await expect(page.getByLabel('Account reference')).toHaveValue('');
+  await page.getByLabel('Recovery key', { exact: true }).fill(`PasoFi account reference: ${reference}`);
+  await expect(page.getByLabel('Account reference')).toHaveValue(reference);
+  await expect(page.getByLabel('Recovery key', { exact: true })).toHaveValue(firstKey);
+});
+
+for (const lost of ['once', 'for longer'] as const) test(`an account that opened while the connection dropped ${lost} is never called a wrong key`, async ({ page }) => {
+  const state = await fixture(page, 'signed-out', { key: { version: 1, key: firstKey } });
+  let drops = 0;
+  await page.route('**/api/session**', route => state.session === 'by-key' && drops > 0 ? (drops--, route.abort('internetdisconnected')) : route.fallback());
+  await page.goto('/#recover');
+  await page.getByLabel('Account reference').fill(reference);
+  await page.getByLabel('Recovery key', { exact: true }).fill(firstKey);
+  drops = lost === 'once' ? 1 : 20;
+  await page.getByRole('button', { name: 'Open my account', exact: true }).click();
+  if (lost === 'for longer') {
+    await expect(page.getByText('Your account is open, but the connection dropped. Open Account to continue.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Use a recovery key', exact: true })).toBeFocused();
+    drops = 0;
+    await page.getByRole('button', { name: 'Open Account', exact: true }).click();
+  }
+  await expect(page).toHaveURL(/#account$/);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(state.calls.filter(call => call.path === '/api/recovery')).toHaveLength(1);
+});
+
+test('without a connection the card says the key has not changed', async ({ page }) => {
+  const state = await fixture(page, 'member', { key: { version: 1, key: firstKey } });
+  let offline = false;
+  await page.route('**/api/session**', route => offline ? route.abort('internetdisconnected') : route.fallback());
+  await page.goto('/#account');
+  await card(page).getByRole('button', { name: 'Replace recovery key', exact: true }).click();
+  offline = true;
+  await card(page).getByRole('button', { name: 'Create new key', exact: true }).click();
+  await expect(card(page).getByRole('alert')).toHaveText('PasoFi could not be reached. Your key has not changed.');
+  expect(state.calls).toEqual([]);
+});
+
+test('a first key whose answer was lost is replaced, not shown as missing', async ({ page }) => {
+  const state = await fixture(page, 'member');
+  let lose = true;
+  await page.route('**/api/recovery/setup', async route => { if (!lose) return route.fallback(); lose = false; state.key = { version: 1, key: firstKey }; await route.abort('connectionreset'); });
+  await page.goto('/#account');
+  await card(page).getByRole('button', { name: 'Create recovery key', exact: true }).click();
+  await expect(card(page).getByRole('alert')).toHaveText('Your key was made but could not be shown. Replace it to get a new one.');
+  await card(page).getByRole('button', { name: 'Replace recovery key', exact: true }).click();
+  await expect(card(page).getByRole('alert')).toHaveCount(0);
+  await card(page).getByRole('button', { name: 'Create new key', exact: true }).click();
+  await expect(page.getByTestId('recovery-key')).toHaveText(secondKey);
+});
+
+test('the keyboard follows each step of the key', async ({ page }) => {
+  await fixture(page, 'member', { key: { version: 1, key: firstKey } });
+  await page.goto('/#account');
+  const press = async (name: string) => { await card(page).getByRole('button', { name, exact: true }).focus(); await page.keyboard.press('Enter'); };
+  const heading = card(page).getByRole('heading', { name: 'Keep your access recoverable', exact: true });
+  await expect(heading).toBeVisible();
+  await expect(heading).not.toBeFocused();
+  await press('Replace recovery key');
+  await expect(card(page).getByText(/^Your old key stops working at once/)).toBeFocused();
+  await press('Keep my key'); await expect(heading).toBeFocused();
+  await press('Replace recovery key'); await press('Create new key');
+  await expect(card(page).getByText('Save both now. The key will not be shown again.', { exact: true })).toBeFocused();
+  await press('I have saved them'); await expect(heading).toBeFocused();
 });

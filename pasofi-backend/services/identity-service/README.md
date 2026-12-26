@@ -34,10 +34,11 @@ The canonical web client may send `X-PasoFi-End-Session: onesa` on customer or s
 
 A customer who is signed in with PasoFi's own login can create a recovery key in Account. The account reference and the key together open that account in another browser or app when the email or password cannot be used any more. The key is shown once; only its SHA-256 hash is stored.
 
-- `POST /v1/recovery/setup` creates the key and `POST /v1/recovery/rotate` replaces it. For an account with a login, both need a session that was opened with the email and password. Replacing the key ends every session that was opened with a key.
-- `POST /v1/recovery` opens the account for 30 days. That session is the account and not a guest, but it carries no provider token, so it has no email address. It is not extended by visits, and it cannot create or replace a key, delete the account or make a sign-in code: these answer `onesa_sign_in_required`. Whoever has only the key can use the account but cannot take it over.
+- `POST /v1/recovery/setup` creates the key and `POST /v1/recovery/rotate` replaces it. For an account with a login, both need a session that was opened with the email and password. Replacing the key also changes the account reference and ends every session that was opened with a key, including one that is being opened at that moment.
+- `POST /v1/recovery` opens the account for 30 days. That session is the account and not a guest, but it carries no provider token, so it has no email address. It is not extended by visits. It cannot create or replace a key or make a sign-in code (`409 onesa_sign_in_required`), and it cannot delete the account (`401 not_authenticated`). Whoever has only the key can use the account but cannot take it over.
 - `GET /v1/recovery/status` tells a signed-in account in `recoveryKey` whether the key can be managed now (`available`) or only after signing in (`sign-in-required`). The field is missing where the account cannot have a key.
 - Closing the account ends its key and every session.
+- The key keeps working after a password reset. A customer who suspects someone else replaces the key too; Help says so. If a login is blocked or deleted by hand at the provider, end its key as well: give the account's `customer_recovery` row a new random `key_hash`, then revoke its `customer_sessions` rows with `recovered`.
 
 Accounts made with the shared Onesa login never have a recovery key (`409 onesa_sign_in_required`), and nor does an account opened by one. A key that a guest made in an older app works while there is no login. It never opens the account that guest signs up for: `customer_recovery.member` marks the keys that signed-in customers made. The website and app show nothing about recovery keys to a guest in Account.
 
@@ -126,15 +127,19 @@ accounts are never merged, by email or otherwise. A guest's purchases join a log
 that has no PasoFi account yet; see
 [What signing in does with a guest's purchases](#what-signing-in-does-with-a-guests-purchases).
 Apply the updated least-privilege runtime grant manifest with the schema migration.
+Sessions opened with a recovery key are in `customer_sessions`. A release from before
+them that knows `customer_onesa_identities` answers such a session with `401`, so rolling
+back asks for the normal sign-in and never treats the customer as a guest.
 
 The customer grant is `onesa_product_roles.pasofi=customer`; global administrators
 retain their separately checked MFA/admin path. Every protected customer-session
 resolution introspects the Portal token and fences a concurrent local sign-out.
 Missing configuration, expired/revoked grants or an unavailable Portal fail closed.
 Guest recovery/handoff cannot create an authenticated Portal customer session.
-Signed-in customers reset a forgotten password on the sign-in page. A recovery setup
-request for their account returns `409 onesa_sign_in_required`, and status identifies
-`authentication: onesa`.
+Signed-in customers reset a forgotten password on the sign-in page. For an account made
+with the shared Onesa login, a recovery setup request returns `409 onesa_sign_in_required`,
+and status identifies `authentication: onesa`. For PasoFi's own login, see
+[Recovery keys](#recovery-keys).
 
 Migration 012 isolates Portal handoff codes in `customer_onesa_handoffs`. The native
 client opens only its compiled PasoFi origin in the system browser. After signing

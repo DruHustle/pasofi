@@ -41,7 +41,9 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
   const tokenRequests = [], refreshTokens = new Map(), users = new Map(), managementCalls = [];
   const accounts = [], verificationJobs = [];
   let managementDown = false, deleteFails = false;
-  const sign = (claims, target, subject, ttl = 300) => new SignJWT(claims).setIssuer(issuer).setAudience(target).setSubject(subject)
+  // Everyone this test signs in. Other test files use the same database at the same time.
+  const people = new Set();
+  const sign = (claims, target, subject, ttl = 300) => people.add(subject).add(claims[ns+'user_id']) && new SignJWT(claims).setIssuer(issuer).setAudience(target).setSubject(subject)
     .setProtectedHeader({alg:'RS256',kid:'one'}).setIssuedAt(now()).setExpirationTime(now()+ttl).sign(privateKey);
   t.mock.method(globalThis,'fetch', async (url,init)=>{
     const target = String(url);
@@ -132,7 +134,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal(created.statusCode,201,created.body);
     return {id:created.json().customerId,cookie:cookieOf(created,'demo_session')};
   };
-  const mappings = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count);
+  const mappings = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_identities WHERE subject::text=ANY($1)',[[...people].filter(Boolean)])).rows[0].count);
 
   // An account made with the shared Onesa login before the change.
   const legacyStable = randomUUID();
@@ -358,7 +360,8 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     }
     const calls = managementCalls.length;
     const deletion = await request('POST','onesa/close-account',{confirm:'delete-account'},byKey);
-    assert.ok([401,409].includes(deletion.statusCode),deletion.body);
+    assert.equal(deletion.statusCode,401,deletion.body);
+    assert.deepEqual(deletion.json(),{error:'not_authenticated'});
     assert.equal(managementCalls.length,calls,'nothing reaches the provider');
     assert.equal((await db.query('SELECT 1 FROM customer_account_closures WHERE customer_id=$1',[guest.id])).rowCount,0);
     // The session is not stretched past its 30 days by visiting, unlike a guest's.
@@ -370,7 +373,8 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     // Replacing the key ends the old key and every session opened with it, and nothing else.
     const replaced = await request('POST','recovery/rotate',{expectedVersion:1},member);
     assert.equal(replaced.statusCode,200,replaced.body);
-    assert.equal(replaced.json().accountReference,first.accountReference);
+    assert.match(replaced.json().accountReference,/^[A-Za-z0-9_-]{14}$/);
+    assert.notEqual(replaced.json().accountReference,first.accountReference,'tries with the old reference cannot block the new key');
     assert.equal((await useKey(first)).statusCode,401);
     const ended = await request('GET','session',undefined,byKey);
     assert.equal(ended.statusCode,401,ended.body);
@@ -379,9 +383,30 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal((await request('GET','session',undefined,member)).statusCode,200);
     assert.equal((await request('POST','recovery/rotate',{expectedVersion:1},member)).statusCode,409,'an old page cannot replace a newer key');
 
+    // An account that is being opened with the old key at that very moment is signed out too.
+    await rebuild();
+    const holder = await db.connect(), waiting = async statement => {
+      for (let tries = 0; tries < 200; tries++) {
+        if ((await db.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1",[statement+'%'])).rowCount) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.fail('the two requests did not meet');
+    };
+    let opening, replacing;
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM customers WHERE id=$1 FOR UPDATE',[guest.id]);
+      opening = useKey(replaced.json()); await waiting('INSERT INTO customer_sessions');
+      replacing = request('POST','recovery/rotate',{expectedVersion:2},member); await waiting('UPDATE customer_recovery');
+    } finally { await holder.query('ROLLBACK'); holder.release(); }
+    const meanwhile = await opening, again = await replacing;
+    assert.equal(meanwhile.statusCode,200,meanwhile.body);
+    assert.equal(again.statusCode,200,again.body);
+    assert.equal((await request('GET','session',undefined,cookieOf(meanwhile,'demo_session'))).statusCode,401,'the old key leaves no session behind');
+
     // Signing out ends the session opened with the key.
     await rebuild();
-    const second = replaced.json(), later = cookieOf(await useKey(second),'demo_session');
+    const second = again.json(), later = cookieOf(await useKey(second),'demo_session');
     assert.equal((await request('GET','session',undefined,later)).statusCode,200);
     assert.ok([200,204].includes((await request('DELETE','session',undefined,later)).statusCode));
     assert.equal((await request('GET','session',undefined,later)).statusCode,401);
@@ -392,7 +417,13 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     const closed = await request('POST','onesa/close-account',{confirm:'delete-account'},member);
     assert.equal(closed.statusCode,200,closed.body);
     assert.equal((await request('GET','session',undefined,last)).statusCode,401);
-    assert.notEqual((await useKey(second)).statusCode,200,'a deleted account cannot be reopened');
+    assert.equal((await useKey(second)).statusCode,401,'a deleted account cannot be reopened');
+    // Not even with a key that was still being made while the account was deleted.
+    const late = {accountReference:randomBytes(10).toString('base64url'),recoveryKey:randomBytes(32).toString('base64url')};
+    await db.query('UPDATE customer_recovery SET account_reference=$2,key_hash=$3 WHERE customer_id=$1',[guest.id,late.accountReference,createHash('sha256').update(late.recoveryKey).digest()]);
+    const refused = await useKey(late);
+    assert.equal(refused.statusCode,401,refused.body);
+    assert.equal(refused.cookies.length,0);
   });
 
   await t.test('an account of the shared Onesa login has no recovery key', async () => {
@@ -414,7 +445,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
 
   await t.test('a staff account on PasoFi\'s own login is sent to the staff sign-in', async () => {
     const count = await mappings();
-    const sessions = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_sessions')).rows[0].count);
+    const sessions = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_sessions s JOIN customer_onesa_identities i USING (customer_id) WHERE i.subject::text=ANY($1)',[[...people].filter(Boolean)])).rows[0].count);
     const before = await sessions();
     const staffSubject = 'auth0|' + randomUUID();
     const staff = (roles,extra={}) => ({sub:staffSubject,claims:{azp:customerClient,[ns+'user_id']:randomUUID(),[ns+'products']:['pasofi'],

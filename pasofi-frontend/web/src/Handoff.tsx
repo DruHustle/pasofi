@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { announceSessionChange, currentSession, clearSessionSecrets } from './session';
 import { messageFor } from './business';
 
@@ -22,7 +22,7 @@ function CreateHandoff({ customerId }: { customerId: string }) {
       const result = await api<{ handoffCode: string; expiresIn: number }>('/api/handoff', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       if (!/^[A-Za-z0-9_-]{43}$/.test(result.handoffCode)) throw Error('invalid_handoff');
       if (live.current) { setCode(result.handoffCode); setExpires(Date.now() + result.expiresIn * 1_000); }
-    } catch (error) { if (live.current) setMessage(messageFor(error)); }
+    } catch (error) { if (live.current) setMessage(error instanceof ApiError && error.code === 'onesa_sign_in_required' ? 'Sign in with your email and password to create a code.' : messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
   return <section className="workspace-card"><h3>App sign-in code</h3><p>Enter the code in the PasoFi app within two minutes.</p>{message && <p role="status">{message}</p>}{code && <div className="private-value"><label>One-time handoff code<input readOnly value={code} autoComplete="off" onFocus={event => event.target.select()} /></label><small>Expires in {Math.max(0, Math.ceil((expires - now) / 1000))} seconds. Use only in your own browser or PasoFi app.</small><a href="com.onesa.pasofi://account/handoff">Return to the PasoFi app to enter this code</a></div>}<button className="secondary" disabled={busy} onClick={create}>{code ? 'Replace handoff code' : 'Create one-time handoff code'}</button></section>;

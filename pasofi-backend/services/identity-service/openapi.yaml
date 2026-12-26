@@ -143,7 +143,7 @@ paths:
                   minimum: 1
       responses:
         '200':
-          description: New key; the previous key and every session opened with it are invalidated
+          description: New account reference and key; the previous ones and every session opened with them are invalidated
         '409':
           description: Recovery configuration changed concurrently, or onesa_sign_in_required
   /v1/recovery:

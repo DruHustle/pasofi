@@ -7,20 +7,41 @@ import { announceSessionChange, clearSessionSecrets, currentSession, readCustome
 export default function UseRecoveryKey({ opened, close }: { opened: () => void; close: () => void }) {
   const [accountReference, setReference] = useState(''), [recoveryKey, setKey] = useState('');
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [leaving, setLeaving] = useState(false);
-  const mounted = useRef(true), heading = useRef<HTMLHeadingElement>(null);
+  // Someone who is already signed in here has nothing to enter: 'opened' when it was with this key.
+  const [signedIn, setSignedIn] = useState<'before' | 'opened' | null>(null);
+  const mounted = useRef(true), heading = useRef<HTMLHeadingElement>(null), question = useRef<HTMLParagraphElement>(null);
   useEffect(() => { mounted.current = true; heading.current?.focus(); return () => { mounted.current = false; }; }, []);
+  useEffect(() => { readCustomerSession().then(session => { if (mounted.current && session?.guest === false) setSignedIn(now => now ?? 'before'); }).catch(() => { /* Opening the account checks again. */ }); }, []);
+  useEffect(() => { if (leaving) question.current?.focus(); }, [leaving]);
+  useEffect(() => { if (signedIn) heading.current?.focus(); }, [signedIn]);
+  // "Copy both" copies two labelled lines, and a field joins them: either field takes both parts out of that text.
+  function enter(text: string, set: (value: string) => void) {
+    const reference = /account reference:\s*([A-Za-z0-9_-]{14})/i.exec(text)?.[1], key = /recovery key:\s*([A-Za-z0-9_-]{43})/i.exec(text)?.[1];
+    if (reference) setReference(reference);
+    if (key) setKey(key);
+    if (!reference && !key) set(text);
+    setLeaving(false);
+  }
   async function open(agreed: boolean) {
     const reference = accountReference.trim(), key = recoveryKey.trim();
     if (!/^[A-Za-z0-9_-]{14}$/.test(reference) || !/^[A-Za-z0-9_-]{43}$/.test(key)) { setError('Enter the whole account reference and the whole recovery key you saved.'); return; }
     setBusy(true); setError(''); setLeaving(false);
     try {
       const session = await readCustomerSession().catch(problem => { if (problem instanceof ApiError && problem.status === 401) return null; throw problem; });
-      if (session?.guest === false) { if (mounted.current) setError('You are already signed in here. Sign out first to open another account.'); return; }
+      if (session?.guest === false) { if (mounted.current) setSignedIn('before'); return; }
       // This app is a guest's only way to what they bought, so opening an account over it needs their yes.
       if (session && !agreed && await guestHoldsPurchases()) { if (mounted.current) setLeaving(true); return; }
       const result = await api<{ customerId: string }>('/api/recovery', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accountReference: reference, recoveryKey: key }) });
-      const verified = await currentSession().catch(() => null);
-      if (!verified || verified !== result.customerId) throw Error('cookie_not_confirmed');
+      const refused = (problem: unknown) => { if (problem instanceof ApiError && problem.status === 401) return null; throw problem; };
+      let verified: string | null;
+      try { verified = await currentSession().catch(refused).catch(() => currentSession().catch(refused)); }
+      catch {
+        // The key was right and the account is open; only the connection dropped after it.
+        clearSessionSecrets(); announceSessionChange('recovered');
+        if (mounted.current) setSignedIn('opened');
+        return;
+      }
+      if (verified !== result.customerId) throw Error('cookie_not_confirmed');
       clearSessionSecrets(); announceSessionChange('recovered');
       if (mounted.current) opened();
     } catch (reason) {
@@ -36,13 +57,15 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy) void open(false); };
   return <section className="purchase customer-use-recovery-key" aria-labelledby="use-recovery-key-heading" aria-busy={busy}>
     <div className="purchase-head"><h2 id="use-recovery-key-heading" ref={heading} tabIndex={-1}>Use a recovery key</h2><button type="button" className="close-button" onClick={close} aria-label="Close recovery key">×</button></div>
-    <p>Enter the account reference and recovery key you saved while you were signed in.</p>
+    {signedIn ? <><p role="status">{signedIn === 'opened' ? 'Your account is open, but the connection dropped. Open Account to continue.' : 'You are already signed in here. To open another account, sign out in Account first.'}</p>
+      <button type="button" className="primary" onClick={opened}>Open Account</button></>
+    : <><p>Enter the account reference and recovery key you saved while you were signed in. You can paste both at once.</p>
     <form onSubmit={submit} className="form-grid">
-      <label>Account reference<input autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={100} value={accountReference} onChange={event => { setReference(event.target.value); setLeaving(false); }} /></label>
-      <label>Recovery key<input type="password" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={100} value={recoveryKey} onChange={event => { setKey(event.target.value); setLeaving(false); }} /></label>
+      <label>Account reference<input autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={300} value={accountReference} onChange={event => enter(event.target.value, setReference)} /></label>
+      <label>Recovery key<input autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={300} value={recoveryKey} onChange={event => enter(event.target.value, setKey)} /></label>
       {error && <p role="alert">{error}</p>}
-      {leaving ? <div className="notice" role="alert"><p>You bought something here without signing in. If you open another account, you can no longer reach that purchase.</p><div className="purchase-actions"><button type="button" className="secondary" onClick={close}>Keep my purchase</button><button type="button" className="secondary" disabled={busy} onClick={() => void open(true)}>Open the account anyway</button></div></div>
+      {leaving ? <div className="notice" role="alert"><p ref={question} tabIndex={-1}>You bought something here without signing in. If you open another account, you can no longer reach that purchase.</p><div className="purchase-actions"><button type="button" className="secondary" onClick={close}>Keep my purchase</button><button type="button" className="secondary" disabled={busy} onClick={() => void open(true)}>Open the account anyway</button></div></div>
         : <button className="primary" type="submit" disabled={busy}>{busy ? 'Opening your account…' : 'Open my account'}</button>}
-    </form>
+    </form></>}
   </section>;
 }

@@ -450,8 +450,9 @@ export class OnesaCustomer extends OnesaStaff {
       await client.query("UPDATE customer_onesa_sessions SET revoked_at=COALESCE(revoked_at,now()),access_ciphertext='' WHERE customer_id=$1", [customerId]);
       await client.query('UPDATE customer_onesa_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
       await client.query('UPDATE customer_handoffs SET consumed_at=COALESCE(consumed_at,now()) WHERE customer_id=$1', [customerId]);
-      await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1', [customerId]);
+      // The key before the sessions, in the same order as replacing the key.
       await client.query('UPDATE customer_recovery SET key_hash=$2,version=version+1,updated_at=now() WHERE customer_id=$1', [customerId, randomBytes(32)]);
+      await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1', [customerId]);
       await client.query('COMMIT');
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     return { loginRemoved: await this.removeProviderUser(db, customerId, identity.providerSubject) };

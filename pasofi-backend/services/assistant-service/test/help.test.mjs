@@ -20,12 +20,12 @@ test('reviewed help is available without a database or model and does not claim 
   } finally { await app.close(); }
 });
 
-test('account help covers sign-in on another device, a forgotten password and sign-out, and never a recovery key', async () => {
+test('account help covers sign-in on another device, a forgotten password, a saved recovery key and sign-out', async () => {
   const app = buildApp();
   try {
     const { articles } = (await app.inject('/v1/help')).json();
     const account = articles.filter(a => a.category === 'account');
-    assert.deepEqual(account.map(a => a.id), ['other-device', 'forgot-password', 'sign-out', 'help-scope']);
+    assert.deepEqual(account.map(a => a.id), ['other-device', 'forgot-password', 'recovery-key', 'sign-out', 'help-scope']);
     const answer = id => account.find(a => a.id === id).answer;
     // A new account keeps what this device bought; nothing promises a merge into an older one.
     assert.match(answer('other-device'), /Open Account and sign in, or sign up/);
@@ -37,14 +37,16 @@ test('account help covers sign-in on another device, a forgotten password and si
     assert.match(answer('sign-out'), /choose Sign out.*bundles stay in your account/s);
     assert.match(answer('sign-out'), /does not end a Wi-Fi connection that is already running/);
     assert.match(answer('help-scope'), /Do not enter payment details, voucher codes or passwords/);
+    // Only a signed-in customer can have made a key, and the new password always comes first.
+    assert.match(answer('recovery-key'), /^Open Account and choose Forgot password\..*saved a recovery key while you were signed in.*choose Use a recovery key\..*Never send the key to support or paste it into chat\.$/s);
+    assert.doesNotMatch(JSON.stringify(articles.filter(a => a.id !== 'recovery-key')), /recovery|recover\b|account reference/i);
     // Every screen that showed these is gone, so help must not send anyone to them.
-    assert.doesNotMatch(JSON.stringify(articles), /recovery|recover\b|account reference|remove purchases|keep these purchases|save your .*details/i);
-    for (const [query, id] of [['another device', 'other-device'], ['Reset Password', 'forgot-password'], ['SIGN OUT', 'sign-out']]) {
+    assert.doesNotMatch(JSON.stringify(articles), /remove purchases|keep these purchases|save your .*details/i);
+    for (const [query, id] of [['another device', 'other-device'], ['Reset Password', 'forgot-password'], ['SIGN OUT', 'sign-out'], ['recovery key', 'recovery-key']]) {
       const found = await app.inject('/v1/help?q=' + encodeURIComponent(query));
       assert.equal(found.statusCode, 200);
       assert.ok(found.json().articles.some(a => a.id === id), query);
     }
-    assert.deepEqual((await app.inject('/v1/help?q=recovery%20key')).json().articles, []);
   } finally { await app.close(); }
 });
 
