@@ -26,10 +26,12 @@ test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
 
 async function services(page: Page) {
   // What the open account holds. A journey sets this to give a guest a bundle.
-  const seen = { customerId: '', entitlements: [] as object[] };
+  // sessionFails: the page cannot read its session, while the service still has it.
+  const seen = { customerId: '', entitlements: [] as object[], sessionFails: false };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname;
     if (path === '/api/session') {
+      if (seen.sessionFails) return json(route, { error: 'unavailable' }, 503);
       const response = await route.fetch();
       if (route.request().method() === 'GET' && response.status() === 200) seen.customerId = (await response.json()).customerId ?? seen.customerId;
       return route.fulfill({ response });
@@ -44,7 +46,8 @@ async function services(page: Page) {
     if (path === '/api/network/sites') return json(route, { accessPoints: [] });
     if (path === '/api/access') return json(route, { customerId: seen.customerId, entitlements: seen.entitlements, hasMore: false, nextOffset: null });
     if (path === '/api/usage' && url.searchParams.get('view') === 'activity') return json(route, accountActivity(seen.customerId));
-    if (path === '/api/usage') return json(route, usageSnapshot('0', { customerId: seen.customerId }));
+    if (path === '/api/usage') { const held = seen.entitlements.length ? '5000000000' : '0'; return json(route, usageSnapshot('0', { customerId: seen.customerId, allowanceBytes: held, queuedBytes: held })); }
+    if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
     if (path === '/api/orders') return json(route, { customerId: seen.customerId, orders: [] });
     return json(route, { error: 'not_in_lab' }, 404);
   });
@@ -257,7 +260,7 @@ async function startAsGuest(page: Page) {
   expect(created.ok(), await created.text()).toBe(true);
   const guest = (await session(page)).customerId!;
   await page.reload();
-  await expect(page.getByText('What you bought on this device is added to your account.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
   return guest;
 }
 const openLogin = (page: Page, name: 'Sign in' | 'Sign up' = 'Sign in') => page.getByRole('main').getByRole('button', { name, exact: true }).click();
@@ -337,7 +340,18 @@ test('a guest with a bundle is asked before the account that already exists open
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   // Nothing changed: the browser is still the guest, with its bundle.
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
-  await expect(page.getByRole('link', { name: 'Back to my bundle', exact: true })).toHaveAttribute('href', '/#usage');
+  await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  await expect(page).toHaveURL(/\/#usage$/);
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+
+  // The same login asks again, and signing in anyway leaves the guest behind.
+  await page.goto('/#account');
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/#usage');
 
   await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
   await atLogin(page, 'Log in');
@@ -347,12 +361,33 @@ test('a guest with a bundle is asked before the account that already exists open
   await signOut(page);
 });
 
-test('Account & devices deletes the account and its login, and the email can sign up again', async ({ page }) => {
+// The cookie decides, not the page: a page that could not check its session sends
+// no claimGuest, and the guest's purchases must still be kept or asked about.
+for (const existing of [false, true]) test(`a guest whose session check fails ${existing ? 'is still asked before an existing account opens' : 'still keeps the purchases'}`, async ({ page }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  if (existing) { await signIn(page, account); await signOut(page); }
+  const guest = await startAsGuest(page);
+  seen.entitlements = [unusedBundle()];
+  seen.sessionFails = true;
+  await page.reload();
+  const started = page.waitForRequest(request => new URL(request.url()).pathname === '/api/onesa/start');
+  await openLogin(page);
+  expect((await started).postDataJSON()).toEqual({ returnTo: '/#account' });
+  await atLogin(page, 'Log in');
+  seen.sessionFails = false;
+  await submit(page, account);
+  if (existing) await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
+  else await signedInToAccount(page);
+  expect(await session(page)).toEqual({ status: 200, customerId: guest });
+});
+
+test('Account deletes the account and its login, and the email can sign up again', async ({ page }) => {
   await services(page);
   const account = await labAccount(page);
   await signIn(page, account);
   await page.getByRole('button', { name: 'Your account' }).click();
-  await page.getByRole('menuitem', { name: 'Account & devices' }).click();
+  await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Delete account…' }).click();
   await page.getByRole('button', { name: 'Delete my account' }).click();
   await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();

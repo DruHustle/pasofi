@@ -384,18 +384,24 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   const callsBeforeGuest = userInfoRequests;
   assert.deepEqual((await request('GET','session',undefined,guestCookie)).json(),{customerId:guestId,guest:true});
   assert.equal(userInfoRequests,callsBeforeGuest,'guest sessions never request profile metadata');
-  const claimGuest = async ({presented=guestCookie,signup=false,answer={},beforeComplete}={}) => {
-    const started=await request('POST','onesa/start',{claimGuest:true,returnTo:'/#history',...(signup?{signup:true}:{})},presented);
+  // A flow stores which guest it was started for; only that guest can be claimed when it completes.
+  const boundGuest = async () => (await db.query('SELECT guest_session_hash FROM customer_onesa_flows WHERE state_hash=$1',
+    [createHash('sha256').update(query.get('state')).digest()])).rows.map(row=>row.guest_session_hash?.toString('hex') ?? null);
+  // `bound` is what the server must decide from the cookie, whatever the page asked for in `start`.
+  const signInWith = async (presented,{start={},bound=true,signup=false,answer={},beforeComplete}={}) => {
+    const started=await request('POST','onesa/start',{returnTo:'/#history',...start,...(signup?{signup:true}:{})},presented);
     assert.equal(started.statusCode,200,started.body);
     query=new URL(started.json().authorizationUrl).searchParams;
     assert.equal(query.get('prompt'),'login');
-    assert.equal(query.get('max_age'),'0');
+    assert.equal(query.get('max_age'),bound?'0':null);
     assert.equal(query.get('screen_hint'),signup?'signup':null);
     assert.equal(query.get('acr_values'),'urn:onesa:authentication:pasofi-customer','a customer entry requests only the customer role');
+    assert.deepEqual(await boundGuest(),[bound?hash(presented).toString('hex'):null]);
     await beforeComplete?.();
     return request('POST','onesa/complete',{code:'claim',state:query.get('state'),...answer},
-      [presented,cookie(started,'onesa_customer_flow')].join('; '));
+      [...(presented?[presented]:[]),cookie(started,'onesa_customer_flow')].join('; '));
   };
+  const claimGuest = ({presented=guestCookie,...options}={}) => signInWith(presented,{start:{claimGuest:true},...options});
   role='customer';accountId=stable;
   assert.equal((await claimGuest()).json().error,'guest_transfer_requires_review');
   assert.equal((await request('GET','session',undefined,guestCookie)).json().customerId,guestId);
@@ -405,7 +411,6 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal(mergedGuest.json().customerId,guestId);
   assert.equal((await request('GET','session',undefined,guestCookie)).statusCode,401);
   assert.deepEqual((await request('GET','session',undefined,cookie(mergedGuest,'demo_session'))).json(),{customerId:guestId,guest:false,email:profileEmail});
-  // The app keeps its guest purchases the same way, but only when it asks to.
   const newGuest = async () => {
     const created=await app.inject({method:'POST',url:'/v1/session',headers:{origin,'idempotency-key':randomBytes(32).toString('base64url')}});
     assert.equal(created.statusCode,201,created.body);
@@ -504,6 +509,128 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
     assert.deepEqual(await linked(guest.id),[]);
     assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true});
   });
+  const sessionSet = response => response.cookies.some(value=>value.name.endsWith('demo_session'));
+  await t.test('the session cookie keeps the guest\'s purchases even when the page does not ask', async () => {
+    for (const start of [{},{claimGuest:false},{leaveGuest:false}]) {
+      const label = JSON.stringify(start), guest = await newGuest(), before = await guestRows(guest.id);
+      // The login already has an account: nothing is merged, opened or ended.
+      accountId = stable;
+      const review = await signInWith(guest.cookie,{start});
+      assert.equal(review.statusCode,409,label+review.body);
+      assert.deepEqual(review.json(),{error:'guest_transfer_requires_review'},label);
+      assert.equal(sessionSet(review),false,'a refusal sets no session '+label);
+      assert.deepEqual(await guestRows(guest.id),before,label);
+      assert.deepEqual(await linked(guest.id),[],label);
+      assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true},'the guest stays signed in '+label);
+      // A login without an account becomes this guest's account.
+      accountId = randomUUID();
+      const claimed = await signInWith(guest.cookie,{start});
+      assert.equal(claimed.statusCode,200,label+claimed.body);
+      assert.equal(claimed.json().customerId,guest.id,label);
+      assert.deepEqual(await linked(guest.id),[{issuer:legacy,subject:accountId}],label);
+      assert.equal((await request('GET','session',undefined,guest.cookie)).statusCode,401,'the guest session ends once it is an account '+label);
+      assert.deepEqual((await request('GET','session',undefined,cookie(claimed,'demo_session'))).json(),{customerId:guest.id,guest:false,email:profileEmail},label);
+    }
+    process.env.PASOFI_ONESA_DIRECT_SIGNUP = 'true';
+    try {
+      const guest = await newGuest();
+      accountId = randomUUID();
+      const signedUp = await signInWith(guest.cookie,{signup:true});
+      assert.equal(signedUp.statusCode,200,signedUp.body);
+      assert.equal(signedUp.json().customerId,guest.id,'signing up keeps it too');
+    } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
+  });
+  await t.test('leaveGuest opens the existing account and leaves the guest untouched', async () => {
+    // Asking for both is still an agreement to go without the guest.
+    for (const start of [{leaveGuest:true},{leaveGuest:true,claimGuest:true}]) {
+      const label = JSON.stringify(start), guest = await newGuest(), before = await guestRows(guest.id);
+      assert.equal(before.length,1);
+      accountId = stable;
+      assert.equal((await signInWith(guest.cookie)).json().error,'guest_transfer_requires_review',label);
+      const opened = await signInWith(guest.cookie,{start,bound:false});
+      assert.equal(opened.statusCode,200,label+opened.body);
+      assert.equal(opened.json().customerId,customer,'the login opens the account it already has '+label);
+      assert.equal(opened.json().returnTo,'/#history',label);
+      const openedCookie = cookie(opened,'demo_session');
+      assert.notEqual(openedCookie,guest.cookie);
+      assert.deepEqual((await request('GET','session',undefined,openedCookie)).json(),{customerId:customer,guest:false,email:profileEmail},label);
+      assert.deepEqual(await guestRows(guest.id),before,'the guest session row is untouched '+label);
+      assert.deepEqual(await linked(guest.id),[],label);
+      assert.deepEqual(await linked(customer),[{issuer:legacy,subject:stable}],label);
+      assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true},label);
+    }
+  });
+  await t.test('leaveGuest with a login that has no account makes a separate one', async () => {
+    const guest = await newGuest(), before = await guestRows(guest.id);
+    const newcomer = accountId = randomUUID();
+    const opened = await signInWith(guest.cookie,{start:{leaveGuest:true},bound:false});
+    assert.equal(opened.statusCode,200,opened.body);
+    const separate = opened.json().customerId;
+    assert.notEqual(separate,guest.id); assert.notEqual(separate,customer);
+    assert.deepEqual(await linked(separate),[{issuer:legacy,subject:newcomer}]);
+    assert.deepEqual(await linked(guest.id),[]);
+    assert.deepEqual(await guestRows(guest.id),before,'the guest session row is untouched');
+    assert.deepEqual(await guestRows(separate),[],'the new account has no guest session');
+    assert.deepEqual((await request('GET','session',undefined,cookie(opened,'demo_session'))).json(),{customerId:separate,guest:false,email:profileEmail});
+    assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true});
+    // The guest that was left can still become the account of another login, but no longer of this one.
+    assert.equal((await signInWith(guest.cookie)).json().error,'guest_transfer_requires_review');
+    accountId = randomUUID();
+    assert.equal((await signInWith(guest.cookie)).json().customerId,guest.id);
+  });
+  await t.test('a cookie without a live guest starts an ordinary sign-in', async () => {
+    const past = await newGuest(), ended = await newGuest(), minted = 'pamofi_demo_session='+randomBytes(32).toString('base64url');
+    assert.equal(past.cookie.split('=')[0],'pamofi_demo_session');
+    await db.query("UPDATE customer_sessions SET expires_at=now()-interval '1 second' WHERE customer_id=$1",[past.id]);
+    assert.equal((await request('DELETE','session',undefined,ended.cookie)).statusCode,204);
+    // A guest-style session of an account that has a login is not a guest.
+    await db.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[hash(minted),customer]);
+    accountId = stable;
+    const member = await login();
+    assert.equal(member.statusCode,200,member.body);
+    const flows = async () => (await db.query('SELECT 1 FROM customer_onesa_flows')).rowCount;
+    for (const [label,presented] of Object.entries({
+      expired:past.cookie, revoked:ended.cookie, member:cookie(member,'demo_session'), 'account with a login':minted,
+      unknown:'pamofi_demo_session='+randomBytes(32).toString('base64url'), malformed:'pamofi_demo_session=not-a-session', none:undefined,
+    })) {
+      const before = await flows();
+      for (const start of [{claimGuest:true},{claimGuest:true,leaveGuest:true}]) {
+        const refused = await request('POST','onesa/start',start,presented);
+        assert.equal(refused.statusCode,409,label+refused.body);
+        assert.deepEqual(refused.json(),{error:'guest_session_changed'},label);
+        assert.equal(refused.cookies.length,0,label);
+      }
+      assert.equal(await flows(),before,'no flow is stored without the guest it should keep: '+label);
+      for (const start of [{},{leaveGuest:true}]) {
+        const opened = await signInWith(presented,{start,bound:false});
+        assert.equal(opened.statusCode,200,label+opened.body);
+        assert.equal(opened.json().customerId,customer,label);
+        assert.deepEqual((await request('GET','session',undefined,cookie(opened,'demo_session'))).json(),{customerId:customer,guest:false,email:profileEmail},label);
+      }
+    }
+    for (const guest of [past,ended]) assert.deepEqual(await linked(guest.id),[],'an ended guest is never claimed');
+    await db.query('DELETE FROM customer_sessions WHERE token_hash=$1',[hash(minted)]);
+  });
+  await t.test('a malformed or misplaced leaveGuest is refused before anything starts', async () => {
+    const guest = await newGuest(), before = await guestRows(guest.id);
+    const flows = async () => (await db.query('SELECT 1 FROM customer_onesa_flows')).rowCount, stored = await flows();
+    for (const presented of [guest.cookie,undefined]) for (const leaveGuest of ['sometimes','yes',2,{agreed:true}]) {
+      const malformed = await request('POST','onesa/start',{leaveGuest},presented);
+      assert.equal(malformed.statusCode,400,JSON.stringify(leaveGuest)+malformed.body);
+      assert.equal(malformed.cookies.length,0);
+    }
+    assert.equal(await flows(),stored,'no flow is stored');
+    // Only a new sign-in can leave the guest: neither a running one nor the app's request accepts it.
+    accountId = stable;
+    const late = await signInWith(guest.cookie,{answer:{leaveGuest:true}});
+    assert.equal(late.statusCode,400,late.body);
+    assert.equal(sessionSet(late),false);
+    const native = await request('POST','onesa/native-session',{platform:'ios',accessToken:await nativeToken('pasofi_synthetic_ios'),leaveGuest:true},guest.cookie);
+    assert.equal(native.statusCode,400,native.body);
+    assert.deepEqual(await guestRows(guest.id),before);
+    assert.deepEqual((await request('GET','session',undefined,guest.cookie)).json(),{customerId:guest.id,guest:true});
+  });
+  // The app keeps its guest purchases under the same rules, but its request must ask for it.
   for(const platform of ['ios','android']) {
     const client=platform==='ios'?'pasofi_synthetic_ios':'pasofi_synthetic_android', guest=await newGuest();
     const claim=async(presented,claimGuest=true)=>request('POST','onesa/native-session',{platform,accessToken:await nativeToken(client),claimGuest},presented);

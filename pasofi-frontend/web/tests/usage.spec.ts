@@ -101,7 +101,7 @@ for (const changed of ['expired', 'different owner'] as const) {
       return false;
     });
     await open(page); await waiting; await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB'); invalidate = true; await page.clock.runFor(5_000);
-    await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible(); await expect(page.getByTestId('live-usage')).toHaveCount(0);
+    await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible(); await expect(page.getByTestId('live-usage')).toHaveCount(0);
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/access'); release(); await (await response).finished(); await page.clock.runFor(20_000); const stoppedAt = reads; await page.clock.runFor(10_000); expect(reads).toBe(stoppedAt); await expect(page.locator('[data-entitlement-id]')).toHaveCount(0);
   });
 }

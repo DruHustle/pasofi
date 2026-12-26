@@ -13,8 +13,8 @@ test('a configured hotspot customer flow retains its own callback and host-only 
   const unboundAlias = 'https://other.pasofi.example.invalid';
   const audience = 'https://api.pasofi.example.invalid';
   const clientId = 'pasofi_isolated_web_client';
-  const subject = 'auth0|' + randomUUID();
-  const stable = randomUUID();
+  let subject = 'auth0|' + randomUUID();
+  let stable = randomUUID();
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwks = { keys: [{ ...await exportJWK(publicKey), alg: 'RS256', use: 'sig', kid: 'isolated' }] };
   Object.assign(process.env, {
@@ -28,6 +28,7 @@ test('a configured hotspot customer flow retains its own callback and host-only 
     PASOFI_ONESA_REDIRECT_URI: origin + '/onesa-callback.html',
     PASOFI_ONESA_HOTSPOT_REDIRECT_URI: hotspot + '/onesa-callback.html',
     PASOFI_ONESA_AUDIENCE: audience, PASOFI_ONESA_PUBLIC_JWKS: JSON.stringify(jwks),
+    SESSION_CREATION_SECRET: randomBytes(48).toString('hex'),
   });
   const app = buildApp();
   t.after(() => app.close());
@@ -98,6 +99,39 @@ test('a configured hotspot customer flow retains its own callback and host-only 
   const session = cookieValue(complete, '__Host-pamofi_session');
   assert.equal((await request(hotspot, 'GET', 'session', undefined, session)).json().customerId, complete.json().customerId);
   assert.equal((await request(hotspot, 'POST', 'onesa/complete', callback, flow)).statusCode, 401);
+
+  // The Wi-Fi page holds the guest that bought here in its own host-only cookie.
+  // That cookie decides, so the purchase is safe even when the page asks for nothing.
+  const member = complete.json().customerId;
+  const created = await app.inject({ method: 'POST', url: '/v1/session',
+    headers: { origin: hotspot, 'idempotency-key': randomBytes(32).toString('base64url') } });
+  assert.equal(created.statusCode, 201, created.body);
+  const guest = { id: created.json().customerId, cookie: cookieValue(created, '__Host-pamofi_session') };
+  const signIn = async (body, maxAge) => {
+    const started = await request(hotspot, 'POST', 'onesa/start', { returnTo: '/connect', ...body }, guest.cookie);
+    assert.equal(started.statusCode, 200, started.body);
+    authorization = new URL(started.json().authorizationUrl);
+    assert.equal(authorization.searchParams.get('max_age'), maxAge);
+    assert.equal(authorization.searchParams.get('redirect_uri'), hotspot + '/onesa-callback.html');
+    return request(hotspot, 'POST', 'onesa/complete', { state: authorization.searchParams.get('state'), code: 'isolated-code' },
+      guest.cookie + '; ' + cookieValue(started, '__Host-pasofi_onesa_customer_flow'));
+  };
+  const whoIs = async cookie => (await request(hotspot, 'GET', 'session', undefined, cookie)).json();
+  const review = await signIn({}, '0');
+  assert.equal(review.statusCode, 409, review.body);
+  assert.deepEqual(review.json(), { error: 'guest_transfer_requires_review' });
+  assert.equal(review.cookies.some(value => value.name === '__Host-pamofi_session'), false);
+  assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true });
+  const anyway = await signIn({ leaveGuest: true }, null);
+  assert.equal(anyway.statusCode, 200, anyway.body);
+  assert.equal(anyway.json().customerId, member);
+  assert.equal((await whoIs(cookieValue(anyway, '__Host-pamofi_session'))).customerId, member);
+  assert.deepEqual(await whoIs(guest.cookie), { customerId: guest.id, guest: true }, 'the guest is left as it was');
+  subject = 'auth0|' + randomUUID(); stable = randomUUID();
+  const kept = await signIn({}, '0');
+  assert.equal(kept.statusCode, 200, kept.body);
+  assert.equal(kept.json().customerId, guest.id, 'a new login keeps what the guest bought');
+  assert.equal((await request(hotspot, 'GET', 'session', undefined, guest.cookie)).statusCode, 401);
 
   let repeated = flow;
   for (let attempt = 0; attempt < 12; attempt++) {

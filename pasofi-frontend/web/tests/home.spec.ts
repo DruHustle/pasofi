@@ -511,7 +511,7 @@ test('the Account icon leaves a saved checkout and cash reference pending until 
   await page.route(url => url.pathname === '/api/session', route => json(route, { customerId: id, guest: false }));
   await page.goto('/');
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Account & devices', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();

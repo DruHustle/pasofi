@@ -136,6 +136,28 @@ class InstalledAndroidGuestTests(unittest.TestCase):
                 verify()
         tap_content.assert_called_once_with("Sign in")
 
+    def test_one_tap_opens_the_hosted_form_and_back_returns_to_the_signed_out_account(self):
+        verify = HELPER["verify_onesa_sign_in_launch"]
+
+        def app(*labels):
+            return [ET.Element("node", {"package": "onesa.pasofi", "text": label, "bounds": "[1,1][130,30]"}) for label in labels]
+        # The app's own screen shows the same words behind the browser. They are never tapped again.
+        waiting = app("Sign in", "PasoFi will reopen this screen when you sign in.", "Opening sign-in…")
+        returned = app("Close sign-in", "No account is active in this app. Sign in to open your PasoFi account.")
+        actions = Mock()
+        with patch.dict(verify.__globals__, {"screen": Mock(side_effect=[waiting, waiting, self.native_sign_in_nodes(), returned, returned]),
+                        "tap_content": actions.tap_content, "adb": actions.adb, "time": Mock(monotonic=Mock(return_value=0))}):
+            verify()
+        self.assertEqual(actions.mock_calls, [call.tap_content("Sign in"), call.adb("shell", "input", "keyevent", "KEYCODE_BACK"),
+                                              call.tap_content("Close sign-in")])
+
+    def test_a_sign_in_page_that_cannot_open_fails_at_once(self):
+        verify = HELPER["verify_onesa_sign_in_launch"]
+        failed = ET.Element("node", {"package": "onesa.pasofi", "text": "The sign-in page could not be opened.", "bounds": "[1,1][130,30]"})
+        with patch.dict(verify.__globals__, {"screen": Mock(return_value=[failed]), "tap_content": Mock()}):
+            with self.assertRaisesRegex(RuntimeError, "sign-in could not open"):
+                verify()
+
     def test_retained_catalogue_error_offers_a_read_only_retry(self):
         nodes = list(ET.parse(FIXTURE.with_name("installed-android-catalogue-retry.xml")).getroot().iter("node"))
         self.assertEqual(HELPER["offered_catalogue_retry"](nodes), "Retry bundles")

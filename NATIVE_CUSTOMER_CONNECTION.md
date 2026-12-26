@@ -33,8 +33,10 @@ WebView and Capacitor's shared cookie stores. App restart can reuse a session or
 retry an ambiguous creation with the original private key. A successful creation
 is confirmed by a subsequent session read before its retry key is discarded.
 Other customer operation keys retain their existing owner-bound retry behavior.
-Explicit customer recovery keys and handoff codes remain the existing user-facing
-recovery flow; they are never substituted for the server session authority.
+Customers keep or return to their purchases by signing in or signing up. No app
+screen shows or asks for a recovery key; the recovery routes stay allowed for older
+installed apps, and deleting an account still reads the recovery status. Handoff
+codes remain available. None of these is substituted for the server session authority.
 
 Identity changes fence older requests and cookie writes. Logout records its
 pending state before making the request, retains enough private state to retry an
@@ -45,7 +47,7 @@ requested sign-out with one bounded private deletion attempt. Only a confirmed
 not authenticated. A failure retains pending logout for the next deliberate
 session refresh, without creating a new account or entering a retry loop.
 Changing a bundled API hostname never transfers its cookie to the new host;
-explicit recovery or handoff is required.
+the customer signs in again or uses a handoff code.
 
 ## Deployment configuration
 
@@ -82,7 +84,7 @@ With either flag off, all other marked customer requests fail closed with
 | --- | --- |
 | Capabilities, bundles, sites, usage, access history, help, payment methods | `GET`; only each route's bounded documented query fields |
 | Session | `GET`, `POST`, `DELETE`; creation retry key generated and retained natively |
-| Recovery status / setup / rotation / recovery | Existing `GET` status and `POST` mutations |
+| Recovery status / setup / rotation / recovery | Existing `GET` status, read before deleting an account; `POST` mutations for older installed apps only |
 | Explicit handoff | `POST` creation or redemption |
 | Orders | `GET` owner-bound list/recovery; `POST` creation; exact UUID status, checkout and unused-order closure routes |
 | Customer invoices | `GET` owner-bound list/detail/PDF; existing `POST` private invoice-download token flow |
@@ -131,7 +133,10 @@ no session cookies, retry keys, recovery keys or payment client secrets.
    bridge, WebView stores and logs for absence of private cookie/retry material.
 2. Lose the first creation response and restart the app. Retry the original
    creation and prove that only one customer/session identity is recovered.
-3. Exercise recovery and explicit handoff, including wrong/expired credentials.
+3. Exercise sign-in, sign-up and explicit handoff, including wrong/expired
+   credentials. As a guest with a bundle, sign up and verify that the bundle stays;
+   then sign in with a login that already has an account and verify that the app asks
+   before it leaves the bundle behind.
    Delay an old request across an account change and verify it cannot restore old
    cookies or customer data.
 4. Exercise logout, a lost logout response, explicit retry, and an app restart

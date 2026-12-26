@@ -283,7 +283,7 @@ test('signing out forgets a waiting cash code, and another customer never receiv
   expect(asked()).toBe(before);
   await page.evaluate(() => localStorage.setItem('pasofi.cashReference.v1', '{}'));
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(navigation(page)).toBeVisible();
+  await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
 test('a cash code stays on screen when this phone’s clock is ten minutes fast', async ({ page, appURL }) => {
@@ -397,9 +397,10 @@ test('a member whose session ended can continue as a guest', async ({ page, appU
     return signedOut ? reply({ error: 'not_authenticated' }, 401) : reply({ error: 'onesa_sign_in_required' }, 401);
   });
   await page.goto(appURL); await openAccount(page);
-  await expect(page.getByText('Your session is no longer active.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your purchases, or continue without signing in.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Continue without signing in', exact: true }).click();
+  // Going on as a guest leaves Account, unlike "Sign out".
   await expect(navigation(page)).toBeVisible();
   expect(sent(requests, 'DELETE', '/api/session')).toHaveLength(1);
   await openAccount(page);
@@ -539,7 +540,7 @@ test('without an account the app offers sign-in, sign-up and a new password, and
   const profile = page.locator('.customer-profile-card'), signIn = page.getByRole('region', { name: 'Sign in', exact: true });
   await expect(profile.getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(profile.getByText('Your purchases are saved in this app.', { exact: true })).toBeVisible();
-  await expect(signIn.getByText('What you bought in this app is added to your account.', { exact: true })).toBeVisible();
+  await expect(signIn.getByText('Sign up to keep what you bought in this app.', { exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(signIn.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
@@ -570,16 +571,29 @@ test('a sign-out that could not finish stays on Account and can be repeated', as
   await expect(signOut).toBeEnabled();
   offline = false; await signOut.click();
   await expect.poll(signOuts).toBe(2);
-  await expect(navigation(page)).toBeVisible(); await openAccount(page);
+  // Signed out for good: the app says so where the customer is, and offers the way back in.
+  const signedOutText = page.getByText('You have signed out of PasoFi on this device.', { exact: true });
+  await expect(signedOutText).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible(); await expect(navigation(page)).toHaveCount(0);
+  await expect(page.locator('.feedback-problem')).toHaveCount(0); await expect(signOut).toHaveCount(0);
+  await expect(page.getByText('customer@example.test', { exact: true })).toHaveCount(0);
   await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
-  await expect(signOut).toHaveCount(0);
+  for (const name of ['Sign in', 'Forgot password?']) await expect(page.getByRole('button', { name, exact: true })).toBeEnabled();
+  await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
+  // The message belongs to that moment; opening Account again only shows that nobody is signed in.
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
+  await expect(page.getByText('No account is active in this app.', { exact: false })).toBeVisible();
+  await expect(signedOutText).toHaveCount(0); await expect(signOut).toHaveCount(0);
 });
 
 test('a guest whose session has ended can redeem a voucher on the same screen and sign in with it', async ({ page, appURL }) => {
   const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', redeemed = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   let owner: string | null = customerId;
+  const issuer = 'https://id.pasofi.test/';
+  await page.route(issuer + '**', route => route.abort());
   await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
   await nativeApp(page, ({ path, method }) => {
+    if (path === '/api/onesa/availability') return reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: null, android: 'pasofi_customer_test_client', connection: 'pasofi-customers', claimGuest: true } });
     if (path === '/api/session' && method === 'POST') owner = next;
     if (!owner && /^\/api\/(session|usage|access|recovery)/.test(path)) return reply({ error: 'not_authenticated' }, 401);
     if (path === '/api/session') return reply({ customerId: owner, guest: true });
@@ -600,9 +614,15 @@ test('a guest whose session has ended can redeem a voucher on the same screen an
   await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: /^Redeem/ }).last().click();
   await expect.poll(() => owner).toBe(next);
-  // The reminder after a purchase leads to the same sign-in.
+  // The reminder after a purchase leads straight to sign-up; Account still offers all three ways in.
   const reminder = page.getByRole('complementary').filter({ hasText: 'Keep your bundle on any device.' });
-  await expect(reminder).toBeVisible(); await reminder.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(reminder).toBeVisible(); await reminder.getByRole('button', { name: 'Sign up', exact: true }).click();
+  const signUp = page.getByRole('region', { name: 'Create your PasoFi account', exact: true });
+  await expect(signUp.getByText('What you bought in this app is added to it.', { exact: false })).toBeVisible();
+  // The page was asked for at once. When it cannot open, the customer can try again right here.
+  await expect(signUp.getByRole('status')).toHaveText('The sign-in page could not be opened.');
+  await expect(signUp.getByRole('button', { name: 'Create account', exact: true })).toBeEnabled();
+  await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.locator('.customer-profile-card').getByRole('heading', { name: 'Not signed in', exact: true })).toBeVisible();
   await expect(signIn.getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);

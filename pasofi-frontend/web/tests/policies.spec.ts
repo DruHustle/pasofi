@@ -38,6 +38,8 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByText('Amsterdam, Netherlands', { exact: false })).toBeVisible();
     await expect(policy.getByText('Stripe processes your card or wallet details', { exact: false })).toBeVisible();
     await expect(policy.getByText('Sign in to keep your purchases.', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('sign-in and device records', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('while your account or purchases remain active', { exact: false })).toHaveCount(1);
     await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     await page.reload();
     await expect(policy.getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();

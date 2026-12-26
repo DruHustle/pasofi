@@ -104,7 +104,7 @@ test('after a page load the account menu opens straight to the signed-in account
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveText('Signed in');
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account', 'Help', 'Sign out']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ customerId: state.customerId, guest: false, email: memberEmail }) });
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
@@ -198,9 +198,9 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
   expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(button).toHaveAttribute('data-session', 'member');
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account & devices', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account', 'Help', 'Sign out']);
 
-  await menu.getByRole('menuitem', { name: 'Account & devices' }).click();
+  await menu.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   const profile = page.locator('.customer-profile-card');
   await expect(profile.getByRole('heading', { name: state.email, exact: true })).toBeVisible();
@@ -258,9 +258,9 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
   await expect(menu.getByRole('status')).toHaveText('Not signed in');
-  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Your purchases are on this device');
+  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep your purchases');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
-  // The same entries as for a new visitor: nothing about keys, keeping or removing purchases.
+  // The same entries as for a new visitor: nothing about keys, or about removing purchases.
   await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Redeem a voucher', 'Help']);
   await page.keyboard.press('Escape');
 
@@ -269,7 +269,7 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true });
   await expect(signIn).toHaveCount(1);
   await expect(signIn).toBeVisible();
-  await expect(page.getByText('What you bought on this device is added to your account.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought on this device.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
@@ -394,7 +394,7 @@ test('a member with a PasoFi login deletes their account in the app after confir
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/');
   await accountButton(page).click();
-  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account & devices' }).click();
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account', exact: true }).click();
   const closure = page.getByRole('region', { name: 'Delete your account' });
   await expect(closure.getByRole('link')).toHaveCount(0);
   await expect(closure).not.toContainText('Onesa');
@@ -428,7 +428,7 @@ test('an account made with the earlier shared sign-in still closes on its accoun
   state.closure = 'onesa-account';
   await page.goto('/');
   await accountButton(page).click();
-  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account & devices' }).click();
+  await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Account', exact: true }).click();
   const closure = page.getByRole('region', { name: 'Delete your account' });
   await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
   await expect(closure.getByRole('button')).toHaveCount(0);

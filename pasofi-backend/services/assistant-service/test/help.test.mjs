@@ -32,7 +32,8 @@ test('account help covers sign-in on another device, a forgotten password and si
     assert.match(answer('other-device'), /already bought on this device is added to a new account/);
     assert.match(answer('other-device'), /same email and password on the other device/);
     assert.match(answer('other-device'), /Without an account, a bundle stays on the device where you bought it/);
-    assert.match(answer('forgot-password'), /choose Forgot password.*choose Reset password.*email with a link to set a new password/s);
+    // A signed-in customer has no Forgot password button until they sign out.
+    assert.match(answer('forgot-password'), /Open Account and choose Forgot password\. If you are still signed in, sign out first\..*choose Reset password.*email with a link to set a new password/s);
     assert.match(answer('sign-out'), /choose Sign out.*bundles stay in your account/s);
     assert.match(answer('sign-out'), /does not end a Wi-Fi connection that is already running/);
     assert.match(answer('help-scope'), /Do not enter payment details, voucher codes or passwords/);

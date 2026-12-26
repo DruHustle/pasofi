@@ -99,6 +99,12 @@ for (const [screen, title] of [['account', 'Your account'], ['history', 'Your ac
   await expectNoSignInBox(page);
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
+  // Account still leads somewhere for a visitor who cannot sign in here; nothing in it needs an account.
+  const links = page.getByRole('navigation', { name: 'More from your account' });
+  if (screen === 'account') await expect(links.getByRole('listitem')).toHaveText(['Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  else await expect(links).toHaveCount(0);
+  await expect(page.locator('.customer-profile-card')).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Redeem a voucher', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();

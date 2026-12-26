@@ -116,7 +116,7 @@ test('an expired customer session clears the mobile EcoCash checkout form', asyn
 
   customerSessionExpired = true;
   await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   await expect(walletNumber).toHaveValue('');
   await expect(page.getByRole('heading', { name: 'Approve on your phone' })).toHaveCount(0);
   expect(checkoutRequests).toBe(1);
@@ -519,7 +519,7 @@ test('qualified mobile balance refreshes automatically, pauses offline, and clea
   await page.setViewportSize({ width: 320, height: 900 }); await open(page, configuredBaseURL); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB'); used = '2000000000'; await page.clock.runFor(5_000); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.getByTestId('live-usage').screenshot({ path: testInfo.outputPath('mobile-live-usage-320.png') });
   await context.setOffline(true); await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible(); const before = reads; used = '3000000000'; await page.clock.runFor(15_000); expect(reads).toBe(before); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
-  changed = true; await page.clock.runFor(5_000); await expect(page.getByTestId('live-usage')).toHaveCount(0); await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible(); const stopped = reads; await page.clock.runFor(15_000); expect(reads).toBe(stopped);
+  changed = true; await page.clock.runFor(5_000); await expect(page.getByTestId('live-usage')).toHaveCount(0); await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible(); const stopped = reads; await page.clock.runFor(15_000); expect(reads).toBe(stopped);
 });
 
 test('mobile paid invoices stay compact and download over the configured credentialed gateway', async ({ page, configuredBaseURL }, testInfo) => {

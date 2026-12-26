@@ -111,7 +111,7 @@ test('Activity never renders another customer response or falls back to the old 
     await json(route, { ...accountActivity('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'), lifetimeAccountedBytes: '9000000000', sessions: [{ ...activitySession(), siteName: 'Foreign private history' }] }); return true;
   });
   await page.goto('/#history');
-  await expect(page.getByText('Your customer session changed or expired.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible();
   await expect(page.getByText('Foreign private history', { exact: true })).toHaveCount(0);
   await expect(page.getByText('9.000 GB', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);

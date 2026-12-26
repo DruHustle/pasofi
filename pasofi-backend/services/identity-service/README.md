@@ -177,10 +177,24 @@ Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` fir
 
 ### What signing in does with a guest's purchases
 
-The website and app send `claimGuest: true` whenever a guest signs in or signs up, so nobody has to choose to keep what they bought. `POST /v1/onesa/start` accepts it together with `signup: true` and then asks the provider for a fresh password (`max_age=0`). It returns `409 guest_session_changed` when the browser holds no current guest session.
+The session cookie decides, not the page. When the browser holds a current guest session, `POST /v1/onesa/start` ties the sign-in to that guest and asks the provider for a fresh password (`max_age=0`), with or without `signup: true`. A page that could not check its session therefore never drops what the guest bought. An expired or ended guest session, a signed-in customer's session or no session starts an ordinary sign-in.
+
+| Sent to `start` | With a current guest session | Without one |
+| --- | --- | --- |
+| nothing, or `false` | Tied to the guest | Ordinary sign-in |
+| `claimGuest: true` | Tied to the guest | `409 guest_session_changed` |
+| `leaveGuest: true` | Ordinary sign-in; the guest is left as it is | Ordinary sign-in |
+
+`claimGuest: true` says that the page expects to keep a guest, so a session that ended in the meantime is reported instead of ignored. `leaveGuest: true` is the only way to start without a current guest, and it wins when both are sent. Clients send it only after the customer has agreed to leave the purchases behind.
+
+What a sign-in that is tied to a guest does on `POST /v1/onesa/complete`:
 
 - **The login has no PasoFi account yet:** the guest becomes that account. The original customer ID keeps its purchases, and its guest sessions end.
-- **The login already has a PasoFi account:** two accounts are never merged. `POST /v1/onesa/complete` returns `409 guest_transfer_requires_review` and leaves both as they were. The customer can go back to their bundle or choose **Sign in anyway**, which is an ordinary sign-in without `claimGuest`.
+- **The login already has a PasoFi account:** two accounts are never merged. The answer is `409 guest_transfer_requires_review`, and both stay as they were. The customer can go back to their purchase or choose **Sign in anyway**, which starts again with `leaveGuest: true`.
 - **Same, with `openExisting: true` on `complete`:** the service opens the existing account and leaves the guest session and its purchases untouched. The website sends this only when its guest has nothing left to use. It has no effect on a login without an account, and never reopens a deleted one (`403 account_closed`).
 
-`POST /v1/onesa/native-session` applies the same claim rules and has no `openExisting`. When the guest has nothing left to use, or the customer chose **Sign in anyway**, the app ends its guest session with `DELETE /v1/session` and repeats the request without `claimGuest`. Ordinary sign-in without `claimGuest` never reassigns guest purchases.
+After `leaveGuest: true`, a login with an account opens that account, and a login without one gets a new, separate account. The guest's records do not change, but the browser's guest cookie is replaced by the new session, so the customer can no longer reach those purchases.
+
+`POST /v1/onesa/native-session` applies the same claim rules, but only when the app sends `claimGuest: true`; it has no `leaveGuest` or `openExisting`. Without `claimGuest`, a request that presents a current session is refused with `409 session_already_exists`, so a guest is never dropped by accident. When the guest has nothing left to use, or the customer chose **Sign in anyway**, the app ends its guest session with `DELETE /v1/session` and repeats the request without `claimGuest`.
+
+Release this service before the website that sends `leaveGuest` and `openExisting`, and release that website directly after it. An older service answers unknown fields with `400`. With this service, the older website's **Open my PasoFi account** starts without `leaveGuest`, so it returns to the same `409` until the new website is live.
