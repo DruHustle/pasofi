@@ -128,7 +128,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       <div className="purchase-head"><h2 id="existing-account-heading">You already have a PasoFi account</h2></div>
       <p role="status">{message}</p>
       <div className="mobile-choice">
-        <button className="primary" onClick={() => navigate('access')}>Back to my purchase</button>
+        <button className="primary" onClick={() => navigate(capabilities.networkAccess ? 'wifi' : 'access')}>Back to my purchase</button>
         <button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button>
       </div>
     </section> : screen === 'onesa' ? nativeReturnReady

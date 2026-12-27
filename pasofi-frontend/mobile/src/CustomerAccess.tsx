@@ -294,8 +294,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
   useConfirmedHotspot(usage.snapshot, usage.fresh);
-  // Changes when a session starts, is confirmed or ends, not when one router report is late.
-  const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.state ?? ''}` : null;
+  // Changes when a session starts, is confirmed, counts its first data or ends, not when one router report is late.
+  const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.state ?? ''}:${(usage.snapshot.session?.chargedBytes ?? '0') !== '0'}` : null;
   function remember(session: CustomerSession, profileRequest: number) {
     ownerRef.current = session.customerId;
     if (live.current) { setMemberSignInRequired(false); setOwner(session.customerId); if (profileRevision.current === profileRequest) { knownGuest.current = session.guest === true ? session.customerId : null; setSessionProfile(session); } }

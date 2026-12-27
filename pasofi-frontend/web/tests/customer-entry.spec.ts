@@ -791,7 +791,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   // Going back to the purchase comes first. Signing in anyway is the second choice.
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
   const back = page.getByRole('link', { name: 'Back to my purchase', exact: true });
-  await expect(back).toHaveAttribute('href', '/#usage');
+  await expect(back).toHaveAttribute('href', '/#wifi');
   const open = page.getByRole('link', { name: 'Sign in anyway', exact: true });
   await expect(open).toBeInViewport();
   const colours = await Promise.all([back, open].map(link => link.evaluate(element => getComputedStyle(element).backgroundColor)));

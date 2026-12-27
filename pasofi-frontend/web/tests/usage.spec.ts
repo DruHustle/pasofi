@@ -476,8 +476,10 @@ test('My WiFi without a usable bundle leads to bundles instead of a disabled dea
 
 for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who redeems a voucher lands on My WiFi, ready to connect`, async ({ page }) => {
   let redeemed = false;
+  const starts: unknown[] = [];
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { demo: true, vouchers: true, networkAccess: true }); return true; }
+    if (path === '/api/onesa/start') { starts.push(route.request().postDataJSON()); await json(route, { error: 'unavailable' }, 503); return true; }
     if (path === '/api/session') { await json(route, { customerId, guest }); return true; }
     if (path === '/api/onesa/availability') { await json(route, { origin: new URL(route.request().url()).origin, signup: true }); return true; }
     if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
@@ -495,10 +497,59 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who red
   // The reminder to sign up is for guests, once, and never on Usage.
   const reminder = page.locator('.customer-recovery-reminder');
   await expect(reminder).toHaveCount(guest ? 1 : 0);
+  if (guest) {
+    // Signing up from here comes back to the screen that connects.
+    await reminder.getByRole('button', { name: 'Sign up', exact: true }).click();
+    await expect.poll(() => starts).toEqual([{ returnTo: '/#wifi', claimGuest: true, signup: true }]);
+  }
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
   await expect(reminder).toHaveCount(0);
   // Past usage belongs to an account, so a guest sees only the balance and the bundles.
   await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(guest ? 0 : 1);
+});
+
+test('an ordinary disconnect does not send the customer to an agent; a connection under review does', async ({ page }) => {
+  let anomaly = false;
+  await mock(page, async (route, path) => {
+    if (path === '/api/capabilities') { await json(route, { demo: true, vouchers: true, networkAccess: true }); return true; }
+    if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
+    if (path === '/api/usage') {
+      const snapshot = usageSnapshot('1000000000');
+      snapshot.connectivity = 'uncertain';
+      snapshot.session = { grantId: entitlementId, entitlementId, siteId, nasId, state: 'uncertain', connected: false, issuedAt: new Date().toISOString(), deadline: future(), lastAccountingAt: snapshot.asOf, reservedBytes: '1000000000', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: !anomaly, accountingAnomaly: anomaly, accountingStale: false };
+      await json(route, snapshot); return true;
+    }
+    return false;
+  });
+  await openWifi(page);
+  const review = page.getByText('A previous connection needs review', { exact: false });
+  await expect(page.locator('.connection-state')).toHaveText('Disconnecting…');
+  await expect(review).toHaveCount(0);
+  anomaly = true; await page.getByRole('button', { name: 'Check connection', exact: true }).click();
+  await expect(review).toBeVisible();
+});
+
+test('the usage history is read again when the first data of a connection is counted', async ({ page }) => {
+  let counted = false;
+  const started = new Date().toISOString();
+  await mock(page, async (route, path) => {
+    if (path === '/api/session') { await json(route, { customerId, guest: false, email: 'customer@example.test' }); return true; }
+    if (path !== '/api/usage') return false;
+    const chargedBytes = counted ? '1000000' : '0';
+    if (route.request().url().includes('view=activity')) {
+      await json(route, { customerId, asOf: new Date().toISOString(), scope: 'account', lifetimeAccountedBytes: chargedBytes, hasMore: false, nextOffset: null,
+        sessions: [{ grantId: secondNasId, siteId, siteName: 'Garden hotspot', state: 'active', issuedAt: started, closedAt: null, lastAccountingAt: started, chargedBytes, connected: true }] });
+      return true;
+    }
+    const snapshot = usageSnapshot(chargedBytes); snapshot.connectivity = 'recent_accounting'; snapshot.lastAccountingAt = snapshot.asOf;
+    snapshot.session = { grantId: secondNasId, entitlementId, siteId, nasId, state: 'active', connected: true, issuedAt: started, deadline: future(), lastAccountingAt: snapshot.asOf, reservedBytes: '1000000000', chargedBytes, reservationOutstandingBytes: String(1000000000 - Number(chargedBytes)), disconnectRequested: false, accountingAnomaly: false, accountingStale: false };
+    await json(route, snapshot); return true;
+  });
+  await open(page);
+  await expect(page.getByText('No usage yet.', { exact: true })).toBeVisible();
+  counted = true;
+  await expect(page.getByText('Garden hotspot', { exact: true })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByText('No usage yet.', { exact: true })).toHaveCount(0);
 });

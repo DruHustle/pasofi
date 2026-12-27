@@ -81,6 +81,17 @@ test('mixed account balances label fixed GB separately from queued unlimited tim
   await expect(page.locator(`[data-entitlement-id="${timedId}"]`)).toContainText('Unlimited data');
   await expect(page.locator(`[data-entitlement-id="${timedId}"] .customer-bundle-row strong`)).not.toContainText('0 GB');
   await expect(page.getByText('An earlier bundle is used first.', { exact: false })).toBeVisible();
+  // Every line on the blue card is light, the unlimited bundle's too.
+  const card = page.getByTestId('live-usage');
+  const dark = await card.locator('section p, section strong, section small, h4').evaluateAll(items => items.filter(item => {
+    const [red, green, blue] = getComputedStyle(item).color.match(/\d+/g)!.map(Number);
+    return (red! + green! + blue!) / 3 < 200;
+  }).map(item => item.textContent));
+  expect(dark).toEqual([]);
+  // On a wide screen the amount used stays directly above its own bar, under its heading.
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const [heading, label, bar] = await Promise.all([page.getByRole('heading', { name: 'Fixed bundles · 4.000 GB remaining' }), page.locator('.usage-meter-label'), page.getByRole('progressbar', { name: 'Data allowance used' })].map(async item => (await item.boundingBox())!));
+  expect(heading.y).toBeLessThan(label.y); expect(bar.y - (label.y + label.height)).toBeGreaterThanOrEqual(0); expect(bar.y - (label.y + label.height)).toBeLessThan(40);
 });
 
 test('legacy upgrade refusal stops polling but preserves verified disconnect, invoices and account tools', async ({ page }) => {

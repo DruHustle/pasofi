@@ -233,14 +233,16 @@
   .customer-workspace .premium-usage .usage-card-top{grid-column:1/-1;grid-row:1;margin-bottom:20px}
   .customer-workspace .premium-usage .usage-primary-grid{grid-column:1;grid-row:2;gap:18px}
   .customer-workspace .premium-usage .usage-ring{width:100px;height:100px;margin-right:0}
-  .customer-workspace .premium-usage .usage-meter-label{grid-column:1;grid-row:3}
-  .customer-workspace .premium-usage progress{grid-column:1;grid-row:4}
+  .customer-workspace .premium-usage>section{grid-column:1/-1;grid-row:3}
+  .customer-workspace .premium-usage>h4{grid-column:1/-1;grid-row:4}
+  .customer-workspace .premium-usage .usage-meter-label{grid-column:1;grid-row:5}
+  .customer-workspace .premium-usage progress{grid-column:1;grid-row:6}
   .customer-workspace .premium-usage .usage-validity{grid-column:2;grid-row:2;align-self:center;margin:0}
   .customer-workspace .premium-usage .usage-validity>div{border-top:0;padding-top:0}
-  .customer-workspace .premium-usage .usage-allowances{grid-column:1/-1;grid-row:5}
-  .customer-workspace .premium-usage>.notice,.customer-workspace .premium-usage>.usage-note{grid-column:1/-1;grid-row:6}
-  .customer-workspace .premium-usage .usage-explanation{grid-column:1;grid-row:7;margin:0}
-  .customer-workspace .premium-usage .usage-refresh{grid-column:2;grid-row:7;justify-self:end;align-self:start}
+  .customer-workspace .premium-usage .usage-allowances{grid-column:1/-1;grid-row:7}
+  .customer-workspace .premium-usage>.notice,.customer-workspace .premium-usage>.usage-note{grid-column:1/-1;grid-row:8}
+  .customer-workspace .premium-usage .usage-explanation{grid-column:1;grid-row:9;margin:0}
+  .customer-workspace .premium-usage .usage-refresh{grid-column:2;grid-row:9;justify-self:end;align-self:start}
 }
 
 /* Shared customer palette: the native build keeps this file byte-for-byte. */
@@ -368,8 +370,12 @@
 .customer-workspace .premium-usage .usage-validity small,
 .customer-workspace .premium-usage .usage-timestamps p,
 .customer-workspace .premium-usage .usage-note,
+.customer-workspace .premium-usage>section p,
+.customer-workspace .premium-usage>h4,
 .customer-workspace .usage-explanation summary,
 .customer-workspace .usage-refresh{color:#eef5ff}
+.customer-workspace .premium-usage>section strong{display:block}
+.customer-workspace .premium-usage>section strong::first-letter{text-transform:uppercase}
 .customer-workspace .premium-usage .usage-freshness.offline,
 .customer-workspace .premium-usage .usage-freshness.stale{color:#fff1c2}
 .customer-workspace .premium-usage .notice{color:#624715;background:#fff1d5;border-color:#e6ce9c}

@@ -241,7 +241,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }, [credentials, canShowCredentials]);
   return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
-    {(usage?.hold.active || usage?.connectivity === 'uncertain') && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p>}
+    {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
+    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p>}
     {!session && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && <p className="customer-connection-guide">Join the PasoFi Wi-Fi on this phone first, then choose the same place below.</p>}
     {session && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}

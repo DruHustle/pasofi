@@ -290,8 +290,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
   useConfirmedHotspot(usage.snapshot, usage.fresh);
-  // Changes when a session starts, is confirmed or ends, not when one router report is late.
-  const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.state ?? ''}` : null;
+  // Changes when a session starts, is confirmed, counts its first data or ends, not when one router report is late.
+  const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.state ?? ''}:${(usage.snapshot.session?.chargedBytes ?? '0') !== '0'}` : null;
   useEffect(() => { if (usage.upgradeRequired) setUpgradeRequired(true); }, [usage.upgradeRequired]);
   function remember(session: CustomerSession, profile: number) {
     ownerRef.current = session.customerId;
@@ -988,7 +988,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       <button className="primary" onClick={() => void copySafariLink()}>Copy link for Safari</button>
       {safariLink === 'copied' && <p role="status">Link copied. Now tap Cancel, then Use Without Internet.</p>}
       {safariLink === 'manual' && <label>Copy this link<input readOnly autoComplete="off" value={safariReconnect} onFocus={event => event.target.select()} /></label>}
-      <p className="customer-safari-alt">Or open your PasoFi page in Safari and tap Connect.</p>
+      <p className="customer-safari-alt">Or open PasoFi in Safari, go to Home and tap Connect to Wi-Fi.</p>
     </aside>}
     {!loading && ((tab === 'recovery' && guestSession) || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} otherwise={tab === 'recovery' && accountLinks} />}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}

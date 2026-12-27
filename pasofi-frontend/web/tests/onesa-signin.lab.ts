@@ -343,7 +343,8 @@ test('a guest with a bundle is asked before the account that already exists open
   // Nothing changed: the browser is still the guest, with its bundle.
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
-  await expect(page).toHaveURL(/\/#usage$/);
+  await expect(page).toHaveURL(/\/#wifi$/);
+  await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
 
@@ -353,7 +354,7 @@ test('a guest with a bundle is asked before the account that already exists open
   await atLogin(page, 'Log in');
   await submit(page, account);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/#usage');
+  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/#wifi');
 
   await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
   await atLogin(page, 'Log in');
@@ -402,7 +403,8 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   await other.goto('/#voucher');
   await other.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
   await other.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(other).toHaveURL(/\/#usage$/);
+  await expect(other).toHaveURL(/\/#wifi$/);
+  await other.goto('/#usage');
   await expect(other.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   const guest = (await session(other)).customerId;
   expect(guest).toMatch(/^[0-9a-f-]{36}$/);
@@ -428,10 +430,9 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   if (existing) {
     await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
     await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
-  } else {
-    await signedInToAccount(page);
-    await page.goto('/#usage');
-  }
+    await expect(page).toHaveURL(/\/#wifi$/);
+  } else await signedInToAccount(page);
+  await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
   expect(await accounts()).toBe(before[1] + (existing ? 0 : 1));

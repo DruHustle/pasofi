@@ -164,8 +164,8 @@ for (const [code, text] of [
     if (path === '/api/access') return json(route, { customerId: usageCustomerId, entitlements: [{ id: usageEntitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: new Date(Date.now() + 86_400_000).toISOString() }], hasMore: false, nextOffset: null });
     return json(route, { error: 'unexpected_request' }, 500);
   });
-  await page.goto('/'); await page.goto('/#usage');
-  await expect(page.getByTestId('live-usage')).toBeVisible();
+  await page.goto('/'); await page.goto('/#wifi');
+  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
   await expect(page.getByText('Connection details could not be verified.', { exact: false })).toHaveCount(0);

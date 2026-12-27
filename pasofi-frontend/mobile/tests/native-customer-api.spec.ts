@@ -2470,8 +2470,8 @@ type GuestHolds = { usage?: () => Record<string, unknown>; orders?: HeldOrder[];
 // Answers the purchase check itself in place of the account: a failure, or a read that never ends.
 type CheckedRead = (path: string, count: number) => NativeReply | Promise<NativeReply> | null;
 type SignInAnswer = 'cancelled' | 'returned' | Promise<void>;
-async function guestApp(page: Page, configuredBaseURL: string, { platform = 'android', existing = false, holds = {}, answers = [], waitFor, checked, redeeming }: {
-  platform?: 'ios' | 'android'; existing?: boolean; holds?: GuestHolds; answers?: SignInAnswer[]; waitFor?: Promise<void>; checked?: CheckedRead; redeeming?: Promise<void> } = {}) {
+async function guestApp(page: Page, configuredBaseURL: string, { platform = 'android', existing = false, holds = {}, answers = [], waitFor, checked, redeeming, networkAccess = false }: {
+  platform?: 'ios' | 'android'; existing?: boolean; holds?: GuestHolds; answers?: SignInAnswer[]; waitFor?: Promise<void>; checked?: CheckedRead; redeeming?: Promise<void>; networkAccess?: boolean } = {}) {
   const issuer = 'https://id.pasofi.test/', callback = 'com.onesa.pasofi.identity://login/callback', client = 'pasofi_customer_test_client';
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -2494,7 +2494,7 @@ async function guestApp(page: Page, configuredBaseURL: string, { platform = 'and
   await nativeBridge(page, request => {
     app.requests.push(`${request.method} ${request.path}`);
     const usage = (app.session === 'guest' && app.holds.usage || nothingHeld)(), unlimited = 'contractVersion' in (app.holds.usage?.() ?? {});
-    if (request.path === '/api/capabilities') return reply({ ...capabilities, staffSales: true, invoices: true, ...(unlimited ? { allowanceContractVersion: 2 } : {}) });
+    if (request.path === '/api/capabilities') return reply({ ...capabilities, staffSales: true, invoices: true, networkAccess, ...(unlimited ? { allowanceContractVersion: 2 } : {}) });
     if (request.path === '/api/onesa/availability') return reply({ origin: apiOrigin, native: { issuer, audience: apiOrigin, ios: client, android: client, connection: 'pasofi-customers', claimGuest: true } });
     if (request.path === '/api/onesa/native-session') {
       const sent = JSON.parse(request.data!); app.exchanges.push(sent);
@@ -2782,6 +2782,15 @@ test('a voucher the service has not answered yet is never given up', async ({ pa
   answer();
   await app.backToPurchase.click();
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  expect(app.session).toBe('guest');
+});
+
+test('a guest who goes back to the purchase lands where it can be used', async ({ page, configuredBaseURL }) => {
+  const app = await guestApp(page, configuredBaseURL, { existing: true, networkAccess: true, holds: { usage: () => usageSnapshot('0', { queuedBytes: '5000000000' }) } });
+  await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await app.backToPurchase.click();
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
   expect(app.session).toBe('guest');
 });
 

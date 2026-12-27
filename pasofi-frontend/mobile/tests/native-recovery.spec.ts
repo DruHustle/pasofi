@@ -1108,15 +1108,19 @@ for (const [who, guest] of [['a member is never', false], ['a guest is still', t
 });
 
 test('the usage history is read again when a new connection starts to count', async ({ page, appURL }) => {
-  let connected = false;
-  const session = { grantId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Garden hotspot', state: 'active', issuedAt: new Date().toISOString(), closedAt: null, lastAccountingAt: new Date().toISOString(), chargedBytes: '1000000', connected: true };
+  let connected = false, counted = false;
+  const session = { grantId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Garden hotspot', state: 'active', issuedAt: new Date().toISOString(), closedAt: null, lastAccountingAt: new Date().toISOString(), connected: true };
   await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: false, email: 'customer@example.test' })
-    : path.startsWith('/api/usage?view=activity') ? reply({ customerId, asOf: new Date().toISOString(), scope: 'account', lifetimeAccountedBytes: connected ? '1000000' : '0', sessions: connected ? [session] : [], hasMore: false, nextOffset: null })
+    : path.startsWith('/api/usage?view=activity') ? reply({ customerId, asOf: new Date().toISOString(), scope: 'account', lifetimeAccountedBytes: counted ? '1000000' : '0', sessions: connected ? [{ ...session, chargedBytes: counted ? '1000000' : '0' }] : [], hasMore: false, nextOffset: null })
     : path.startsWith('/api/usage') && connected ? reply({ ...usageSnapshot('1000000000'), connectivity: 'recent_accounting', session: { grantId: session.grantId, entitlementId: usageEntitlementId, siteId: session.siteId, state: 'active', issuedAt: session.issuedAt,
-      deadline: inFuture(3600_000), lastAccountingAt: session.lastAccountingAt, reservedBytes: '1000000', chargedBytes: '1000000', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false, connected: true } }) : null);
+      deadline: inFuture(3600_000), lastAccountingAt: session.lastAccountingAt, reservedBytes: '1000000', chargedBytes: counted ? '1000000' : '0', reservationOutstandingBytes: counted ? '0' : '1000000', disconnectRequested: false, accountingAnomaly: false, accountingStale: false, connected: true } }) : null);
   await page.goto(appURL); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByText('No usage yet.', { exact: true })).toBeVisible();
+  // The router confirms the connection first and counts about a minute later.
   connected = true;
+  await page.waitForTimeout(6_000);
+  await expect(page.getByText('No usage yet.', { exact: true })).toBeVisible();
+  counted = true;
   await expect(page.getByText('Garden hotspot', { exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.getByText('No usage yet.', { exact: true })).toHaveCount(0);
 });

@@ -241,10 +241,12 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
-  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#usage');
+  await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#wifi');
   expect(await fits(page)).toBe(true);
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
-  await expect(page).toHaveURL(captive + '/connect#usage');
+  await expect(page).toHaveURL(captive + '/connect#wifi');
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await page.evaluate(() => { location.hash = '#usage'; });
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
   await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
