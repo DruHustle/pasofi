@@ -180,7 +180,7 @@ export default function MobileApp() {
           <div className="mobile-hero-art"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width="1536" height="1024" /></div>
         </section>
         <section className="mobile-quick-actions" aria-label="Quick actions">
-          <button onClick={() => accountFeature('wifi')}><span><Icon name="wifi" /></span>Connect to Wi-Fi</button>
+          <button onClick={() => accountFeature('wifi')}><span><Icon name="wifi" /></span><b>Connect to <span className="mobile-nowrap">Wi-Fi</span></b></button>
           <button onClick={() => accountFeature('voucher')}><span><Icon name="voucher" /></span>Redeem voucher</button>
           <button onClick={() => accountFeature('access')}><span><Icon name="history" /></span>Check usage</button>
           <button onClick={() => choose('locations')}><span><Icon name="pin" /></span>Hotspot locations</button>
