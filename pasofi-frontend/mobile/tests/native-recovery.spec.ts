@@ -470,6 +470,26 @@ test('no second code is made while the earlier one could not be cancelled', asyn
   desk.refuseCancel = null; await getCode(page).click();
   await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
 });
+test('a phone that cannot save a new guest says so, and never blames the connection', async ({ page, appURL }) => {
+  const desk = cashDesk(); await nativeApp(page, desk.respond);
+  await page.addInitScript(() => {
+    const runtime = window as any, native = runtime.Capacitor.nativePromise; runtime.storageLocked = true;
+    runtime.Capacitor.nativePromise = async (plugin: string, method: string, input: Record<string, any>) => {
+      if (runtime.storageLocked && method === 'request' && input.path === '/api/session') {
+        if (input.method === 'POST') throw Object.assign(new Error('native'), { code: 'native_session_storage_unavailable' });
+        return { requestId: input.requestId, contentType: 'application/json', status: 401, data: { error: 'not_authenticated' } };
+      }
+      return native(plugin, method, input);
+    };
+  });
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+  await expect(page.getByText('We could not get your code. Do not pay yet. Unlock your phone, close and reopen PasoFi, then try again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Check your connection', { exact: false })).toHaveCount(0);
+  await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(0);
+  await page.evaluate(() => { (window as any).storageLocked = false; });
+  await getCode(page).click();
+  await expect(codeCard(page)).toContainText('$0.50'); expect(desk.codes).toHaveLength(1);
+});
 /** Holds back the next answer about a new code. The service has already dealt with the request. */
 function slowAnswers(desk: ReturnType<typeof cashDesk>) {
   let release!: (dropped?: boolean) => void;

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 @main
 struct CustomerApiPolicyTests {
@@ -28,6 +29,7 @@ struct CustomerApiPolicyTests {
         check(!accountReturnQueue.takePending(), "Cold-start account return is delivered only once")
 
         check(CustomerApiPolicy.origin(origin) == origin, "Public HTTPS origin accepted")
+        check(CustomerApiPolicy.privateStateAccess == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "Private state can be saved on a locked phone and stays on this device")
         let helpChat = try request("/api/help/chat", "POST", data: "{\"message\":\"Help with a pending payment\"}")
         let helpAvailability = try request("/api/help/chat/availability")
         check(helpChat.isPublicRead && !helpChat.changesIdentity && helpChat.timeout == 30, "AI Help is a public guest operation with a chat-only deadline")

@@ -109,6 +109,8 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
 }
 // The service refused the request itself, so no code exists that an agent could take money for.
 const codeUnanswered = 'We could not get your code. Do not pay yet. Check your connection and try again.';
+const codeNotSaved = 'We could not get your code. Do not pay yet. Unlock your phone, close and reopen PasoFi, then try again.';
+const codeProblem = (error: unknown) => !(error instanceof ApiError) || error.status < 500 ? null : error.code === 'native_session_storage_unavailable' ? codeNotSaved : codeUnanswered;
 const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error.status === 409 && ['site_or_bundle_unavailable', 'time_only_unavailable', 'time_only_site_unavailable'].includes(error.code)) || (error.status === 400 && error.code === 'cash_selection_required'));
 
 export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; authEntry?: ReactNode }) {
@@ -578,7 +580,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         setPairing(null); setPairingState(''); setReferencePending(true);
         await createReference(id, { bundleId: payload.bundleId }, revision);
       }
-    } catch (error) { if (isCurrent(revision)) showProblem(error instanceof ApiError && error.status >= 500 ? codeUnanswered : customerMessage(error, codeUnanswered)); }
+    } catch (error) { if (isCurrent(revision)) showProblem(codeProblem(error) ?? customerMessage(error, codeUnanswered)); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function cancelReference() {

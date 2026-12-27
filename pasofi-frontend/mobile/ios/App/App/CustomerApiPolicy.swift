@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 enum CustomerApiFailure: String, Error {
     case unavailable = "mobile_api_not_configured"
@@ -37,6 +38,10 @@ enum CustomerApiPolicy {
     static let uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     static let bodyLimit = 32 * 1024
     static let responseLimit = 2 * 1024 * 1024
+    /// The private state must stay readable and writable while the phone is locked:
+    /// iPhone Mirroring runs apps on a locked phone, and a phone can lock while an
+    /// answer is on its way. It never leaves this device or its backups.
+    static var privateStateAccess: CFString { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
     static func matches(_ value: String, _ pattern: String) -> Bool {
         value.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
     }

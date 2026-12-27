@@ -407,18 +407,23 @@ private enum CustomerKeychain {
     static func read(origin: String) throws -> CustomerSessionState {
         var request = query(origin)
         request[kSecReturnData as String] = true
+        request[kSecReturnAttributes as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return CustomerSessionState(origin: origin) }
-        guard status == errSecSuccess, let bytes = result as? Data, bytes.count <= 8192,
+        guard status == errSecSuccess, let item = result as? [String: Any], let bytes = item[kSecValueData as String] as? Data, bytes.count <= 8192,
               let state = try? JSONDecoder().decode(CustomerSessionState.self, from: bytes) else { throw CustomerApiFailure.storage }
         try state.validate(expectedOrigin: origin)
+        // Versions up to 1.0.4 (12) saved an item that a locked phone cannot change.
+        if item[kSecAttrAccessible as String] as? String != CustomerApiPolicy.privateStateAccess as String {
+            SecItemUpdate(query(origin) as CFDictionary, [kSecAttrAccessible as String: CustomerApiPolicy.privateStateAccess] as CFDictionary)
+        }
         return state
     }
     static func write(_ state: CustomerSessionState) throws {
         guard let bytes = try? JSONEncoder().encode(state), bytes.count <= 8192 else { throw CustomerApiFailure.storage }
-        let attributes: [String: Any] = [kSecValueData as String: bytes, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let attributes: [String: Any] = [kSecValueData as String: bytes, kSecAttrAccessible as String: CustomerApiPolicy.privateStateAccess]
         let status = SecItemUpdate(query(state.origin) as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             var item = query(state.origin)
