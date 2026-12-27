@@ -30,6 +30,8 @@ struct CustomerApiPolicyTests {
 
         check(CustomerApiPolicy.origin(origin) == origin, "Public HTTPS origin accepted")
         check(CustomerApiPolicy.privateStateAccess == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "Private state can be saved on a locked phone and stays on this device")
+        check(CustomerApiPolicy.storageFailure(errSecInteractionNotAllowed) == .storageLocked && CustomerApiFailure.storageLocked.rawValue == "native_session_storage_locked", "A locked phone is named as locked")
+        for status in [errSecNotAvailable, errSecMissingEntitlement, errSecDiskFull, errSecDuplicateItem, errSecAuthFailed] { check(CustomerApiPolicy.storageFailure(status) == .storage, "Any other storage fault never blames the lock") }
         let helpChat = try request("/api/help/chat", "POST", data: "{\"message\":\"Help with a pending payment\"}")
         let helpAvailability = try request("/api/help/chat/availability")
         check(helpChat.isPublicRead && !helpChat.changesIdentity && helpChat.timeout == 30, "AI Help is a public guest operation with a chat-only deadline")

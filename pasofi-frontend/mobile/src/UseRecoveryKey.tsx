@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api';
+import { storageFaultAdvice } from './business';
 import { guestHoldsPurchases } from './guest-purchases';
 import { announceSessionChange, clearSessionSecrets, currentSession, readCustomerSession } from './session';
 
@@ -53,6 +54,7 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
         : reason.status === 429 ? 'Too many tries. Wait a minute, then try again.'
         : reason.code === 'onesa_sign_in_required' ? 'This key cannot open the account. Open Account and sign in with your email and password.'
         : reason.status === 400 || reason.status === 401 ? 'The reference and key do not match. Check both and try again.'
+        : storageFaultAdvice(reason) ? `The account could not be saved on this phone. ${storageFaultAdvice(reason)}`
         : 'Your account could not be opened right now. Nothing was changed. Please try again.');
     } finally { if (mounted.current) setBusy(false); }
   }

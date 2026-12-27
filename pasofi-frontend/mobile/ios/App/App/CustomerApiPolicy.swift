@@ -6,6 +6,7 @@ enum CustomerApiFailure: String, Error {
     case request = "native_request_rejected"
     case response = "native_response_rejected"
     case storage = "native_session_storage_unavailable"
+    case storageLocked = "native_session_storage_locked"
     case changed = "session_changed"
     case logout = "logout_pending"
     case network = "request_failed"
@@ -38,10 +39,12 @@ enum CustomerApiPolicy {
     static let uuid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     static let bodyLimit = 32 * 1024
     static let responseLimit = 2 * 1024 * 1024
-    /// The private state must stay readable and writable while the phone is locked:
-    /// iPhone Mirroring runs apps on a locked phone, and a phone can lock while an
-    /// answer is on its way. It never leaves this device or its backups.
+    /// The private state must stay readable and writable while the phone is locked,
+    /// because a phone can lock while an answer is on its way. It never leaves this
+    /// device or its backups.
     static var privateStateAccess: CFString { kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
+    /// Only the phone's own answer that it is locked may lead to "unlock your phone".
+    static func storageFailure(_ status: OSStatus) -> CustomerApiFailure { status == errSecInteractionNotAllowed ? .storageLocked : .storage }
     static func matches(_ value: String, _ pattern: String) -> Bool {
         value.range(of: "\\A(?:" + pattern + ")\\z", options: .regularExpression) != nil
     }

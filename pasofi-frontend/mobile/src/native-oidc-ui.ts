@@ -2,6 +2,7 @@ import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { api, ApiError, mobileApiOrigin } from './api';
+import { storageFaultAdvice } from './business';
 import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
 import { guestHoldsPurchases } from './guest-purchases';
 import { leaveGuestKey } from './purchase-notes';
@@ -40,7 +41,7 @@ function markReturnHandled(value: string) {
   const state = returnState(value);
   try { if (state) localStorage.setItem(handledKey, state); } catch { /* This page still remembers it. */ }
 }
-export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing') => void, onWorking: (working: boolean) => void = () => {}) {
+export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing', advice?: string) => void, onWorking: (working: boolean) => void = () => {}) {
   const platform = nativePlatform();
   if (!platform) return () => {};
   let active = true,
@@ -97,7 +98,7 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
         const url = staffSignInUrl(mobileApiOrigin);
         if (url) await Browser.open({ url }).catch(() => {});
         onFailure('staff');
-      } else if (active) onFailure(error instanceof ApiError && error.code === 'guest_transfer_requires_review' ? 'existing' : undefined);
+      } else if (active) onFailure(error instanceof ApiError && error.code === 'guest_transfer_requires_review' ? 'existing' : undefined, storageFaultAdvice(error) ?? undefined);
     } finally {
       completing = false;
       onWorking(false);

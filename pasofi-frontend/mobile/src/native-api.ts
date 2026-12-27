@@ -131,7 +131,7 @@ export async function nativeApiResponse(origin: string, path: string, init: Requ
       if (settled) return;
       settled = true; cleanup();
       // Native failures use fixed codes, never URLs, response bodies or OS errors.
-      const allowed = new Set(['mobile_api_not_configured', 'native_request_rejected', 'native_response_rejected', 'native_session_storage_unavailable', 'session_changed', 'logout_pending', 'request_failed']);
+      const allowed = new Set(['mobile_api_not_configured', 'native_request_rejected', 'native_response_rejected', 'native_session_storage_unavailable', 'native_session_storage_locked', 'session_changed', 'logout_pending', 'request_failed']);
       reject(new NativeApiError(typeof error?.code === 'string' && allowed.has(error.code) ? error.code : 'request_failed'));
     });
   });

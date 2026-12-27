@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Capacitor
 import Foundation
+import os
 import Security
 import WebKit
 import UIKit
@@ -401,6 +402,12 @@ private final class CustomerHttpDelegate: NSObject, URLSessionDataDelegate, @unc
 
 private enum CustomerKeychain {
     private static let service = "com.onesa.pasofi.customer-api.v1"
+    private static let log = Logger(subsystem: "com.onesa.pasofi.customer-api", category: "storage")
+    /// The device log gets the step and the system's number only, never the item.
+    private static func failure(_ step: StaticString, _ status: OSStatus) -> CustomerApiFailure {
+        log.error("Private state \(step, privacy: .public) failed: \(status, privacy: .public)")
+        return CustomerApiPolicy.storageFailure(status)
+    }
     private static func query(_ origin: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: origin, kSecAttrSynchronizable as String: false]
     }
@@ -412,10 +419,11 @@ private enum CustomerKeychain {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return CustomerSessionState(origin: origin) }
-        guard status == errSecSuccess, let item = result as? [String: Any], let bytes = item[kSecValueData as String] as? Data, bytes.count <= 8192,
+        guard status == errSecSuccess else { throw failure("read", status) }
+        guard let item = result as? [String: Any], let bytes = item[kSecValueData as String] as? Data, bytes.count <= 8192,
               let state = try? JSONDecoder().decode(CustomerSessionState.self, from: bytes) else { throw CustomerApiFailure.storage }
         try state.validate(expectedOrigin: origin)
-        // Versions up to 1.0.4 (12) saved an item that a locked phone cannot change.
+        // Versions up to 1.0.4 (12) saved an item that a locked phone cannot open.
         if item[kSecAttrAccessible as String] as? String != CustomerApiPolicy.privateStateAccess as String {
             SecItemUpdate(query(origin) as CFDictionary, [kSecAttrAccessible as String: CustomerApiPolicy.privateStateAccess] as CFDictionary)
         }
@@ -428,8 +436,9 @@ private enum CustomerKeychain {
         if status == errSecItemNotFound {
             var item = query(state.origin)
             attributes.forEach { item[$0.key] = $0.value }
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CustomerApiFailure.storage }
-        } else if status != errSecSuccess { throw CustomerApiFailure.storage }
+            let added = SecItemAdd(item as CFDictionary, nil)
+            guard added == errSecSuccess else { throw failure("add", added) }
+        } else if status != errSecSuccess { throw failure("update", status) }
     }
 }
 

@@ -36,6 +36,12 @@ export type Staff = {
 };
 export const money = (minor: number, currency = 'USD') => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(minor / 100);
 export const localDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const storageAdvice: Record<string, string> = {
+  native_session_storage_unavailable: 'Close and reopen PasoFi, then try again.',
+  native_session_storage_locked: 'Unlock your phone, then try again.',
+};
+/** What helps when this phone could not save, or null when something else went wrong. Never blame the connection for it. */
+export const storageFaultAdvice = (error: unknown): string | null => error instanceof ApiError ? storageAdvice[error.code] ?? null : null;
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.', options: { readOnly?: boolean } = {}) {
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'session_changed') return 'Your account changed. Close My PasoFi and reopen it before continuing.';
@@ -56,7 +62,8 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
     logout_pending: 'Sign-out is waiting for confirmation. Reconnect, then close My PasoFi and reopen it to finish signing out.',
     session_retry_expired: 'That unfinished account setup has expired. Try again.',
-    native_session_storage_unavailable: 'PasoFi could not save on this phone. Unlock your phone, close and reopen PasoFi, then try again.',
+    native_session_storage_unavailable: `PasoFi could not save on this phone. ${storageAdvice.native_session_storage_unavailable}`,
+    native_session_storage_locked: `PasoFi could not save on this phone. ${storageAdvice.native_session_storage_locked}`,
     native_customer_disabled: 'Account access is paused for this app. Check the service connection again.',
     credential_contract_conflict: 'Your earlier hotspot sign-in was prepared before this update. Keep the original request and wait for its expiry before preparing another connection; do not start a second request.',
     no_usable_entitlement: 'Your account has no bundle eligible for a new hotspot session. Check the remaining data and validity of your bundles.',

@@ -2544,6 +2544,21 @@ const withClaim = (platform: string) => ({ accessToken: 'fixture-customer-token'
 const withoutClaim = (platform: string) => ({ accessToken: 'fixture-customer-token', platform });
 const purchaseReads = ['GET /api/customer/invoices?limit=100', 'GET /api/orders', 'GET /api/usage'];
 
+for (const [platform, code, advice] of [['ios', 'native_session_storage_locked', 'Unlock your phone, then try again.'], ['android', 'native_session_storage_unavailable', 'Close and reopen PasoFi, then try again.']] as const) {
+  test(`${platform} sign-in that this phone could not save says so`, async ({ page, configuredBaseURL }) => {
+    const app = await guestApp(page, configuredBaseURL, { platform });
+    await page.evaluate(code => {
+      const runtime = window as any, native = runtime.Capacitor.nativePromise;
+      runtime.Capacitor.nativePromise = async (plugin: string, method: string, input: Record<string, any>) => {
+        if (method === 'request' && input.path === '/api/onesa/native-session') throw Object.assign(new Error('native'), { code });
+        return native(plugin, method, input);
+      };
+    }, code);
+    await app.entry.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByText(`Sign-in could not be saved on this phone. ${advice}`, { exact: true })).toBeVisible();
+    await expect(page.getByText('Sign-in could not finish.', { exact: false })).toHaveCount(0);
+  });
+}
 for (const [choice, role, hint] of [['Sign in', 'button', null], ['Sign up', 'link', 'signup'], ['Forgot password?', 'button', null]] as const) {
   test(`a guest who chooses ${choice} goes straight to the sign-in page and keeps what they bought`, async ({ page, configuredBaseURL }) => {
     let finish!: () => void;

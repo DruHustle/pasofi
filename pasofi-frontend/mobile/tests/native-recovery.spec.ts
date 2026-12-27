@@ -470,26 +470,47 @@ test('no second code is made while the earlier one could not be cancelled', asyn
   desk.refuseCancel = null; await getCode(page).click();
   await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
 });
-test('a phone that cannot save a new guest says so, and never blames the connection', async ({ page, appURL }) => {
-  const desk = cashDesk(); await nativeApp(page, desk.respond);
-  await page.addInitScript(() => {
-    const runtime = window as any, native = runtime.Capacitor.nativePromise; runtime.storageLocked = true;
-    runtime.Capacitor.nativePromise = async (plugin: string, method: string, input: Record<string, any>) => {
-      if (runtime.storageLocked && method === 'request' && input.path === '/api/session') {
-        if (input.method === 'POST') throw Object.assign(new Error('native'), { code: 'native_session_storage_unavailable' });
-        return { requestId: input.requestId, contentType: 'application/json', status: 401, data: { error: 'not_authenticated' } };
-      }
-      return native(plugin, method, input);
+/** This phone cannot save: the native app refuses the request before, or its answer after, the service saw it. */
+async function phoneCannotSave(page: Page, code: string, method: string, path: string) {
+  await page.addInitScript(({ code, method, path }) => {
+    const runtime = window as any, native = runtime.Capacitor.nativePromise; runtime.cannotSave = true;
+    runtime.Capacitor.nativePromise = async (plugin: string, name: string, input: Record<string, any>) => {
+      if (runtime.cannotSave && name === 'request' && input.path === path && input.method === method) throw Object.assign(new Error('native'), { code });
+      return native(plugin, name, input);
     };
+  }, { code, method, path });
+}
+for (const [code, advice] of [['native_session_storage_unavailable', 'Close and reopen PasoFi, then try again.'], ['native_session_storage_locked', 'Unlock your phone, then try again.']] as const) {
+  test(`a phone that cannot save a new guest says so and never blames the connection (${code})`, async ({ page, appURL }) => {
+    const desk = cashDesk(); let guest = false;
+    await nativeApp(page, request => {
+      if (request.path === '/api/session' && request.method === 'POST') guest = true;
+      return request.path === '/api/session' && !guest ? reply({ error: 'not_authenticated' }, 401) : desk.respond(request);
+    });
+    await phoneCannotSave(page, code, 'POST', '/api/session');
+    await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+    await expect(page.getByText(`We could not get your code. Do not pay yet. ${advice}`, { exact: true })).toBeVisible();
+    await expect(page.getByText('Check your connection', { exact: false })).toHaveCount(0);
+    await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(0);
+    // The fault passed. The same screen works again without restarting the app.
+    await page.evaluate(() => { (window as any).cannotSave = false; });
+    await getCode(page).click();
+    await expect(codeCard(page)).toContainText('$0.50'); expect(desk.codes).toHaveLength(1);
   });
-  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
-  await expect(page.getByText('We could not get your code. Do not pay yet. Unlock your phone, close and reopen PasoFi, then try again.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Check your connection', { exact: false })).toHaveCount(0);
-  await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(0);
-  await page.evaluate(() => { (window as any).storageLocked = false; });
-  await getCode(page).click();
-  await expect(codeCard(page)).toContainText('$0.50'); expect(desk.codes).toHaveLength(1);
-});
+  test(`a recovery key that could not be saved on this phone never says nothing was changed (${code})`, async ({ page, appURL }) => {
+    await nativeApp(page, ({ path }) => path === '/api/session' || /^\/api\/(usage|access|orders)/.test(path) ? reply({ error: 'not_authenticated' }, 401) : null);
+    await phoneCannotSave(page, code, 'POST', '/api/recovery');
+    await page.goto(appURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await page.getByRole('searchbox').fill('recovery key');
+    await page.getByText('I cannot use my email or password any more. How do I get back into my account?', { exact: true }).click();
+    await page.getByRole('button', { name: 'Use a recovery key', exact: true }).click();
+    await page.getByLabel('Account reference').fill('synthetic-ref1');
+    await page.getByLabel('Recovery key', { exact: true }).fill('a'.repeat(43));
+    await page.getByRole('button', { name: 'Open my account', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText(`The account could not be saved on this phone. ${advice}`);
+  });
+}
 /** Holds back the next answer about a new code. The service has already dealt with the request. */
 function slowAnswers(desk: ReturnType<typeof cashDesk>) {
   let release!: (dropped?: boolean) => void;
