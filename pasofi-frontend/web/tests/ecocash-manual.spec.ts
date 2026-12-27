@@ -120,7 +120,7 @@ test('a customer who closed the page finds the order again and can enter the cod
 
 test('an old order without a code is not offered again, and cancelling explains what to do', async ({ page }) => {
   await customer(page, { existing: true, ageHours: 30 }); await page.goto('/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Paid with EcoCash\?/ })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' }); await customer(page); await page.goto('about:blank'); await pay(page);
   await expect(page.getByText('Cancel only if you have not sent the money.', { exact: false })).toBeVisible();
@@ -140,7 +140,7 @@ test('a paused EcoCash account asks for no money but still accepts a code', asyn
 
 test('nothing about sending EcoCash appears while it is switched off', async ({ page }) => {
   await customer(page, { existing: true, overrides: { ecocashManual: false, ecocashManualReview: false } }); await page.goto('/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByText('Paid with EcoCash?')).toHaveCount(0);
 });
 

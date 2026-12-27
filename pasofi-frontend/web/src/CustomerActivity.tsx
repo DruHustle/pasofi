@@ -44,7 +44,7 @@ function validActivity(value: unknown, offset: number): value is Activity {
 }
 
 /**
- * Recorded connections, shown under Usage. With `gate`, the Purchases screen uses the
+ * Recorded usage by date, shown under Usage to signed-in customers. With `gate`, the Purchases screen uses the
  * same check only to decide whether this session may see the account's history.
  */
 export default function CustomerActivity({ gate = false, connection = null, owner, verify, invalid, children, onUpgradeRequired }: { gate?: boolean; connection?: string | null; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
@@ -85,7 +85,7 @@ export default function CustomerActivity({ gate = false, connection = null, owne
     if (owner) void load();
     return () => { ++sequence.current; controller.current?.abort(); };
   }, [owner]);
-  // The live balance shares this screen, so a new connection or a disconnect reads the record again.
+  // The live balance shares this screen, so usage that starts or ends reads the record again.
   const known = useRef<{ owner: string | null; connection: string } | null>(null);
   useEffect(() => {
     if (connection === null) return;
@@ -93,7 +93,8 @@ export default function CustomerActivity({ gate = false, connection = null, owne
     known.current = { owner, connection };
   }, [owner, connection]);
   const visible = activity?.customerId === owner ? activity : null;
-  const sessions = visible?.scope === 'account' ? visible.sessions : visible?.session ? [visible.session] : [];
+  // An attempt that never moved data is not usage.
+  const sessions = visible?.scope === 'account' ? visible.sessions.filter(session => session.chargedBytes !== '0') : [];
   if (gate) return <>
     {owner && (upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p>
       : loading ? <p role="status">Loading your purchases…</p>
@@ -101,26 +102,22 @@ export default function CustomerActivity({ gate = false, connection = null, owne
       : visible?.scope === 'session' && <p className="notice" role="status">Your bundles are under Usage. Sign in to see your purchases and receipts here.</p>)}
     {visible?.scope === 'account' && children}
   </>;
-  // Signed out there is no activity to show; the page offers sign-in instead of an empty card.
+  // Without an account the balance above already says it all.
+  if (!owner || visible?.scope === 'session') return null;
   return <>
-    {owner && <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
-      <div className="customer-activity-heading"><h3 id="activity-heading">{visible?.scope === 'account' ? 'Your connections' : 'Current session usage'}</h3>
-        {owner && <button className="text-button" type="button" disabled={loading || upgradeRequired} onClick={() => void load()}>Refresh activity</button>}
+    <section className="workspace-card customer-activity" aria-labelledby="activity-heading" aria-busy={loading}>
+      <div className="customer-activity-heading"><h3 id="activity-heading">Usage history</h3>
+        <button className="text-button" type="button" disabled={loading || upgradeRequired} onClick={() => void load()}>Refresh history</button>
       </div>
-      {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Checking authorized activity…</p> : failed ? <div className="notice" role="status"><p>Your connections could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Retry activity</button></div> : !owner ? <p>No current session activity.</p> : visible && <>
-        {visible.scope === 'account' ? <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Used in total</span></p>
-          : <p>Without signing in, activity shows only the current authorized hotspot session.</p>}
+      {upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p> : loading ? <p role="status">Loading your usage history…</p> : failed ? <div className="notice" role="status"><p>Your usage history could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Try again</button></div> : visible && <>
+        <p className="customer-activity-total"><strong>{dataAmount(visible.lifetimeAccountedBytes)}</strong><span>Used in total</span></p>
         {sessions.length ? <ul className="customer-activity-list">{sessions.map(session => <li key={session.grantId}>
-          <div><strong>{session.siteName || 'PasoFi hotspot'}</strong><span>{session.connected ? 'Connected at last check' : session.state === 'closed' ? 'Ended' : session.state === 'pending' ? 'Connection pending' : session.state === 'uncertain' ? 'Needs review' : 'Recorded session'}</span></div>
-          <p><strong>{dataAmount(session.chargedBytes)}</strong> used {visible.scope === 'session' ? 'this session' : 'in this session'}</p>
-          {session.allowanceType === 'time_only' && <small>Unlimited data · measured usage shown above</small>}
-          <small>Started {localDate(session.issuedAt)}{session.closedAt ? ` · Ended ${localDate(session.closedAt)}` : ''}</small>
-          {session.lastAccountingAt && <small>Last router report {localDate(session.lastAccountingAt)}</small>}
-        </li>)}</ul> : <p className="customer-activity-empty">{visible.scope === 'account' ? 'No connection activity yet.' : visible.availability === 'none' ? 'No current hotspot session.' : 'Current session usage could not be verified.'}</p>}
-        <small className="customer-activity-checked">Checked {localDate(visible.asOf)}</small>
-        {visible.scope === 'account' && visible.hasMore && <button type="button" className="secondary" onClick={() => void load(visible.nextOffset!)}>Show earlier connections</button>}
+          <div><strong>{dataAmount(session.chargedBytes)}</strong><span>{localDate(session.issuedAt)}</span></div>
+          <small>{session.siteName || 'PasoFi'}{session.allowanceType === 'time_only' ? ' · Unlimited data' : ''}</small>
+        </li>)}</ul> : !visible.hasMore && <p className="customer-activity-empty">No usage yet.</p>}
+        {visible.hasMore && <button type="button" className="secondary" onClick={() => void load(visible.nextOffset!)}>Show earlier usage</button>}
       </>}
-    </section>}
+    </section>
     {visible?.scope === 'account' && children}
   </>;
 }

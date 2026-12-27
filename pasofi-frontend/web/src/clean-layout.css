@@ -77,9 +77,6 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .customer-browse-link svg{width:16px;height:16px}
 
 /* Signed-in shortcuts under the live usage card. */
-.pf-app .customer-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
-.pf-app .customer-shortcuts button{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 16px}
-.pf-app .customer-shortcuts svg{width:18px;height:18px}
 
 /* Home preview: swipe through bundles on phones instead of a long list. */
 .pf-catalogue--preview .pf-section-heading{align-items:baseline}

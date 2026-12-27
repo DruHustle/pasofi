@@ -190,7 +190,7 @@ test('a submitted payment confirms by itself and leads straight to connecting',a
  await expect(page.getByText('Ready to connect',{exact:true})).toBeVisible({timeout:15_000});
  await expect(page.getByRole('combobox',{name:'Bundle',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'View my bundle',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Your internet',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Your usage',exact:true})).toBeVisible();
  expect(f.checkoutKeys).toHaveLength(1);
 });
 

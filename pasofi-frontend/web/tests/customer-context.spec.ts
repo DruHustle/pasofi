@@ -26,7 +26,7 @@ async function fixture(page: Page, handle?: (route: Route, path: string) => Prom
   return requests;
 }
 
-test('member Activity pages authorized connection history and removes account data if scope becomes guest', async ({ page }) => {
+test('a member sees usage by date and place, and the page removes account data if scope becomes guest', async ({ page }) => {
   let guest = false;
   const requests = await fixture(page, async (route, path) => {
     if (path !== '/api/usage') return false;
@@ -38,17 +38,17 @@ test('member Activity pages authorized connection history and removes account da
   });
   await page.goto('/#history');
   await expect(page.getByRole('heading', { name: 'No bundle activity yet.', exact: true })).toBeVisible();
-  // Purchases and Usage each hold their own part: connections are read once, under Usage.
+  // Purchases and Usage each hold their own part: past usage is read once, under Usage.
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
   await expect(page.getByText('3.000 GB', { exact: true })).toBeVisible();
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show earlier connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Show earlier usage', exact: true }).click();
   await expect(page.locator('.customer-activity-list > li')).toHaveCount(2);
   await expect(page.getByText('Earlier owned hotspot', { exact: true })).toBeVisible();
-  guest = true; await page.getByRole('button', { name: 'Refresh activity', exact: true }).click();
-  await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
+  guest = true; await page.getByRole('button', { name: 'Refresh history', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
@@ -77,7 +77,7 @@ test('a late router report keeps the connection list, and a new session reads it
   });
   await page.goto('/#history');
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
-  await page.getByRole('button', { name: 'Show earlier connections', exact: true }).click();
+  await page.getByRole('button', { name: 'Show earlier usage', exact: true }).click();
   await expect(page.locator('.customer-activity-list > li')).toHaveCount(2);
   const read = records, seen = balances; connected = false;
   await expect.poll(() => balances, { timeout: 20_000 }).toBeGreaterThan(seen + 1);
@@ -266,7 +266,7 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
   await expect(page.getByText('Want it saved to your account?', { exact: true })).toHaveCount(guest ? 1 : 0);
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/#usage$/);
   // A guest session may renew itself; nothing else is written.
   expect(requests.filter(request => request.method !== 'GET' && request.path !== '/api/session')).toEqual([]);

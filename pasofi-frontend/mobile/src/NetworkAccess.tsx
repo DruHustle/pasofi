@@ -28,7 +28,6 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // the earlier connection's confirmed end; the ledger still decides when that is.
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
-export type SuggestedHotspot = { nasId: string; siteName: string };
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
 // have; the network service authorizes the connection itself.
@@ -44,7 +43,17 @@ function movedSince(request: NetworkRequest, sites: NetworkPoint[]) {
 }
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 const movingMessage = 'Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.';
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, onHotspotSuggested, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; onHotspotSuggested?: (site: SuggestedHotspot | null) => void; autoSubmit?: boolean }) {
+// A connection the router has confirmed is the best record of where this phone is,
+// unless the phone joined another hotspot after that connection was made.
+export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean) {
+  const session = usage?.session, online = fresh && session?.connected === true && session.state === 'active';
+  useEffect(() => {
+    if (!online || !session?.nasId) return;
+    const hint = readHotspotHint();
+    if (!hint || hint.nas === session.nasId.toLowerCase() || !(Date.parse(session.issuedAt) <= hint.at)) rememberHotspot(session.nasId);
+  }, [online, session?.nasId, session?.issuedAt]);
+}
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; autoSubmit?: boolean }) {
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
@@ -201,17 +210,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   // Retrying repeats the prepared request, so it must keep that request's hotspot.
   useEffect(() => { if (retryPending && request.current) setNasId(request.current.nasId); }, [retryPending]);
   const connected = fresh && session?.connected === true && session.state === 'active';
-  // A connection the router has confirmed is the best record of where this phone is,
-  // unless the phone joined another hotspot after that connection was made.
-  useEffect(() => {
-    if (!connected || !session?.nasId) return;
-    const hint = readHotspotHint();
-    if (!hint || hint.nas === session.nasId.toLowerCase() || !(Date.parse(session.issuedAt) <= hint.at)) rememberHotspot(session.nasId);
-  }, [connected, session?.nasId, session?.issuedAt]);
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage || value === movingMessage ? '' : value); }, [fresh, session, message]);
-  const suggested = sites.find(site => site.nasId === hintedNas);
-  useEffect(() => { onHotspotSuggested?.(suggested ? { nasId: suggested.nasId, siteName: suggested.siteName } : null); }, [suggested?.nasId, suggested?.siteName]);
   const active = automatic?.customerId === customerId ? automatic : null;
   const canMove = capabilities.networkAccess && fresh && !!session && !session.disconnectRequested && !retryPending && !usage?.hold.active && !noDataRemaining && !active && !credentials;
   function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; setMessage('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.'); }
@@ -264,6 +264,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }, [credentials, canShowCredentials]);
   return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
+    {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
+    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p>}
     {!session && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && <p className="customer-connection-guide">Join the PasoFi Wi-Fi on this phone first, then choose the same place below.</p>}
     {session && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}

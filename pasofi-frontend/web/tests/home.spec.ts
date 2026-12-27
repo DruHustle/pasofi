@@ -176,7 +176,7 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
   });
   await page.setViewportSize({ width, height });
   await page.goto('/');
-  await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
+  await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Redeem voucher', 'Check usage', 'Hotspot locations']);
   await expect(page.getByRole('heading', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   expect(tileRequests).toBe(0);
@@ -437,7 +437,7 @@ test('signed-out Help offers the shared WhatsApp chat without submitting custome
 test('Home account shortcuts and connection guidance preserve guest privacy and the compact hotspot welcome', async ({ page }) => {
   const state = await fixture(page); await page.goto('/');
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
   // A signed-out visitor gets the plain account entries, and nothing about recovery.
   const account = page.getByRole('main');
@@ -486,8 +486,8 @@ test('Home stays visible for signed-in customers and usage has its own route', a
   await expect(page).toHaveTitle(homeTitle);
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page).toHaveURL(/#usage$/);
-  await expect(page).toHaveTitle('Your data · PasoFi');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page).toHaveTitle('Your usage · PasoFi');
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect.poll(() => sessionReads).toBeGreaterThan(0);
   await page.goBack();
   await expect(hero).toBeVisible();

@@ -105,8 +105,10 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }]);
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
-  await expect(page).toHaveURL(/\/#usage$/);
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/#wifi$/);
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await page.goto('/#usage');
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
   // Still the same guest: nothing was signed in, ended or given up.
@@ -176,7 +178,8 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   await proceed(page).click();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
-  await redeemed(page);
+  await expect(page).toHaveURL(/\/#wifi$/);
+  await page.goto('/#usage'); await redeemed(page);
   await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
   expect(calls.starts.slice(1)).toEqual([{ returnTo: '/#account', claimGuest: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }, { code: 'fixture', state: '2'.repeat(43) }]);
@@ -198,6 +201,8 @@ test('a sign-in started while the session cannot be checked still asks before an
   expect(await storedNote(page)).toBeNull();
   calls.sessionFails = false;
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
+  await expect(page).toHaveURL(/\/#wifi$/);
+  await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   expect(calls.signedIn).toBe(false);
   expect(calls.mutations).toEqual([]);

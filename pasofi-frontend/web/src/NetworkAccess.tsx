@@ -27,7 +27,6 @@ type Credential = { username: string; password: string; expiresAt: string; login
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
-export type SuggestedHotspot = { nasId: string; siteName: string };
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
 // have; the network service authorizes the connection itself.
@@ -35,7 +34,16 @@ function hintedPoint(sites: NetworkPoint[]) {
   const hint = readHotspotHint();
   return hint ? sites.find(site => site.nasId.toLowerCase() === hint.nas) : undefined;
 }
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, onHotspotSuggested, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; onHotspotSuggested?: (site: SuggestedHotspot | null) => void; autoSubmit?: boolean }) {
+// A connection the router has confirmed is the best record of where this phone is,
+// unless the phone has just opened a link from another router.
+export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean) {
+  const session = usage?.session, nasId = fresh && session?.connected === true && session.state === 'active' ? session.nasId : null;
+  useEffect(() => {
+    const linked = linkedHotspot();
+    if (nasId && (!linked || linked === nasId.toLowerCase())) rememberHotspot(nasId);
+  }, [nasId]);
+}
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; autoSubmit?: boolean }) {
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
@@ -180,16 +188,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;
   const connected = fresh && session?.connected === true && session.state === 'active';
-  // A connection the router has confirmed is the best record of where this phone is,
-  // unless the phone has just opened a link from another router.
-  useEffect(() => {
-    const linked = linkedHotspot();
-    if (connected && session?.nasId && (!linked || linked === session.nasId.toLowerCase())) rememberHotspot(session.nasId);
-  }, [connected, session?.nasId]);
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
-  const suggested = sites.find(site => site.nasId === hintedNas);
-  useEffect(() => { onHotspotSuggested?.(suggested ? { nasId: suggested.nasId, siteName: suggested.siteName } : null); }, [suggested?.nasId, suggested?.siteName]);
   const active = automatic?.customerId === customerId ? automatic : null;
   const canMove = capabilities.networkAccess && fresh && !!session && !session.disconnectRequested && !retryPending && !usage?.hold.active && !noDataRemaining && !active && !credentials;
   function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; setMessage('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.'); }
@@ -241,6 +241,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }, [credentials, canShowCredentials]);
   return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
+    {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
+    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p>}
     {!session && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && <p className="customer-connection-guide">Join the PasoFi Wi-Fi on this phone first, then choose the same place below.</p>}
     {session && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}

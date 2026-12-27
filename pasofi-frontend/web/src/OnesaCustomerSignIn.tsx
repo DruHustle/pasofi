@@ -15,8 +15,8 @@ import './onesa-customer-sign-in.css';
 // availability is checked. Other callers keep rendering nothing until it is known.
 // A new account always gets what a guest bought here; nobody has to choose it.
 // `otherwise` is shown in its place on the Wi-Fi portal when nobody can sign in there.
-// `keep` is the reminder after a purchase: it appears only when it can be acted on.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep = false, guest = false, reserve = false, account: accountScreen = false, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: boolean; guest?: boolean; reserve?: boolean; account?: boolean; otherwise?: ReactNode }) {
+// `keep` is the reminder after a purchase, with the screen to come back to: it appears only when it can be acted on.
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
@@ -57,10 +57,10 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   }
 
   if (account === 'member' && !retryAccount) return null;
-  // The reminder leads back to the balance, where the bundle is, from whichever screen it was on.
+  // The reminder leads back to the bundle, ready to connect, from whichever screen it was on.
   if (keep) return available !== true ? null : <aside className="notice customer-recovery-reminder">
     <strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong>
-    <button type="button" className="secondary" disabled={!!busy} onClick={() => signIn(signupAvailable, '/#usage')}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
+    <button type="button" className="secondary" disabled={!!busy} onClick={() => signIn(signupAvailable, keep)}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
     {error && <p role="alert">{error}</p>}
   </aside>;
   // Keep the entry in place while availability is checked: rendering nothing and

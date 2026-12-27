@@ -256,7 +256,7 @@
       } else if (data.error === 'session_already_exists') {
         failure('You are already signed in', 'Return to PasoFi to continue. To use another account, sign out first.');
       } else if (data.error === 'guest_transfer_requires_review') {
-        link(hotspot ? '/connect#usage' : '/#usage', 'Back to my purchase');
+        link(hotspot ? '/connect#wifi' : '/#wifi', 'Back to my purchase');
         failure('You already have a PasoFi account', 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
         offerExistingAccount();
       } else if (customer && data.error === 'account_closed') {
