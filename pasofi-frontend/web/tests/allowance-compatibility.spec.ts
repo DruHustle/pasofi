@@ -50,7 +50,8 @@ test('a qualified timed allowance enables the existing connection flow without a
   await expect(page.getByTestId('usage-remaining')).toHaveText('Unlimited data ready');
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
-  await expect(page.getByText('Time continues while disconnected.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Once started, time keeps running while you are offline.', { exact: false })).toBeVisible();
+  await page.goto('/#wifi');
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(connect).toBeEnabled(); await connect.click();
   await expect(page.getByText('Your earlier hotspot sign-in was prepared before this update.', { exact: false })).toBeVisible();
@@ -79,7 +80,7 @@ test('mixed account balances label fixed GB separately from queued unlimited tim
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveAttribute('aria-valuetext', '1.000 GB used of 5.000 GB (20%)');
   await expect(page.locator(`[data-entitlement-id="${timedId}"]`)).toContainText('Unlimited data');
   await expect(page.locator(`[data-entitlement-id="${timedId}"] .customer-bundle-row strong`)).not.toContainText('0 GB');
-  await expect(page.getByText('An earlier eligible bundle is used first;', { exact: false })).toBeVisible();
+  await expect(page.getByText('An earlier bundle is used first.', { exact: false })).toBeVisible();
 });
 
 test('legacy upgrade refusal stops polling but preserves verified disconnect, invoices and account tools', async ({ page }) => {

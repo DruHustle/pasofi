@@ -171,7 +171,7 @@ test('a waiting sign-in can use the same return again after a failed service che
   await page.addInitScript(() => sessionStorage.setItem('pasofi-native-oidc-v1', JSON.stringify({ state: 'fixture-state', created: Date.now(), destination: 'access' })));
   const checks = () => sent(requests, 'GET', '/api/onesa/availability').length;
   await page.goto(appURL);
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect.poll(checks).toBeGreaterThan(0);
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => localStorage.getItem('pasofi-native-return-handled'))).toBeNull();
@@ -776,8 +776,8 @@ async function hotspots(page: Page, appURL: string, { joinedMinutesAgo, startedM
   return requests;
 }
 const openWifi = async (page: Page) => {
-  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
 };
 const hint = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas);
 test('moving Wi-Fi to this phone uses the hotspot it is at, not the earlier connection’s', async ({ page, appURL }) => {
@@ -1059,12 +1059,14 @@ test('a guest whose session has ended can redeem a voucher on the same screen an
   });
   await page.goto(appURL); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   const accountNavigation = page.getByRole('navigation', { name: 'Account navigation' });
-  await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('live-usage')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(0);
   await accountNavigation.getByRole('button', { name: 'Account', exact: true }).click();
   const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
   await expect(signIn).toBeVisible();
   owner = null; await page.evaluate(() => (window as any).pressBack({ canGoBack: true }));
-  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: /^Redeem/ }).last().click();
   await expect.poll(() => owner).toBe(next);
@@ -1096,7 +1098,7 @@ for (const [who, guest] of [['a member is never', false], ['a guest is still', t
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   // The account was asked for once more after the voucher, without an answer.
   await expect.poll(() => requests.slice(requests.findIndex(request => request.path === '/api/vouchers/redeem')).filter(request => request.path === '/api/session').length).toBeGreaterThan(0);
-  await expect(page.getByTestId('live-usage')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
   const reminder = page.getByText('Keep your bundle on any device.', { exact: true });
   await expect(reminder).toHaveCount(guest ? 1 : 0);
   // The same on the other screens of the account.
@@ -1105,16 +1107,16 @@ for (const [who, guest] of [['a member is never', false], ['a guest is still', t
   await expect(reminder).toHaveCount(guest ? 1 : 0);
 });
 
-test('the usage record is read again when the connection on the same screen changes', async ({ page, appURL }) => {
+test('the usage history is read again when a new connection starts to count', async ({ page, appURL }) => {
   let connected = false;
   const session = { grantId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Garden hotspot', state: 'active', issuedAt: new Date().toISOString(), closedAt: null, lastAccountingAt: new Date().toISOString(), chargedBytes: '1000000', connected: true };
-  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true })
-    : path.startsWith('/api/usage?view=activity') ? reply({ customerId, asOf: new Date().toISOString(), scope: 'session', availability: connected ? 'current' : 'none', session: connected ? session : null })
+  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: false, email: 'customer@example.test' })
+    : path.startsWith('/api/usage?view=activity') ? reply({ customerId, asOf: new Date().toISOString(), scope: 'account', lifetimeAccountedBytes: connected ? '1000000' : '0', sessions: connected ? [session] : [], hasMore: false, nextOffset: null })
     : path.startsWith('/api/usage') && connected ? reply({ ...usageSnapshot('1000000000'), connectivity: 'recent_accounting', session: { grantId: session.grantId, entitlementId: usageEntitlementId, siteId: session.siteId, state: 'active', issuedAt: session.issuedAt,
       deadline: inFuture(3600_000), lastAccountingAt: session.lastAccountingAt, reservedBytes: '1000000', chargedBytes: '1000000', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false, connected: true } }) : null);
   await page.goto(appURL); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
-  await expect(page.getByText('No current hotspot session.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No usage yet.', { exact: true })).toBeVisible();
   connected = true;
   await expect(page.getByText('Garden hotspot', { exact: true })).toBeVisible({ timeout: 12_000 });
-  await expect(page.getByText('No current hotspot session.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('No usage yet.', { exact: true })).toHaveCount(0);
 });

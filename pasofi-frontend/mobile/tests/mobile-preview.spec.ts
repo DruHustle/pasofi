@@ -112,7 +112,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.goto('/');
     await expect(page.getByText('Offline preview')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
+    await expect(page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Redeem voucher', 'Check usage', 'Hotspot locations']);
     await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
     await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
     const hero = page.locator('.mobile-hero-art img');

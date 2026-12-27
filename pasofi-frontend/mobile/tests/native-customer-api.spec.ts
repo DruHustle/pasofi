@@ -736,7 +736,7 @@ for (const viewport of [{ width: 320, height: 700 }, { width: 390, height: 844 }
     await stableHeader();
     await header.getByRole('button', { name: 'PasoFi home', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-    for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your internet'], ['Usage in History', 'Your internet']]) {
+    for (const [action, heading] of [['Redeem voucher', 'Redeem a voucher'], ['Check usage', 'Your usage'], ['Usage in History', 'Your usage']]) {
       if (action === 'Usage in History') {
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
         await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
@@ -917,7 +917,7 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], 
   });
   await page.goto(configuredBaseURL);
   const quickActions = page.getByRole('region', { name: 'Quick actions', exact: true });
-  await expect(quickActions.getByRole('button')).toHaveText(['Redeem voucher', 'Hotspot locations', 'Check usage', 'Get help']);
+  await expect(quickActions.getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Redeem voucher', 'Check usage', 'Hotspot locations']);
   await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
   expect(tileRequests).toBe(0);
@@ -1299,7 +1299,7 @@ test('guest Help opens the shared WhatsApp chat and handles native failures with
       }
     };
   });
-  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeFocused();
   const chat = page.getByRole('link', { name: 'Chat on WhatsApp', exact: true });
   await expect(chat).toHaveAttribute('href', 'https://wa.me/263715092221');
@@ -1325,7 +1325,7 @@ test('guest Help opens the shared WhatsApp chat and handles native failures with
   rejectChat!(Error('Delayed native browser failure after leaving Help'));
   await expect(page.locator('body')).toHaveAttribute('data-help-chat-settled', '3');
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeFocused();
-  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await expect(chat).toBeVisible();
   await expect(page.getByText('WhatsApp could not be opened. Please try again.', { exact: true })).toHaveCount(0);
   expect(opened).toEqual(Array(3).fill('https://wa.me/263715092221'));
@@ -1413,7 +1413,7 @@ test('late payment methods from a previous bundle cannot enable the current empt
 });
 
 for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as const) {
-  test(`native guest Activity shows only the current authorized session: ${availability}`, async ({ page, configuredBaseURL }) => {
+  test(`a native guest sees the balance under Usage and no usage history: ${availability}`, async ({ page, configuredBaseURL }) => {
     const requests: NativeRequest[] = [];
     await nativeBridge(page, request => {
       requests.push(request);
@@ -1432,9 +1432,9 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     // Purchases asks only whether this session may see them. The balance is read under Usage.
     expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
     await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
-    await expect(page.getByText('Guest activity shows only the current authorized hotspot session.', { exact: true })).toBeVisible();
-    if (availability === 'current') await expect(page.getByText('0.250 GB', { exact: true })).toBeVisible();
-    else await expect(page.getByText(availability === 'none' ? 'No current hotspot session.' : 'Current session usage could not be verified.', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('live-usage')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(0);
+    await expect(page.getByText('Synthetic current hotspot', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
     await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
@@ -2313,7 +2313,6 @@ for (const platform of ['ios', 'android'] as const) {
     await page.goto(configuredBaseURL);
     await page.getByRole('button', { name: 'Check usage', exact: true }).click();
     await expect(page.getByTestId('usage-remaining')).toHaveText('Unlimited data');
-    await expect(page.getByTestId('usage-connection-status')).toHaveText('Connected');
     await expect(page.getByText('0.250 GB recorded usage · no data cap', { exact: true })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
     refuse = true; await page.clock.runFor(5_000);
@@ -2637,23 +2636,23 @@ for (const platform of ['ios', 'android'] as const) for (const [held, holds] of 
 }
 
 for (const [held, holds, screen] of [
-  ['a bundle that has not started', { usage: () => usageSnapshot('0', { queuedBytes: '5000000000' }) }, 'Your internet'],
-  ['one byte left in a bundle', { usage: () => usageSnapshot('4999999999') }, 'Your internet'],
-  ['an unlimited bundle in use', { usage: () => timedUsage({ active: [{ ...timedBundle, activatedAt: daysFromNow(-0.9), expiresAt: daysFromNow(0.1) }], queued: [] }) }, 'Your internet'],
-  ['an unlimited bundle that has not started', { usage: () => timedUsage({ active: [], queued: [{ ...timedBundle, activatedAt: null, expiresAt: null }] }) }, 'Your internet'],
-  ['a paid voucher that is not redeemed', { invoices: [paidInvoice(otherId('6')), { ...paidInvoice(otherId('5')), pairingId: otherId('4') }] }, 'Your internet'],
+  ['a bundle that has not started', { usage: () => usageSnapshot('0', { queuedBytes: '5000000000' }) }, 'Your usage'],
+  ['one byte left in a bundle', { usage: () => usageSnapshot('4999999999') }, 'Your usage'],
+  ['an unlimited bundle in use', { usage: () => timedUsage({ active: [{ ...timedBundle, activatedAt: daysFromNow(-0.9), expiresAt: daysFromNow(0.1) }], queued: [] }) }, 'Your usage'],
+  ['an unlimited bundle that has not started', { usage: () => timedUsage({ active: [], queued: [{ ...timedBundle, activatedAt: null, expiresAt: null }] }) }, 'Your usage'],
+  ['a paid voucher that is not redeemed', { invoices: [paidInvoice(otherId('6')), { ...paidInvoice(otherId('5')), pairingId: otherId('4') }] }, 'Your usage'],
   // An open payment is what the app shows first, as after every start.
   ['a payment that may still arrive', { orders: [{ attempts: [{ state: 'failed' }, { state: 'pending' }] }] }, 'Checkout'],
-  ['a payment page opened just now for a three-day-old order', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'failed' }, { state: 'pending', createdAt: minutesFromNow(-50) }] }] }, 'Your internet'],
-  ['an open payment without a date', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'pending', createdAt: null }] }] }, 'Your internet'],
-  ['a payment without an answer for three days', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'unknown' }] }] }, 'Your internet'],
-  ['an EcoCash code to send for a five-day-old order', { orders: [{ created_at: daysFromNow(-5), ecocash_manual_state: 'awaiting_code', attempts: [{ state: 'pending' }] }] }, 'Your internet'],
-  ['an EcoCash payment staff have checked for five days', { orders: [{ created_at: daysFromNow(-5), ecocash_manual_state: 'to_check', attempts: [{ state: 'pending' }] }] }, 'Your internet'],
+  ['a payment page opened just now for a three-day-old order', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'failed' }, { state: 'pending', createdAt: minutesFromNow(-50) }] }] }, 'Your usage'],
+  ['an open payment without a date', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'pending', createdAt: null }] }] }, 'Your usage'],
+  ['a payment without an answer for three days', { orders: [{ created_at: daysFromNow(-3), attempts: [{ state: 'unknown' }] }] }, 'Your usage'],
+  ['an EcoCash code to send for a five-day-old order', { orders: [{ created_at: daysFromNow(-5), ecocash_manual_state: 'awaiting_code', attempts: [{ state: 'pending' }] }] }, 'Your usage'],
+  ['an EcoCash payment staff have checked for five days', { orders: [{ created_at: daysFromNow(-5), ecocash_manual_state: 'to_check', attempts: [{ state: 'pending' }] }] }, 'Your usage'],
   ['an EcoCash payment staff could not find', { orders: [{ created_at: daysFromNow(-5), ecocash_manual_state: 'not_found', attempts: [{ state: 'pending' }] }] }, 'Checkout'],
-  ['a cash code that is waiting', { cashCode: 'pending' }, 'Your internet'],
-  ['a balance that could not be read', { unreadable: '/api/usage' }, 'Your internet'],
-  ['orders that could not be read', { unreadable: '/api/orders' }, 'Your internet'],
-  ['receipts that could not be read', { unreadable: '/api/customer/invoices' }, 'Your internet'],
+  ['a cash code that is waiting', { cashCode: 'pending' }, 'Your usage'],
+  ['a balance that could not be read', { unreadable: '/api/usage' }, 'Your usage'],
+  ['orders that could not be read', { unreadable: '/api/orders' }, 'Your usage'],
+  ['receipts that could not be read', { unreadable: '/api/customer/invoices' }, 'Your usage'],
 ] as [string, GuestHolds, string][]) {
   test(`a guest with ${held} is asked before an existing account opens`, async ({ page, configuredBaseURL }, testInfo) => {
     await page.setViewportSize({ width: 360, height: 740 });
@@ -2954,7 +2953,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} the remind
   expect(app.opened[0].get('screen_hint')).toBe('signup');
   expect(app.opened[0].get('connection')).toBe('pasofi-customers');
   // The new account takes the bundle over, and the customer is back at their balance.
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect.poll(() => app.session).toBe('member');
   await expect(page.getByText('Keep your bundle on any device.', { exact: true })).toHaveCount(0);
   expect(app.exchanges).toEqual([withClaim(platform)]);

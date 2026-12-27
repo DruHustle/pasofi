@@ -134,7 +134,7 @@ test('in an ordinary browser the reminder is about other devices, and it follows
   const reminder = page.locator('.customer-recovery-reminder');
   await expect(reminder.getByText('Keep your bundle on any device.', { exact: true })).toBeVisible();
   // Once on each other screen, but not on Account, which has its own Sign in and Sign up.
-  await page.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  await page.goto('/#voucher');
   await expect(page).toHaveURL(/\/#voucher$/);
   await expect(reminder).toHaveCount(1);
   await expect(reminder.getByRole('button')).toHaveText(['Sign up']);

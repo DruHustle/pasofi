@@ -106,7 +106,7 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }]);
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(/\/#usage$/);
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
   // Still the same guest: nothing was signed in, ended or given up.

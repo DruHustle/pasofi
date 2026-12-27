@@ -235,18 +235,20 @@ test('authenticated empty usage explains unavailable purchases without directing
     return route.fallback();
   });
   await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('0 GB');
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
-  await expect(page.getByText('Buy a bundle or redeem a voucher to get started')).toBeVisible();
+  await expect(page.getByText('Your bundles will show here', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('No active bundle');
   // The account area stays calm; the status line belongs to the buying screens.
   await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('No bundles are shown yet. Purchases and voucher redemption are not available yet. Browse bundles to check current availability.', { exact: true })).toBeVisible();
+  // Usage is only about usage: nothing to buy, redeem or connect.
+  await expect(page.getByRole('navigation', { name: 'History sections' }).getByRole('button')).toHaveText(['Purchases', 'Usage']);
+  await expect(page.getByRole('main').getByRole('button', { name: /buy|browse|redeem|connect/i })).toHaveCount(0);
   await expect(page.getByText('Pay an authorized agent in cash', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-entitlement-id]')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Buy more data', exact: true }).click();
+  await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
   await expectEmptyBundles(page);
   expect(state.mutations).toEqual([]); expect(state.unexpected).toEqual([]);
 });
@@ -264,7 +266,7 @@ test('returning Home shows the hero without a session or usage lookup', async ({
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect.poll(() => accessReads).toBe(1);
   const originalSessionReads = sessionReads;
   await navigation(page).getByRole('button', { name: 'Home', exact: true }).click();

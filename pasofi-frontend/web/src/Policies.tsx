@@ -46,7 +46,7 @@ const privacy: PolicySection[] = [
     'If you allow diagnostic replays, Sentry processes a sample of eligible public browsing sessions in the EU to help us diagnose layout and navigation problems. Replays obscure text and inputs, block media, and end before account, voucher, checkout or staff tools. You can turn recording off from this Privacy page.',
   ] },
   { title: 'Optional AI help chat', paragraphs: [
-    'AI chat in Get help is optional. Sending a message shares that message and a limited number of earlier chat messages with Onesa AI and its configured model provider to generate a reply. The chat does not receive your PasoFi sign-in session or automatically look up your purchases, balance or connection. Do not send passwords, voucher codes or payment details.',
+    'AI chat in Help is optional. Sending a message shares that message and a limited number of earlier chat messages with Onesa AI and its configured model provider to generate a reply. The chat does not receive your PasoFi sign-in session or automatically look up your purchases, balance or connection. Do not send passwords, voucher codes or payment details.',
     'PasoFi keeps the displayed conversation in memory for the current Help visit and does not add a transcript to your account records. Clearing the chat or leaving Help removes it from the screen; this does not itself delete any operational records held by model or hosting providers. Contact support about the provider and data handling for the enabled service. You can use reviewed help articles or WhatsApp instead.',
   ] },
   { title: 'Cookies, browser storage and account security', paragraphs: [

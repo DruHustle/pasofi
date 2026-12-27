@@ -558,7 +558,7 @@ final class ConfiguredAccessTests: XCTestCase {
             ("History", "Your activity", "history"),
             ("Account", "Your account", "account"),
             ("Redeem voucher", "Redeem a voucher", "voucher"),
-            ("Check usage", "Your internet", "usage")
+            ("Check usage", "Your usage", "usage")
         ]
         for (label, heading, screen) in destinations {
             let entry = button(app, label)

@@ -40,10 +40,11 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 **In Safari:**
 
 - **My WiFi** preselects the hotspot, with the note "Chosen from the PasoFi Wi-Fi this phone joined."
-- **Usage**'s button reads **Connect at Lawfield Farm** (the hinted site). One tap runs the same single, bounded automatic sign-in as the router's Reconnect link: it prepares the credential and submits the router form, and Cancel stays available.
-- Without a hint, nothing changes: **Connect to a hotspot** opens My WiFi to choose.
+- **Connect to Wi-Fi** there prepares the credential and submits the router form in one tap, and Cancel stays available.
+- Without a hint, the customer chooses the hotspot first.
+- My WiFi opens from **Connect to Wi-Fi** on Home, and by itself after a bundle is bought or redeemed. Usage shows only the data and time left; it has no connection controls.
 
-**In the iPhone Wi-Fi window, signed out on My WiFi or Usage:** a card reads "Bought or redeemed in Safari? Reconnect there." It gives three steps and a **Copy link for Safari** button. The copied link is the reconnect link with the router host and hotspot id only. In Safari it signs the phone in automatically, using Safari's own cookie. If the clipboard is blocked, the link is shown for manual copying. Members can still sign in inside the window, as before.
+**In the iPhone Wi-Fi window, signed out on My WiFi:** a card reads "Bought or redeemed in Safari? Reconnect there." It gives three steps and a **Copy link for Safari** button. The copied link is the reconnect link with the router host and hotspot id only. In Safari it signs the phone in automatically, using Safari's own cookie. If the clipboard is blocked, the link is shown for manual copying. Members can still sign in inside the window, as before.
 
 ## The customer flow
 
@@ -55,7 +56,7 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 iOS remembers **Use Without Internet**: it switches off **Auto-Login** for PasoFi, so the Wi-Fi window no longer opens by itself on later visits. Joining still works. The customer opens PasoFi in Safari, or taps **Open Portal Page** in Settings › Wi-Fi › PasoFi, where they can also switch Auto-Login back on. Seen on a real iPhone at Kuwadzana on 22 December 2026.
 
-Or, with the PasoFi page still open in Safari: open **Usage** and tap **Connect at *site***.
+Or, with the PasoFi page still open in Safari: on **Home**, tap **Connect to Wi-Fi**, then **Connect to Wi-Fi** again on My WiFi.
 
 **Signed-in members** can sign in inside the Wi-Fi window and reconnect there. This flow is unchanged.
 

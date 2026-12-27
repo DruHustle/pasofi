@@ -180,16 +180,16 @@ export default function MobileApp() {
           <div className="mobile-hero-art"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width="1536" height="1024" /></div>
         </section>
         <section className="mobile-quick-actions" aria-label="Quick actions">
+          <button onClick={() => accountFeature('wifi')}><span><Icon name="wifi" /></span>Connect to Wi-Fi</button>
           <button onClick={() => accountFeature('voucher')}><span><Icon name="voucher" /></span>Redeem voucher</button>
-          <button onClick={() => choose('locations')}><span><Icon name="pin" /></span>Hotspot locations</button>
           <button onClick={() => accountFeature('access')}><span><Icon name="history" /></span>Check usage</button>
-          <button onClick={() => choose('help')}><span><Icon name="help" /></span>Get help</button>
+          <button onClick={() => choose('locations')}><span><Icon name="pin" /></span>Hotspot locations</button>
         </section>
         <MobileCatalogue allowanceContractVersion={capabilities?.allowanceContractVersion} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
         <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
           <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
           <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p></div></li>
-          <li><span>03</span><div><h3>Make it your connection</h3><p>Redeem your voucher, then connect from Usage. It also shows the data you have left.</p></div></li>
+          <li><span>03</span><div><h3>Make it your connection</h3><p>Redeem your voucher, join the PasoFi Wi-Fi, then choose Connect to Wi-Fi above.</p></div></li>
         </ol></details>
         <section className="mobile-home-story" aria-labelledby="home-study-heading">
           <img src="/images/pasofi-study-together.webp" alt="Two adults working together on a laptop at a shared table" width={1536} height={1024} loading="lazy" decoding="async" />

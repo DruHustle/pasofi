@@ -75,13 +75,6 @@ for (const width of [320, 390, 430, 1280]) {
       const box = await button.boundingBox(); expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
     }
-    if (width === 390) {
-      const topUp = await page.getByRole('button', { name: 'Connect to a hotspot', exact: true }).boundingBox();
-      const bottomNavigation = await nav.boundingBox();
-      expect(topUp).not.toBeNull(); expect(bottomNavigation).not.toBeNull();
-      expect(topUp!.y).toBeGreaterThanOrEqual(0);
-      expect(topUp!.y + topUp!.height, 'The next step must be available without scrolling past the first phone viewport').toBeLessThanOrEqual(bottomNavigation!.y);
-    }
     await noOverflow(page);
     await page.screenshot({ path: testInfo.outputPath(`home-${width}.png`), fullPage: width > 600 });
     await nav.getByRole('button', { name: 'Bundles', exact: true }).click();
@@ -152,13 +145,17 @@ test('shared duration filters keep fixed offers exact and planned unlimited offe
   expect(state.mutations).toEqual([]); expect(weeklyOnly.mutations).toEqual([]);
 });
 
-test('signed-out Usage says "New to PasoFi" once and still offers bundles', async ({ page }) => {
+test('signed-out My WiFi says "New to PasoFi" once and offers bundles, and Usage only offers sign-in', async ({ page }) => {
   await fixture(page, { guest: true });
   // Sign-in is available, so its "New to PasoFi" hint is shown.
   await page.route('**/api/onesa/availability', route => json(route, { origin: new URL(route.request().url()).origin }));
   await page.goto('/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByText(/New to PasoFi/)).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toHaveCount(0);
+  await page.goto('/#wifi');
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
   await expect(page.getByText(/New to PasoFi/)).toHaveCount(1);
   await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);
@@ -272,6 +269,9 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page).toHaveURL(/#wifi$/);
+  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
+  await page.goto('/#usage');
   await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   expect(state.sessionCreates).toBe(1); expect(state.redemptions).toBe(1);
@@ -284,9 +284,11 @@ test('dashboard shows bundle validity independently of a shorter pending connect
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await expect(page.getByTestId('usage-bundle-time')).toContainText(/18h|18 h|18 hours/);
-  await expect(page.getByTestId('usage-connection-status')).not.toHaveText(/^Connected/);
-  await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
+  await expect(page.getByText('Finish connecting', { exact: false })).toHaveCount(0);
   await noOverflow(page); await page.screenshot({ path: testInfo.outputPath('dashboard-pending-390.png'), fullPage: true });
+  await page.goto('/#wifi');
+  await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible();
+  await noOverflow(page);
 });
 
 test('offline dashboard retains its confirmed balance and visibly withdraws connection certainty', async ({ page, context }) => {
@@ -296,8 +298,9 @@ test('offline dashboard retains its confirmed balance and visibly withdraws conn
   await context.setOffline(true);
   await expect(page.getByText('Offline · showing the last confirmed balance', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
+  await page.goto('/#wifi');
   await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('usage-connection-status')).not.toHaveText(/^Connected/);
+  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
 });
 
 test('cash reference keeps the selected terms through a lost response, reload and cancellation', async ({ page }) => {
@@ -341,8 +344,10 @@ test('confirmed voucher redemption survives a failed bundle read and a read-only
   await page.goto('/#voucher');
   await page.getByLabel('Voucher code', { exact: true }).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+  await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
+  await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);

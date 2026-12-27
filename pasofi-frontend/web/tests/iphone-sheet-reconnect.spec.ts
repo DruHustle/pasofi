@@ -73,26 +73,25 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   await context.close();
 });
 
-test('Usage names the joined hotspot and connects there in one tap', async ({ browser }) => {
+test('Home opens My WiFi at the joined hotspot, and one tap connects there', async ({ browser }) => {
   const { context, page } = await phone(browser, safari);
   const state = await setup(page);
   await page.goto(`/connect#voucher?nas=${lawfield.nasId}`);
   await expect(page).toHaveURL(/\/connect#voucher$/);
-  await page.goto('/#usage');
-  const connect = page.getByRole('button', { name: 'Connect at Lawfield Farm', exact: true });
-  await expect(connect).toBeVisible({ timeout: 15_000 });
-  await connect.click();
+  await page.goto('/#home');
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect(page.getByLabel('Where are you?')).toHaveValue(lawfield.nasId, { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId: lawfield.siteId, nasId: lawfield.nasId }]);
   expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
   await context.close();
 });
 
-test('without a hint, Usage still leads to choosing a hotspot and prepares nothing', async ({ browser }) => {
+test('without a hint, My WiFi asks for the hotspot and prepares nothing', async ({ browser }) => {
   const { context, page } = await phone(browser, safari);
   const state = await setup(page);
-  await page.goto('/#usage');
-  await page.getByRole('button', { name: 'Connect to a hotspot', exact: true }).click({ timeout: 15_000 });
+  await page.goto('/#wifi');
   await expect(page.getByLabel('Where are you?')).toHaveValue('', { timeout: 15_000 });
   await page.waitForTimeout(500);
   expect(state.credentials).toEqual([]);
@@ -118,17 +117,17 @@ test('an unknown, malformed or old hotspot id is never used', async ({ browser }
   expect(await page.evaluate(() => localStorage.getItem('pasofi.hotspotHint.v1'))).toBeNull();
   // Tampered contents are discarded too.
   await page.evaluate(() => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas: '22222222-2222-4222-8222-222222222222', at: Date.now(), extra: 'x' })));
-  await page.goto('/#usage');
-  await expect(page.getByRole('button', { name: 'Connect to a hotspot', exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.goto('/#home'); await page.goto('/#wifi');
+  await expect(page.getByLabel('Where are you?')).toHaveValue('', { timeout: 15_000 });
   expect(state.credentials).toEqual([]);
   await context.close();
 });
 
-test('a confirmed connection is remembered as the phone’s hotspot', async ({ browser }) => {
+for (const screen of ['wifi', 'usage']) test(`a confirmed connection is remembered as the phone’s hotspot on ${screen}`, async ({ browser }) => {
   const { context, page } = await phone(browser, safari);
   await setup(page, { connectedAt: kuwadzana.nasId });
-  await page.goto('/#wifi');
-  await expect(page.getByText('Connected')).toBeVisible({ timeout: 15_000 });
+  await page.goto('/#' + screen);
+  await expect(screen === 'wifi' ? page.getByText('Connected') : page.getByTestId('live-usage')).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas)).toBe(kuwadzana.nasId);
   await context.close();
 });

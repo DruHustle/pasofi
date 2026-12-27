@@ -245,7 +245,7 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   expect(await fits(page)).toBe(true);
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(captive + '/connect#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
   await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
   expect(portal.signedIn).toBe(false);
@@ -342,7 +342,7 @@ test('signing up from the reminder on the Wi-Fi portal returns to the balance wi
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   // Back on the screen the customer came from, on the portal, with the same bundle.
   await expect(page).toHaveURL(captive + '/#usage');
-  await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
   await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
   // The bundle is safe in the account now, so nothing asks to keep it.

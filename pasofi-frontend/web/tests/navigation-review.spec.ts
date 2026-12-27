@@ -126,10 +126,10 @@ test('customer tools keep distinct routes through back and forward navigation', 
   await main.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   await page.goto('/#wifi');
-  // Signed out, both History sections show the same sign-in card, so the switch is hidden.
+  // Connecting is not part of History, so its switch does not belong here.
   await expect(page.getByRole('navigation', { name: 'History sections' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
-  await expect(main.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(main.getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await page.goBack();
@@ -143,7 +143,7 @@ test('each screen highlights exactly one main destination', async ({ page }) => 
   const mutations = await guest(page, { vouchers: true });
   const main = page.getByRole('navigation', { name: 'Main navigation' });
   for (const [route, destination] of [['home', 'Home'], ['bundles', 'Bundles'], ['voucher', 'Bundles'], ['checkout', 'Bundles'], ['receipt', 'Bundles'],
-    ['history', 'History'], ['account', 'Account'], ['usage', 'History'], ['wifi', 'History']] as const) {
+    ['history', 'History'], ['account', 'Account'], ['usage', 'History'], ['wifi', 'Home']] as const) {
     await page.goto(`/#${route}`);
     await expect(main.getByRole('button', { name: destination, exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(main.locator('[aria-current="page"]')).toHaveCount(1);

@@ -14,7 +14,7 @@ import './customer.css';
 const webShortcuts = {
   voucher: { title: 'Redeem voucher', action: 'Redeem voucher on the web', path: '#voucher' },
   access: { title: 'Check usage', action: 'Check usage on the web', path: '#usage' },
-  wifi: { title: 'My WiFi', action: 'Open My WiFi on the web', path: '#wifi' },
+  wifi: { title: 'My WiFi', action: 'Connect on the web', path: '#wifi' },
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
@@ -107,7 +107,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     return () => { accountBack.current = () => false; };
   });
   // The heading the opened screen will show, so it does not change once loaded.
-  const pendingHeading = ({ history: 'Your activity', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'My WiFi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
+  const pendingHeading = ({ access: 'Your usage', history: 'Your activity', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'My WiFi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
   return <div className="mobile-customer">
     {loading && <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
       <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{pendingHeading}</h2></div></div>
@@ -138,9 +138,9 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
-      <button onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>
+      <button aria-current={screen === 'account' && activeTab === 'wifi' ? 'page' : undefined} onClick={goHome}><span className="mobile-nav-icon"><Icon name="home" /></span>Home</button>
       <button aria-current={screen === 'account' && (activeTab === 'purchase' || activeTab === 'receipt' || activeTab === 'voucher') ? 'page' : undefined} onClick={goBundles}><span className="mobile-nav-icon"><Icon name="bundles" /></span>Bundles</button>
-      <button aria-current={screen === 'account' && (activeTab === 'history' || activeTab === 'access' || activeTab === 'wifi') ? 'page' : undefined} onClick={() => navigate('history')}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
+      <button aria-current={screen === 'account' && (activeTab === 'history' || activeTab === 'access') ? 'page' : undefined} onClick={() => navigate('history')}><span className="mobile-nav-icon"><Icon name="history" /></span>History</button>
       <button aria-current={screen !== 'account' || activeTab === 'recovery' ? 'page' : undefined} onClick={() => navigate('recovery')}><span className="mobile-nav-icon"><Icon name="account" /></span>Account</button>
     </nav>
   </div>;

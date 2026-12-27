@@ -42,7 +42,7 @@ async function mock(page: Page, handle?: (route: Route, path: string, method: st
   });
 }
 async function openStaff(page: Page) { await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click(); }
-async function openCustomer(page: Page) { await page.goto('/'); await page.goto('/#usage'); await expect(page.getByRole('heading', { name: 'Your internet', exact: true })).toBeVisible(); }
+async function openCustomer(page: Page) { await page.goto('/'); await page.goto('/#usage'); await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible(); }
 
 test('staff application enrolls MFA, remains pending, and exposes no sales or administration', async ({ page }, testInfo) => {
   let authenticated = false;
@@ -463,11 +463,11 @@ test('network credentials are private and prepared access stays unconnected unti
     if (path === '/api/network/disconnect') { disconnect = true; await json(route, { state: 'disconnect_pending' }, 202); return true; }
     return false;
   });
-  await openCustomer(page); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible(); await page.getByText('Manual connection details', { exact: true }).click(); await expect(page.getByRole('link', { name: /Open registered hotspot sign-in/ })).toHaveAttribute('href', 'https://hotspot.example.test/login'); await expect(page.getByRole('button', { name: 'Connect now →' })).toHaveCount(0);
+  await openCustomer(page); await page.goto('/#wifi'); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await expect(page.getByRole('status').filter({ hasText: 'Finish connecting' })).toBeVisible(); await page.getByText('Manual connection details', { exact: true }).click(); await expect(page.getByRole('link', { name: /Open registered hotspot sign-in/ })).toHaveAttribute('href', 'https://hotspot.example.test/login'); await expect(page.getByRole('button', { name: 'Connect now →' })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify({ local: localStorage, session: sessionStorage })) ).not.toContain('short-lived-password');
   connected = true;
   await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-  await expect(page.getByTestId('usage-connection-status')).toHaveText('Connected');
+  await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Disconnect' }).click(); await expect(page.getByRole('status').filter({ hasText: 'Disconnecting…' })).toBeVisible(); await expect(page.getByText('Not connected', { exact: true })).toHaveCount(0);
 });
@@ -1035,7 +1035,8 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
     posted = true;
     await route.fulfill({ contentType: 'text/html', body: '<h1>Hotspot confirmed</h1>' });
   });
-  await openCustomer(page);
+  await openCustomer(page); await page.goto('/#wifi');
+  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: /location|Hotspot site/ })).toHaveCount(0);
   // Private Relay sends the router-only sign-in name to Apple's resolver, so iPhones need this setting.
   await expect(page.getByText('iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.', { exact: true })).toBeVisible();

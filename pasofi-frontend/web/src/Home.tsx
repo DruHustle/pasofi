@@ -8,7 +8,6 @@ type Props = {
   capabilities: Capabilities | null; children: ReactNode;
   browse: (button?: HTMLButtonElement) => void;
   account: (tab: CustomerTab, button: HTMLButtonElement) => void;
-  help: (button?: HTMLButtonElement) => void;
 };
 const HotspotMap = lazy(() => import('./HotspotMap'));
 class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -17,7 +16,7 @@ class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }
   render() { return this.state.failed ? <HotspotMapFallback/> : this.props.children; }
 }
 
-export default function Home({ capabilities, children, browse, account, help }: Props) {
+export default function Home({ capabilities, children, browse, account }: Props) {
   const [locationsOpen, setLocationsOpen] = useState(false);
   const locationsDialog = useRef<HTMLDialogElement>(null);
   const locationsButton = useRef<HTMLButtonElement>(null);
@@ -40,10 +39,10 @@ export default function Home({ capabilities, children, browse, account, help }: 
       <div className="pasofi-home-hero-photo"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width={1536} height={1024} fetchPriority="high" decoding="async"/><span className="pasofi-home-photo-note"><Icon name="wifi"/> Your world. A little closer.</span></div>
     </section>
     <section className="pf-quick-actions pasofi-home-actions" aria-label="Quick actions">
+      <button disabled={!capabilities} onClick={event => account('wifi', event.currentTarget)}><span><Icon name="wifi"/></span><strong>Connect to Wi-Fi</strong></button>
       <button disabled={!capabilities} onClick={event => account('voucher', event.currentTarget)}><span><Icon name="ticket"/></span><strong>Redeem voucher</strong></button>
-      <button aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}><span><Icon name="location"/></span><strong>Hotspot locations</strong></button>
       <button disabled={!capabilities} onClick={event => account('access', event.currentTarget)}><span><Icon name="history"/></span><strong>Check usage</strong></button>
-      <button onClick={event => help(event.currentTarget)}><span><Icon name="help"/></span><strong>Get help</strong></button>
+      <button aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}><span><Icon name="location"/></span><strong>Hotspot locations</strong></button>
     </section>
 
     {children}
@@ -51,7 +50,7 @@ export default function Home({ capabilities, children, browse, account, help }: 
     <details className="pasofi-home-guide"><summary><span className="pasofi-home-section-icon"><Icon name="bolt"/></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="plus"/></summary><ol>
       <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p><button className="pf-text-link" aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}>Find a location <Icon name="arrow"/></button></div></li>
       <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p><button className="pf-text-link" onClick={event => browse(event.currentTarget)}>View bundles <Icon name="arrow"/></button></div></li>
-      <li><span>03</span><div><h3>Make it your connection</h3><p>{capabilities?.vouchers ? 'Redeem your voucher, then connect from Usage. It also shows the data you have left.' : 'Connect from Usage, and see the data you have left.'}</p><button className="pf-text-link" disabled={!capabilities} onClick={event => account('access', event.currentTarget)}>Open Usage <Icon name="arrow"/></button></div></li>
+      <li><span>03</span><div><h3>Make it your connection</h3><p>{capabilities?.vouchers ? 'Redeem your voucher, join the PasoFi Wi-Fi, then connect.' : 'Join the PasoFi Wi-Fi, then connect.'}</p><button className="pf-text-link" disabled={!capabilities} onClick={event => account('wifi', event.currentTarget)}>Connect to Wi-Fi <Icon name="arrow"/></button></div></li>
     </ol></details>
 
     <section className="pasofi-home-story" aria-labelledby="home-study-heading">

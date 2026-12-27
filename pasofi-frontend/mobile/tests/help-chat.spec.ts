@@ -87,7 +87,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
 
 async function openHelp(page: Page, origin: string) {
   await page.goto(origin);
-  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   return page.getByRole('region', { name: 'Ask PasoFi', exact: true });
 }
 
@@ -227,7 +227,7 @@ test('native cancel, Clear and leaving Help cancel the bridge and ignore late an
     await expect.poll(() => state.cancelled.includes(pending[index].request.requestId)).toBe(true);
     await finish(index);
   }
-  await page.getByRole('button', { name: 'Get help', exact: true }).click();
+  await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
   await expect(chat.getByRole('textbox')).toHaveValue(''); await expect(chat.getByRole('log')).toHaveCount(0);
   expect(pending.every(item => JSON.parse(item.request.data!).history.length === 0)).toBe(true);
 });
@@ -252,7 +252,7 @@ test('native chat uses 30 seconds while availability keeps the existing 10 secon
     await expect.poll(() => state.cancelled.includes(pending[0].request.requestId)).toBe(true);
     holdAvailability = true;
     await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
-    await page.getByRole('button', { name: 'Get help', exact: true }).click();
+    await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => pending.some(item => item.request.path === '/api/help/chat/availability')).toBe(true);
     await page.clock.fastForward(10_100);
     await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
