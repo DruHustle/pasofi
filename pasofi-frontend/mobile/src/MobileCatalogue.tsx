@@ -40,12 +40,6 @@ function perGbMinor(bundle: MeteredProduct) {
   const megabytes = Number(BigInt(bundle.byte_limit) / 1_000_000n);
   return megabytes > 0 ? bundle.price_minor * 1000 / megabytes : null;
 }
-function perGbLabel(bundle: MeteredProduct) {
-  const minor = perGbMinor(bundle);
-  if (minor === null) return null;
-  const format = new Intl.NumberFormat('en-US', { style: 'currency', currency: bundle.currency });
-  return minor < 1 ? `under ${format.format(0.01)}/GB` : `${format.format(Math.round(minor) / 100)}/GB`;
-}
 function bestValueIds(bundles: MeteredProduct[]) {
   const ids = new Set<string>();
   for (const currency of new Set(bundles.map(bundle => bundle.currency))) {
@@ -105,7 +99,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
     {bundles.length === 0 ? <div className="pf-empty"><CardHeading>More connection is on the way.</CardHeading><p role="status">No bundles are published yet.</p><button className="mobile-secondary" onClick={retry}>Refresh availability</button></div>
       : visible.length === 0 ? noMatches
       : <div className="pf-bundle-grid" role="group" aria-label="Data bundles" tabIndex={0}>{visible.map(bundle => {
-        const data = bundleData(bundle.byte_limit), perGb = perGbLabel(bundle);
+        const data = bundleData(bundle.byte_limit);
         const duration = durationQuantity(bundle.validity_seconds);
         const name = `${data.amount} ${data.unit} for ${duration.amount} ${duration.unit}`;
         const nameId = `${catalogueId}-${bundle.id}`;
@@ -116,7 +110,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
         return <article className="pf-bundle-card" key={bundle.id} data-bundle-id={bundle.id} aria-labelledby={`${nameId}-quantity ${nameId}`} data-best-value={best.has(bundle.id) || undefined}>
           <div className="pf-bundle-top"><span className="pf-plan-name" id={nameId}>{duration.amount} {duration.unit}</span>{best.has(bundle.id) && <span className="pf-bundle-badge">Best value</span>}</div>
           <BundleQuantity headingLevel={cardHeadingLevel} id={`${nameId}-quantity`} {...data} />
-          <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr>{perGb && <span className="pf-per-gb"> · {perGb}</span>}</span></div>
+          <div className="pf-bundle-price" id={`${nameId}-price`}><BundlePrice minor={bundle.price_minor} currency={bundle.currency} /><span><abbr title={bundle.currency === 'USD' ? 'US dollars' : bundle.currency}>{bundle.currency}</abbr></span></div>
           <button className="pf-card-button" aria-label={label} aria-describedby={`${nameId}-price`} disabled={example || checking || !purchasable} onClick={() => choose(bundle)}>{example ? 'Buy' : checking ? 'Checking…' : purchasable ? 'Buy' : availabilityUnavailable ? 'Unavailable' : 'Paused'}</button>
         </article>;
       })}</div>}

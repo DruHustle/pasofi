@@ -14,6 +14,10 @@ async function expectTimedBundles(page: Page) {
   await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Unlimited Data', exact: true })).toHaveCount(0);
   await expect(fixed).toHaveAttribute('aria-selected', 'true');
+  // Fixed bundles name only the currency under the price, never a price per GB.
+  const fixedPrices = catalogue.locator('.pf-bundle-card .pf-bundle-price');
+  await expect(fixedPrices.locator(':scope > span')).toHaveText(Array(await fixedPrices.count()).fill('USD'));
+  await expect(catalogue.getByText(/\/\s*GB/)).toHaveCount(0);
   const fixedCard = (await catalogue.locator('.pf-bundle-card').first().boundingBox())!;
   const quantityStyle = (element: Element) => [element, element.querySelector('span')!].map(part => {
     const style = getComputedStyle(part);
@@ -113,6 +117,8 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(page.getByText('Offline preview')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Redeem voucher', 'Check usage', 'Hotspot locations']);
+    // "Wi-Fi" never breaks after its hyphen, however narrow the tile is.
+    expect(await page.locator('.mobile-quick-actions .mobile-nowrap').evaluate(label => label.getClientRects().length)).toBe(1);
     await expect(page.getByRole('region', { name: 'Find Wi-Fi', exact: true })).toHaveCount(0);
     await expect(page.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
     const hero = page.locator('.mobile-hero-art img');
