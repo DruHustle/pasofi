@@ -370,7 +370,9 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
                     active.call.resolve(result)
                 }
             } catch {
-                self.fail(active, active.resumesLogout ? .logout : (error as? CustomerApiFailure ?? .response))
+                // A phone that cannot save the finished sign-out has no connection problem. The saved sign-out resumes on the next read.
+                let failure = error as? CustomerApiFailure ?? .response, storageFault = failure == .storage || failure == .storageLocked
+                self.fail(active, active.resumesLogout && !storageFault ? .logout : failure)
             }
         }
     }

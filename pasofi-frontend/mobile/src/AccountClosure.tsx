@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
-import { storageFaultAdvice } from './business';
+import { storageFault } from './business';
 import { currentSession } from './session';
 import { AccountClosureLink } from './RegistrationLink';
 import RecoveryKey, { type KeyStatus } from './RecoveryKey';
@@ -23,7 +23,7 @@ function AccountDeletion({ onDeleted }: { onDeleted: () => Promise<void> }) {
       setStep('confirm');
       setError(reason instanceof ApiError && reason.status === 401 ? 'Your sign-in has expired. Sign in again, then delete your account.'
         : reason instanceof ApiError && reason.status === 409 ? 'This account cannot be deleted here. Contact PasoFi support for help.'
-          : `Your account could not be deleted right now. ${storageFaultAdvice(reason) ?? 'Nothing was changed. Check your connection and try again.'}`);
+          : `Your account could not be deleted right now. ${storageFault(reason) ?? 'Nothing was changed. Check your connection and try again.'}`);
     }
   }
   return <section className="customer-danger-zone" aria-labelledby="account-deletion-heading" aria-busy={step === 'deleting'}>
