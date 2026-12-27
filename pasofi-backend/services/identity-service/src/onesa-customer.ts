@@ -7,6 +7,7 @@ import { freshOpaque, isOpaque, mfaKey, opaqueHash } from './staff-crypto.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 import { bodyField, credentialKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
 
+type Store = pg.Pool | pg.PoolClient;
 const denied = () => new OnesaError(401, 'onesa_sign_in_rejected');
 // A staff member who signed in through PasoFi's customer login. Clients open
 // PasoFi Staff, where the staff sign-in with its own verification runs.
@@ -15,7 +16,9 @@ const managedIssuer = 'https://auth.onesa.eu/';
 // Long enough to create an account and confirm its email on the provider's
 // pages within one sign-in. The flow stays single-use and browser-bound.
 export const customerFlowLifetime = 15 * 60;
-export type CustomerSession = { customerId: string; email?: string };
+// `email` is always confirmed. `unconfirmedEmail` is only for reminding the
+// customer. `emailUnconfirmed` comes from the signed token, without a lookup.
+export type CustomerSession = { customerId: string; email?: string; unconfirmedEmail?: string; emailUnconfirmed?: true };
 export { customerAssertion };
 function displayEmail(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -180,6 +183,37 @@ export class OnesaCustomer extends OnesaStaff {
     }
     return this.saveCustomer(db, access, identity, existingToken, refresh);
   }
+  // A password reset goes to the email address, so it settles whose account this
+  // is. Somebody else may have signed up with that address first, and the owner
+  // may have opened the confirmation link before resetting. So every sign-in and
+  // recovery key from before the reset ends, however it looked by then. The
+  // provider itself goes on renewing those sign-ins.
+  private async endEarlierKey(store: Store, identity: Admin, customerId: string) {
+    // An earlier sign-in can still make a key in the minutes until it ends. Only
+    // a key made since the first new sign-in after the reset is the owner's.
+    const removed = await store.query(`DELETE FROM customer_recovery WHERE customer_id=$1 AND updated_at<COALESCE(
+      (SELECT min(s.created_at) FROM customer_onesa_sessions s WHERE s.customer_id=$1 AND s.created_at>=to_timestamp($2)
+        AND NOT EXISTS (SELECT 1 FROM customer_onesa_sessions e WHERE e.renewal_id=s.renewal_id AND e.created_at<to_timestamp($2))),now())`,
+    [customerId, identity.passwordTime]);
+    if (removed.rowCount) await store.query('UPDATE customer_sessions SET revoked_at=now() WHERE customer_id=$1 AND recovered AND revoked_at IS NULL', [customerId]);
+  }
+  private async endEarlierAccess(store: Store, identity: Admin, customerId: string) {
+    if (!identity.realm || identity.passwordTime === undefined) return;
+    // A session handed over to the app shares the renewal of the sign-in it came from.
+    await store.query(`UPDATE onesa_session_renewals r SET expires_at=now(),access_ciphertext='',refresh_ciphertext=''
+      WHERE r.provider_subject=$1 AND r.expires_at>now() AND r.staff_mfa_at IS NULL
+        AND (SELECT min(s.created_at) FROM customer_onesa_sessions s WHERE s.renewal_id=r.id)<to_timestamp($2)`, [identity.providerSubject, identity.passwordTime]);
+    await this.endEarlierKey(store,identity,customerId);
+  }
+  protected override async endedByPasswordReset(store: Store, id: string, identity: Admin) {
+    if (!identity.realm || identity.passwordTime === undefined) return false;
+    const first = (await store.query(`SELECT customer_id,created_at<to_timestamp($2) AS earlier FROM customer_onesa_sessions
+      WHERE renewal_id=$1 ORDER BY created_at LIMIT 1`, [id, identity.passwordTime])).rows[0];
+    if (!first?.earlier) return false;
+    // Only this sign-in and the key: another one may be renewing at the same moment and ends by itself.
+    await this.endEarlierKey(store,identity,first.customer_id);
+    return true;
+  }
   private async saveCustomer(db: pg.Pool, access: string, identity: Admin, existingToken?: string, refresh?: string, guestHash?: Buffer | null, openExisting = false) {
     const session = freshOpaque(), hash = opaqueHash(session);
     const envelope = this.protectAccess(access, 'onesa-customer:' + hash.toString('hex'));
@@ -217,6 +251,7 @@ export class OnesaCustomer extends OnesaStaff {
         await transaction.query('INSERT INTO customer_onesa_identities(issuer,subject,customer_id) VALUES($1,$2,$3)',[issuer,identity.subject,customerId]);
         if (guestId) await transaction.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1',[guestId]);
       }
+      await this.endEarlierAccess(transaction,identity,customerId);
       const renewal = await this.startRenewal(transaction,access,refresh,identity);
       await transaction.query('INSERT INTO customer_onesa_sessions(token_hash,customer_id,access_ciphertext,expires_at,renewal_id) VALUES($1,$2,$3,to_timestamp($4),$5)',
         [hash,customerId,envelope,renewal?.expires ?? identity.expires,renewal?.id ?? null]);
@@ -270,28 +305,33 @@ export class OnesaCustomer extends OnesaStaff {
   async customer(db: pg.Pool, token: string, customerId: string): Promise<string | null> {
     return this.customerByHash(db,opaqueHash(token),customerId);
   }
-  async customerSession(db: pg.Pool, token: string, customerId: string): Promise<CustomerSession | null> {
-    return this.customerSessionByHash(db,opaqueHash(token),customerId,true);
+  async customerSession(db: pg.Pool, token: string, customerId: string, includeEmail = true): Promise<CustomerSession | null> {
+    return this.customerSessionByHash(db,opaqueHash(token),customerId,includeEmail);
   }
   private async customerByHash(db: pg.Pool, hash: Buffer, customerId: string): Promise<string | null> {
     return (await this.customerSessionByHash(db,hash,customerId))?.customerId ?? null;
   }
-  private async sessionEmail(access: string, identity: Admin): Promise<string | undefined> {
-    if (!this.config.managed) return displayEmail(identity.email);
-    if (!identity.providerSubject) return undefined;
+  private async sessionEmail(access: string, identity: Admin): Promise<{ email?: string; unconfirmedEmail?: string }> {
+    if (!this.config.managed) { const email = displayEmail(identity.email); return email ? { email } : {}; }
+    if (!identity.providerSubject) return {};
     try {
       const client = await this.protocolClient();
       const endpoint = client.serverMetadata().userinfo_endpoint;
-      if (!endpoint) return undefined;
+      if (!endpoint) return {};
       const url = new URL(endpoint);
       // Never send the bearer credential to a discovery-supplied foreign host.
       // The existing OIDC client enforces a five-second timeout and no redirects.
-      if (url.origin !== new URL(this.config.issuer).origin || url.username || url.password || url.hash) return undefined;
+      if (url.origin !== new URL(this.config.issuer).origin || url.username || url.password || url.hash) return {};
       const profile = await oidc.fetchUserInfo(client,access,identity.providerSubject);
-      return profile.email_verified === true ? displayEmail(profile.email) : undefined;
+      const address = displayEmail(profile.email);
+      if (!address) return {};
+      // Read afresh each time, so the reminder ends as soon as the customer has
+      // confirmed. Only PasoFi's own login lets a customer in before that.
+      if (profile.email_verified === true) return { email: address };
+      return profile.email_verified === false && identity.realm ? { unconfirmedEmail: address } : {};
     } catch {
       // Profile metadata must not turn a valid account into a signed-out one.
-      return undefined;
+      return {};
     }
   }
   private async customerSessionByHash(db: pg.Pool, hash: Buffer, customerId: string, includeEmail = false, live?: { identity?: Admin }): Promise<CustomerSession | null> {
@@ -322,14 +362,14 @@ export class OnesaCustomer extends OnesaStaff {
       return null;
     }
     if (live) live.identity = identity;
-    const email = includeEmail ? await this.sessionEmail(access,identity) : undefined;
+    const email = includeEmail ? await this.sessionEmail(access,identity) : {};
     // Recheck the same session and immutable identity binding after external
     // verification/profile retrieval, so concurrent logout or reassignment wins.
     const current = await db.query(`SELECT 1 FROM customer_onesa_sessions s
       JOIN customer_onesa_identities i ON i.customer_id=s.customer_id
       WHERE s.token_hash=$1 AND s.customer_id=$2 AND s.revoked_at IS NULL AND s.expires_at>now()
         AND i.issuer=$3 AND i.subject=$4`, [hash, customerId, this.issuerFor(identity), identity.subject]);
-    return current.rowCount ? { customerId, ...(email ? { email } : {}) } : null;
+    return current.rowCount ? { customerId, ...email, ...(identity.emailUnconfirmed ? { emailUnconfirmed: true } : {}) } : null;
   }
 
   /** Whether this session was opened with the account's recovery key, and still counts. */

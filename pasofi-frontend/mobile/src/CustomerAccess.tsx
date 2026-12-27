@@ -9,6 +9,7 @@ import { readCustomerSession, ensureCustomerSession, announceSessionChange, clea
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration, storageFault } from './business';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
 import { AccountSafety } from './AccountClosure';
+import ConfirmEmail from './ConfirmEmail';
 import NetworkAccess, { useConfirmedHotspot } from './NetworkAccess';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
@@ -115,7 +116,7 @@ const codeProblem = (error: unknown) => {
 // The service refused the request itself, so no code exists that an agent could take money for.
 const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error.status === 409 && ['site_or_bundle_unavailable', 'time_only_unavailable', 'time_only_site_unavailable'].includes(error.code)) || (error.status === 400 && error.code === 'cash_selection_required'));
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; authEntry?: ReactNode }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onUnconfirmedEmail, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
@@ -929,6 +930,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       ? [{ tab: 'receipt', label: 'Cash with an agent' }, { tab: 'purchase', label: 'Online payment' }] : [];
   const guest = !!owner && (sessionProfile?.customerId === owner ? sessionProfile.guest === true : knownGuest.current === owner);
   const showWaiting = tab !== 'recovery' || (!!owner && !guest);
+  const unconfirmedEmail = owner && !guest && sessionProfile?.customerId === owner ? sessionProfile.unconfirmedEmail ?? '' : '';
+  // The app's Home never asks for an account; it repeats what the account last said.
+  useEffect(() => { if (!loading) onUnconfirmedEmail?.(unconfirmedEmail); }, [loading, unconfirmedEmail]);
   // Signed out, both History sections show the same sign-in card, so the switch steps aside.
   const hideSwitch = historyArea && !loading && !owner;
   const sectionNavigation = sectionLinks.length > 0 && !hideSwitch && <nav className="pf-segmented" aria-label={historyArea ? 'History sections' : 'Payment options'}>{sectionLinks.map(link => <button key={link.tab} aria-current={tab === link.tab ? 'page' : undefined} className={tab === link.tab ? 'selected' : ''} onClick={() => selectTab(link.tab)}>{link.label}</button>)}</nav>;
@@ -1001,6 +1005,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'wifi' && <>
       {owner ? <div className="customer-detail-grid">{connectionPanel}</div> : <section className="workspace-card customer-empty-state"><h3>Bring your data with you.</h3><p>Choose your first bundle, or sign in to see yours.</p><div className="purchase-actions"><button className="primary" onClick={buyData}>Browse bundles</button></div></section>}
+      {unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />}
     </>}
 
     {tab === 'history' && <><CustomerActivity gate owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)}>
@@ -1012,7 +1017,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'voucher' && !upgradeRequired && <section className="workspace-card customer-voucher-card">
       <div className="customer-voucher-art" aria-hidden="true"><CustomerGlyph name="voucher" /><span>PASOFI</span><i /><span>YOUR NEXT CONNECTION</span></div>
-      <div className="customer-voucher-content">{capabilities.vouchers && <><div className="eyebrow">GOOD THINGS COME IN SMALL CODES</div><h3>Use your voucher</h3><p>Enter the code from your agent or private receipt. Your bundle starts when you first connect.</p></>}
+      <div className="customer-voucher-content">{capabilities.vouchers && <><div className="eyebrow">GOOD THINGS COME IN SMALL CODES</div><h3>Use your voucher</h3><p>Enter the code from your agent or private receipt. Your bundle starts when you first connect.{!loading && !memberSignInRequired && (owner && !guest ? ' It goes on your account, so you can use it on all your devices.' : ' Want it on all your devices? Sign in under Account first.')}</p></>}
       {!capabilities.vouchers ? <><p className="notice" role="status">Voucher redemption is currently paused.</p><button className="secondary" onClick={buyData}>Browse bundles</button></> : <form className="form-grid" onSubmit={redeem}><label>Voucher code<input className="customer-voucher-input" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="Enter your voucher code" value={voucherCode} aria-invalid={message === voucherFormatMessage} onChange={event => { setVoucherCode(event.target.value.toUpperCase()); if (message === voucherFormatMessage) setMessage(''); }} /></label><button className="primary" disabled={busy}>Redeem voucher<CustomerGlyph name="arrow" /></button></form>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private. It can be redeemed only once.</span></div>
       {capabilities.vouchers && !loading && owner && <p className="customer-voucher-help">Already redeemed it? <button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
@@ -1047,7 +1052,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           {belowMinimum && <p className="notice" role="status" id="minimum-notice">
             This bundle costs {money(product.price_minor, product.currency)}. Online payments start at {money(100, 'USD')}. Choose another bundle{agentPurchaseAvailable ? <> or <button type="button" className="text-button" onClick={() => selectTab('receipt', product.id)}>pay cash with an agent</button></> : ''}.
           </p>}
-          {product && !belowMinimum && <div className="summary-tile"><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · One active connection</span>{isTimeOnly(product) && <p>Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.</p>}</div>}
+          {product && !belowMinimum && <div className="summary-tile"><strong>{money(product.price_minor, product.currency)}</strong><span>{allowanceDataLabel(product)} · {bundleDuration(product.validity_seconds)} · Works on all your devices, one at a time</span>{isTimeOnly(product) && <p>Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.</p>}</div>}
           <PaymentChoices methods={methods} wallet={deviceWallet(answered?.wallets)} value={methodCode} chosen={cardWallet} loading={methodsLoading} disabled={methodsLoading || methodsFailed || !methods.length} describedBy={belowMinimum ? 'minimum-notice' : methodsFailed || (!methodsLoading && purchaseSiteId && bundleId && !methods.length) ? 'payment-method-status' : undefined} onChoose={(code, wallet) => { setMethodCode(code); setCardWallet(wallet); }} />{methodsFailed && <div id="payment-method-status" className="notice" role="status"><p>Payment methods could not be loaded.</p><button type="button" className="secondary" onClick={() => setMethodsAttempt(value => value + 1)}>Retry payment methods</button></div>}{!belowMinimum && !methodsLoading && !methodsFailed && purchaseSiteId && bundleId && methods.length === 0 && <p id="payment-method-status" className="notice" role="status">{methodsUnavailable || 'No online payment method is currently available for this bundle.'} Choose another bundle{agentPurchaseAvailable ? ' or pay cash with an authorized agent' : ''}.</p>}{method && product && (product.price_minor < method.minMinor || product.price_minor > method.maxMinor) && <small>Provider limits: {money(method.minMinor, method.currency)} to {money(method.maxMinor, method.currency)}.</small>}
           {methodCode === 'ECOCASH' && <><label>EcoCash number<input type="tel" inputMode="tel" autoComplete="tel" required maxLength={16} value={payerMsisdn} onChange={event => setPayerMsisdn(event.target.value)} aria-describedby="ecocash-pin-note" placeholder="077 123 4567" /></label><small id="ecocash-pin-note">PasoFi never asks for your EcoCash PIN. You approve the charge on your own phone.</small></>}
           {capabilities.invoices && <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { setInvoiceDelivery(value); }} disabled={busy || !!order || checkoutPending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} />}
@@ -1062,6 +1067,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {tab === 'recovery' && <>
       {/* Only for a signed-in customer. Everyone else sees how to sign in. */}
       {owner && !guest && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>Your PasoFi account</h3><p>Signed in</p>{sessionProfile?.customerId === owner && sessionProfile.email && <p className="customer-profile-email">{sessionProfile.email}</p>}</div></section>}
+      {unconfirmedEmail && <ConfirmEmail key={unconfirmedEmail} email={unconfirmedEmail} />}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
       {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign in">{authEntry}<p>If you bought something in this {usesNativeCustomerApi ? 'app' : 'browser'}, sign up to keep it.</p></section>}
       {/* Without an account there is nothing to sign out of. */}

@@ -71,6 +71,10 @@ public class CustomerApiPolicyTest {
         assertNotNull(request("POST", "/api/onesa/close-account"));
         assertFalse(request("POST", "/api/onesa/close-account").changesIdentity());
         assertNull(request("GET", "/api/onesa/close-account"));
+        assertNotNull(request("POST", "/api/onesa/verification-email"));
+        assertFalse(request("POST", "/api/onesa/verification-email").changesIdentity());
+        assertNull(request("GET", "/api/onesa/verification-email"));
+        assertNull(request("POST", "/api/onesa/verification-email?email=customer%40example.com"));
     }
 
     @Test public void agentOfferPreviewIsAnExactPublicPostWithoutStaffAuthority() {

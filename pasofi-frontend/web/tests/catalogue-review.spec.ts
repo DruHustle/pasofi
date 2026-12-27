@@ -83,7 +83,7 @@ async function expectTimedBundles(page: Page) {
   await expect(catalogue.getByRole('combobox', { name: 'Sort bundles' })).toHaveCount(preview ? 0 : 1);
   if (!preview) await expect(count(page)).toHaveText('Showing 6 of 6 bundles');
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
-  await expect(catalogue.getByText('Unlimited data at your fingertips.', { exact: true })).toBeVisible();
+  await expect(catalogue.getByText('Buy once. Use it on all your devices, one at a time.', { exact: true })).toBeVisible();
   await expect(row).toHaveAttribute('aria-describedby', (await catalogue.locator('.pf-bundle-description').getAttribute('id'))!);
   expect(await row.locator('.pf-bundle-quantity').first().evaluate(quantityStyle)).toEqual(fixedType);
   await expect(row.getByRole('heading')).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);

@@ -70,18 +70,24 @@ test('a device that has used its free time is told so, and the policy script gra
   assert.match(policy, /\$trial session-timeout\] != 10m/);
   for (const name of ['login.html', 'status.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute/);
 });
-test('a returning customer reconnects with one tap that carries no device address or credential', async () => {
+test('one first button signs in, signs up or reconnects, and carries no device address or credential', async () => {
   const source = await read('login.html');
   for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
     const page = render(source, vars);
-    const link = /<a class="button" href="([^"]+)">Reconnect my bundle<\/a>/.exec(page);
-    assert.ok(link, 'Reconnect is the first action for a returning customer');
+    const actions = [...page.matchAll(/<a class="button[^"]*" href="([^"]+)">([^<]+)<\/a>/g)];
+    assert.deepEqual(actions.map(match => match[2]), ['Sign in or sign up', 'View bundles', 'Redeem a voucher']);
+    const link = actions[0];
+    assert.match(link[0], /^<a class="button" /, 'only the first action is the main one');
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
+    // Under the button: one bundle works on every device. Below: the same button reconnects.
+    assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. One device can be online at a time\.<\/p>/);
+    assert.match(page, /Have a bundle\? Sign in to reconnect this phone\. To buy a voucher, ask your local PasoFi agent\./);
+    assert.doesNotMatch(page, /Reconnect my bundle/);
     // The customer app makes at most one automatic attempt; the router page never redirects itself.
     assert.doesNotMatch(page, /<script>|http-equiv="refresh"/);
   }
-  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Reconnect my bundle/);
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign in or sign up|Buy once/);
 });
 // Runs the static status.js against the rendered page, as the router serves both.
 function statusPage(template, vars, supportsModal = true) {
@@ -204,7 +210,7 @@ test('site-specific pages keep every login, countdown and app link on its select
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#voucher"/);
   }
   for (const name of ['login.html', 'flogin.html']) {
-    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Reconnect my bundle/);
+    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Sign in or sign up/);
   }
   assert.match(pages['alogin.html'], /content="0;url=https:\/\/hotspot-lawfield\.example\.com\/status"/);
   const installer = await buildInstall({ source: 'hotspot', target: 'flash/lawfield-welcome', profile: 'lawfield-https', site });

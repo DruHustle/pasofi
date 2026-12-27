@@ -40,6 +40,8 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
   let issue, query, flowCookie;
   const tokenRequests = [], refreshTokens = new Map(), users = new Map(), managementCalls = [];
   const accounts = [], verificationJobs = [];
+  // Logins whose email the provider knows as something other than the usual confirmed one.
+  const profiles = new Map();
   let managementDown = false, deleteFails = false;
   // Everyone this test signs in. Other test files use the same database at the same time.
   const people = new Set();
@@ -86,7 +88,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     if (target === issuer+'keys') return Response.json(jwks);
     if (target === issuer+'userinfo') {
       const { payload } = await jwtVerify(new Headers(init.headers).get('authorization').slice(7),publicKey,{issuer,audience});
-      return Response.json({sub:payload.sub,email:'customer@example.invalid',email_verified:true});
+      return Response.json({sub:payload.sub,...(profiles.get(payload.sub) ?? {email:'customer@example.invalid',email_verified:true})});
     }
     assert.equal(target,issuer+'oauth/token');
     const form = new URLSearchParams(init.body), headers = new Headers(init.headers);
@@ -95,6 +97,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     if (form.get('grant_type') === 'refresh_token') {
       const saved = refreshTokens.get(form.get('refresh_token'));
       if (!saved) return Response.json({error:'invalid_grant'},{status:400});
+      if (saved.refusal) return Response.json({error:'access_denied',error_description:saved.refusal},{status:403});
       const rotated = randomUUID();
       refreshTokens.delete(form.get('refresh_token')); refreshTokens.set(rotated,saved);
       return Response.json({token_type:'Bearer',access_token:await sign(saved.claims,audience,saved.sub),refresh_token:rotated});
@@ -525,6 +528,223 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal((await ask('not-an-email')).statusCode,400);
     assert.equal((await request('POST','onesa/verification-email',{email:'waiting@example.invalid',extra:true})).statusCode,400);
     assert.equal((await ask('waiting@example.invalid',{})).statusCode,403,'only PasoFi pages can ask');
+  });
+
+  // The provider's rule lets a new customer in for the first days before the
+  // email is confirmed, and marks that in the signed token.
+  const waitingFor = (sub,address) => {
+    const provider = own(sub);
+    provider.claims[ns+'email_confirmed'] = false;
+    profiles.set(sub,{email:address,email_verified:false});
+    return provider;
+  };
+  // Whatever the provider says next is learned at the next renewal.
+  const renewNow = cookie => db.query(`UPDATE onesa_session_renewals SET access_expires_at=now() WHERE id=
+    (SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1)`,[createHash('sha256').update(cookie.split('=')[1]).digest()]);
+  const session = async cookie => (await request('GET','session',undefined,cookie)).json();
+  const status = async cookie => (await request('GET','recovery/status',undefined,cookie)).json();
+
+  await t.test('a customer who has not confirmed the email yet is reminded, and the address proves nothing', async () => {
+    await rebuild();
+    const login = 'auth0|' + randomBytes(12).toString('hex'), address = 'new.customer@example.invalid';
+    // Somebody else already has a confirmed account with the very same address.
+    const owner = 'auth0|' + randomBytes(12).toString('hex');
+    profiles.set(owner,{email:address,email_verified:true});
+    const ownerCookie = cookieOf(await signIn(own(owner)),'demo_session'), ownerId = (await session(ownerCookie)).customerId;
+    const provider = waitingFor(login,address), guest = await newGuest();
+    process.env.PASOFI_ONESA_DIRECT_SIGNUP = 'true';
+    let signedUp;
+    try { signedUp = await signIn(provider,{guest:guest.cookie,signup:true}); } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
+    assert.equal(signedUp.statusCode,200,signedUp.body);
+    const cookie = cookieOf(signedUp,'demo_session');
+    assert.equal(signedUp.json().customerId,guest.id,'purchases made before signing up are kept');
+    assert.notEqual(guest.id,ownerId,'the address never finds or joins an account');
+    assert.deepEqual(await session(cookie),{customerId:guest.id,guest:false,unconfirmedEmail:address},'the address is not given as the account email');
+    assert.deepEqual(await session(ownerCookie),{customerId:ownerId,guest:false,email:address});
+    const inApp = await request('POST','onesa/native-session',{platform:'android',accessToken:await sign(provider.claims,audience,login)});
+    assert.equal(inApp.json().customerId,guest.id,inApp.body);
+    assert.deepEqual(await session(cookieOf(inApp,'demo_session')),{customerId:guest.id,guest:false,unconfirmedEmail:address},'the app is told the same');
+    const internal = await new SignJWT({scope:'identity:resolve'}).setProtectedHeader({alg:'HS256'}).setIssuer('prepaid-access').setSubject('prepaid-access')
+      .setAudience('identity').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(process.env.INTERNAL_IDENTITY_SECRET = 'test_only_unconfirmed_internal_secret_0123456789'));
+    assert.deepEqual((await app.inject({url:'/internal/v1/session',headers:{cookie,authorization:'Bearer '+internal}})).json(),{customerId:guest.id,guest:false},
+      'the shop learns no address');
+
+    // No recovery key yet: it would outlive the days allowed for confirming.
+    assert.deepEqual(await status(cookie),{configured:false,authentication:'onesa',closure:'in-app'});
+    for (const [path,payload] of [['recovery/setup'],['recovery/rotate',{expectedVersion:1}]]) {
+      const refused = await request('POST',path,payload,cookie);
+      assert.equal(refused.statusCode,409,refused.body);
+      assert.deepEqual(refused.json(),{error:'email_confirmation_required'});
+    }
+    assert.equal((await db.query('SELECT 1 FROM customer_recovery WHERE customer_id=$1',[guest.id])).rowCount,0);
+
+    // The button on the reminder uses the same request as the sign-in return page.
+    accounts.push({email:address,user_id:login,connection:'pasofi-customers',verified:false});
+    const sent = verificationJobs.length;
+    const asked = await request('POST','onesa/verification-email',{email:(await session(cookie)).unconfirmedEmail},cookie);
+    assert.equal(asked.statusCode,202,asked.body);
+    for (const end=Date.now()+5000; verificationJobs.length===sent && Date.now()<end;) await new Promise(resolve=>setTimeout(resolve,20));
+    assert.deepEqual(verificationJobs.slice(sent),[{user_id:login,client_id:customerClient,identity:{user_id:login.slice(6),provider:'auth0'}}]);
+    assert.equal((await session(cookie)).unconfirmedEmail,address,'asking for an email changes nothing about the session');
+
+    // An unclear answer is neither a confirmed address nor a reminder.
+    for (const email_verified of [undefined,'true','false',null]) {
+      profiles.set(login,{email:address,email_verified});
+      assert.deepEqual(await session(cookie),{customerId:guest.id,guest:false},String(email_verified));
+    }
+    // Confirming ends the reminder on the next read, and the key follows at the next renewal, without a new sign-in.
+    profiles.set(login,{email:address,email_verified:true});
+    assert.deepEqual(await session(cookie),{customerId:guest.id,guest:false,email:address});
+    delete provider.claims[ns+'email_confirmed'];
+    await renewNow(cookie);
+    assert.equal((await status(cookie)).recoveryKey,'available');
+    assert.equal((await request('POST','recovery/setup',undefined,cookie)).statusCode,201);
+    // The shared Onesa login asks for the confirmation first, so it never gets a reminder.
+    profiles.set((await db.query('SELECT provider_subject FROM onesa_session_renewals r JOIN customer_onesa_sessions s ON s.renewal_id=r.id WHERE s.customer_id=$1',[legacyCustomer])).rows[0].provider_subject,
+      {email:address,email_verified:false});
+    assert.deepEqual(await session(legacyCookie),{customerId:legacyCustomer,guest:false});
+  });
+
+  await t.test('an unconfirmed customer can delete the account', async () => {
+    await rebuild();
+    const login = 'auth0|' + randomBytes(12).toString('hex');
+    const cookie = cookieOf(await signIn(waitingFor(login,'leaving@example.invalid')),'demo_session');
+    users.set(login,'pasofi-customers');
+    const closed = await request('POST','onesa/close-account',{confirm:'delete-account'},cookie);
+    assert.equal(closed.statusCode,200,closed.body);
+    assert.equal(closed.json().loginRemoved,true);
+    assert.equal(users.has(login),false);
+    assert.equal((await request('GET','session',undefined,cookie)).statusCode,401);
+  });
+
+  await t.test('once the days for confirming are over, the session ends at its next renewal', async () => {
+    await rebuild();
+    const login = 'auth0|' + randomBytes(12).toString('hex'), provider = waitingFor(login,'late@example.invalid');
+    const cookie = cookieOf(await signIn(provider),'demo_session'), id = (await session(cookie)).customerId;
+    provider.refusal = 'PasoFi email verification is required.';
+    assert.equal((await request('GET','session',undefined,cookie)).statusCode,200,'the current token still counts, at most five minutes');
+    await renewNow(cookie);
+    const ended = await request('GET','session',undefined,cookie);
+    assert.equal(ended.statusCode,401,ended.body);
+    assert.deepEqual(ended.json(),{error:'onesa_sign_in_required'},'the customer is asked to sign in and is not turned into a guest');
+    assert.equal((await request('POST','session',undefined,cookie,{origin,'idempotency-key':randomBytes(32).toString('base64url')})).statusCode,401);
+    // After confirming, the same login opens the same account with everything in it.
+    delete provider.refusal; delete provider.claims[ns+'email_confirmed'];
+    profiles.set(login,{email:'late@example.invalid',email_verified:true});
+    const back = await signIn(provider);
+    assert.equal(back.statusCode,200,back.body);
+    assert.equal(back.json().customerId,id);
+    assert.equal((await session(cookieOf(back,'demo_session'))).email,'late@example.invalid');
+  });
+
+  // What happened so far moves an hour into the past, so that a reset "now" clearly comes after it.
+  const later = async id => {
+    await db.query("UPDATE customer_onesa_sessions SET created_at=created_at-interval '1 hour' WHERE customer_id=$1",[id]);
+    await db.query("UPDATE customer_recovery SET updated_at=updated_at-interval '1 hour' WHERE customer_id=$1",[id]);
+  };
+  const ended = async (cookie,message) => {
+    const answer = await request('GET','session',undefined,cookie);
+    assert.equal(answer.statusCode,401,message ?? answer.body);
+    assert.deepEqual(answer.json(),{error:'onesa_sign_in_required'});
+    assert.equal((await request('POST','recovery/setup',undefined,cookie)).statusCode,401,'no key can be made on the way out');
+  };
+  /** Resetting the password confirms the address too. The provider still renews every earlier sign-in. */
+  const reset = (provider,address) => {
+    delete provider.claims[ns+'email_confirmed'];
+    provider.claims[ns+'password_time'] = now();
+    profiles.set(provider.sub,{email:address,email_verified:true});
+  };
+
+  await t.test('a password reset by the address\'s owner ends sign-ins made while the address was unconfirmed', async () => {
+    await rebuild();
+    const login = 'auth0|' + randomBytes(12).toString('hex'), address = 'somebody.else@example.invalid';
+    const stranger = waitingFor(login,address), strangerCookie = cookieOf(await signIn(stranger),'demo_session');
+    const id = (await session(strangerCookie)).customerId;
+    // The stranger passes the sign-in on to an app as well; it shares the same renewal.
+    const code = (await request('POST','handoff',{},strangerCookie)).json().handoffCode;
+    await later(id);
+    const appCookie = cookieOf(await request('POST','handoff/redeem',{handoffCode:code}),'demo_session');
+    assert.equal((await session(appCookie)).customerId,id);
+    reset(stranger,address);
+    await renewNow(strangerCookie);
+    for (const cookie of [strangerCookie,appCookie]) await ended(cookie);
+    const left = await db.query("SELECT access_ciphertext,refresh_ciphertext FROM onesa_session_renewals WHERE provider_subject=$1",[login]);
+    assert.deepEqual(left.rows,[{access_ciphertext:'',refresh_ciphertext:''}],'the stored credential is discarded');
+    // The owner signs in with the new password, and that session goes on renewing.
+    const ownerCookie = cookieOf(await signIn(stranger),'demo_session');
+    assert.equal((await session(ownerCookie)).email,address);
+    await renewNow(ownerCookie);
+    assert.equal((await session(ownerCookie)).customerId,id);
+    assert.equal((await status(ownerCookie)).recoveryKey,'available');
+    // It also holds if the reset did not confirm the address by itself.
+    const second = 'auth0|' + randomBytes(12).toString('hex'), again = waitingFor(second,'another@example.invalid');
+    const early = cookieOf(await signIn(again),'demo_session');
+    await later((await session(early)).customerId);
+    again.claims[ns+'password_time'] = now();
+    await renewNow(early);
+    await ended(early);
+  });
+
+  await t.test('it also ends them if the owner had opened the confirmation link first', async () => {
+    await rebuild();
+    const login = 'auth0|' + randomBytes(12).toString('hex'), address = 'confirmed.first@example.invalid';
+    const stranger = waitingFor(login,address), first = cookieOf(await signIn(stranger),'demo_session');
+    const id = (await session(first)).customerId;
+    // The owner opens the link. From here on the stranger looks like a confirmed customer.
+    delete stranger.claims[ns+'email_confirmed'];
+    profiles.set(login,{email:address,email_verified:true});
+    await renewNow(first);
+    assert.equal((await session(first)).email,address);
+    const second = cookieOf(await signIn(stranger),'demo_session');
+    const key = (await request('POST','recovery/setup',undefined,second)).json();
+    const byKey = cookieOf(await request('POST','recovery',key),'demo_session');
+    assert.equal((await session(byKey)).customerId,id);
+    await later(id);
+    reset(stranger,address);
+    // Until the earlier sign-ins end, one of them replaces the key once more.
+    const replaced = await request('POST','recovery/rotate',{expectedVersion:1},second);
+    assert.equal(replaced.statusCode,200,replaced.body);
+    const byNewKey = cookieOf(await request('POST','recovery',replaced.json()),'demo_session');
+    // The first renewal already takes the key away, with everything opened by it.
+    await renewNow(first);
+    await ended(first);
+    for (const cookie of [byKey,byNewKey]) assert.equal((await request('GET','session',undefined,cookie)).statusCode,401);
+    assert.equal((await request('POST','recovery',replaced.json())).statusCode,401);
+    const third = await request('POST','recovery/setup',undefined,second);
+    assert.equal(third.statusCode,201,third.body);
+    // The owner's sign-in ends whatever is left at once, without waiting for a renewal.
+    const owner = cookieOf(await signIn(stranger),'demo_session');
+    assert.equal((await session(owner)).customerId,id,'the account and what is in it stay');
+    await ended(second,'an earlier sign-in must not outlive the owner\'s');
+    assert.equal((await request('POST','recovery',third.json())).statusCode,401,'nor may its key');
+    assert.deepEqual(await status(owner),{configured:false,authentication:'onesa',closure:'in-app',recoveryKey:'available'});
+    // The owner's own key and other devices stay.
+    const own = (await request('POST','recovery/setup',undefined,owner)).json();
+    const phone = cookieOf(await signIn(stranger),'demo_session');
+    for (const cookie of [owner,phone]) { await renewNow(cookie); assert.equal((await session(cookie)).customerId,id); }
+    assert.equal((await status(owner)).accountReference,own.accountReference);
+    assert.equal((await request('POST','recovery',own)).statusCode,200);
+  });
+
+  await t.test('a password reset signs every customer out elsewhere, and nothing else does', async () => {
+    await rebuild();
+    // The password was changed before this sign-in: nothing ends.
+    const third = 'auth0|' + randomBytes(12).toString('hex'), earlier = waitingFor(third,'third@example.invalid');
+    earlier.claims[ns+'password_time'] = now() - 3600;
+    const kept = cookieOf(await signIn(earlier),'demo_session');
+    await renewNow(kept);
+    assert.equal((await request('GET','session',undefined,kept)).statusCode,200);
+    // A customer who had always been confirmed signs in again after a reset.
+    const provider = own('auth0|' + randomBytes(12).toString('hex')), other = own('auth0|' + randomBytes(12).toString('hex'));
+    const phone = cookieOf(await signIn(provider),'demo_session'), stranger = cookieOf(await signIn(other),'demo_session');
+    await later((await session(phone)).customerId); await later((await session(stranger)).customerId);
+    provider.claims[ns+'password_time'] = now();
+    const laptop = cookieOf(await signIn(provider),'demo_session');
+    await ended(phone);
+    await renewNow(laptop);
+    assert.equal((await request('GET','session',undefined,laptop)).statusCode,200);
+    await renewNow(stranger);
+    assert.equal((await request('GET','session',undefined,stranger)).statusCode,200,'other accounts are not affected');
   });
 
   await t.test('account deletion is refused until it is safe', async () => {

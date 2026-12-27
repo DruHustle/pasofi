@@ -60,11 +60,11 @@ How the old connection ends:
 | RouterOS keepalive | about 2–3 min | The user profile's `keepalive-timeout` (RouterOS default `2m`) removes the old host once it stops answering. RouterOS sends Accounting-Stop and the reconciler closes the grant. |
 | No accounting | 3 min + one tick | A grant with no accounting for 3 minutes is reconciled the same way, which covers a lost Stop. |
 
-The welcome page's **Reconnect my bundle** link opens
+The welcome page's **Sign in or sign up** link opens
 `/connect#wifi?reconnect=1&via=<router sign-in host>&nas=<hotspot id>` on the
 customer portal. The status page's session-ended dialog (paid sessions end at
 least daily, at the 24-hour Session-Timeout cap) and the logout page lead with
-the same link. Set `nasId` in each site's welcome configuration so the link
+the same link as **Reconnect my bundle**. Set `nasId` in each site's welcome configuration so the link
 names that hotspot; both sites share one sign-in host, so without it a customer
 with several hotspots in their list must choose one. The fragment carries no
 device address, IP or credential and never reaches a server. With a signed-in or guest session, usable allowance and no blocking
@@ -77,12 +77,14 @@ phone** and never disconnects automatically.
 The phone's captive sign-in window can drop its cookies when it closes. Buying
 and redeeming start without a warning; once a guest there has a bundle, the
 portal shows **Keep your bundle if this window closes.** with **Sign up** under
-the balance. That needs internet, so the phone connects first. The welcome trial still uses
+the balance. That needs internet, or the prepared
+[sign-in access](portal/sign-in-access/README.md) after the free time, so without it
+the phone connects first. The welcome trial still uses
 `T-$(mac)`; a rotated address can receive another ten-minute trial, which is
 the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
-for the phone, so a bundle holder taps **I already have a bundle** on the
-welcome status page: it ends the welcome time and the logout page leads with
-**Reconnect my bundle**. MAC and cookie login stay disabled;
+for the phone. **I already have a bundle** on the welcome status page opens the
+customer portal and leaves the welcome running; the router pages end it when the
+bundle [connects](portal/welcome/README.md#connecting-a-bundle-during-welcome-time). MAC and cookie login stay disabled;
 802.1X/Passpoint is out of scope.
 
 **Proposed profile settings (not applied).** Read back each paid HotSpot user

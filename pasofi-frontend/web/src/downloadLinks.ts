@@ -16,7 +16,9 @@ export function publicDownloadUrl(platform: AppPlatform, configured: string | un
     // Each release file is immutable and its digest comes from the verified signed APK.
     const fileName = url.pathname.split('/').pop() || '';
     if (!/^pasofi-[0-9]+(?:\.[0-9]+){1,3}\.apk$/.test(fileName)) return;
-    const firstParty = url.origin === 'https://pasofi.mobile.onesa.eu' && url.pathname === `/downloads/${fileName}`;
+    // The Wi-Fi portal serves the same file, so a phone at a hotspot can fetch it before it is online.
+    const firstParty = ['https://pasofi.mobile.onesa.eu', 'https://hotspot.pasofi.mobile.onesa.eu'].includes(url.origin)
+      && url.pathname === `/downloads/${fileName}`;
     const releaseAsset = url.origin === 'https://github.com' &&
       /^\/DruHustle\/pasofi\/releases\/download\/[a-zA-Z0-9][a-zA-Z0-9._-]*\/[^/]+$/.test(url.pathname);
     if (firstParty || releaseAsset) return url.href;

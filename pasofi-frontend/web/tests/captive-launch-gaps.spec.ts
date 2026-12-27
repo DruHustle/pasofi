@@ -117,7 +117,7 @@ test('the voucher screen drops its account prompt when hotspot sign-in is unavai
   await answered;
   await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
   await expectNoSignInBox(page);
-  await expect(page.getByText('Want it saved to your account?', { exact: true })).toBeHidden();
+  await expect(page.getByText('Want it on all your devices? Sign in before you redeem.', { exact: true })).toBeHidden();
 });
 
 test('the sign-in box still shows on the hotspot once it is available', async ({ page }) => {
@@ -125,7 +125,7 @@ test('the sign-in box still shows on the hotspot once it is available', async ({
   await page.goto(origin + '/connect');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await page.goto(origin + '/connect#voucher');
-  await expect(page.getByText('Want it saved to your account?', { exact: true })).toBeVisible();
+  await expect(page.getByText('Want it on all your devices? Sign in before you redeem.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-voucher-account').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 });
 

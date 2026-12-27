@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { splitOrigins, protectedDirectory, protectedFile, inspectVercelConfiguration } from './vercel-config.mjs';
+import { splitOrigins, protectedDirectory, protectedFile, inspectVercelConfiguration, signinPassthroughNames } from './vercel-config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origins = { PAMOFI_PUBLIC_HOST: 'api.pamofi.test', PAMOFI_PUBLIC_ORIGIN: 'https://pamofi.test' };
@@ -98,6 +98,24 @@ test('offline preflight checks token, certificate hostname/key and reports prepa
     { PASOFI_HOTSPOT_PUBLIC_HOST: 'wrong.pamofi.test' },
     { PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test/' }, { PASOFI_HOTSPOT_WEB_DIR: './relative' },
   ]) await assert.rejects(inspectVercelConfiguration({ ...portalEnv, ...change }));
+  // Sign-in pass-through and app downloads are explicit additions to the portal.
+  assert.equal((await inspectVercelConfiguration({ ...portalEnv, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'false' })).hotspotPortal.signinPassthrough, undefined);
+  assert.deepEqual((await inspectVercelConfiguration({ ...portalEnv, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'true' })).hotspotPortal.signinPassthrough, signinPassthroughNames);
+  await assert.rejects(inspectVercelConfiguration({ ...portalEnv, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'yes' }), /pass-through flag/);
+  await assert.rejects(inspectVercelConfiguration({ ...env, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'true' }), /require the hotspot portal/);
+  const downloads = join(directory, 'downloads'); await mkdir(downloads);
+  const downloadsEnv = { ...portalEnv, PASOFI_APP_DOWNLOADS_DIR: downloads };
+  assert.deepEqual((await inspectVercelConfiguration(downloadsEnv)).hotspotPortal.appDownloads, []);
+  const app = join(downloads, 'pasofi-1.2.3.apk'); await writeFile(app, 'PK', { mode: 0o644 });
+  assert.deepEqual((await inspectVercelConfiguration(downloadsEnv)).hotspotPortal.appDownloads, ['pasofi-1.2.3.apk']);
+  await assert.rejects(inspectVercelConfiguration({ ...env, PASOFI_APP_DOWNLOADS_DIR: downloads }), /require the hotspot portal/);
+  await assert.rejects(inspectVercelConfiguration({ ...downloadsEnv, PASOFI_APP_DOWNLOADS_DIR: './downloads' }));
+  await chmod(app, 0o600); await assert.rejects(inspectVercelConfiguration(downloadsEnv), /downloads folder/); await chmod(app, 0o644);
+  for (const name of ['pasofi-7.apk', 'notes.txt', 'pasofi-1.2.3.apk.bak']) {
+    await writeFile(join(downloads, name), 'PK', { mode: 0o644 });
+    await assert.rejects(inspectVercelConfiguration(downloadsEnv), /downloads folder/); await unlink(join(downloads, name));
+  }
+  await symlink(app, join(downloads, 'pasofi-1.2.4.apk')); await assert.rejects(inspectVercelConfiguration(downloadsEnv), /downloads folder/);
   await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/api"}\n');
   await assert.rejects(inspectVercelConfiguration(portalEnv));
   await chmod(join(secrets, 'vercel_proxy_token'), 0o444);
@@ -108,6 +126,21 @@ test('offline preflight checks token, certificate hostname/key and reports prepa
     await chmod(join(secrets, 'vercel_proxy_token'), 0o600);
     await writeFile(join(secrets, 'vercel_proxy_token'), bad);
     await assert.rejects(inspectVercelConfiguration(env));
+  }
+}));
+
+test('sign-in pass-through refuses a gateway certificate that covers a passed name', async () => temporary(async directory => {
+  const secrets = join(directory, 'secrets'), assets = join(directory, 'hotspot-web');
+  await mkdir(secrets, { mode: 0o700 }); await mkdir(assets);
+  await writeFile(join(secrets, 'vercel_proxy_token'), randomBytes(32).toString('hex') + '\n', { mode: 0o400 });
+  await writeFile(join(assets, 'index.html'), '<script type="module" src="/assets/index.js"></script>');
+  await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/portal-api"}\n');
+  for (const covered of ['onesa.eu', 'auth.onesa.eu', '*.onesa.eu']) {
+    const certificate = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, 'public_tls_key'), '-out', join(secrets, 'public_tls_cert'), '-days', '1', '-subj', '/CN=api.pamofi.test', '-addext', `subjectAltName=DNS:api.pamofi.test,DNS:${covered}`], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(certificate.status, 0, certificate.stderr);
+    const env = { ...origins, PAMOFI_SECRETS_DIR: secrets, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: assets };
+    await inspectVercelConfiguration(env);
+    await assert.rejects(inspectVercelConfiguration({ ...env, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'true' }), /must not cover a name/);
   }
 }));
 
@@ -129,7 +162,7 @@ test('only the captive portal static files are cached and compressed; every API 
       assert.equal(pattern.test(`1:${path}`), false, `${path} must stay no-store`);
     }
   }
-  assert.match(template, /listen 443 ssl;\n\s+#[^\n]*\n\s+http2 on;/);
+  assert.match(template, /__PASOFI_HTTPS_LISTEN__\n\s+#[^\n]*\n\s+http2 on;/);
   // gzip only inside the static assets location: compressed API responses could leak secrets (BREACH).
   assert.equal((template.match(/gzip on/g) ?? []).length, 0);
   const assets = /location \/assets\/ \{([\s\S]*?)\n\}/.exec(portal)?.[1] ?? '';

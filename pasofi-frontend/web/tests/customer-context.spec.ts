@@ -263,7 +263,10 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
   await page.goto('/#voucher');
   await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
   // Only a guest is offered Sign in beside the voucher; nobody is asked for a recovery key.
-  await expect(page.getByText('Want it saved to your account?', { exact: true })).toHaveCount(guest ? 1 : 0);
+  await expect(page.getByText('Want it on all your devices? Sign in before you redeem.', { exact: true })).toHaveCount(guest ? 1 : 0);
+  // Both are told where the bundle goes before they redeem.
+  await expect(page.getByText('The bundle goes on your account, so you can use it on all your devices.', { exact: false })).toHaveCount(guest ? 0 : 1);
+  await expect(page.getByText('The bundle is saved on this device.', { exact: false })).toHaveCount(guest ? 1 : 0);
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();

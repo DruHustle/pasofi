@@ -5,26 +5,45 @@ import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout'
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
 const storageKey = 'pamofi.sessionCreationRetry';
-export type CustomerSession = { customerId: string; guest?: boolean; email?: string };
+// `unconfirmedEmail` names the address of a new account whose owner has not yet opened the link we emailed.
+export type CustomerSession = { customerId: string; guest?: boolean; email?: string; unconfirmedEmail?: string };
 export type CustomerSessionStatus = 'member' | 'guest' | 'signed-out';
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function validSession(value: CustomerSession): string {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
   return value.customerId;
 }
+function validEmail(value: unknown): string {
+  const email = typeof value === 'string' ? value.trim() : '';
+  return email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? email : '';
+}
 function sessionProfile(value: CustomerSession): CustomerSession {
   const customerId = validSession(value);
-  const email = value.guest === false && typeof value.email === 'string' ? value.email.trim() : '';
-  // Only a confirmed member's server-provided profile can supply this detail.
-  return { customerId, ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}), ...(email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? { email } : {}) };
+  // Only a signed-in member's server-provided profile can supply these details.
+  const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
+  return { customerId, ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}), ...(email ? { email } : {}), ...(unconfirmedEmail ? { unconfirmedEmail } : {}) };
 }
 let sessionRevision = 0, profileRevision = 0;
 const profileListeners = new Set<() => void>();
 function clearCustomerProfile() {
-  ++profileRevision;
+  ++profileRevision; rememberUnconfirmedEmail('');
   for (const listener of profileListeners) listener();
 }
-// Profile details live only in mounted views, never in browser storage.
+// The address still to confirm, as the last session read named it. Home shows it
+// from here, in this page's memory only, so opening Home never asks for a session.
+let unconfirmedEmail = '';
+const unconfirmedListeners = new Set<() => void>();
+function rememberUnconfirmedEmail(email: string) {
+  if (email === unconfirmedEmail) return;
+  unconfirmedEmail = email;
+  for (const listener of unconfirmedListeners) listener();
+}
+export function knownUnconfirmedEmail(): string { return unconfirmedEmail; }
+export function onUnconfirmedEmail(listener: () => void): () => void {
+  unconfirmedListeners.add(listener);
+  return () => { unconfirmedListeners.delete(listener); };
+}
+// Other profile details live only in mounted views, never in browser storage.
 export function onCustomerProfileCleared(listener: () => void): () => void {
   profileListeners.add(listener);
   return () => { profileListeners.delete(listener); };
@@ -62,9 +81,10 @@ async function readProfile(path: string): Promise<CustomerSession | null> {
     assertSessionRevision(revision);
     if (value === undefined) { clearCustomerProfile(); return null; }
     const session = sessionProfile(value);
-    if (!session.email) clearCustomerProfile();
+    if (!session.email && !session.unconfirmedEmail) clearCustomerProfile();
     // A later failed check must not be undone by an earlier successful response.
-    if (profile !== profileRevision) delete session.email;
+    if (profile !== profileRevision) { delete session.email; delete session.unconfirmedEmail; }
+    rememberUnconfirmedEmail(session.unconfirmedEmail ?? '');
     if (session.guest === true) renewGuestSession();
     return session;
   } catch (error) {

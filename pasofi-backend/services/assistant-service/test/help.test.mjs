@@ -33,12 +33,16 @@ test('account help covers sign-in on another device, a forgotten password, a sav
     assert.match(answer('other-device'), /same email and password on the other device/);
     assert.match(answer('other-device'), /Without an account, a bundle stays on the device where you bought it/);
     // A signed-in customer has no Forgot password button until they sign out.
-    assert.match(answer('forgot-password'), /Open Account and choose Forgot password\. If you are still signed in, sign out first\..*choose Reset password.*email with a link to set a new password/s);
+    assert.match(answer('forgot-password'), /Open Account and choose Forgot password\. If you are still signed in, sign out first\..*choose Reset password.*email with a link to set a new password\..*sign in again on your other devices\.$/s);
     assert.match(answer('sign-out'), /choose Sign out.*bundles stay in your account/s);
     assert.match(answer('sign-out'), /does not end a Wi-Fi connection that is already running/);
+    // The Wi-Fi page after the free minutes has one button for signing in, signing up and reconnecting.
+    const moved = articles.find(a => a.id === 'moved-phone').answer;
+    assert.match(moved, /choose Sign in or sign up on the PasoFi Wi-Fi page and sign in\./);
+    assert.doesNotMatch(moved, /Reconnect my bundle/);
     assert.match(answer('help-scope'), /Do not enter payment details, voucher codes or passwords/);
     // Only a signed-in customer can have made a key, and the new password always comes first.
-    assert.match(answer('recovery-key'), /^Open Account and choose Forgot password\..*saved a recovery key while you were signed in.*choose Use a recovery key\..*Never send the key to support or paste it into chat\.$/s);
+    assert.match(answer('recovery-key'), /^Open Account and choose Forgot password\..*saved a recovery key while you were signed in.*choose Use a recovery key\..*A password reset ends the key, so create a new one afterwards\. Never send the key to support or paste it into chat\.$/s);
     assert.doesNotMatch(JSON.stringify(articles.filter(a => a.id !== 'recovery-key')), /recovery|recover\b|account reference/i);
     // Every screen that showed these is gone, so help must not send anyone to them.
     assert.doesNotMatch(JSON.stringify(articles), /remove purchases|keep these purchases|save your .*details/i);

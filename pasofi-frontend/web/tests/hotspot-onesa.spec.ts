@@ -228,6 +228,123 @@ async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+// "Sign in or sign up" on the router page after the free minutes. The router lets the
+// phone reach the sign-in page then, but nothing else.
+const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login', nasId = '11111111-1111-4111-8111-111111111111', siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const routerLink = captive + '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=' + nasId;
+async function afterFreeTime(page: Page, { guest = false, left = '0', viewport = { width: 414, height: 896 } } = {}) {
+  const calls = { starts: [] as Record<string, unknown>[], credentials: [] as unknown[], router: [] as string[] };
+  let signedIn = false;
+  await page.setViewportSize(viewport);
+  await page.route(captive + '/**', async route => {
+    const request = route.request(), url = new URL(request.url()), json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
+    switch (url.pathname) {
+      case '/portal-api/onesa/availability': return json({ origin: canonical, hotspotOrigin: captive, signup: true });
+      case '/portal-api/onesa/start': calls.starts.push(request.postDataJSON()); return json({ authorizationUrl: authorize });
+      case '/portal-api/onesa/complete': signedIn = true; return json({ authenticated: true, customerId, returnTo: calls.starts.at(-1)!.returnTo });
+      case '/portal-api/session': return signedIn ? json({ customerId, guest: false }) : guest ? json({ customerId: guestId, guest: true }) : json({ error: 'not_authenticated' }, 401);
+      case '/portal-api/capabilities': return json({ ...capabilities, networkAccess: true });
+      case '/portal-api/bundles': return json({ candidate: false, products: [] });
+      case '/portal-api/help': return json({ articles: [] });
+      case '/portal-api/sites': return json({ sites: [] });
+      case '/portal-api/orders': return json({ customerId: guestId, orders: [] });
+      case '/portal-api/access': return json({ customerId: signedIn ? customerId : guestId, entitlements: [], hasMore: false, nextOffset: null });
+      case '/portal-api/usage': return json(usageSnapshot('0', { customerId: signedIn ? customerId : guestId, allowanceBytes: signedIn ? left : '0', queuedBytes: signedIn ? left : '0', entitlementId }));
+      case '/portal-api/network/sites': return json({ accessPoints: [{ nasId, siteId, siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: routerLogin }] });
+      case '/portal-api/network/credentials': calls.credentials.push(request.postDataJSON());
+        return json({ siteId, nasId, username: 'private-hotspot-user', password: 'private-hotspot-password', expiresAt: new Date(Date.now() + 3600_000).toISOString(), loginUrl: routerLogin, accessContractVersion: 1 });
+      case '/onesa-callback.html': return route.fulfill({ response: await page.request.get(fixture + '/hotspot-onesa-callback.html') });
+      default:
+        if (url.pathname.startsWith('/portal-api/')) return json({ error: 'not_found' }, 404);
+        return route.fulfill({ response: await page.request.get(fixture + url.pathname) });
+    }
+  });
+  await page.route(routerLogin, route => { calls.router.push(route.request().method()); return route.fulfill({ contentType: 'text/html', body: '<h1>Router sign-in</h1>' }); });
+  await page.route(url => url.origin === 'https://auth.onesa.eu' && url.pathname === '/authorize', route => route.fulfill({ contentType: 'text/html',
+    body: '<a href="' + captive + '/onesa-callback.html?code=isolated-code&amp;state=' + state + '">Continue fixture sign-in</a>' }));
+  await page.route(signInCheck, route => route.fulfill({ json: {} }));
+  return calls;
+}
+const entries = (page: Page) => (['Sign in', 'Sign up'] as const).map(name => page.getByRole('main').getByRole('button', { name, exact: true }));
+
+for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }]) test(`the router page’s button shows Sign in and Sign up together, and signing in connects the phone (${viewport.width}x${viewport.height})`, async ({ page }) => {
+  const calls = await afterFreeTime(page, { left: '5000000000', viewport });
+  await page.goto(routerLink);
+  await expect(page).toHaveURL(captive + '/connect#wifi');
+  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Have a bundle? Sign in to use it on this phone.', { exact: true })).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await entries(page)[0].click();
+  // Only the hotspot is remembered in this tab for the way back.
+  await expect(page).toHaveURL(authorize);
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
+  expect(calls.starts).toEqual([{ returnTo: '/#wifi', leaveGuest: false }]);
+  expect(calls.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  expect(calls.router).toEqual(['POST']);
+
+  // Used once: opening My WiFi again waits for a tap.
+  await page.goto(captive + '/#wifi');
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('pendingReconnect')))).toEqual([]);
+  expect(calls.credentials).toHaveLength(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a new customer who signs up from the router page comes back to choose a bundle', async ({ page }) => {
+  const calls = await afterFreeTime(page);
+  await page.goto(routerLink);
+  await entries(page)[1].click();
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page).toHaveURL(captive + '/#wifi');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
+  for (const entry of entries(page)) await expect(entry).toHaveCount(0);
+  expect(calls.starts).toEqual([{ returnTo: '/#wifi', leaveGuest: false, signup: true }]);
+  expect([calls.credentials, calls.router]).toEqual([[], []]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a guest with nothing left finds Sign in and Sign up behind the router page’s button, and signing in connects the phone', async ({ page }) => {
+  const calls = await afterFreeTime(page, { guest: true, left: '5000000000' });
+  await page.goto(routerLink);
+  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Have a bundle on your account? Sign in to use it on this phone.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toBeVisible();
+  // The guest has nothing to connect with, so nothing is tried and the hotspot keeps waiting.
+  await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
+  expect(calls).toEqual({ starts: [], credentials: [], router: [] });
+  await entries(page)[0].click();
+  await expect(page).toHaveURL(authorize);
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
+  expect(calls.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+  expect(calls.router).toEqual(['POST']);
+  // Used once.
+  await page.goto(captive + '/#wifi');
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('pendingReconnect')))).toEqual([]);
+  expect(calls.credentials).toHaveLength(1);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+for (const [name, saved] of [
+  ['an old', { via: null, nas: nasId, at: Date.now() - 31 * 60_000 }],
+  ['a malformed', { via: 'https://elsewhere.example', nas: nasId, at: Date.now() }],
+] as const) test(`${name} saved hotspot never connects by itself`, async ({ page }) => {
+  const calls = await afterFreeTime(page, { left: '5000000000' });
+  await page.goto(captive + '/#wifi');
+  await entries(page)[0].click();
+  await expect(page).toHaveURL(authorize);
+  await page.goto(captive + '/connect');
+  await page.evaluate(value => sessionStorage.setItem('pasofi.pendingReconnect.v1', value), JSON.stringify(saved));
+  await page.goto(authorize);
+  await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => sessionStorage.getItem('pasofi.pendingReconnect.v1'))).toBeNull();
+  expect([calls.credentials, calls.router]).toEqual([[], []]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('a guest on the Wi-Fi portal opens an existing account only when no bundle is left behind', async ({ page }) => {
   const portal = await guestPortal(page, { left: '1000000000' });
   const signIn = async () => {

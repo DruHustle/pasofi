@@ -108,7 +108,7 @@ const nativeCustomerRules = [
   [/^\/api\/help\/chat\/availability$/, ['GET']],
   [/^\/api\/help\/chat$/, ['POST']],
   [/^\/api\/onesa\/availability$/, ['GET']],
-  [/^\/api\/onesa\/(native-session|close-account)$/, ['POST']],
+  [/^\/api\/onesa\/(native-session|close-account|verification-email)$/, ['POST']],
   [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
   [/^\/api\/orders$/, ['GET', 'POST']],
   [/^\/api\/agent-checkouts\/preview$/, ['POST']],

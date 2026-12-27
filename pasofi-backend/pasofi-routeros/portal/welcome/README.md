@@ -9,13 +9,17 @@ and paid credentials are never added to external URLs.
 
 When no trial is offered, this device has used its free time, so `login.html`
 says "You have used up your free 10 minutes for today. Wait for tomorrow or buy
-a bundle to continue." and leads with **Reconnect my bundle**. It
-opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`; the
+a bundle to continue." and leads with **Sign in or sign up**. It
+opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
+where a new customer can create an account and a customer with a bundle is
+reconnected after signing in. Both need the gateway to pass the sign-in page
+through after the free time; until then the portal says that sign-in needs
+internet. The status and logout pages keep **Reconnect my bundle**. The
 generator substitutes the selected HotSpot hostname and customer-app origin.
 The page itself never redirects, so a refused login cannot loop. See
 [phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
 With a configured `nasId`, every link into the app also names the hotspot
-(`#bundles?nas=…`, `#voucher?nas=…`, `…&nas=…` on Reconnect). An iPhone opens
+(`#bundles?nas=…`, `#voucher?nas=…`, `…&nas=…` on sign-in and Reconnect). An iPhone opens
 these links in Safari during welcome time, and Safari then preselects this
 hotspot. See [iPhone Wi-Fi flows](../../../../docs/IPHONE_WIFI.md).
 
@@ -46,7 +50,7 @@ values, both pages are `no-store`, and each step has a button for a browser
 without JavaScript. An ordinary visit, first sign-in or log out is unchanged.
 
 **I already have a bundle** on the status page opens the customer portal and
-leaves the free time running, because signing in to PasoFi needs internet.
+leaves the free time running, so that signing in never waits for the router.
 
 Release the website before these pages. Either half alone behaves as before,
 except that **I already have a bundle** needs both.
@@ -230,7 +234,7 @@ placeholders with the inspected values. Only these four fields are accepted:
 | `siteLabel` | Required for `--release`. The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
-| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
+| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Sign in or sign up** and **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

@@ -58,11 +58,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     const result = await pool.query('SELECT customer_id FROM customer_onesa_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() UNION ALL SELECT customer_id FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() LIMIT 1', [tokenHash(token)]);
     const id = result.rows[0]?.customer_id as string | undefined;
     if (!id) return null;
-    if (onesaCustomer) {
-      if (includeEmail) return onesaCustomer.customerSession(pool, token, id);
-      const customerId = await onesaCustomer.customer(pool, token, id);
-      return customerId ? { customerId } : null;
-    }
+    if (onesaCustomer) return onesaCustomer.customerSession(pool, token, id, includeEmail);
     const federated = await pool.query('SELECT 1 FROM customer_onesa_identities WHERE customer_id=$1',[id]);
     return federated.rowCount ? null : { customerId: id };
   }
@@ -114,7 +110,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const session = await currentSession(request,true);
       if (session) {
         const guest = await sessionGuest(request.cookies[cookieName]!,session.customerId);
-        if (guest !== null) return { customerId: session.customerId, guest, ...(!guest && session.email ? {email:session.email} : {}) };
+        if (guest !== null) return { customerId: session.customerId, guest, ...(!guest && session.email ? {email:session.email} : {}),
+          ...(!guest && session.unconfirmedEmail ? {unconfirmedEmail:session.unconfirmedEmail} : {}) };
       }
       const previous = await previousOnesaSession(request.cookies[cookieName]);
       // An optional check (restore=1) answers "no session" without an error.
@@ -154,10 +151,13 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // A guest has no login. A signed-in customer may manage a key only where the
   // account allows one, and only from a session opened with the email and password:
   // whoever holds the key alone can neither replace it nor make another.
-  async function keyOwner(request: FastifyRequest, customerId: string): Promise<'guest' | 'member' | 'refused'> {
+  // Nor before the email is confirmed: a key outlives the days allowed for that,
+  // and it would still open the account after the address's owner took it over.
+  async function keyOwner(request: FastifyRequest, { customerId, emailUnconfirmed }: CustomerSession): Promise<'guest' | 'member' | 'onesa_sign_in_required' | 'email_confirmation_required'> {
     const linked = (await pool!.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1', [customerId])).rows[0];
     if (!linked) return 'guest';
-    return onesaCustomer?.allowsRecoveryKey(linked.issuer) && await signedInWithPassword(request, customerId) ? 'member' : 'refused';
+    if (!onesaCustomer?.allowsRecoveryKey(linked.issuer) || !await signedInWithPassword(request, customerId)) return 'onesa_sign_in_required';
+    return emailUnconfirmed ? 'email_confirmation_required' : 'member';
   }
   async function signedInWithPassword(request: FastifyRequest, customerId: string) {
     return !!(await pool!.query('SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()',
@@ -169,8 +169,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
     try {
-      const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
-      const owner=await keyOwner(request,id);if(owner==='refused')return reply.code(409).send({error:'onesa_sign_in_required'});
+      const session=await currentSession(request),id=session?.customerId;if(!session||!id)return reply.code(401).send({error:'not_authenticated'});
+      const owner=await keyOwner(request,session);if(owner!=='guest'&&owner!=='member')return reply.code(409).send({error:owner});
       const accountReference=randomBytes(10).toString('base64url'), recoveryKey=randomBytes(32).toString('base64url');
       // A key from the time before this account had a login is replaced, never reused.
       const row=await pool.query(`INSERT INTO customer_recovery(customer_id,account_reference,key_hash,member) VALUES ($1,$2,$3,$4)
@@ -184,7 +184,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     reply.header('Cache-Control','no-store');
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     try {
-      const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
+      const session=await currentSession(request),id=session?.customerId;if(!session||!id)return reply.code(401).send({error:'not_authenticated'});
       // A PasoFi-login account is deleted in the app; an account made with the
       // shared Onesa login is closed where it was made.
       const linked=await pool.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1',[id]);
@@ -194,6 +194,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const issuer=linked.rows[0].issuer;
       const account={authentication:'onesa',closure:onesaCustomer?.closureAvailable && issuer===onesaCustomer.realmIssuer?'in-app':'onesa-account'};
       if (!onesaCustomer?.allowsRecoveryKey(issuer)) return {configured:false,...account};
+      // Left out until the email is confirmed, so clients offer no key yet.
+      if (session.emailUnconfirmed) return {...key,...account};
       return {...key,...account,recoveryKey:await signedInWithPassword(request,id)?'available':'sign-in-required'};
     } catch{return reply.code(503).send({error:'identity_unavailable'});}
   });
@@ -202,8 +204,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     if (!pool || !validOrigin) return reply.code(503).send({error:'identity_unavailable'});
     if (!originAllowed(request.headers.origin)) return reply.code(403).send({error:'origin_rejected'});
     try {
-      const id=await current(request);if(!id)return reply.code(401).send({error:'not_authenticated'});
-      const owner=await keyOwner(request,id);if(owner==='refused')return reply.code(409).send({error:'onesa_sign_in_required'});
+      const session=await currentSession(request),id=session?.customerId;if(!session||!id)return reply.code(401).send({error:'not_authenticated'});
+      const owner=await keyOwner(request,session);if(owner!=='guest'&&owner!=='member')return reply.code(409).send({error:owner});
       // The reference changes too, so tries with the earlier one cannot use up the new key's tries.
       const accountReference=randomBytes(10).toString('base64url'), recoveryKey=randomBytes(32).toString('base64url');
       const client=await pool.connect();

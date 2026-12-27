@@ -2,7 +2,7 @@ import { validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import { captureCashCode } from './cash-code';
 import { capturePrintedVoucher } from './printed-voucher';
-import { captureReconnectRequest, type ReconnectRequest } from './reconnect';
+import { captureReconnectRequest, forgetReconnectRequest, pendingReconnectRequest, type ReconnectRequest } from './reconnect';
 import { captureHotspotHint } from './hotspot-hint';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { resumeRegistration, staffEntry } from './registration';
@@ -297,7 +297,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} reconnect={reconnect} onReconnectHandled={() => setReconnect(null)}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -346,7 +346,7 @@ clearLoginRouteIssuer();
 // Before the other captures: a router link's hotspot id is read, then removed.
 captureHotspotHint();
 captureCashCode();
-const initialPrintedVoucher = capturePrintedVoucher(), initialReconnect = captureReconnectRequest();
+const initialPrintedVoucher = capturePrintedVoucher(), initialReconnect = captureReconnectRequest() ?? pendingReconnectRequest();
 captureAgentCheckoutLocation();
 resumeRegistration();
 createRoot(document.getElementById('root')!).render(<React.StrictMode><InvoiceLink/><App initialPrintedVoucher={initialPrintedVoucher} initialReconnect={initialReconnect}/></React.StrictMode>);

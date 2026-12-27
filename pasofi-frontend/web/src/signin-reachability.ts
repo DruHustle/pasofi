@@ -1,9 +1,11 @@
 import { hotspotPortal } from './api';
 
-// Customer sign-in opens on auth.onesa.eu. On the hotspot portal that host sits
-// outside the walled garden until the phone is online, so before login, or once
-// the free welcome time ends, Sign in would leave PasoFi for a page that cannot
-// load. Check it first and keep the customer here with a way forward.
+// Customer sign-in opens on auth.onesa.eu. A phone that is not online reaches it
+// only where the router and the gateway pass that one host through. Where they do
+// not (an older router setup, a phone with its own DNS), Sign in would leave PasoFi
+// for a page that cannot load. Check it first and keep the customer here with a
+// way forward. The check uses the sign-in host itself, so it needs no setting: it
+// answers the same through the pass-through as on the open internet.
 const signInOrigin = 'https://auth.onesa.eu';
 const checkTimeoutMs = 4000;
 
@@ -13,7 +15,7 @@ export class SignInNeedsInternetError extends Error {
 
 /**
  * Resolves false only when the sign-in host definitely refuses the connection,
- * which is how both routers answer before login. A slow link, or a page served
+ * which is how a router without the pass-through answers before login. A slow link, or a page served
  * with an older security policy, still goes on to the sign-in page as before.
  */
 export async function signInPageReachable(): Promise<boolean> {

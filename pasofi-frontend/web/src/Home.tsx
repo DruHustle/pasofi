@@ -1,7 +1,9 @@
-import { Component, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Capabilities } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import Icon from './Icon';
+import ConfirmEmail from './ConfirmEmail';
+import { knownUnconfirmedEmail, onUnconfirmedEmail } from './session';
 import { HotspotMapFallback } from './HotspotDetails';
 
 type Props = {
@@ -18,6 +20,7 @@ class MapBoundary extends Component<{ children: ReactNode }, { failed: boolean }
 
 export default function Home({ capabilities, children, browse, account }: Props) {
   const [locationsOpen, setLocationsOpen] = useState(false);
+  const unconfirmedEmail = useSyncExternalStore(onUnconfirmedEmail, knownUnconfirmedEmail);
   const locationsDialog = useRef<HTMLDialogElement>(null);
   const locationsButton = useRef<HTMLButtonElement>(null);
 
@@ -44,6 +47,7 @@ export default function Home({ capabilities, children, browse, account }: Props)
       <button disabled={!capabilities} onClick={event => account('access', event.currentTarget)}><span><Icon name="history"/></span><strong>Check usage</strong></button>
       <button aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}><span><Icon name="location"/></span><strong>Hotspot locations</strong></button>
     </section>
+    {unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail}/>}
 
     {children}
 

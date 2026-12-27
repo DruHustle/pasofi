@@ -901,6 +901,60 @@ test('without an account the app offers sign-in, sign-up and a new password, and
   expect(requests.some(request => request.path.startsWith('/api/recovery'))).toBe(false);
 });
 
+for (const platform of ['ios', 'android'] as const) test(`${platform}: Account reminds a new customer to confirm the email, and buying never does`, async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const unconfirmedEmail = 'new.customer@example.test', answers = [503, 202];
+  const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: false, unconfirmedEmail })
+    : path === '/api/recovery/status' ? reply({ authentication: 'onesa', closure: 'in-app', recoveryKey: 'available', configured: false })
+    : path === '/api/onesa/verification-email' ? (status => reply(status === 202 ? { accepted: true } : { error: 'verification_resend_unavailable' }, status))(answers.shift()!) : null, { platform });
+  await openCheckout(page, appURL);
+  await expect(page.getByText(/Confirm your email|new\.customer@example\.test/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
+  await expect(page.getByText('To use your bundle on another device, sign in there.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/Confirm your email|new\.customer@example\.test|One active connection/)).toHaveCount(0);
+  await openAccount(page);
+  const card = page.getByRole('region', { name: 'Confirm your email', exact: true }), send = card.getByRole('button', { name: 'Send a new email', exact: true });
+  await expect(card.locator('p').first()).toHaveText(`We sent a link to ${unconfirmedEmail}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(sent(requests, 'POST', '/api/onesa/verification-email')).toHaveLength(0);
+  await send.click();
+  await expect(card.getByRole('status')).toHaveText('A new email could not be sent right now. Try again in a few minutes.');
+  await send.click();
+  await expect(card.getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  await expect(send).toBeDisabled();
+  expect(sent(requests, 'POST', '/api/onesa/verification-email').map(request => JSON.parse(request.data!))).toEqual([{ email: unconfirmedEmail }, { email: unconfirmedEmail }]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain(unconfirmedEmail);
+  await page.screenshot({ path: testInfo.outputPath('confirm-email.png'), fullPage: true });
+  // Home and My WiFi name the seven days too, in one line, for a customer who never opens Account.
+  const line = page.getByRole('complementary', { name: 'Confirm your email', exact: true });
+  const asked = requests.length;
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await expect(line.locator('p').first()).toHaveText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${unconfirmedEmail}.`);
+  // Home repeats what the account said last; it does not open the account to find out.
+  expect(requests.slice(asked).some(request => request.path === '/api/session')).toBe(false);
+  await line.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath('confirm-email-home.png') });
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: /Connect to/ }).click();
+  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  answers.push(202);
+  await line.getByRole('button', { name: 'Send a new email', exact: true }).click();
+  await expect(line.getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+for (const [who, session] of [['a confirmed customer', { guest: false, email: 'customer@example.test' }], ['a guest', { guest: true, unconfirmedEmail: 'new.customer@example.test' }]] as const) test(`${who} sees no email reminder in the app, and learns where a voucher goes`, async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, ...session }) : null);
+  await page.goto(appURL); await openAccount(page);
+  await expect(page.getByRole('main').getByRole('button', { name: session.guest ? 'Sign in' : 'Sign out', exact: true })).toBeVisible();
+  await expect(page.getByText('Confirm your email', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await expect(page.getByRole('complementary', { name: 'Confirm your email', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).first().click();
+  await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible();
+  await expect(page.getByText('It goes on your account, so you can use it on all your devices.', { exact: false })).toHaveCount(session.guest ? 0 : 1);
+  await expect(page.getByText('Want it on all your devices? Sign in under Account first.', { exact: false })).toHaveCount(session.guest ? 1 : 0);
+});
+
 test('a signed-in customer creates a recovery key in Account, sees it once and can replace it', async ({ page, appURL }, testInfo) => {
   await page.setViewportSize({ width: 360, height: 780 });
   const reference = 'synthetic-ref1', first = 'a'.repeat(43), second = 'b'.repeat(43);
