@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Clipboard } from '@capacitor/clipboard';
 import { api, ApiError } from './api';
+import { storageFault } from './business';
 
 export type KeyStatus = { configured: boolean; accountReference?: string; version?: number };
 type Saved = { accountReference: string; recoveryKey: string };
@@ -35,6 +36,8 @@ export default function RecoveryKey({ initial, verify }: { initial: KeyStatus; v
       if (!mounted.current) return;
       if (reason instanceof ApiError && (reason.status === 401 || reason.code === 'onesa_sign_in_required')) { setError('Your sign-in has expired. Sign in again, then create the key.'); return; }
       if (reason instanceof ApiError && reason.status === 429) { setError('Too many tries. Wait a minute, then try again.'); return; }
+      const fault = storageFault(reason);
+      if (!asked && fault) { setError(`${fault}${status.configured ? ' Your key has not changed.' : ''}`); return; }
       if (!asked) { setError(`PasoFi could not be reached. ${status.configured ? 'Your key has not changed.' : 'Try again.'}`); return; }
       const current = await api<KeyStatus>('/api/recovery/status').catch(() => null);
       if (!mounted.current) return;

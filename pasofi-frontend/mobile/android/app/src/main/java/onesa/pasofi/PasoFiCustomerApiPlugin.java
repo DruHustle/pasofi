@@ -256,6 +256,7 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         synchronized (gate) {
             if (destroyed) return;
             if (origin == null || !initialized) { reject(call, "mobile_api_not_configured"); return; }
+            recoverStorageLocked();
             if (storageFailed || state == null) { reject(call, "native_session_storage_unavailable"); return; }
             if (tasks.containsKey(options.requestId)) { reject(call, "native_request_rejected"); return; }
             boolean logoutRecovery = state.logoutPending && options.sessionRead();
@@ -392,6 +393,15 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         if (next == state) return;
         try { store.save(next); state = next; }
         catch (Exception ignored) { storageFailed = true; throw new Failure("native_session_storage_unavailable"); }
+    }
+
+    /** A fault such as a full phone can pass, so each new request looks again instead of needing a restart. */
+    private void recoverStorageLocked() {
+        if (!storageFailed) return;
+        try {
+            if (store == null) store = new CustomerSessionStore(getContext(), origin);
+            state = store.load(); storageFailed = false;
+        } catch (Exception ignored) { /* Nothing is saved or sent until the private state opens again. */ }
     }
 
     private void completedLocked(Pending pending) {

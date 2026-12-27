@@ -53,13 +53,13 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     let mounted=true;
     const listener=watchNativeReturn(destination=>{
       if(mounted){setSignInMessage('');setAccountExists(false);setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
-    },reason=>{if(!mounted)return;
+    },(reason,fault)=>{if(!mounted)return;
       // Start the sign-in screen afresh, without its earlier "complete sign-in in your browser".
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='existing'
         ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
-        : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
+        : fault ? `Sign-in could not finish. ${fault}` : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};

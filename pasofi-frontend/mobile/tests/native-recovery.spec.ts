@@ -470,6 +470,58 @@ test('no second code is made while the earlier one could not be cancelled', asyn
   desk.refuseCancel = null; await getCode(page).click();
   await expect(codeCard(page)).toContainText('$2.00'); expect(desk.codes.map(item => item.status)).toEqual(['cancelled', 'pending']);
 });
+/** This phone cannot save: the native app refuses the request before, or its answer after, the service saw it. */
+async function phoneCannotSave(page: Page, code: string, method: string, path: string, now = true) {
+  await page.addInitScript(({ code, method, path, now }) => {
+    const runtime = window as any, native = runtime.Capacitor.nativePromise; runtime.cannotSave = now;
+    runtime.Capacitor.nativePromise = async (plugin: string, name: string, input: Record<string, any>) => {
+      if (runtime.cannotSave && name === 'request' && input.path === path && input.method === method) throw Object.assign(new Error('native'), { code });
+      return native(plugin, name, input);
+    };
+  }, { code, method, path, now });
+}
+for (const [code, advice] of [['native_session_storage_unavailable', 'PasoFi could not use the storage on this phone. Close and reopen PasoFi, then try again.'], ['native_session_storage_locked', 'PasoFi could not use the storage on this phone. Unlock your phone, then try again.']] as const) {
+  test(`a phone that cannot save a new guest says so and never blames the connection (${code})`, async ({ page, appURL }) => {
+    const desk = cashDesk(); let guest = false;
+    await nativeApp(page, request => {
+      if (request.path === '/api/session' && request.method === 'POST') guest = true;
+      return request.path === '/api/session' && !guest ? reply({ error: 'not_authenticated' }, 401) : desk.respond(request);
+    });
+    await phoneCannotSave(page, code, 'POST', '/api/session');
+    await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+    await expect(page.getByText(`We could not get your code. Do not pay yet. ${advice}`, { exact: true })).toBeVisible();
+    await expect(page.getByText('Check your connection', { exact: false })).toHaveCount(0);
+    await expect(codeCard(page)).toHaveCount(0); expect(desk.codes).toHaveLength(0);
+    // The fault passed. The same screen works again without restarting the app.
+    await page.evaluate(() => { (window as any).cannotSave = false; });
+    await getCode(page).click();
+    await expect(codeCard(page)).toContainText('$0.50'); expect(desk.codes).toHaveLength(1);
+  });
+  test(`a recovery key that could not be saved on this phone never says nothing was changed (${code})`, async ({ page, appURL }) => {
+    await nativeApp(page, ({ path }) => path === '/api/session' || /^\/api\/(usage|access|orders)/.test(path) ? reply({ error: 'not_authenticated' }, 401) : null);
+    await phoneCannotSave(page, code, 'POST', '/api/recovery');
+    await page.goto(appURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    await page.getByRole('searchbox').fill('recovery key');
+    await page.getByText('I cannot use my email or password any more. How do I get back into my account?', { exact: true }).click();
+    await page.getByRole('button', { name: 'Use a recovery key', exact: true }).click();
+    await page.getByLabel('Account reference').fill('synthetic-ref1');
+    await page.getByLabel('Recovery key', { exact: true }).fill('a'.repeat(43));
+    await page.getByRole('button', { name: 'Open my account', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText(advice);
+  });
+  for (const configured of [false, true]) test(`creating a recovery key names a storage fault once, ${configured ? 'with' : 'without'} an earlier key (${code})`, async ({ page, appURL }) => {
+    await nativeApp(page, ({ path }) => path === '/api/recovery/status' ? reply({ authentication: 'onesa', closure: 'in-app', recoveryKey: 'available', configured, ...(configured ? { accountReference: 'synthetic-ref1', version: 1 } : {}) }) : null);
+    await phoneCannotSave(page, code, 'GET', '/api/session', false);
+    await page.goto(appURL); await openAccount(page);
+    const card = page.getByRole('region', { name: 'Keep your access recoverable', exact: true }), make = card.getByRole('button', { name: configured ? 'Replace recovery key' : 'Create recovery key', exact: true });
+    await expect(make).toBeEnabled();
+    await page.evaluate(() => { (window as any).cannotSave = true; });
+    await make.click();
+    if (configured) await card.getByRole('button', { name: 'Create new key', exact: true }).click();
+    await expect(card.getByRole('alert')).toHaveText(`${advice}${configured ? ' Your key has not changed.' : ''}`);
+  });
+}
 /** Holds back the next answer about a new code. The service has already dealt with the request. */
 function slowAnswers(desk: ReturnType<typeof cashDesk>) {
   let release!: (dropped?: boolean) => void;
