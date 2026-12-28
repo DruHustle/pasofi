@@ -110,7 +110,7 @@ for (const status of [401, 403]) test(`an ended access (${status}) removes the n
   let ended = false; const handle = service({ [today]: { totals: [total({ saleCount: 24, salesMinor: '3150', netMinor: '3150' })] } });
   await openAdmin(page, (route, path, method) => ended && path === '/api/admin/cash-day' ? answer(route, { error: status === 401 ? 'not_authenticated' : 'forbidden' }, status) : handle(route, path, method));
   await openAdminPage(page, 'Cash and refunds'); await expect(headline(page)).toHaveCount(1); ended = true; await previous(page).click();
-  await expect(card(page).locator('.notice')).toContainText(status === 401 ? 'Your session or verification has expired.' : 'This action is not available for your account'); await expect(headline(page)).toHaveCount(0);
+  await expect(card(page).locator('.notice')).toContainText(status === 401 ? 'Your session or verification has expired.' : 'Your account is not allowed to do this.'); await expect(headline(page)).toHaveCount(0);
 });
 
 test('Refresh shifts reads the chosen day again', async ({ page }) => {

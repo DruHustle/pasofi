@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Capacitor } from '@capacitor/core';
 import { api, ApiError } from './api';
 import { currentSession } from './session';
-import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
+import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
@@ -94,7 +94,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     live.current = true; ++generation.current;
     request.current = capabilities.networkAccess ? readNetworkRequest(customerId) : null; restored.current = !!request.current;
     if (!capabilities.networkAccess) clearNetworkRequest();
-    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current?.nasId ?? '');
+    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current && justPrepared(request.current) ? request.current.nasId : '');
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => { live.current = false; ++generation.current; clearInterval(timer); };
   }, [customerId, capabilities.networkAccess]);
@@ -260,7 +260,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // credentials would be refused by the router this phone is actually on.
     if (active.nasId && !sites.some(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase())) return stop('This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.');
     const byHost = active.via ? sites.filter(site => new URL(site.loginUrl).hostname === active.via) : [];
-    const saved = request.current && (retryPending || !movedSince(request.current, sites)) ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
+    const saved = request.current && (retryPending || justPrepared(request.current) && !movedSince(request.current, sites)) ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
     const site = (active.nasId ? sites.find(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase()) : undefined) ?? saved ?? (byHost.length === 1 ? byHost[0] : undefined)
       ?? hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId);
     if (!site) return stop('Choose your PasoFi hotspot, then Connect to Wi-Fi.');

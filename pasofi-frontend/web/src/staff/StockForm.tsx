@@ -118,8 +118,8 @@ export default function StockForm({ staff, active, users, products, stock, capab
         tell(!known ? moved : totals.length > 1 ? `${agent} now has:\n${totals.join('\n')}` : `${agent} now has ${totals[0]}.`);
       } catch { if (live.current) tell(`${moved} The new total could not be loaded. Choose Refresh to see it.`); }
     } catch (error) {
-      // Nothing incomplete is ever stored, so a first try answered with 400 moved no stock either.
-      const rejected = error instanceof ApiError && ((error.status === 409 && refused.includes(error.code)) || (error.status === 400 && firstTry)), stopped = stoppedBySignInCheck(error, firstTry);
+      // Nothing incomplete is ever stored, so a first try answered with 400 moved no stock either. An older service answers 404 to a take-back.
+      const rejected = error instanceof ApiError && ((error.status === 409 && refused.includes(error.code)) || ([400, 404].includes(error.status) && firstTry)), stopped = stoppedBySignInCheck(error, firstTry);
       if (rejected || stopped) finish();
       if (!live.current) return;
       if (!rejected) {
@@ -136,7 +136,7 @@ export default function StockForm({ staff, active, users, products, stock, capab
         tell(short.length ? `${agent} now has only ${inWords(short.map(item => `${has(body.agentId, item.bundleId, left!)} of ${name(item.bundleId)}`))}. ${nothing} Change the number, then try again.`
           : `${agent} has less ${error.bundleId ? `of ${bundle}` : 'stock'} now. ${nothing} ${left ? 'Check the numbers' : 'Choose Refresh, check the numbers'}, then try again.`);
       } else tell(error.code === 'allocation_agent_not_eligible' ? `${agent} is no longer an approved agent. ${nothing} Choose Refresh, then check the details.`
-        : error.status === 409 ? `${bundle} is no longer available. ${nothing} Choose Refresh, then check the list.` : `${nothing} Check the numbers and the reason, then try again.`);
+        : error.status === 409 ? `${bundle} is no longer available. ${nothing} Choose Refresh, then check the list.` : error.status === 404 ? `${nothing} This isn’t available right now. Reload the page, then try again.` : `${nothing} Check the numbers and the reason, then try again.`);
     } finally { if (live.current) onBusy(false); }
   }
 

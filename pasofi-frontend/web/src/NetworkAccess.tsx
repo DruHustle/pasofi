@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { currentSession } from './session';
-import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
+import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
@@ -44,6 +44,12 @@ function hintedPoint(sites: NetworkPoint[]) {
   const hint = readHotspotHint();
   return hint ? sites.find(site => site.nasId.toLowerCase() === hint.nas) : undefined;
 }
+// A sign-in prepared for one hotspot gives way when this phone has been at another
+// one since; the router it is on now would refuse the earlier details.
+function movedSince(request: NetworkRequest, sites: NetworkPoint[]) {
+  const hint = readHotspotHint();
+  return !!hint && hint.nas !== request.nasId.toLowerCase() && hint.at > request.preparedAt && !!hintedPoint(sites);
+}
 // A connection the router has confirmed is the best record of where this phone is,
 // unless the phone has just opened a link from another router.
 export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean) {
@@ -61,6 +67,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [problem, setProblem] = useState(''), [now, setNow] = useState(Date.now());
   const showProblem = (text: string) => { setProblem(text); setMessage(text); };
+  const retrying = useRef(false);
   const request = useRef<NetworkRequest | null>(null), restored = useRef(false), live = useRef(false), generation = useRef(0);
   const [automatic, setAutomatic] = useState<Automatic | null>(null), [pausedFor, setPausedFor] = useState<string | null>(null);
   const submitOnReady = useRef(false), promptOnReady = useRef(false), loginForm = useRef<HTMLFormElement>(null), handledReconnect = useRef<ReconnectRequest | null>(null);
@@ -80,7 +87,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     live.current = true; ++generation.current;
     request.current = capabilities.networkAccess ? readNetworkRequest(customerId) : null; restored.current = !!request.current;
     if (!capabilities.networkAccess) clearNetworkRequest();
-    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current?.nasId ?? '');
+    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current && justPrepared(request.current) ? request.current.nasId : '');
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => { live.current = false; ++generation.current; clearInterval(timer); };
   }, [customerId, capabilities.networkAccess]);
@@ -101,7 +108,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           // A router link for another hotspot means the phone has moved since this
           // sign-in was prepared; the router it is on now would refuse it.
           const linked = linkedHotspot();
-          const moved = !!saved && !!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked);
+          const moved = !!saved && (!!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked)
+            || !retrying.current && movedSince(saved, result.accessPoints));
           if (removed || moved) clearRequest();
           const hinted = hintedPoint(result.accessPoints);
           setSites(result.accessPoints); setHintedNas(hinted?.nasId ?? null);
@@ -142,7 +150,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   }
   const requestExpired = (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === 'credential_expired';
   function newRequest(selected: NetworkPoint) {
-    request.current = { customerId, siteId: selected.siteId, nasId: selected.nasId, key: crypto.randomUUID() }; restored.current = false;
+    request.current = { customerId, siteId: selected.siteId, nasId: selected.nasId, key: crypto.randomUUID(), preparedAt: Date.now() }; restored.current = false;
     saveNetworkRequest(request.current);
   }
   const askForDetails = (selected: NetworkPoint) => api<Credential>('/api/network/credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ siteId: selected.siteId, nasId: selected.nasId, requestKey: request.current!.key }) });
@@ -205,6 +213,9 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;
+  retrying.current = retryPending;
+  // An unfinished connection can only be continued at its own hotspot.
+  useEffect(() => { if (retryPending && request.current) setNasId(request.current.nasId); }, [retryPending]);
   const connected = fresh && session?.connected === true && session.state === 'active';
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
@@ -241,7 +252,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // credentials would be refused by the router this phone is actually on.
     if (active.nasId && !sites.some(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase())) return stop('This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.');
     const byHost = active.via ? sites.filter(site => new URL(site.loginUrl).hostname === active.via) : [];
-    const saved = request.current ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
+    const saved = request.current && (retryPending || justPrepared(request.current) && !movedSince(request.current, sites)) ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
     const site = (active.nasId ? sites.find(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase()) : undefined) ?? saved ?? (byHost.length === 1 ? byHost[0] : undefined)
       ?? hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId);
     if (!site) return stop('Choose your PasoFi hotspot, then Connect to Wi-Fi.');

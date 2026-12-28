@@ -77,8 +77,9 @@ export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[
   return [tab, open];
 }
 
-const moneyRequests: Record<string, string> = { sale: 'a voucher sale', 'cash-shift': 'a cash shift', 'cash-refund': 'a cash refund', 'ecocash-check': 'an EcoCash check' };
-/** Money requests from this staff member that the service has not confirmed yet. */
+const moneyRequests: Record<string, string> = { sale: 'a voucher sale', 'cash-shift': 'a cash shift', 'cash-refund': 'a cash refund', 'ecocash-check': 'an EcoCash check',
+  allocation: 'a stock request', 'stock-return': 'a stock return' };
+/** Money and stock requests from this staff member that the service has not confirmed yet. */
 export function unconfirmedRequests(staffId: string) {
   return Object.keys(moneyRequests).filter(operation => {
     try { return sessionStorage.getItem(`pamofi.operation:staff:${staffId}:${operation}`) !== null; } catch { return false; }

@@ -13,6 +13,8 @@ function valid(value: unknown): value is NetworkRequest {
   return ['customerId', 'siteId', 'nasId', 'key'].every(key => typeof row[key] === 'string' && uuid.test(row[key] as string))
     && Number.isSafeInteger(row.preparedAt);
 }
+/** A sign-in prepared a moment ago says where this phone is. An older one does not: the phone may have been somewhere else since. */
+export const justPrepared = (request: NetworkRequest) => Math.abs(Date.now() - request.preparedAt) < networkRequestLifetimeMs;
 export function clearNetworkRequest() { try { sessionStorage.removeItem(storageKey); } catch { /* Memory-only retries remain available when tab storage is disabled. */ } }
 export function readNetworkRequest(customerId: string): NetworkRequest | null {
   try {

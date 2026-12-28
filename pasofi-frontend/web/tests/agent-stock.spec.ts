@@ -147,6 +147,27 @@ test('a repeated request that is refused after a reload can be corrected with it
   await expect(result(page)).toHaveText('Tendai now has 0 of 5 GB · 7 days (6 taken back).'); expect(stock.sent[2].key).not.toBe(stock.sent[1].key);
 });
 
+for (const back of [false, true]) test(`signing out with an unanswered ${back ? 'take-back' : 'stock request'} warns first`, async ({ page }) => {
+  let logouts = 0; const stock = ledger(), lost = stock.handle(async (route, request) => { stock.apply(request); await route.abort('failed'); return true; });
+  await openAdmin(page, (route, path, method) => {
+    if (path === '/api/session') return answer(route, { error: 'not_authenticated' }, 401);
+    if (path === '/api/staff/session' && method === 'DELETE') { logouts++; return answer(route, {}); }
+    return lost(route, path, method);
+  });
+  await openAdminPage(page, 'Agent stock'); if (back) await takeBack(page); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await reason(page).fill('Counted with the agent');
+  await (back ? take(page) : give(page)).click(); await expect(again(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText(`hasn’t confirmed a stock ${back ? 'return' : 'request'} yet`); expect(logouts).toBe(0); expect(await savedOperations(page)).toHaveLength(1);
+  await page.getByRole('button', { name: 'Sign out anyway' }).click(); await expect.poll(() => logouts).toBe(1); await expect.poll(() => savedOperations(page)).toEqual([]);
+});
+
+test('a take-back the service does not know yet is not called unanswered', async ({ page }) => {
+  const stock = ledger(); await openAdmin(page, stock.handle((route, request) => request.path.endsWith('/returns') && answer(route, { error: 'not_found' }, 404)));
+  await openAdminPage(page, 'Agent stock'); await takeBack(page); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await reason(page).fill('Counted with the agent'); await take(page).click();
+  await expect(result(page)).toHaveText('Nothing was taken back. This isn’t available right now. Reload the page, then try again.');
+  expect(await savedOperations(page)).toEqual([]); await expect(page.getByRole('radio', { name: 'Give stock' })).toBeEnabled(); await expect(number(page, week)).toHaveValue('10');
+});
+
 test('a request saved by the earlier single form is repeated in its own shape', async ({ page }) => {
   const body = { agentId: tendai.staffId, bundleId: week.id, quantity: 3, reason: 'Three for the reviewed pilot' }, key = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', stock = ledger();
   await page.addInitScript(([name, value]) => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); sessionStorage.setItem(name, value); } }, [`pamofi.operation:staff:${admin.staffId}:allocation`, JSON.stringify({ key, payload: JSON.stringify(body) })]);
@@ -163,7 +184,7 @@ test('without a connection nothing is sent or saved, and an ended access says so
   });
   await openAdminPage(page, 'Agent stock'); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await reason(page).fill('Vouchers for the weekend');
   session = 'offline'; await give(page).click(); await expect(result(page)).toHaveText('Nothing was sent. Check your connection, then try again.'); await expect(number(page, week)).toHaveValue('10');
-  session = 403; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('This action is not available for your account'); await expect(page.locator('.stock-form')).toHaveCount(0);
+  session = 403; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('Your account is not allowed to do this.'); await expect(page.locator('.stock-form')).toHaveCount(0);
   // What was typed is still there once the access is back.
   session = 'open'; await page.getByRole('button', { name: 'Refresh administration' }).click(); await expect(number(page, week)).toHaveValue('10');
   session = 401; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('Your session or verification has expired.');

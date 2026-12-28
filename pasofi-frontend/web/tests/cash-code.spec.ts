@@ -533,6 +533,20 @@ for (const name of ['from the next screen', 'from the page loaded again', 'or le
   await expect(page.getByText('Your cash purchase is waiting', { exact: false })).toHaveCount(0);
 });
 
+test('a paid bundle is found while new cash sales are paused', async ({ page }) => {
+  const redeemed = await customerApi(page, { status: 'ready' }), customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; let open = false;
+  await page.route('**/api/capabilities', route => json(route, { ...capabilities, networkAccess: true, receiptPairing: false, staffSales: false, cashReceiptRecovery: true }));
+  await page.route(url => url.pathname === '/api/network/sites', route => json(route, { accessPoints: [] }));
+  await page.route(url => url.pathname === '/api/usage', route => json(route, usageSnapshot('0', redeemed.length ? { allowanceBytes: '2000000000', queuedBytes: '2000000000' } : { allowanceBytes: '0' })));
+  await page.route(url => url.pathname === '/api/customer/invoices', route => json(route, { customerId, invoices: [{ id: saleId, saleId, ...(redeemed.length ? {} : { pairingId }) }], hasMore: false, nextOffset: null }));
+  await page.route('**/api/vouchers/redeem', route => open ? route.fallback() : json(route, { error: 'service_unavailable' }, 503));
+  await page.goto('/#wifi');
+  await expect(page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
+  open = true; await page.reload(); await expect.poll(() => redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
+  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
+});
+
 for (const moment of ['while the purchases are looked up', 'while the bundle is added'] as const) test(`a paid bundle found by itself never takes the customer away from another screen (${moment})`, async ({ page }) => {
   const redeemed = await customerApi(page, { status: 'ready' });
   await page.clock.install();

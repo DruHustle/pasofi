@@ -301,7 +301,7 @@ for (const transition of ['page reload', 'workspace remount'] as const) {
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
     expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
     const stored = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), preparedRequestStorage);
-    expect(stored).toEqual({ customerId, siteId, nasId: secondNasId, key: state.requests[0].requestKey });
+    expect(stored).toEqual({ customerId, siteId, nasId: secondNasId, key: state.requests[0].requestKey, preparedAt: expect.any(Number) });
     expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/test-only-hotspot-(user|password)/);
   });
 }
@@ -339,10 +339,10 @@ for (const invalid of ['malformed', 'different owner', 'invalid key', 'extra cre
   });
 }
 // The phone's clock can be wrong by minutes. Only the server knows whether a saved request has run out.
-for (const saved of ['by this version', 'by an earlier version, looking expired', 'by an earlier version, looking far ahead'] as const) {
+for (const saved of ['by this version', 'by this version, an hour ago', 'by an earlier version', 'by an earlier version, looking expired', 'by an earlier version, looking far ahead'] as const) {
   test('a hotspot preparation saved ' + saved + ' still continues its own connection', async ({ page }) => {
     const state = await mockNetworkRecovery(page), key = '44444444-4444-4444-8444-444444444444'; state.pending = true;
-    const end = saved.endsWith('expired') ? { expiresAt: Date.now() - 300_000 } : saved.endsWith('ahead') ? { expiresAt: Date.now() + 300_000 } : {};
+    const end = saved.endsWith('expired') ? { expiresAt: Date.now() - 300_000 } : saved.endsWith('ahead') ? { expiresAt: Date.now() + 300_000 } : saved.endsWith('ago') ? { preparedAt: Date.now() - 3_600_000 } : saved.endsWith('version') && saved.includes('earlier') ? {} : { preparedAt: Date.now() };
     await page.addInitScript(({ name, value }) => sessionStorage.setItem(name, value), { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, ...end }) });
     await openWifi(page);
     await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
@@ -358,12 +358,23 @@ test('a hotspot preparation that ran out before a reload is replaced in the same
     if (input.requestKey === key) return json(route, { error: 'credential_expired' }, 409);
     return route.fallback();
   });
-  await page.addInitScript(({ name, value }) => { if (!sessionStorage.getItem(name)) sessionStorage.setItem(name, value); }, { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key }) });
+  await page.addInitScript(({ name, value }) => { if (!sessionStorage.getItem(name)) sessionStorage.setItem(name, value); }, { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, preparedAt: Date.now() }) });
   await openWifi(page);
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
   await expect(page.getByText('Your prepared hotspot sign-in expired.', { exact: false })).toHaveCount(0);
   expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(key); expect(state.requests).toHaveLength(1);
+});
+
+for (const [when, minutesAgo, hint, chosen] of [['a moment ago', 0, null, secondNasId], ['days ago', 4320, null, ''], ['a moment ago, before the phone joined another hotspot', 1, nasId, nasId], ['days ago, before the phone joined another hotspot', 4320, nasId, nasId]] as const) test(`a hotspot sign-in prepared ${when} ${chosen === secondNasId ? 'keeps' : 'no longer chooses'} its hotspot`, async ({ page }) => {
+  const state = await mockNetworkRecovery(page), key = '44444444-4444-4444-8444-444444444444', preparedAt = Date.now() - minutesAgo * 60_000;
+  await page.addInitScript(({ name, value, hint }) => { sessionStorage.setItem(name, value); if (hint) localStorage.setItem('pasofi.hotspotHint.v1', hint); }, { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, preparedAt }), hint: hint && JSON.stringify({ nas: hint, at: Date.now() - 1_000 }) });
+  await openWifi(page);
+  const choice = page.getByRole('combobox', { name: 'Where are you?' }), connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await expect(choice).toBeEnabled(); await expect(choice).toHaveValue(chosen);
+  if (!chosen) { await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first, then choose the same place below.', { exact: true })).toBeVisible(); await expect(connect).toBeDisabled(); return; }
+  await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
+  expect(state.requests.map(request => request.nasId)).toEqual([chosen]);
 });
 
 test('details that are over take their sentence with them', async ({ page }) => {

@@ -473,6 +473,22 @@ for (const name of ['from the next screen', 'from the app opened again', 'or let
   await open('Redeem voucher'); await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('ZZZZYYYY23456789');
 });
 
+test('a paid bundle is found while new cash sales are paused', async ({ page, appURL }) => {
+  let added = false;
+  const requests = await nativeApp(page, ({ path }) => {
+    if (path === '/api/capabilities') return reply({ ...capabilities, invoices: true, receiptPairing: false, staffSales: false, cashReceiptRecovery: true });
+    if (path === '/api/session') return reply({ customerId, guest: true });
+    if (path === '/api/network/sites') return reply({ accessPoints: [here] });
+    if (path.startsWith('/api/usage') && !path.includes('activity')) return reply(usageSnapshot('0', added ? { allowanceBytes: '5000000000', queuedBytes: '5000000000' } : { allowanceBytes: '0' }));
+    if (path === `/api/receipt-pairings/${pairing.id}`) return reply(paidAnswer('mini'));
+    if (path.startsWith('/api/customer/invoices')) return reply({ customerId, invoices: [{ id: orderId, saleId: orderId, ...(added ? {} : { pairingId: pairing.id }) }], hasMore: false, nextOffset: null });
+    if (path !== '/api/vouchers/redeem') return null;
+    added = true; return reply({ entitlementId: attemptId, replayed: false });
+  });
+  await page.goto(appURL); await openAccount(page); await openWifi(page);
+  await expect(connect(page)).toBeEnabled(); expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1);
+});
+
 for (const moment of ['while the purchases are looked up', 'while the bundle is added'] as const) test(`a paid bundle found by itself never takes the customer away from another screen (${moment})`, async ({ page, appURL }) => {
   let answer = () => {}, waiting = 0, added = false; const held = new Promise<void>(resolve => { answer = resolve; }), tries: string[] = [];
   await nativeApp(page, async ({ path, data }) => {
@@ -966,6 +982,12 @@ test('a sign-in prepared at another hotspot gives way to the one joined since', 
   await page.evaluate(value => sessionStorage.setItem('pamofi.networkRequest.v1', value), JSON.stringify({ customerId, siteId: earlier.siteId, nasId: earlier.nasId, key: attemptId, preparedAt: Date.now() - 60_000 }));
   await openAccount(page); await openWifi(page);
   await expect(page.getByRole('combobox', { name: 'Where are you?' })).toHaveValue(here.nasId);
+});
+test('a sign-in prepared days ago no longer says where the phone is', async ({ page, appURL }) => {
+  await hotspots(page, appURL, { startedMinutesAgo: null });
+  await page.evaluate(value => sessionStorage.setItem('pamofi.networkRequest.v1', value), JSON.stringify({ customerId, siteId: earlier.siteId, nasId: earlier.nasId, key: attemptId, preparedAt: Date.now() - 3 * 86_400_000 }));
+  await openAccount(page); await openWifi(page);
+  const choice = page.getByRole('combobox', { name: 'Where are you?' }); await expect(choice).toBeEnabled(); await expect(choice).toHaveValue('');
 });
 test('the disconnecting message goes once the connection has ended', async ({ page, appURL }) => {
   await hotspots(page, appURL, { startedMinutesAgo: 5 });
