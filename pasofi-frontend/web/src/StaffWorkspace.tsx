@@ -13,7 +13,7 @@ import SalesHistory from './staff/SalesHistory';
 import EcoCashChecks from './staff/EcoCashChecks';
 import { StaffCapabilities } from './staff/staff-capabilities';
 import { clearStaffReturn, saveStaffReturn, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
-import { forgetStaff, noteStaff, roleNames, staffSignInEnded } from './staff-here';
+import { forgetStaff, staffUnsure, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
 export default function StaffWorkspace({ close, capabilities, onCustomerSignedOut }: { close: () => void; capabilities: Capabilities | null; onCustomerSignedOut?: () => void }) {
@@ -192,14 +192,19 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       if (customer.signedOut) onCustomerSignedOut?.();
       const result = await api<LogoutResponse>('/api/staff/session', { method: 'DELETE',
         headers: onesaLogoutHeaders(signingOut), redirect: 'error' });
+      // The sign-out counts, also for someone who has closed this page meanwhile.
+      if (signingOut) { discardStaffDrafts(); forgetStaff(); announceStaffSession('signed_out'); }
       if (isCurrent(requestGeneration)) {
-        generation.current++; setBusy(false); setExpiresAt(0); discardStaffDrafts(); announceStaffSession('signed_out');
-        if (signingOut) forgetStaff();
+        generation.current++; setBusy(false); setExpiresAt(0);
+        if (!signingOut) { discardStaffDrafts(); announceStaffSession('signed_out'); }
         challengeOwner.current = null; setStaff(null); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword('');
         setStep('login'); setMessage(signingOut ? 'Signed out. No PasoFi account is signed in on this browser.' : 'Staff sign-in cancelled.');
         if (!followOnesaLogout(result) && customer.signedOut) followOnesaLogout(customer.logout);
       }
-    } catch (error) { if (isCurrent(requestGeneration)) setMessage(messageFor(error, 'Sign out could not be completed. Please try again.')); }
+    } catch (error) {
+      if (isCurrent(requestGeneration)) setMessage(messageFor(error, 'Sign out could not be completed. Please try again.'));
+      else if (signingOut) staffUnsure();
+    }
     finally { if (isCurrent(requestGeneration)) setBusy(false); }
   }
   // An approved agent only needs their name and a way out; each page has its own Refresh.

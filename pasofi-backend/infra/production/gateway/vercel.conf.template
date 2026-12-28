@@ -68,7 +68,7 @@ server {
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header X-Content-Type-Options nosniff always;
   add_header Referrer-Policy no-referrer always;
-  add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+  add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
   add_header Cache-Control $pasofi_cache_control always;
 __PASOFI_APP_DOWNLOADS_ONLY__  add_header Content-Disposition $pasofi_content_disposition;
 __PASOFI_APP_DOWNLOADS_ONLY__  limit_conn pasofi_app_download_address 20;

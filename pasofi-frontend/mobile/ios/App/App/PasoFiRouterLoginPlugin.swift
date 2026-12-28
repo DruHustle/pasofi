@@ -36,8 +36,10 @@ public final class PasoFiRouterLoginPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// Says whether this phone is on PasoFi Wi-Fi. It asks for a name only, so it
-/// needs no permission and sends nothing to the router.
+/// Says whether this phone is on PasoFi Wi-Fi, and at which hotspot. Away from a
+/// PasoFi router it only asks for a name. At one it also reads the router's public
+/// status page, whose links name the hotspot. A web view reads it, because the app's
+/// own request would first need the customer's permission for the local network.
 @objc(PasoFiHotspotPlugin)
 public final class PasoFiHotspotPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PasoFiHotspotPlugin"
@@ -49,9 +51,21 @@ public final class PasoFiHotspotPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc public func nearby(_ call: CAPPluginCall) {
         // A name lookup can wait for the network, so it never holds up the app.
         DispatchQueue.global(qos: .userInitiated).async {
-            call.resolve(["nearby": Self.answer(for: "login.pasofi.mobile.onesa.eu").map(CustomerApiPolicy.answeredByRouter) ?? false])
+            guard Self.answer(for: Self.host).map(CustomerApiPolicy.answeredByRouter) == true, let status = URL(string: "https://\(Self.host)/status")
+            else { call.resolve(["nearby": false]); return }
+            DispatchQueue.main.async {
+                let reader = RouterPageReader(status)
+                self.readers.insert(reader)
+                reader.read { page in
+                    self.readers.remove(reader)
+                    call.resolve(page.flatMap(CustomerApiPolicy.hotspotId).map { ["nearby": true, "nas": $0] } ?? ["nearby": true])
+                }
+            }
         }
     }
+
+    private static let host = "login.pasofi.mobile.onesa.eu"
+    private var readers = Set<RouterPageReader>()
 
     private static func answer(for host: String) -> UInt32? {
         var wanted = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
@@ -62,6 +76,48 @@ public final class PasoFiHotspotPlugin: CAPPlugin, CAPBridgedPlugin {
         guard first.pointee.ai_family == AF_INET, let address = first.pointee.ai_addr else { return nil }
         return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
     }
+}
+
+/// Reads one page of the router without showing it. The page's own scripts stay off:
+/// the welcome page would otherwise start the free minutes.
+final class RouterPageReader: NSObject, WKNavigationDelegate {
+    private let address: URL, patience: TimeInterval = 5
+    private var answer: ((String?) -> Void)?
+    private lazy var page: WKWebView = {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = self
+        return view
+    }()
+
+    init(_ address: URL) { self.address = address }
+
+    func read(_ answer: @escaping (String?) -> Void) {
+        self.answer = answer
+        page.load(URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patience))
+        DispatchQueue.main.asyncAfter(deadline: .now() + patience) { [weak self] in self?.finish(nil) }
+    }
+
+    private func finish(_ text: String?) {
+        guard let report = answer else { return }
+        answer = nil
+        page.stopLoading()
+        report(text)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(navigationAction.request.url.map { CustomerApiPolicy.isRouterPage($0, of: address) } == true ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript("document.documentElement.outerHTML") { [weak self] text, _ in self?.finish(text as? String) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(nil) }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(nil) }
 }
 
 private final class RouterLoginViewController: UIViewController, WKNavigationDelegate, UIAdaptivePresentationControllerDelegate {

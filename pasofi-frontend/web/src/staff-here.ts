@@ -21,13 +21,16 @@ export function noteStaff(staff: Staff) {
   try { localStorage.setItem(key, '1'); } catch { /* The way back is shown until this page closes. */ }
   change({ state: 'signed-in', name: staff.displayName, role: staff.role });
 }
-/** They signed out, or their access was taken away. */
+/** They signed out, or said that nobody here is staff. */
 export function forgetStaff() {
   try { localStorage.removeItem(key); } catch { /* Nothing was stored. */ }
   if (current) change(null);
 }
-/** Their sign-in ran out. The way back stays, so they can sign in again. */
+/** Their sign-in ran out, or their access was taken away: the service answers both alike. The way back stays, so they can sign in again, and can be hidden. */
 export function staffSignInEnded() { if (current && current.state !== 'ended') change({ state: 'ended' }); }
+
+/** A sign-out got no answer: whoever is signed in is read again. */
+export function staffUnsure() { if (current?.state === 'signed-in') change({ state: 'unchecked' }); }
 
 /** Reads who is signed in, once per page load and only where staff signed in before. */
 export async function checkStaffHere() {

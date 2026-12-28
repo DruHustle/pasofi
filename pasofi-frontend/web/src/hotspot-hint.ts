@@ -30,14 +30,31 @@ function valid(value: unknown, now: number): value is HotspotHint {
 let memory: HotspotHint | null = null;
 // The hotspot named by a router link opened in this page. The phone was on that
 // router's Wi-Fi a moment ago, so it outranks an earlier connection elsewhere.
-let linked: HotspotHint | null = null;
-const linkedLifetimeMs = 30 * 60_000;
-export function linkedHotspot(now = Date.now()): string | null {
-  return linked && now - linked.at < linkedLifetimeMs ? linked.nas : null;
+// It stays with this tab, because signing in to an account leaves this page and
+// comes back to a new one.
+const linkedKey = 'pasofi.hotspotLinked.v1';
+let linked: HotspotHint | null = (() => {
+  try { const saved: unknown = JSON.parse(sessionStorage.getItem(linkedKey) ?? 'null'); return valid(saved, Date.now()) ? saved : null; }
+  catch { return null; }
+})();
+function setLinked(value: HotspotHint | null) {
+  linked = value;
+  try { if (value) sessionStorage.setItem(linkedKey, JSON.stringify(value)); else sessionStorage.removeItem(linkedKey); } catch { /* This page only. */ }
 }
+const linkedLifetimeMs = 30 * 60_000, connectLifetimeMs = 15 * 60_000;
+export function linkedHotspot(now = Date.now(), withinMs = linkedLifetimeMs): string | null {
+  return linked && now - linked.at < withinMs ? linked.nas : null;
+}
+/**
+ * The hotspot this phone is at now, as far as a website can tell: its router's
+ * page led here a moment ago. Nothing else counts. The account may be online on
+ * another phone, and an older visit says nothing about today, so in every other
+ * case only the customer's own tap on Connect leaves this page.
+ */
+export const hotspotNow = (now = Date.now()) => linkedHotspot(now, connectLifetimeMs);
 /** The customer chose a hotspot here, which outranks a link that named another one. */
 export function chooseHotspot(nasId: string) {
-  if (linked && linked.nas !== nasId.toLowerCase()) linked = null;
+  if (linked && linked.nas !== nasId.toLowerCase()) setLinked(null);
 }
 export function readHotspotHint(now = Date.now()): HotspotHint | null {
   try {
@@ -51,16 +68,6 @@ export function readHotspotHint(now = Date.now()): HotspotHint | null {
   return memory && valid(memory, now) ? memory : null;
 }
 
-/**
- * The hotspot this phone was on within the last half hour: its router's page led
- * here, or a connection there was confirmed. Older than that, the phone may be
- * anywhere, and only the customer's own tap on Connect may leave this page.
- */
-export function hotspotNow(now = Date.now()): string | null {
-  const hint = readHotspotHint(now);
-  return hint && now - hint.at < linkedLifetimeMs ? hint.nas : null;
-}
-
 /** Remembers a hotspot id. Returns false (and stores nothing) for an invalid id. */
 export function rememberHotspot(nasId: string, now = Date.now()): boolean {
   const nas = nasId.toLowerCase();
@@ -71,7 +78,7 @@ export function rememberHotspot(nasId: string, now = Date.now()): boolean {
 }
 
 export function forgetHotspot() {
-  memory = null; linked = null;
+  memory = null; setLinked(null);
   try { localStorage.removeItem(storageKey); } catch { /* Nothing stored. */ }
 }
 
@@ -90,7 +97,7 @@ export function captureHotspotHint(now = Date.now()): HotspotHint | null {
   if (!nases.length && !params.has('via')) return null;
   const nas = nases.length === 1 ? nases[0].toLowerCase() : '';
   const remembered = uuid.test(nas) && rememberHotspot(nas, now);
-  if (remembered) linked = { nas, at: now };
+  if (remembered) setLinked({ nas, at: now });
   if (params.get('reconnect') !== '1') {
     params.delete('nas'); params.delete('via');
     const rest = params.toString();

@@ -113,15 +113,57 @@ test('a typed voucher connects as well', async ({ page }) => {
   expect(state.redeemed).toEqual([{ code }]);
 });
 
-for (const minutes of [null, 31, 29]) test(minutes === null ? 'away from PasoFi Wi-Fi the bundle is saved and the page stays' : `a phone last seen at a hotspot ${minutes} minutes ago ${minutes < 30 ? 'is connected' : 'is asked first'}`, async ({ page }) => {
+// Only the router's own page, opened in this tab a moment ago, says that this phone is there now.
+// An earlier visit, or an account that is online on another phone, does not.
+for (const [seen, link, hint] of [
+  ['never', null, null], ['by an earlier visit only', null, 1], ['by a router page 16 minutes ago', 16, 16], ['by a router page 14 minutes ago', 14, 14],
+] as const) test(`a phone placed at a hotspot ${seen} ${link === 14 ? 'is connected' : 'keeps its page and is asked'}`, async ({ page }) => {
   const state = await phone(page);
-  if (minutes !== null) await page.addInitScript(([nas, minutes]) => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - Number(minutes) * 60_000 })), [kuwadzana.nasId, minutes] as const);
+  await page.addInitScript(([nas, link, hint]) => {
+    const note = (minutes: unknown) => JSON.stringify({ nas, at: Date.now() - Number(minutes) * 60_000 });
+    if (link !== null) sessionStorage.setItem('pasofi.hotspotLinked.v1', note(link));
+    if (hint !== null) localStorage.setItem('pasofi.hotspotHint.v1', note(hint));
+  }, [kuwadzana.nasId, link, hint] as const);
   await page.goto('/#voucher'); await scan(page).click();
-  if (minutes === 29) { await online(page); expect(state.credentials[0].nasId).toBe(kuwadzana.nasId); return; }
+  if (link === 14) { await online(page); expect(state.credentials[0].nasId).toBe(kuwadzana.nasId); return; }
   await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.')).toBeVisible();
   await expect(connectButton(page)).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
+});
+
+test('signing in to an account on the way does not lose the hotspot this phone is at', async ({ page }) => {
+  const state = await phone(page);
+  await page.goto(fromRouterPage); await expect(scan(page)).toBeEnabled();
+  // The sign-in page takes this one's place and leads back to a new one.
+  await page.goto(routerLogin); await page.goto('/#voucher');
+  await scan(page).click(); await online(page);
+  expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
+});
+
+test('a voucher that was used up before does not pretend to connect', async ({ page }) => {
+  const state = await phone(page, { lateBalance: 1000 });
+  await page.route('**/api/vouchers/redeem', route => { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: true }); });
+  await page.goto(fromRouterPage); await scan(page).click();
+  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
+  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
+  expect(state.credentials).toEqual([]);
+});
+
+test('after a visit to another tab the account is asked again before a voucher is spent', async ({ page }) => {
+  const state = await phone(page);
+  await page.goto('/#voucher'); await expect(scan(page)).toBeEnabled();
+  await expect.poll(() => state.asked.includes('/api/access')).toBe(true); await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    let hidden = true; Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event('visibilitychange')); hidden = false; document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(500); state.asked.length = 0;
+  await scan(page).click();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
+  const spent = state.asked.indexOf('/api/vouchers/redeem');
+  expect(state.asked.slice(0, spent), state.asked.join(' ')).toContain('/api/session');
 });
 
 test('success is shown: first the redeemed voucher, then the connection', async ({ page }) => {
@@ -137,7 +179,9 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   const arrived = page.locator('.feedback-success');
   await expect(arrived).toHaveText('You’re online. Your bundle is now active.'); await expect(arrived.locator('.success-mark')).toBeVisible();
   await expect(page.locator('.connection-state')).toHaveText('Connected');
-  // It belongs to this moment: opening the page again later shows the connection alone.
+  // It belongs to this moment: someone who leaves the page and returns finds the connection alone.
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(arrived).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Connected');
   await page.reload();
   await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(arrived).toHaveCount(0);
 });

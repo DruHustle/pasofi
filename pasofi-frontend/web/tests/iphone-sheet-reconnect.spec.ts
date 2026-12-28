@@ -208,3 +208,13 @@ for (const usedHere of [false, true]) test(`after a refused code the Wi-Fi windo
   await expect(page).toHaveURL(/#bundles$/);
   await context.close();
 });
+
+// An iPad calls itself a Mac. Only its touch screen says that this is a phone-like Wi-Fi sign-in window.
+for (const [device, touchPoints, sheet] of [['an iPad', 5, true], ['a Mac', 0, false]] as const) test(`${device} ${sheet ? 'gets the way to Safari in' : 'is not taken for'} the Wi-Fi sign-in window`, async ({ browser }) => {
+  const { context, page } = await phone(browser, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
+  await page.addInitScript(points => Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, get: () => points }), touchPoints);
+  await setup(page, { signedIn: false });
+  await page.goto('/');
+  expect(await page.evaluate(async () => (await import('/src/hotspot-hint.ts' as string)).iphoneSignInWindow())).toBe(sheet);
+  await context.close();
+});

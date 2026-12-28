@@ -46,8 +46,10 @@ const accountDeletedOnLoad = (() => {
   try { const shown = sessionStorage.getItem(accountDeletedKey) === '1'; sessionStorage.removeItem(accountDeletedKey); return shown; }
   catch { return false; }
 })();
-const customerScreens = () => import('./CustomerAccess');
-const CustomerAccess = lazy(() => loadScreen(customerScreens));
+// Asked for once: a tap while it is being fetched ahead waits for all of it, the styles included.
+let customerScreensAsked: Promise<typeof import('./CustomerAccess')> | undefined, customerScreensFailed = false;
+const customerScreens = () => customerScreensAsked ??= import('./CustomerAccess').catch(error => { customerScreensFailed = true; throw error; });
+const CustomerAccess = lazy(() => loadScreen(customerScreens, customerScreensFailed));
 const Handoff = lazy(() => loadScreen(() => import('./Handoff')));
 const UseRecoveryKey = lazy(() => loadScreen(() => import('./UseRecoveryKey')));
 type View = 'home' | 'usage' | 'bundles' | 'help' | 'history' | 'account' | 'wifi' | 'voucher' | 'connect' | 'checkout' | 'receipt' | 'staff' | 'handoff' | 'recover' | 'terms' | 'privacy';
@@ -113,7 +115,10 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   // Fetched while the customer still reads this page, so that Redeem voucher or Connect opens at once on a slow phone.
   useEffect(() => {
     if (workspace || locationView() === 'staff') return;
-    const timer = setTimeout(() => void customerScreens().catch(() => { /* The tap asks again. */ }), 1_500);
+    const timer = setTimeout(() => {
+      if (!navigator.onLine || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+      void customerScreens().catch(() => { /* The tap opens a new page. */ });
+    }, 1_500);
     return () => clearTimeout(timer);
   }, [workspace]);
   useEffect(() => {

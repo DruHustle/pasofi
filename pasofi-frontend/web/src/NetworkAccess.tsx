@@ -34,12 +34,13 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // An automatic sign-in is one bounded attempt for one customer. "move" waits for
 // the earlier connection's confirmed end; the ledger still decides when that is.
 // "added" follows a bundle that was added just now on a phone at a hotspot.
-type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; via: string | null; nasId: string | null; deadline: number };
-export type ConnectRequest = { nas: string | null };
+type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; via: string | null; nasId: string | null; deadline: number };
+/** `added`: a bundle was added just now, so the balance may still learn of it. */
+export type ConnectRequest = { nas: string | null; added: boolean };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
 // A router can take a while to report a connection it has made.
-const onlineWithinMs = 5 * 60_000;
+const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 // These speak about the prepared details, so they go when the details do.
 const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.', readyManuallyMessage = 'Your Wi-Fi is ready for this phone. Finish with the connection details below.';
@@ -63,8 +64,7 @@ export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean)
   useEffect(() => {
     const linked = linkedHotspot();
     if (nasId && (!linked || linked === nasId.toLowerCase())) rememberHotspot(nasId);
-    // Each confirmed balance says again that this phone is there now.
-  }, [nasId, usage]);
+  }, [nasId]);
 }
 export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, onOnline, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; onOnline?: () => void; autoSubmit?: boolean }) {
   const captive = useMemo(() => captiveBrowser(), []);
@@ -233,6 +233,13 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (!joining.current || Math.abs(Date.now() - joining.current) > onlineWithinMs) return;
     joining.current = 0; setMessage(''); setArrived(true); onOnline?.();
   }, [connected, fresh]);
+  // It is said once, at the moment it happens; afterwards "Connected" is enough.
+  useEffect(() => {
+    if (!arrived) return;
+    const end = () => setArrived(false), left = () => { if (document.hidden) end(); };
+    const timer = setTimeout(end, arrivedForMs); document.addEventListener('visibilitychange', left);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', left); };
+  }, [arrived]);
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
   const active = automatic?.customerId === customerId ? automatic : null;
@@ -255,9 +262,10 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   useEffect(() => {
     if (!connect) return;
     onConnectHandled?.();
-    if (!capabilities.networkAccess || connected) return;
+    // Someone who has tapped Connect meanwhile is on the way already.
+    if (!capabilities.networkAccess || connected || busy || credentials) return;
     setPausedFor(null);
-    setAutomatic({ customerId, kind: 'added', via: null, nasId: connect.nas, deadline: Date.now() + automaticReconnectWaitMs });
+    setAutomatic({ customerId, kind: 'added', added: connect.added, via: null, nasId: connect.nas, deadline: Date.now() + automaticReconnectWaitMs });
   }, [connect]);
   useEffect(() => {
     if (!active || busy || credentials || sitesLoading) return;
@@ -267,7 +275,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : active.kind === 'added' && session && !retryPending ? signedInElsewhere : '');
     if (!fresh) return;
     // A bundle added just now may not be in this balance yet, and the connection it follows may still be closing.
-    if (active.kind === 'added' && !usage?.hold.active && !connected && (noDataRemaining || session && !retryPending)) return;
+    if (active.added && !usage?.hold.active && !connected && (noDataRemaining || session && !retryPending)) return;
     if (usage?.hold.active || noDataRemaining) return stop('');
     if (session && !retryPending) {
       if (active.kind === 'move') return;

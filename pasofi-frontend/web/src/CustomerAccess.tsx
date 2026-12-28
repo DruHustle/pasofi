@@ -530,10 +530,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   /** Shows the connection and, on a phone that was at a hotspot a moment ago, starts it without another tap. */
-  function connectNow() {
+  function connectNow(added: boolean) {
     selectTab(readyTab);
     const nas = hotspotNow();
-    if (capabilities.networkAccess && nas) setConnect({ nas });
+    if (capabilities.networkAccess && nas) setConnect({ nas, added });
   }
   async function redeem(event?: React.FormEvent, receiptCode?: string, paid?: { saleId: string; pairingId: string; found?: boolean }, scanned?: string) {
     event?.preventDefault();
@@ -576,8 +576,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (paid?.found) {
         // Nobody tapped anything, so a customer who has moved on stays there and keeps what they typed.
         setPaidWaiting(false); showSuccess(paidBundleReady);
-        if (watching) connectNow();
-      } else { setVoucherCode(''); if (result.replayed) setMessage('This voucher was already redeemed into your account.'); else showSuccess(`${receiptCode && !paid ? 'Payment received.' : 'Voucher redeemed.'} Your bundle is ready; its time starts when you first connect.`); connectNow(); }
+        if (watching) connectNow(!result.replayed);
+      } else { setVoucherCode(''); if (result.replayed) setMessage('This voucher was already redeemed into your account.'); else showSuccess(`${receiptCode && !paid ? 'Payment received.' : 'Voucher redeemed.'} Your bundle is ready; its time starts when you first connect.`); connectNow(!result.replayed); }
       // Both answers name their account. The connection screen reads the balance itself as it opens.
       if (watching || paid?.found) void usage.refresh();
       try { await loadAccess(id, revision); }
@@ -769,7 +769,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   useEffect(() => {
     // Time spent hidden or offline must not use up the automatic checks: a
     // customer who comes back is checked again straight away.
-    const resume = () => { if (document.hidden || !navigator.onLine) return; lastWatched.current = 0; setNow(Date.now()); setPaymentWatch(watch => watch && { ...watch, since: Date.now() }); };
+    const resume = () => {
+      // Another tab may have changed the account meanwhile, so the next voucher asks again.
+      if (document.hidden) confirmedAt.current = -Infinity;
+      if (document.hidden || !navigator.onLine) return;
+      lastWatched.current = 0; setNow(Date.now()); setPaymentWatch(watch => watch && { ...watch, since: Date.now() });
+    };
     document.addEventListener('visibilitychange', resume); window.addEventListener('online', resume);
     return () => { document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', resume); };
   }, []);
@@ -1043,7 +1048,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {paymentVerified ? <>
       <SuccessMark />
       <p role="status">{payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle is ready, and its time starts when you first connect.</p>
-      <button className="primary" onClick={connectNow}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
+      <button className="primary" onClick={() => connectNow(false)}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
       {keepReminder}
     </> : ecocashStep ? <EcoCashPay payment={ecocashStep} busy={busy} submit={submitApprovalCode} copy={text => navigator.clipboard.writeText(text)} support={<WhatsAppLink label="Chat on WhatsApp" />} />
       : payment ? <p role="status">{payment.safeToRequote === true ? 'This checkout is closed. Nothing was charged.' : payment.fulfillmentState === 'reversed' ? 'This payment was reversed, so its bundle can no longer be used.' : payment.fulfillmentState === 'pending_review' ? 'This payment is being reviewed. Do not pay again; ask an agent for help if you need to get online now.' : paymentBelowMinimum ? 'This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.' : paymentFailed ? 'This payment did not go through. Choose “Buy another bundle” to try again.' : paymentText}</p>

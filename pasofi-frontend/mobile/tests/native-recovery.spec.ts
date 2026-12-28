@@ -57,11 +57,11 @@ function account({ path, method }: Sent): Reply {
   if (path === '/api/help/chat/availability') return reply({ version: 1, available: false });
   return reply({ error: 'not_found' }, 404);
 }
-type Options = { platform?: 'ios' | 'android'; launchUrl?: string; routerSheet?: boolean; nearby?: boolean | 'silent' | 'broken' };
-async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | Promise<Reply | null> = () => null, { platform = 'android', launchUrl, routerSheet = false, nearby }: Options = {}) {
+type Options = { platform?: 'ios' | 'android'; launchUrl?: string; routerSheet?: boolean; nearby?: boolean | 'silent' | 'broken'; hotspot?: string };
+async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | Promise<Reply | null> = () => null, { platform = 'android', launchUrl, routerSheet = false, nearby, hotspot }: Options = {}) {
   const requests: Sent[] = [];
   await page.exposeFunction('__request', async (input: Sent) => { requests.push(input); return await respond(input) ?? account(input); });
-  await page.addInitScript(({ platform, apiOrigin, launchUrl, routerSheet, nearby }) => {
+  await page.addInitScript(({ platform, apiOrigin, launchUrl, routerSheet, nearby, hotspot }) => {
     const runtime = window as any, promise = (name: string) => ({ name, rtype: 'promise' });
     const active = new Set<(reason: string) => void>(); let changing = false, listener = 0;
     const failure = (code: string) => Object.assign(new Error(code), { code });
@@ -72,12 +72,13 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
         { name: 'App', methods: [{ name: 'addListener', rtype: 'callback' }, promise('removeListener'), promise('minimizeApp'), promise('getLaunchUrl')] },
         ...(routerSheet ? [{ name: 'PasoFiRouterLogin', methods: [promise('signIn')] }] : []),
         ...(nearby === undefined ? [] : [{ name: 'PasoFiHotspot', methods: [promise('nearby')] }]),
-        { name: 'Browser', methods: [promise('open')] },
+        { name: 'Browser', methods: [{ name: 'addListener', rtype: 'callback' }, promise('removeListener'), promise('open')] },
       ],
-      nativeCallback: (_plugin: string, _method: string, options: { eventName?: string } | undefined, callback: () => void) => { if (options?.eventName === 'backButton') runtime.pressBack = callback; return String(++listener); },
+      nativeCallback: (_plugin: string, _method: string, options: { eventName?: string } | undefined, callback: () => void) => { if (options?.eventName === 'backButton') runtime.pressBack = callback; if (options?.eventName === 'browserFinished') runtime.closeBrowser = callback; return String(++listener); },
       nativePromise: async (plugin: string, method: string, input: Record<string, any>) => {
         if (plugin === 'App') return method === 'getLaunchUrl' && launchUrl ? { url: launchUrl } : undefined;
-        if (plugin === 'PasoFiHotspot') { runtime.askedNearby = (runtime.askedNearby ?? 0) + 1; if (nearby === 'silent') return new Promise(() => {}); if (nearby === 'broken') throw failure('unavailable'); return { nearby }; }
+        if (plugin === 'PasoFiHotspot') { runtime.askedNearby = (runtime.askedNearby ?? 0) + 1; if (nearby === 'silent') return new Promise(() => {}); if (nearby === 'broken') throw failure('unavailable'); return { nearby, ...(hotspot && { nas: hotspot }) }; }
+        if (plugin === 'Browser' && method !== 'open') return undefined;
         if (plugin === 'Browser') { (runtime.browserPages ??= []).push(input.url); if (runtime.browserFails) throw failure('unavailable'); return undefined; }
         if (plugin === 'PasoFiRouterLogin') { (runtime.sheets ??= []).push(input.username); if (runtime.sheetFails) throw failure('not_opened'); return { loaded: true }; }
         if (method === 'availability') return { requestId: input.requestId, configured: true, origin: apiOrigin, protocol: 1 };
@@ -94,7 +95,7 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
         } finally { active.delete(stop); if (identity) changing = false; }
       },
     };
-  }, { platform, apiOrigin, launchUrl, routerSheet, nearby });
+  }, { platform, apiOrigin, launchUrl, routerSheet, nearby, hotspot });
   return requests;
 }
 const navigation = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' });
@@ -1688,14 +1689,36 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   await connect(page).click(); await expect.poll(() => page.evaluate(() => (window as any).sheets?.length ?? 0)).toBe(1);
   online = true;
   await expect(success).toHaveText('You’re online. Your bundle is now active.', { timeout: 15_000 }); await expect(success.locator('.success-mark')).toBeVisible();
+  // Said once: a customer who leaves the app and returns finds the connection alone.
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(success).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Connected');
 });
-test('with two hotspots and no recent visit the customer says once where they are', async ({ page, appURL }) => {
+const second = { ...here, nasId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Second site', name: 'Second hotspot' };
+test('with two hotspots the phone connects at the one whose router answered, whatever was visited before', async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
-  const other = { ...here, nasId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Second site', name: 'Second hotspot' };
-  const requests = await nativeApp(page, redeeming({ sites: [here, other] }), { nearby: true });
+  await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - 60_000 })), here.nasId);
+  const requests = await nativeApp(page, redeeming({ sites: [here, second] }), { nearby: true, hotspot: second.nasId });
+  await scanVoucher(page, appURL);
+  await expect.poll(() => asked(requests), { timeout: 15_000 }).toBe(1);
+  expect(JSON.parse(sent(requests, 'POST', '/api/network/credentials')[0].data!)).toMatchObject({ siteId: second.siteId, nasId: second.nasId });
+});
+for (const visited of [false, true]) test(`with two hotspots and a router that names none the customer says where they are${visited ? ', with the last one preselected' : ''}`, async ({ page, appURL }) => {
+  await cameraShowing(page, scannedCode);
+  if (visited) await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - 60_000 })), here.nasId);
+  const requests = await nativeApp(page, redeeming({ sites: [here, second] }), { nearby: true });
   await scanVoucher(page, appURL); await saysAdded(page);
-  await expect(page.getByLabel('Where are you?')).toBeVisible(); await page.waitForTimeout(1_000);
+  await expect(page.getByText('Choose your PasoFi hotspot, then Connect to Wi-Fi.')).toBeVisible();
+  await expect(page.getByLabel('Where are you?')).toHaveValue(visited ? here.nasId : '');
   expect(asked(requests)).toBe(0);
+});
+test('a voucher that was used up before does not pretend to connect', async ({ page, appURL }) => {
+  await cameraShowing(page, scannedCode);
+  const answers = redeeming({ after: 1000 });
+  const requests = await nativeApp(page, sent => sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true }) : answers(sent), { nearby: true, hotspot: here.nasId });
+  await scanVoucher(page, appURL);
+  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
+  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0); expect(asked(requests)).toBe(0);
 });
 test('a camera that is not allowed leaves the code field, and Back closes the camera first', async ({ page, appURL }) => {
   await cameraShowing(page, null, 'NotAllowedError');
@@ -1728,6 +1751,23 @@ test('closing the staff page keeps the way back to it on every screen, for staff
   await expect.poll(() => page.evaluate(() => (window as any).browserPages)).toEqual([`${apiOrigin}/admin`]);
   await page.evaluate(() => { (window as any).browserFails = true; }); await open.click();
   await expect(bar.getByRole('alert')).toHaveText('The staff workspace could not be opened. Please try again.');
+});
+
+test('a customer who opened the staff page by mistake is not taken for staff, and anyone can put the button away', async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ error: 'not_authenticated' }, 401) : null);
+  await page.goto(appURL);
+  const bar = page.getByRole('region', { name: 'PasoFi staff', exact: true });
+  const openedPages = (count: number) => expect.poll(() => page.evaluate(() => (window as any).browserPages?.length ?? 0)).toBe(count);
+  // The link in Help is there only in an app that talks to the real service, so it is opened here as that link does.
+  const fromHelp = () => page.evaluate(async () => { const { openStaffWorkspace } = await import('/src/staff-here.ts' as string); await openStaffWorkspace(); });
+  await fromHelp(); await openedPages(1); await expect(bar).toBeVisible();
+  await page.evaluate(() => (window as any).closeBrowser()); await expect(bar).toHaveCount(0);
+  // Whoever comes back a second time means it, however short that visit is.
+  await fromHelp(); await openedPages(2); await page.evaluate(() => (window as any).closeBrowser());
+  await page.waitForTimeout(300); await expect(bar).toBeVisible();
+  await page.reload(); await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Not staff? Hide this' }).click(); await expect(bar).toHaveCount(0);
+  await page.reload(); await expect(page.getByRole('button', { name: 'Redeem voucher' }).first()).toBeVisible(); await expect(bar).toHaveCount(0);
 });
 
 // Every way an iPad shows the app: upright, on its side, and beside another app.

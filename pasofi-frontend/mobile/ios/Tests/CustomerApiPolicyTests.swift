@@ -61,6 +61,10 @@ struct CustomerApiPolicyTests {
         }
         for router: UInt32 in [0x0a4d0a01, 0xac100001, 0xac1ffffe, 0xc0a85801] { check(CustomerApiPolicy.answeredByRouter(router), "A private answer means a PasoFi router") }
         for other: UInt32 in [0x5c05aa8a, 0xac200001, 0x0b000001, 0x64400001, 0x7f000001, 0xa9fe0101, 0] { check(!CustomerApiPolicy.answeredByRouter(other), "Any other answer means no PasoFi Wi-Fi") }
+        let nas = "0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c"
+        let links = "<a href=\"/connect#bundles?nas=\(nas)\">View bundles</a><a href=\"/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu&amp;nas=\(nas)\">Reconnect</a>"
+        check(CustomerApiPolicy.hotspotId(in: links) == nas, "The router's own page names its hotspot")
+        for none in ["", "?nas=", "?nas=\(nas.uppercased())", "?nas=\(nas)0", "xnas=\(nas)", links + "?nas=1f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c"] { check(CustomerApiPolicy.hotspotId(in: none) == nil, "A page that names no single hotspot is no answer") }
         let routerPage = URL(string: routers[0] + "/login")!
         check(CustomerApiPolicy.isRouterPage(URL(string: routers[0] + "/status")!, of: routerPage), "The router's own status page stays in the sheet")
         for outside in ["https://hotspot.pasofi.mobile.onesa.eu/connect", "http://login.pasofi.mobile.onesa.eu/status", "https://login.pasofi.mobile.onesa.eu:8443/status", "about:blank", "tel:+263000000000"] {

@@ -41,6 +41,38 @@ public class RouterLoginPagesTest {
     }
 
     @Test
+    public void theRoutersOwnPageNamesItsHotspot() throws Exception {
+        String nas = "0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c", other = "1f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c";
+        String links = "<a href=\"https://hotspot.pasofi.mobile.onesa.eu/connect#bundles?nas=" + nas + "\">View bundles</a>"
+            + "<a href=\"https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu&amp;nas=" + nas + "\">Reconnect</a>";
+        assertEquals(nas, RouterLoginPages.hotspotId(links));
+        assertNull(RouterLoginPages.hotspotId(links + "<a href=\"/connect#voucher?nas=" + other + "\">"));
+        for (String none : new String[] { null, "", "<form action=\"/login\">", "?nas=", "?nas=" + nas.toUpperCase(java.util.Locale.ROOT), "?nas=" + nas + "0", "xnas=" + nas })
+            assertNull(none, RouterLoginPages.hotspotId(none));
+
+        // The page is read as it is, through the router's own redirect, and never beyond a sensible size.
+        try (java.net.ServerSocket router = new java.net.ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))) {
+            Thread answers = new Thread(() -> { while (!router.isClosed()) try (java.net.Socket phone = router.accept()) { answer(phone, links); } catch (java.io.IOException closed) { /* The phone has read enough, or the test is over. */ } });
+            answers.setDaemon(true); answers.start();
+            String origin = "http://127.0.0.1:" + router.getLocalPort();
+            assertEquals(nas, RouterLoginPages.hotspotId(PasoFiHotspotPlugin.read(origin + "/status")));
+            assertTrue(PasoFiHotspotPlugin.read(origin + "/endless").length() < 32 * 1024);
+            try { PasoFiHotspotPlugin.read(origin + "/missing"); org.junit.Assert.fail("A missing page is no answer"); } catch (java.io.IOException expected) { /* The customer chooses. */ }
+        }
+    }
+
+    private static void answer(java.net.Socket phone, String page) throws java.io.IOException {
+        java.io.BufferedReader asked = new java.io.BufferedReader(new java.io.InputStreamReader(phone.getInputStream(), "UTF-8"));
+        String path = asked.readLine().split(" ")[1];
+        for (String line; (line = asked.readLine()) != null && !line.isEmpty(); ) { /* The rest of the request says nothing here. */ }
+        java.io.OutputStream reply = phone.getOutputStream();
+        String head = path.equals("/status") ? "302 Found\r\nLocation: /login\r\nContent-Length: 0" : path.equals("/missing") ? "404 Not Found\r\nContent-Length: 0" : "200 OK";
+        reply.write(("HTTP/1.1 " + head + "\r\nConnection: close\r\n\r\n" + (path.equals("/login") ? page : "")).getBytes("UTF-8"));
+        if (path.equals("/endless")) for (int i = 0; i < 1000; i++) reply.write(new byte[4096]);
+        reply.flush();
+    }
+
+    @Test
     public void theHelpPageItselfCannotCauseAnotherReplacement() {
         String help = RouterLoginPages.helpFor("https://login.pasofi.mobile.onesa.eu/login", true, APP);
         assertTrue(help.endsWith(RouterLoginPages.HELP_PAGE));

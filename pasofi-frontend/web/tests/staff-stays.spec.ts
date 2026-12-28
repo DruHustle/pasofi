@@ -129,12 +129,30 @@ test('signing out in another tab removes the way back here too', async ({ page, 
   await expect(bar(page)).toHaveCount(0);
 });
 
-test('someone whose access was taken away is not shown as staff', async ({ page }) => {
-  await start(page, '/admin', { staff: { ...agent, status: 'disabled' } });
-  await expect(workspace(page)).toContainText('Staff access is disabled');
-  await closeWorkspace(page);
-  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+test('someone whose access was taken away can put the staff line away for good', async ({ page }) => {
+  const state = await start(page);
+  await expect(workspace(page).getByText('Tendai')).toBeVisible();
+  // The service answers removed access and a sign-in that ran out alike.
+  state.signedIn = false; await page.goto('/');
+  await expect(bar(page)).toContainText('Your staff sign-in has ended.');
+  await bar(page).getByRole('button', { name: 'Not staff? Hide this' }).click();
   await expect(bar(page)).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible(); await expect(bar(page)).toHaveCount(0);
+});
+
+for (const answer of ['done', 'lost'] as const) test(`closing the page while signing out ${answer === 'done' ? 'leaves nobody signed in' : 'asks who is still signed in when the answer is lost'}`, async ({ page }) => {
+  const state = await start(page); let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/staff/session', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    await held; return answer === 'done' ? route.fallback() : route.abort('connectionreset');
+  });
+  await workspace(page).getByRole('button', { name: 'Sign out', exact: true }).click();
+  await closeWorkspace(page);
+  await expect(bar(page)).toContainText(signedInAgent);
+  const reads = state.sessionReads; release();
+  if (answer === 'done') { await expect(bar(page)).toHaveCount(0); expect(state.signOuts).toBe(1); }
+  else { await expect.poll(() => state.sessionReads).toBeGreaterThan(reads); await expect(bar(page)).toContainText(signedInAgent); }
 });
 
 test('customers never meet the staff line or a staff session check', async ({ page }) => {
