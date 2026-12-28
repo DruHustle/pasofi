@@ -63,7 +63,7 @@ async function main() {
     await client.query('DELETE FROM agent_sale_deliveries WHERE sale_id=ANY($1::uuid[])', [ids]);
     await client.query('DELETE FROM issued_vouchers WHERE sale_id=ANY($1::uuid[])', [ids]);
     await cleanupInvoiceEvidence(client,{saleIds:ids});await client.query('DELETE FROM agent_sales WHERE id=ANY($1::uuid[])', [ids]);
-    await client.query("DELETE FROM commerce_audit WHERE action='inventory.allocate' AND target_id IN (SELECT id FROM inventory_allocations WHERE (site_id=$1 OR site_id IS NULL) AND agent_id=$2)", [site, agent]);
+    await client.query("DELETE FROM commerce_audit WHERE action IN ('inventory.allocate','inventory.return') AND target_id IN (SELECT id FROM inventory_allocations WHERE (site_id=$1 OR site_id IS NULL) AND agent_id=$2)", [site, agent]);
     await client.query('DELETE FROM inventory_allocations WHERE (site_id=$1 OR site_id IS NULL) AND agent_id=$2', [site, agent]);
     await client.query('DELETE FROM agent_stock WHERE agent_id=$1', [agent]);
     await client.query("DELETE FROM commerce_audit WHERE action IN ('cash.shift.open','cash.shift.close') AND actor_id=$2 AND target_id IN (SELECT id FROM cash_shifts WHERE site_id=$1 AND agent_id=$2)",[site,agent]);

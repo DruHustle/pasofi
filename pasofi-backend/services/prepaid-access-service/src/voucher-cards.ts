@@ -12,6 +12,8 @@ export type CardBatchInput={bundleId:string;agentId:string|null;quantity:number;
 type Db=Pool|PoolClient;
 const cardContext=(batchId:string,cardId:string)=>`card:${batchId}:${cardId}`;
 export const cardSerial=(label:string,number:number)=>`${label}-${String(number).padStart(3,'0')}`;
+// The same printed number inside a query, or null for a sale without a card.
+export const cardSerialSql=(saleId:string)=>`(SELECT k.label||'-'||lpad(c.number::text,3,'0') FROM voucher_cards c JOIN voucher_card_batches k ON k.id=c.batch_id WHERE c.sale_id=${saleId})`;
 
 async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{
  const client=await pool.connect();
@@ -102,19 +104,18 @@ export async function voidCards(pool:Pool,actorId:string,batchId:string,reason:s
 }
 
 // An agent's scan resolves the card before cash is taken. It never returns the
-// code and refuses a card printed for another agent.
+// code and refuses a card printed for another agent. Only the agent who sold a
+// card, or an administrator (agentId null), also learns which sale it was.
 export async function lookupCard(pool:Pool,raw:string,agentId:string|null,version:AllowanceContractVersion){
  const code=normalized(raw);
  if(!voucherCodePattern.test(code))return null;
- const row=(await pool.query(`SELECT c.number,c.state,b.label,b.agent_id,b.bundle_id,v.price_minor,v.currency,v.byte_limit::text,v.validity_seconds,v.allowance_type,v.published
-   FROM voucher_cards c JOIN voucher_card_batches b ON b.id=c.batch_id JOIN bundle_versions v ON v.id=b.bundle_id WHERE c.code_hash=$1`,[digest(code)])).rows[0];
+ const row=(await pool.query(`SELECT c.number,c.state,b.label,b.agent_id,b.bundle_id,v.price_minor,v.currency,v.byte_limit::text,v.validity_seconds,v.allowance_type,v.published,
+   s.id AS sale_id,s.agent_id AS seller_id,s.site_id,s.site_name,s.sold_at
+   FROM voucher_cards c JOIN voucher_card_batches b ON b.id=c.batch_id JOIN bundle_versions v ON v.id=b.bundle_id
+   LEFT JOIN agent_sales s ON s.id=c.sale_id WHERE c.code_hash=$1`,[digest(code)])).rows[0];
  if(!row)return null;
  if(agentId&&row.agent_id&&row.agent_id!==agentId)throw new VoucherError('card_other_agent');
  return {serial:cardSerial(row.label,row.number),state:row.state as 'printed'|'sold'|'void',bundleId:row.bundle_id,priceMinor:row.price_minor,
-  currency:row.currency,validitySeconds:row.validity_seconds,...quoteAllowance(row,version),published:row.published,assignedAgentId:row.agent_id};
-}
-
-export async function cardForSale(db:Db,saleId:string){
- const row=(await db.query('SELECT c.number,b.label FROM voucher_cards c JOIN voucher_card_batches b ON b.id=c.batch_id WHERE c.sale_id=$1',[saleId])).rows[0];
- return row?{serial:cardSerial(row.label,row.number)}:null;
+  currency:row.currency,validitySeconds:row.validity_seconds,...quoteAllowance(row,version),published:row.published,assignedAgentId:row.agent_id,
+  ...(row.sale_id&&(agentId===null||row.seller_id===agentId)?{sale:{id:row.sale_id,agentId:row.seller_id,siteId:row.site_id,siteName:row.site_name,soldAt:row.sold_at}}:{})};
 }

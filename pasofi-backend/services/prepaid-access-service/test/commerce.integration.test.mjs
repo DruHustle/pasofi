@@ -1532,3 +1532,212 @@ test('pre-printed voucher cards stay worthless until an agent scans one and reco
   assert.deepEqual(audit,['voucher_cards.print','voucher_cards.void','voucher_cards.void','voucher_cards.print']);
  }finally{await f.cleanup();}
 });
+
+async function stockOf(f,agentId=f.agent) {
+ return Object.fromEntries((await f.pool.query('SELECT bundle_id,quantity FROM agent_stock WHERE agent_id=$1 ORDER BY bundle_id',[agentId])).rows.map(row=>[row.bundle_id,row.quantity]));
+}
+test('several bundles are given to an agent in one request that commits once or not at all',{skip:!url},async()=>{
+ const f=await setup(),path='/v1/admin/inventory/allocations';
+ try{
+  assert.equal((await f.call('GET','/v1/capabilities')).json().stockReturns,true);
+  const body={agentId:f.agent,items:[{bundleId:'mini',quantity:2},{bundleId:'flex',quantity:3}],reason:'Weekly stock for this agent'},key=randomUUID();
+  assert.equal((await f.call('POST',path,body,'agent')).statusCode,403);
+  for(const bad of [{items:[]},{items:'mini'},{items:[null]},{items:[{bundleId:'mini',quantity:0}]},{items:[{bundleId:'mini',quantity:1},{bundleId:'mini',quantity:2}]},{items:Array.from({length:51},(_,n)=>({bundleId:`b${n}`,quantity:1}))},{bundleId:'mini',quantity:1}])
+   assert.equal((await f.call('POST',path,{...body,...bad})).json().error,'invalid_allocation');
+  const responses=await Promise.all(Array.from({length:5},()=>f.call('POST',path,body,'admin',key)));
+  assert.ok(responses.every(response=>[200,201].includes(response.statusCode)),responses[0].body);
+  assert.equal(responses.filter(response=>response.statusCode===201).length,1);
+  const {items}=responses[0].json();
+  assert.deepEqual(items.map(({bundleId,quantity})=>({bundleId,quantity})),[{bundleId:'flex',quantity:3},{bundleId:'mini',quantity:2}]);
+  assert.ok(responses.every(response=>JSON.stringify(response.json().items)===JSON.stringify(items)));
+  assert.deepEqual(await stockOf(f),{flex:3,mini:2});
+  // The saved request is recognised in any order, and never as another request.
+  const again=await f.call('POST',path,{...body,items:[...body.items].reverse()},'admin',key);
+  assert.equal(again.statusCode,200);assert.equal(again.json().replayed,true);
+  for(const changed of [{...body,items:[{bundleId:'mini',quantity:2}]},{...body,items:[{bundleId:'mini',quantity:2},{bundleId:'flex',quantity:4}]},{...body,agentId:f.otherAgent},{...body,reason:'Another reason for the stock'},{agentId:f.agent,bundleId:'flex',quantity:3,reason:body.reason}])
+   assert.equal((await f.call('POST',path,changed,'admin',key)).json().error,'idempotency_conflict');
+  const missing=await f.call('POST',path,{...body,items:[{bundleId:'flex',quantity:1},{bundleId:'not-published',quantity:1}]});
+  assert.equal(missing.statusCode,409);assert.deepEqual(missing.json(),{error:'site_or_bundle_unavailable',bundleId:'not-published'});
+  assert.deepEqual(await stockOf(f),{flex:3,mini:2});
+  // The single form keeps its answer, and its key cannot be reused for a list.
+  const singleKey=randomUUID(),single=await f.call('POST',path,{agentId:f.agent.toUpperCase(),bundleId:'mini',quantity:1,reason:body.reason},'admin',singleKey);
+  assert.equal(single.statusCode,201,single.body);assert.deepEqual(Object.keys(single.json()).sort(),['allocationId','replayed']);
+  assert.equal((await f.call('POST',path,{...body,items:[{bundleId:'mini',quantity:1}]},'admin',singleKey)).json().error,'idempotency_conflict');
+  assert.deepEqual(await stockOf(f),{flex:3,mini:3});
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM commerce_audit WHERE actor_id=$1 AND action='inventory.allocate'",[f.admin])).rows[0].n,3);
+ }finally{await f.cleanup();}
+});
+test('stock is taken back once, never below zero, and also after an agent has left',{skip:!url},async()=>{
+ const f=await setup(),path='/v1/admin/inventory/returns',reason='Typed two hundred instead of twenty',bundleId=`return-${randomUUID().slice(0,8)}`;
+ try{
+  const give=(items)=>f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,items,reason:'Stock before taking some back'});
+  assert.equal((await give([{bundleId:'mini',quantity:20},{bundleId:'flex',quantity:2}])).statusCode,201);
+  const body={agentId:f.agent,bundleId:'mini',quantity:18,reason},key=randomUUID();
+  assert.equal((await f.app.inject({method:'POST',url:path,headers:{origin},payload:body})).statusCode,401);
+  for(const who of ['agent','support'])assert.equal((await f.call('POST',path,body,who)).statusCode,403);
+  const verified=f.staff.admin.mfaVerifiedAt;f.staff.admin.mfaVerifiedAt=new Date(Date.now()-600_000).toISOString();
+  assert.equal((await f.call('POST',path,body)).statusCode,428);f.staff.admin.mfaVerifiedAt=verified;
+  for(const bad of [{quantity:0},{quantity:1.5},{quantity:-1},{reason:'short'},{agentId:'nope'},{items:[{bundleId:'mini',quantity:1}]}])assert.equal((await f.call('POST',path,{...body,...bad})).json().error,'invalid_return');
+  assert.deepEqual((await f.call('POST',path,{...body,quantity:21})).json(),{error:'insufficient_stock',bundleId:'mini'});
+  assert.equal((await f.call('POST',path,{...body,agentId:f.otherAgent,quantity:1})).json().error,'insufficient_stock');
+  // One bundle that is short leaves the whole list untouched.
+  assert.deepEqual((await f.call('POST',path,{agentId:f.agent,items:[{bundleId:'flex',quantity:2},{bundleId:'mini',quantity:21}],reason})).json(),{error:'insufficient_stock',bundleId:'mini'});
+  assert.deepEqual(await stockOf(f),{flex:2,mini:20});
+  // The agent has left: taking stock back does not ask whether they may sell.
+  f.staff.agent.status='disabled';
+  const taken=await Promise.all(Array.from({length:4},()=>f.call('POST',path,body,'admin',key)));
+  assert.ok(taken.every(response=>[200,201].includes(response.statusCode)),taken[0].body);assert.equal(taken.filter(response=>response.statusCode===201).length,1);
+  assert.equal(new Set(taken.map(response=>response.json().returnId)).size,1);
+  assert.deepEqual(await stockOf(f),{flex:2,mini:2});
+  assert.equal((await f.call('POST',path,{...body,quantity:1},'admin',key)).json().error,'idempotency_conflict');
+  // One key names one request, so a return is never answered as an allocation.
+  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',body,'admin',key)).json().error,'idempotency_conflict');
+  const last=await Promise.all([1,2].map(()=>f.call('POST',path,{...body,quantity:2})));
+  assert.deepEqual(last.map(response=>response.statusCode).sort(),[201,409]);
+  const list=await f.call('POST',path,{agentId:f.agent,items:[{bundleId:'flex',quantity:1}],reason});
+  assert.equal(list.statusCode,201,list.body);assert.deepEqual(list.json().items.map(({bundleId:id,quantity})=>[id,quantity]),[['flex',1]]);
+  assert.deepEqual(await stockOf(f),{flex:1,mini:0});
+  const audit=(await f.pool.query("SELECT reason,details FROM commerce_audit WHERE actor_id=$1 AND action='inventory.return' ORDER BY created_at",[f.admin])).rows;
+  assert.deepEqual(audit.map(row=>[row.reason,row.details.agentId,row.details.bundleId,row.details.quantity]),[[reason,f.agent,'mini',18],[reason,f.agent,'mini',2],[reason,f.agent,'flex',1]]);
+  assert.equal((await f.pool.query("SELECT count(*)::int AS n FROM inventory_allocations WHERE agent_id=$1 AND kind='return'",[f.agent])).rows[0].n,3);
+  // Stock of a bundle that is no longer sold can still be taken back.
+  f.staff.agent.status='approved';
+  assert.equal((await f.call('POST','/v1/admin/bundles',{id:bundleId,priceMinor:100,currency:'USD',byteLimit:'1000000',validitySeconds:86400,published:true,reason:'Bundle withdrawn while in stock'})).statusCode,201);
+  assert.equal((await give([{bundleId,quantity:1}])).statusCode,201);
+  await f.pool.query('UPDATE bundle_versions SET published=false WHERE id=$1',[bundleId]);
+  assert.equal((await give([{bundleId,quantity:1}])).json().error,'site_or_bundle_unavailable');
+  assert.equal((await f.call('POST',path,{agentId:f.agent,bundleId,quantity:1,reason})).statusCode,201);
+  assert.equal((await stockOf(f))[bundleId],0);
+ }finally{
+  await f.pool.query('DELETE FROM inventory_allocations WHERE bundle_id=$1',[bundleId]);await f.pool.query('DELETE FROM agent_stock WHERE bundle_id=$1',[bundleId]);
+  await f.pool.query('DELETE FROM bundle_versions WHERE id=$1',[bundleId]);await f.cleanup();
+ }
+});
+test('staff find a sale by card, invoice, reference or address only inside their own role and sites',{skip:!url},async()=>{
+ const f=await setup(),orderId=randomUUID(),digitalId=randomUUID();
+ try{
+  assert.equal((await f.call('GET','/v1/capabilities')).json().salesSearch,true);
+  for(const agentId of [f.agent,f.otherAgent])assert.equal((await f.call('POST','/v1/admin/inventory/allocations',{agentId,bundleId:'mini',quantity:3,reason:'Stock for the sales search'})).statusCode,201);
+  // An unassigned batch: either agent may sell one of its cards.
+  const batch=(await f.call('POST','/v1/admin/voucher-cards/batches',{bundleId:'mini',quantity:3,reason:'Cards for the sales search'})).json().batch;
+  const codes=(await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`)).json().cards.map(card=>card.code);
+  const payment={method:'cash',confirmed:true,amountMinor:50,currency:'USD'};
+  const sell=async(body,who)=>{const sold=await f.call('POST','/v1/staff/sales',{bundleId:'mini',payment,...body},who);assert.equal(sold.statusCode,201,sold.body);return sold.json();};
+  const mine=await sell({siteId:f.site,delivery:'card',cardCode:codes[0],invoiceDelivery:{channel:'email',recipient:'First.Buyer@example.invalid'}},'agent');
+  const theirs=await sell({siteId:f.otherSite,delivery:'card',cardCode:codes[1],invoiceDelivery:{channel:'email',recipient:'second.buyer@example.invalid'}},'other');
+  const paper=await sell({siteId:f.site,delivery:'paper'},'agent');
+  assert.equal(mine.sale.cardSerial,`${batch.label}-001`);assert.deepEqual(mine.card,{serial:`${batch.label}-001`});
+  assert.equal(Object.hasOwn(paper.sale,'cardSerial'),false);
+  assert.equal((await f.call('GET',`/v1/staff/sales/${mine.sale.id}/receipt`,undefined,'agent')).json().receipt.sale.cardSerial,`${batch.label}-001`);
+  const list=(await f.call('GET','/v1/staff/sales',undefined,'agent')).json().sales;
+  assert.deepEqual(list.map(sale=>[sale.id,sale.cardSerial]),[[paper.sale.id,undefined],[mine.sale.id,`${batch.label}-001`]]);
+
+  const search=(value,who='admin',list='sales',page={})=>f.call('POST',`/v1/staff/${list}/search`,{search:value,...page},who);
+  const found=async(...args)=>{const response=await search(...args);assert.equal(response.statusCode,200,response.body);return (response.json().sales??response.json().invoices.map(invoice=>({id:invoice.saleId??invoice.orderId}))).map(sale=>sale.id);};
+  const short=mine.invoice.number.replace(/^PFI-0*/,'pfi ');
+  for(const value of [`${batch.label}-001`,` ${batch.label.toLowerCase()} 1`,mine.invoice.number,short,mine.sale.id,mine.sale.id.toUpperCase()]){
+   for(const who of ['admin','agent','support'])assert.deepEqual(await found(value,who),[mine.sale.id],`${who}: ${value}`);
+   assert.deepEqual(await found(value,'other'),[],'another agent never sees the sale');
+   assert.deepEqual(await found(value,'agent','invoices'),[mine.sale.id]);assert.deepEqual(await found(value,'other','invoices'),[]);
+  }
+  // Support reads only its own site; an unsold card has no sale to show.
+  assert.deepEqual(await found(`${batch.label}-002`,'support'),[]);assert.deepEqual(await found(`${batch.label}-002`),[theirs.sale.id]);
+  assert.deepEqual(await found(`${batch.label}-003`),[]);assert.deepEqual(await found(randomUUID()),[]);
+  // Only an administrator may ask by address, and the answer never repeats one.
+  const byAddress=await search('first.buyer@EXAMPLE.invalid');
+  assert.deepEqual(byAddress.json().sales.map(sale=>sale.id),[mine.sale.id]);assert.equal(byAddress.body.toLowerCase().includes('buyer@'),false);assert.equal(byAddress.json().searchIncomplete,undefined);
+  assert.deepEqual(await found('second.buyer@example.invalid','admin','invoices'),[theirs.sale.id]);assert.deepEqual(await found('nobody@example.invalid'),[]);
+  for(const [who,listName] of [['agent','sales'],['support','sales'],['agent','invoices']]){const refused=await search('first.buyer@example.invalid',who,listName);assert.equal(refused.statusCode,403);assert.equal(refused.json().error,'forbidden');}
+  for(const listName of ['sales','invoices'])for(const value of ['hello',' ','buyer@'])assert.equal((await search(value,'admin',listName)).json().error,'invalid_search');
+  // The search page works like the list, and a page from elsewhere cannot use it.
+  const all=await search(mine.sale.id,'admin','sales',{limit:1});assert.deepEqual([all.json().hasMore,all.json().nextOffset],[false,null]);assert.deepEqual((await search(mine.sale.id,'admin','sales',{limit:1,offset:1})).json().sales,[]);
+  assert.equal((await f.call('POST','/v2/staff/sales/search',{search:mine.sale.id})).json().sales[0].id,mine.sale.id);
+  for(const listName of ['sales','invoices']){
+   assert.equal((await f.call('POST',`/v1/staff/${listName}/search`,{})).statusCode,400);
+   assert.equal((await f.app.inject({method:'POST',url:`/v1/staff/${listName}/search`,headers:{origin:'https://elsewhere.invalid',cookie:'staff=admin'},payload:{search:mine.sale.id}})).json().error,'origin_rejected');
+   // Not part of the web address: a list request with a search is not answered as one.
+   assert.notDeepEqual((await f.call('GET',`/v1/staff/${listName}?search=${mine.sale.id}`)).json(),(await search(mine.sale.id,'admin',listName)).json());
+  }
+  // An address that can no longer be read is reported, not passed off as no sale.
+  await f.pool.query("UPDATE invoice_deliveries SET key_id='retired' WHERE invoice_id=$1",[theirs.invoice.id]);
+  const unread=(await search('second.buyer@example.invalid')).json();assert.deepEqual(unread.sales,[]);assert.equal(unread.searchIncomplete,true);
+  // A card payment has no agent sale. The administrator finds its invoice.
+  await f.pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) SELECT $1,$2,$3,id,price_minor,currency,byte_limit,validity_seconds,'payment_confirmed',now(),'checkout' FROM bundle_versions WHERE id='mini'",[orderId,f.customer,randomUUID()]);
+  const number=`PFI-${String((await f.pool.query("SELECT nextval('paid_invoice_number_seq')::text AS serial")).rows[0].serial).padStart(10,'0')}`;
+  await f.pool.query("INSERT INTO paid_invoices(id,number,source_type,order_id,customer_id,issued_at,paid_at,currency,total_minor,simulation,snapshot) VALUES($1,$2,'digital',$3,$4,now(),now(),'USD',50,true,'{}')",[digitalId,number,orderId,f.customer]);
+  await f.pool.query("INSERT INTO invoice_deliveries(invoice_id,channel) VALUES($1,'download')",[digitalId]);
+  for(const value of [number,orderId]){assert.deepEqual(await found(value,'admin','invoices'),[orderId]);assert.deepEqual(await found(value,'agent','invoices'),[]);assert.deepEqual(await found(value),[]);}
+
+  // A sold card names its sale only to its seller and to an administrator.
+  const lookup=async(code,who)=>(await f.call('POST','/v1/staff/voucher-cards/lookup',{code},who)).json();
+  for(const who of ['agent','admin']){
+   const card=await lookup(codes[0],who);assert.equal(card.state,'sold');
+   assert.deepEqual(card.sale,{id:mine.sale.id,agentId:f.agent,siteId:f.site,siteName:'Test site one',soldAt:mine.sale.soldAt});
+  }
+  const others=await lookup(codes[0],'other');assert.equal(others.state,'sold');assert.equal(Object.hasOwn(others,'sale'),false);
+  assert.equal(Object.hasOwn(await lookup(codes[2],'admin'),'sale'),false);
+ }finally{
+  await cleanupInvoiceEvidence(f.pool,{orderIds:[orderId]});await f.pool.query('DELETE FROM purchase_orders WHERE id=$1',[orderId]);await f.cleanup();
+ }
+});
+test('the day total counts cash, returns and differences on their own local day',{skip:!url},async()=>{
+ const f=await setup({shifts:false}),path='/v1/admin/cash-day';
+ try{
+  assert.equal((await f.call('GET','/v1/capabilities')).json().cashDay,true);
+  assert.equal((await f.app.inject({url:path})).statusCode,401);
+  for(const who of ['agent','support'])assert.equal((await f.call('GET',path,undefined,who)).statusCode,403);
+  for(const date of ['yesterday','2001-02-30','2001-3-5','0000-01-01'])assert.equal((await f.call('GET',`${path}?date=${date}`)).statusCode,400);
+  const shift=async(agentId,siteId,openedAt,openingMinor=0)=>{const id=randomUUID();await f.pool.query("INSERT INTO cash_shifts(id,agent_id,site_id,currency,request_key,opening_minor,opened_at) VALUES($1,$2,$3,'USD',$4,$5,$6)",[id,agentId,siteId,randomUUID(),openingMinor,openedAt]);return id;};
+  const sale=async(shiftId,agentId,siteId,soldAt)=>{const id=randomUUID();await f.pool.query(`INSERT INTO agent_sales
+    (id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,payment_method,cash_received_minor,cash_confirmed_at,shift_id,sold_at)
+    VALUES($1,$2,$3,$4,'mini',50,'USD',2000000000,259200,$5::timestamptz+interval '30 days','cash',50,$5,$6,$5)`,[id,agentId,siteId,randomUUID(),soldAt,shiftId]);return id;};
+  const close=(id,closedAt,counted,expected)=>f.pool.query("UPDATE cash_shifts SET closed_at=$2,close_key=$3,counted_minor=$4,expected_minor=$5,close_note='Counted the drawer' WHERE id=$1",[id,closedAt,randomUUID(),counted,expected]);
+  // Midnight in Harare is 22:00 UTC.
+  const main=await shift(f.agent,f.site,'2001-03-04T06:00:00Z',1000);
+  const early=await sale(main,f.agent,f.site,'2001-03-04T21:59:59Z');
+  await sale(main,f.agent,f.site,'2001-03-04T22:00:00Z');await sale(main,f.agent,f.site,'2001-03-05T21:59:59Z');
+  await sale(main,f.agent,f.site,'2001-03-05T22:00:00Z');
+  await f.pool.query(`INSERT INTO cash_refunds(id,sale_id,requested_by,request_key,reason,state,decided_by,decision_key,decision_note,decided_at,reserved_by,reserve_key,reserved_at,payout_shift_id,paid_by,payout_key,paid_at)
+   VALUES($1,$2,$3,$4,'Returned the next day','paid',$5,$6,'Checked the unused sale','2001-03-05T08:00:00Z',$3,$7,'2001-03-05T08:00:00Z',$8,$3,$9,'2001-03-05T08:05:00Z')`,[randomUUID(),early,f.agent,randomUUID(),f.admin,randomUUID(),randomUUID(),main,randomUUID()]);
+  await close(main,'2001-03-05T21:00:00Z',1120,1150);
+  const second=await shift(f.agent,f.otherSite,'2001-03-05T06:00:00Z');await close(second,'2001-03-05T20:00:00Z',20,0);
+  const open=await shift(f.otherAgent,f.site,'2001-03-05T09:00:00Z');await sale(open,f.otherAgent,f.site,'2001-03-05T10:00:00Z');
+
+  const day=async date=>{const response=await f.call('GET',`${path}?date=${date}`);assert.equal(response.statusCode,200,response.body);return response.json();};
+  const none={currency:'USD',saleCount:0,salesMinor:'0',refundCount:0,refundsMinor:'0',netMinor:'0',uncountedMinor:'0',shortMinor:'0',overMinor:'0',closedShifts:0,openShifts:0,openSince:null};
+  const total=await day('2001-03-05'),openSince='2001-03-05T09:00:00+00:00',at=value=>value&&Date.parse(value);
+  assert.equal(total.date,'2001-03-05');assert.equal(total.timeZone,'Africa/Harare');
+  // A short count and an over count are both shown, never set against each other.
+  assert.deepEqual(total.totals.map(row=>({...row,openSince:at(row.openSince)})),[{...none,saleCount:3,salesMinor:'150',refundCount:1,refundsMinor:'50',netMinor:'100',uncountedMinor:'50',shortMinor:'30',overMinor:'20',closedShifts:2,openShifts:1,openSince:at(openSince)}]);
+  const row=(agentId,siteId)=>{const {siteName,...entry}=total.entries.find(item=>item.agentId===agentId&&item.siteId===siteId);assert.ok(siteName.startsWith('Test site'));return {...entry,openSince:at(entry.openSince)};};
+  assert.equal(total.entries.length,3);
+  assert.deepEqual(row(f.agent,f.site),{...none,siteId:f.site,agentId:f.agent,saleCount:2,salesMinor:'100',refundCount:1,refundsMinor:'50',netMinor:'50',shortMinor:'30',closedShifts:1});
+  assert.deepEqual(row(f.agent,f.otherSite),{...none,siteId:f.otherSite,agentId:f.agent,overMinor:'20',closedShifts:1});
+  assert.deepEqual(row(f.otherAgent,f.site),{...none,siteId:f.site,agentId:f.otherAgent,saleCount:1,salesMinor:'50',netMinor:'50',uncountedMinor:'50',openShifts:1,openSince:at(openSince)});
+  // The refund does not lower the day of the sale, and an open shift is not listed before it began.
+  assert.deepEqual((await day('2001-03-04')).totals,[{...none,saleCount:1,salesMinor:'50',netMinor:'50'}]);
+  const next=(await day('2001-03-06')).totals[0];assert.equal(next.salesMinor,'50');assert.equal(next.openShifts,1);
+  assert.deepEqual(await day('2001-03-01'),{date:'2001-03-01',timeZone:'Africa/Harare',totals:[],entries:[]});
+  const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Harare'}).format(new Date()),before=today(),current=(await f.call('GET',path)).json();
+  assert.ok([before,today()].includes(current.date));
+ }finally{await f.cleanup();}
+});
+test('a blocked customer and the administrator read the same purchase details',{skip:!url},async()=>{
+ const f=await setup(),grant=randomUUID();
+ try{
+  assert.equal((await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,bundleId:'mini',quantity:1,reason:'Stock for the blocked session'})).statusCode,201);
+  const batch=(await f.call('POST','/v1/admin/voucher-cards/batches',{bundleId:'mini',agentId:f.agent,quantity:1,reason:'Card for the blocked session'})).json().batch;
+  const code=(await f.call('GET',`/v1/admin/voucher-cards/batches/${batch.id}/sheet`)).json().cards[0].code;
+  const sold=(await f.call('POST','/v1/staff/sales',{siteId:f.site,bundleId:'mini',delivery:'card',cardCode:code,payment:{method:'cash',confirmed:true,amountMinor:50,currency:'USD'}},'agent')).json();
+  const {entitlementId}=(await f.call('POST','/v1/vouchers/redeem',{code},'customer')).json();
+  assert.equal(Object.hasOwn((await f.call('GET','/v1/usage',undefined,'customer')).json().hold,'reference'),false);
+  await f.pool.query("INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline) VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')",[grant,f.customer,entitlementId,f.site,randomUUID(),randomUUID()]);
+  await f.pool.query("INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'usage_after_final_stop')",[f.customer,grant]);
+  const {hold}=(await f.call('GET','/v1/usage',undefined,'customer')).json();
+  assert.equal(hold.active,true);assert.equal(hold.reference.bundleId,'mini');assert.equal(hold.reference.invoiceNumber,sold.invoice.number);assert.equal(hold.reference.cardSerial,`${batch.label}-001`);
+  const review=(await f.call('GET','/v1/admin/network/reviews?limit=100')).json().reviews.find(row=>row.id===grant);
+  assert.deepEqual({bundleId:review.bundleId,purchasedAt:Date.parse(review.purchasedAt),invoiceNumber:review.invoiceNumber,cardSerial:review.cardSerial},{...hold.reference,purchasedAt:Date.parse(hold.reference.purchasedAt)});
+  // Another customer never receives it.
+  assert.equal((await f.call('GET','/v1/usage',undefined,'customer2')).body.includes(batch.label),false);
+ }finally{await f.pool.query('DELETE FROM network_account_holds WHERE grant_id=$1',[grant]);await f.cleanup();}
+});

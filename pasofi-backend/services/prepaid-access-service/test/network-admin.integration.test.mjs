@@ -184,3 +184,16 @@ test('late usage on a bundle a later session finished charges only what is left'
   assert.equal(result.additionalBytes,'40');assert.equal(await consumed(f),'5000','never past the bundle');
  }finally{await f.cleanup();}
 });
+test('a session to review names the bundle, the purchase time and its invoice when there is one',{skip:!url},async()=>{
+ const f=await fixture(),app=Fastify(),path='/v1/admin/network/reviews?limit=100';
+ registerNetworkAdmin(app,f.pool,async(request,reply,roles)=>{const role=request.headers['x-fixture-role'];if(!roles.includes(role)){reply.code(403).send({error:'forbidden'});return null;}return {staffId:randomUUID()};});
+ const read=async()=>{const response=await app.inject({url:path,headers:{'x-fixture-role':'admin'}});assert.equal(response.statusCode,200,response.body);const rows=response.json().reviews.filter(row=>row.id===f.grant.id);assert.equal(rows.length,1);return rows[0];};
+ try{
+  assert.equal((await app.inject({url:path,headers:{'x-fixture-role':'agent'}})).statusCode,403);
+  const bought=(await f.pool.query('SELECT order_id,purchased_at FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0],before=await read();
+  assert.equal(before.bundleId,'mini');assert.equal(before.purchasedAt,bought.purchased_at.toISOString());assert.equal(before.invoiceNumber,null);assert.equal(before.cardSerial,null);
+  const id=randomUUID(),number=`PFI-9${String(Date.now())}`;
+  await f.pool.query("INSERT INTO paid_invoices(id,number,source_type,order_id,customer_id,issued_at,paid_at,currency,total_minor,simulation,snapshot) VALUES($1,$2,'digital',$3,$4,now(),now(),'USD',50,true,'{}')",[id,number,bought.order_id,f.customer]);
+  assert.equal((await read()).invoiceNumber,number);
+ }finally{await app.close();await cleanupInvoiceEvidence(f.pool,{customerIds:[f.customer]});await f.cleanup();}
+});

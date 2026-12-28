@@ -2,6 +2,7 @@ import {AllowanceError,allowanceFailure,type AllowanceContractVersion} from './a
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import {readUsageActivity,type UsageIdentity} from './usage-activity.js';
+import {cardSerialSql} from './voucher-cards.js';
 
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
 const uuidPattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}';
@@ -25,7 +26,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
       (e.activated_at IS NOT NULL AND e.activated_at+make_interval(secs=>e.validity_seconds)>c.as_of)) AS is_current
    FROM purchase_entitlements e CROSS JOIN snapshot_clock c WHERE e.customer_id=$1
   ),
-  account_hold AS MATERIALIZED (SELECT reason,created_at FROM network_account_holds WHERE customer_id=$1),
+  account_hold AS MATERIALIZED (SELECT grant_id,reason,created_at FROM network_account_holds WHERE customer_id=$1),
   live AS MATERIALIZED (
    SELECT g.id,g.entitlement_id,g.site_id,g.nas_id,g.state,g.issued_at,g.deadline,g.last_accounting_at,
     g.allowance_type,g.reserved_bytes,g.charged_bytes,g.accounting_anomaly,g.disconnect_requested_at,
@@ -91,7 +92,13 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
    'session',(SELECT value FROM session_payload ORDER BY issued_at DESC,id DESC LIMIT 1),
    'sessions',COALESCE((SELECT jsonb_agg(value ORDER BY issued_at DESC,id DESC) FROM session_payload),'[]'::jsonb),
    'hold',jsonb_build_object('active',EXISTS(SELECT 1 FROM account_hold),
-    'reason',(SELECT reason FROM account_hold),'since',(SELECT created_at FROM account_hold)),
+    'reason',(SELECT reason FROM account_hold),'since',(SELECT created_at FROM account_hold),
+    -- What a blocked customer can read out, so staff find the same purchase in their
+    -- review list. Contradictory counters block the customer without an account hold.
+    'reference',(SELECT jsonb_build_object('bundleId',e.bundle_id,'purchasedAt',e.purchased_at,'invoiceNumber',i.number,'cardSerial',${cardSerialSql('v.sale_id')})
+     FROM access_grants g JOIN purchase_entitlements e ON e.id=g.entitlement_id AND e.customer_id=$1
+     LEFT JOIN issued_vouchers v ON v.id=e.source_voucher_id LEFT JOIN paid_invoices i ON i.order_id=e.order_id OR i.sale_id=v.sale_id
+     WHERE g.id=COALESCE((SELECT grant_id FROM account_hold),(SELECT id FROM live WHERE accounting_anomaly ORDER BY issued_at DESC,id DESC LIMIT 1)))),
    'connectivity',CASE
     WHEN EXISTS(SELECT 1 FROM account_hold) THEN 'held'
     WHEN NOT EXISTS(SELECT 1 FROM live) THEN 'none'
@@ -109,6 +116,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
  const snapshot=result.rows[0].snapshot;
  if(version===1&&snapshot.hasTimeOnly)throw new AllowanceError('upgrade_required',426);
  delete snapshot.hasTimeOnly;
+ if(!snapshot.hold.reference)delete snapshot.hold.reference;
  if(version===1){
   delete snapshot.hasUsableAllowance;delete snapshot.timeOnly;
   if(snapshot.session)delete snapshot.session.allowanceType;

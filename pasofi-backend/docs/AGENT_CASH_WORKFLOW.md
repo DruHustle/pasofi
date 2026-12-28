@@ -18,7 +18,7 @@ The owner can prepare staff and stock while customer sales are paused. Open **St
 
 Refresh staff records, verify the applicant, choose **Review access**, select the **Agent** role, assign the appropriate sites, enter the approval reason and save. An applicant without an enrolled authenticator cannot be approved. A paused location can be assigned in advance; it remains unavailable for inventory allocation and sales until the location is enabled and commissioned. Never ask an agent for their password or authenticator code.
 
-Under **Inventory**, choose the approved agent, an active assigned location, a published bundle, quantity and reason. Allocation requires an administrator with MFA and is safe to retry with the saved request. It authorizes stock only: it creates no payment, voucher or customer Internet access. The agent signs in again after approval and can inspect their own assigned stock while sales remain paused. Check the first real sale only after the site passes commissioning and sales are enabled.
+Under **Inventory**, choose the approved agent, an active assigned location, a published bundle, quantity and reason. Allocation requires an administrator with MFA and is safe to retry with the saved request. It authorizes stock only: it creates no payment, voucher or customer Internet access. The service also accepts several bundles for one agent in a single request, which is saved completely or not at all, and can take stock back with a reason (`POST /v1/admin/inventory/returns`). Taking back never goes below zero, is recorded in the same audit list as `inventory.return` and still works after an agent has left. The agent signs in again after approval and can inspect their own assigned stock while sales remain paused. Check the first real sale only after the site passes commissioning and sales are enabled.
 
 ## Customer and agent steps
 
@@ -67,6 +67,9 @@ administrator can cancel its unsold cards.
    moment on another phone, is refused as already activated.
 4. **Hand over.** The customer joins PasoFi Wi-Fi, scans the QR code or enters
    the code under **Redeem voucher**, and connects as with any paper voucher.
+   The card's number stays with the sale. Staff can search the sales list for it,
+   and looking up a sold card tells the agent who sold it, or an administrator,
+   when it was sold and which sale it was. Another agent only learns that it is sold.
 5. **Cancel unsold cards.** **Cancel unsold cards** on a batch (with a reason,
    recent MFA, audited as `voucher_cards.void`) makes every unsold card on it
    permanently unusable. Sold cards are unaffected.
@@ -102,6 +105,8 @@ This is evidence that the agent confirmed receiving cash. Software cannot indepe
 Agents open a shift for a site and currency, recording the cash counted in the box (**Cash in your box now**; 0 when it is empty). A new cash sale requires that agent's open shift. One shift per agent/site/currency can be open at a time. Closing locks the same row as sales and refund payouts, so every committed sale is included or the later sale is rejected. Counts, expected amounts, differences and notes become immutable when closed. Sale recovery remains available after closing.
 
 Expected cash equals opening float plus confirmed sales minus recorded cash refunds. Commission accrued on sales and reversed by refunds are shown separately; no assumed commission withdrawal, bank deposit, currency conversion or tax is inserted. Administrators can inspect shifts under **Cash reconciliation**. Reconcile inventory allocations and retained receipts alongside the shift report and document actual handover separately.
+
+`GET /v1/admin/cash-day` adds up one day for administrators, per site and agent and in total. The day follows local time (Africa/Harare). Cash taken counts on the day of the sale and a refund on the day the cash was handed back. A short or over count belongs to the day the shift was closed, and cash in shifts that are still open is shown on its own.
 
 Select **Open shifts only** or **Pending refunds only** to find unfinished work. **Load more shifts** and **Load more refunds** show older records. Agents see their own records and administrators can review records across agents.
 

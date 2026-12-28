@@ -4,6 +4,7 @@ import type {Pool} from 'pg';
 import {InvoiceError,invoiceDeliveryDetails,invoiceDto,invoiceTokenHash} from './invoices.js';
 import {loadDeliveryKeys} from './delivery-crypto.js';
 import {renderInvoicePdf} from './invoice-pdf.js';
+import {findPurchases,parsePurchaseSearch,purchaseSearchBody,type PurchaseSearchBody} from './purchase-search.js';
 import {bodyField,clientRateLimits,opaqueKey,siteRateLimit} from './client-rate-limits.js';
 
 type Staff={staffId:string;role:'admin'|'agent'|'support';siteIds:string[]};
@@ -53,14 +54,13 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
   const limit=(max:number)=>audience==='staff'?limits.staff(max):limits.customer(max);
   async function principal(request:FastifyRequest,reply:FastifyReply){
    if(!pool){unavailable(reply);return null;}
-   if(audience==='staff'){const actor=await staff(request,reply);return actor?{id:actor.staffId,where:staffScope,values:[actor.role==='admin',actor.staffId,actor.siteIds]}:null;}
+   if(audience==='staff'){const actor=await staff(request,reply);return actor?{id:actor.staffId,admin:actor.role==='admin',where:staffScope,values:[actor.role==='admin',actor.staffId,actor.siteIds]}:null;}
    const id=await customer(request);if(!id){reply.code(401).send({error:'not_authenticated'});return null;}
-   return {id,where:customerScope,values:[id]};
+   return {id,admin:false,where:customerScope,values:[id]};
   }
-  app.get<{Querystring:{limit:number;offset:number;saleId?:string;orderId?:string}}>(base,{schema:{querystring:querySchema}},async(request,reply)=>{
-   try{
-    const actor=await principal(request,reply);if(!actor)return;
-    const {limit,offset,saleId,orderId}=request.query,index=actor.values.length;
+  type Page={limit:number;offset:number;saleId?:string;orderId?:string};
+  async function list(actor:NonNullable<Awaited<ReturnType<typeof principal>>>,{limit,offset,saleId,orderId}:Page,found:Awaited<ReturnType<typeof findPurchases>>|null){
+    const index=actor.values.length;
     // Only the paired customer can recover an outstanding cash voucher. The
     // invoice list never contains a code and redemption rechecks its live state.
     const receiptColumn = audience === 'customer' ? `, (
@@ -71,8 +71,21 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
       AND NOT EXISTS(SELECT 1 FROM cash_refunds r WHERE r.sale_id=s.id AND r.state IN ('approved','paying','paid'))
     ) AS pairing_id` : '';
     const result=await pool!.query(`SELECT ${columns}${receiptColumn} FROM paid_invoices i JOIN invoice_deliveries d ON d.invoice_id=i.id WHERE ${actor.where}
-     AND ($${index+1}::uuid IS NULL OR i.sale_id=$${index+1}) AND ($${index+2}::uuid IS NULL OR i.order_id=$${index+2}) ORDER BY i.issued_at DESC,i.id DESC LIMIT $${index+3} OFFSET $${index+4}`,[...actor.values,saleId??null,orderId??null,limit+1,offset]);
-    const hasMore=result.rows.length>limit;return {invoices:result.rows.slice(0,limit).map(row => ({...invoiceDto(row), ...(row.pairing_id ? {pairingId:row.pairing_id} : {})})),hasMore,nextOffset:hasMore?offset+limit:null};
+     AND ($${index+1}::uuid IS NULL OR i.sale_id=$${index+1}) AND ($${index+2}::uuid IS NULL OR i.order_id=$${index+2}) AND ($${index+5}::uuid[] IS NULL OR i.id=ANY($${index+5})) ORDER BY i.issued_at DESC,i.id DESC LIMIT $${index+3} OFFSET $${index+4}`,[...actor.values,saleId??null,orderId??null,limit+1,offset,found?.invoiceIds??null]);
+    const hasMore=result.rows.length>limit;return {invoices:result.rows.slice(0,limit).map(row => ({...invoiceDto(row), ...(row.pairing_id ? {pairingId:row.pairing_id} : {})})),hasMore,nextOffset:hasMore?offset+limit:null,...(found?.incomplete?{searchIncomplete:true}:{})};
+  }
+  app.get<{Querystring:Page}>(base,{schema:{querystring:querySchema}},async(request,reply)=>{
+   try{const actor=await principal(request,reply);return actor?await list(actor,request.query,null):undefined;}
+   catch{return unavailable(reply);}
+  });
+  if(audience==='staff')app.post<{Body:PurchaseSearchBody}>(`${base}/search`,{onRequest:limit(60),schema:{body:purchaseSearchBody}},async(request,reply)=>{
+   if(!originAllowed(request))return reply.code(403).send({error:'origin_rejected'});
+   try{
+    const actor=await principal(request,reply);if(!actor)return;
+    const search=parsePurchaseSearch(request.body.search);
+    if(!search)return reply.code(400).send({error:'invalid_search'});
+    if(search.email&&!actor.admin)return reply.code(403).send({error:'forbidden'});
+    return await list(actor,{limit:request.body.limit,offset:request.body.offset},await findPurchases(pool!,search));
    }catch{return unavailable(reply);}
   });
   app.post<{Params:{id:string}}>(`${base}/:id/resend`,{onRequest:limit(30)},async(request,reply)=>{
