@@ -236,6 +236,17 @@ div.shift-state { display: grid; gap: 10px; justify-items: start; }
 .sale-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 14px 0; border-bottom: 1px solid #e2ebe4; }
 .sale-list li > div:first-child { display: grid; gap: 2px; flex: 1 1 14rem; }
 .sale-list .purchase-actions { margin: 0; }
+.sale-opened { flex: 1 1 100%; min-width: 0; }
+.sale-detail > td { background: #f6faf5; }
+/* A label of several words reads as a sentence: "Not open for cash yet". */
+.workspace .status-pill { display: inline-block; justify-self: start; text-transform: none; }
+.workspace .status-pill::first-letter { text-transform: uppercase; }
+.workspace .access-question p { margin: 0; }
+.admin-panel .inventory-list .status-pill { align-self: center; }
+/* On a phone the buttons go below a long name instead of pushing it, or themselves, out of the card. */
+.admin-panel :is(.attention-list, .request-list) li { flex-wrap: wrap; }
+.admin-panel :is(.attention-list, .request-list) li > :first-child { flex: 1 1 9rem; min-width: 0; overflow-wrap: anywhere; }
+.admin-panel .request-list .purchase-actions { display: flex; margin: 0; }
 .card-scan-actions .voucher-code-entry { margin-top: 10px; }
 .workspace .sale-card .form-grid .check-label { align-items: center; min-height: 44px; }
 .workspace .sale-card .form-grid .check-label input { flex: none; width: 22px; height: 22px; min-height: 22px; margin: 0; padding: 0; }

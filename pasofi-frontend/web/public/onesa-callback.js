@@ -29,8 +29,8 @@
   // Without this tab's record (for example a sign-in finished in a new tab)
   // the entry is unknown. Never present a customer with a staff message.
   const kind = hotspot ? 'customer' : flow ? (flow.staff ? 'staff' : 'customer') : legacyCustomer ? 'customer' : 'unknown';
-  // The router page's button opens My WiFi and leaves the hotspot in this tab until it is used
-  // (src/reconnect.ts). While it waits, the way back is My WiFi, which connects the phone after signing in.
+  // The router page's button opens Connect to Wi-Fi and leaves the hotspot in this tab until it is used
+  // (src/reconnect.ts). While it waits, the way back is that screen, which connects the phone after signing in.
   let hotspotWaiting = false;
   try { hotspotWaiting = hotspot && sessionStorage.getItem('pasofi.pendingReconnect.v1') !== null; } catch { /* The start page offers everything too. */ }
   const customerDestination = knownCustomerDestination(flow?.returnTo) ? flow.returnTo : hotspotWaiting ? '/#wifi' : hotspot ? '/connect' : '/#account';

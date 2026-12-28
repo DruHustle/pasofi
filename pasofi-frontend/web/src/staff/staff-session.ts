@@ -16,31 +16,39 @@ export async function verifyStaff(staff: Staff) {
   }
 }
 
-// Verifying again leaves this page. Keep the open section and any unsaved form
+/** Whether no earlier try of this request is still without an answer. Read it before the request is saved. */
+export const isFirstTry = (owner: string, operation: string) => sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`) === null;
+/** The five-minute sign-in check refuses before anything is written, so a first try is certainly not recorded. */
+export const stoppedBySignInCheck = (error: unknown, firstTry: boolean) => firstTry && error instanceof ApiError && error.status === 428;
+export const signInCheckMessage = 'Nothing was sent yet. Verify your staff sign-in, then confirm here again.';
+
+// Verifying again leaves this page. Keep the open section and any unsaved forms
 // for this tab, so staff come back to the task they were doing.
 const returnKey = 'pasofi.staff-return', returnLifetime = 20 * 60 * 1000;
-type StaffReturn = { staffId: string; tab: string; form: unknown; expires: number };
-let currentTab = '', currentForm: (() => unknown) | null = null;
+type StaffReturn = { staffId: string; tab: string; forms: Record<string, unknown>; expires: number };
+let currentTab = '';
+const currentForms = new Map<string, () => unknown>();
+// Also held in memory: some sections open only after the workspace has loaded.
+let returned: StaffReturn | null = null;
 
 export function saveStaffReturn(staffId: string) {
   try {
-    const value: StaffReturn = { staffId, tab: currentTab, form: currentForm?.() ?? null, expires: Date.now() + returnLifetime };
+    const value: StaffReturn = { staffId, tab: currentTab, forms: Object.fromEntries([...currentForms].map(([name, form]) => [name, form()])), expires: Date.now() + returnLifetime };
     sessionStorage.setItem(returnKey, JSON.stringify(value));
   } catch { /* Staff can reopen the section themselves. */ }
 }
-export function clearStaffReturn() { try { sessionStorage.removeItem(returnKey); } catch { /* Nothing was stored. */ } }
+function forgetStored() { try { sessionStorage.removeItem(returnKey); } catch { /* Nothing was stored. */ } }
+export function clearStaffReturn() { forgetStored(); returned = null; }
 function readStaffReturn(staffId: string): StaffReturn | null {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(returnKey) ?? 'null') as StaffReturn | null;
-    return value?.staffId === staffId && value.expires > Date.now() ? value : null;
-  } catch { return null; }
+  try { returned = JSON.parse(sessionStorage.getItem(returnKey) ?? 'null') as StaffReturn | null ?? returned; } catch { /* Staff can fill in the form again. */ }
+  return returned?.staffId === staffId && returned.expires > Date.now() ? returned : null;
 }
 
-/** The form saved before the last verification, read once when a workspace opens. */
-export function useReturnedForm<T>(staffId: string, snapshot: () => T): Partial<T> | null {
-  const [saved] = useState(() => readStaffReturn(staffId)?.form as Partial<T> | null | undefined);
-  currentForm = snapshot;
-  useEffect(() => () => { currentForm = null; }, []);
+/** A form as it was before the last verification, read once when its section opens. Each section has its own name. */
+export function useReturnedForm<T>(staffId: string, snapshot: () => T, name = 'workspace'): Partial<T> | null {
+  const [saved] = useState(() => readStaffReturn(staffId)?.forms?.[name] as Partial<T> | null | undefined);
+  useEffect(() => { currentForms.set(name, snapshot); });
+  useEffect(() => { if (returned?.forms) delete returned.forms[name]; return () => { currentForms.delete(name); }; }, []);
   return saved && typeof saved === 'object' ? saved : null;
 }
 
@@ -55,7 +63,8 @@ export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[
   const onChange = useRef(changed);
   onChange.current = changed; currentTab = tab;
   useEffect(() => {
-    clearStaffReturn();
+    // The section is open again. Its forms wait in memory for the parts that are still loading.
+    forgetStored(); if (returned) returned.tab = '';
     const sync = (event: PopStateEvent) => { onChange.current(); setTab(known(event.state?.staffTab) ? event.state.staffTab : first); };
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
@@ -68,8 +77,9 @@ export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[
   return [tab, open];
 }
 
-const moneyRequests: Record<string, string> = { sale: 'a voucher sale', 'cash-shift': 'a cash shift', 'cash-refund': 'a cash refund', 'ecocash-check': 'an EcoCash check' };
-/** Money requests from this staff member that the service has not confirmed yet. */
+const moneyRequests: Record<string, string> = { sale: 'a voucher sale', 'cash-shift': 'a cash shift', 'cash-refund': 'a cash refund', 'ecocash-check': 'an EcoCash check',
+  allocation: 'a stock request', 'stock-return': 'a stock return' };
+/** Money and stock requests from this staff member that the service has not confirmed yet. */
 export function unconfirmedRequests(staffId: string) {
   return Object.keys(moneyRequests).filter(operation => {
     try { return sessionStorage.getItem(`pamofi.operation:staff:${staffId}:${operation}`) !== null; } catch { return false; }

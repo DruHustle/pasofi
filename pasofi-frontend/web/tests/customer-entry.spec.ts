@@ -583,7 +583,7 @@ const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
     await tab.goto('/#bundles'); await expect(tab.locator('.pf-bundle-card')).toHaveCount(1);
     const looked = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/orders');
     await tab.goto('/#usage'); await looked;
-    await tab.goto('/#history'); await expect(tab.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+    await tab.goto('/#history'); await expect(tab.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   }],
   ['redeems a voucher', ['POST /api/vouchers/redeem'], async tab => {
     await tab.goto('/#voucher'); await tab.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
@@ -741,7 +741,7 @@ test('a customer signing in at the hotspot welcome returns to the welcome screen
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect.poll(() => returnTo).toBe('/#connect');
   await expect(page).toHaveURL(/\/#connect$/);
-  await expect(page.getByRole('button', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
 });
 
 test('a staff callback shows its own recovery page even after a customer sign-in starts', async ({ page }) => {

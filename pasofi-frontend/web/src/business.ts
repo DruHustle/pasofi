@@ -10,7 +10,9 @@ export type Capabilities = {
   paymentCheckout: boolean; ecocashCheckout?: boolean; ecocashManual?: boolean; ecocashManualReview?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean; receiptPrinting?: boolean; nativeReceiptPrinting?: boolean; nativeReceiptPrintingAndroid?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; voucherCards?: boolean; voucherCardPrinting?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
-  routerFleet?: boolean; routerFleetWrite?: boolean;
+  routerFleet?: boolean; routerFleetWrite?: boolean; stockReturns?: boolean; cashDay?: boolean;
+  /** One purchase can be found by its card number, invoice number or the buyer's email. */
+  salesSearch?: boolean;
 };
 export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
 export type TimeOnlyProduct = Product & TimeOnlyAllowance;
@@ -41,8 +43,10 @@ export function messageFor(error: unknown, fallback = 'This request could not be
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
+  // A wrong sign-in code is answered with 401 too, and signing in again would not help.
+  if (error.code === 'invalid_handoff') return 'This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
-  if (error.status === 403) return 'This action is not available for your account or assigned site. Refresh your account permissions.';
+  if (error.status === 403) return 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.';
   if (error.status === 429) return 'Too many attempts. Wait a minute before trying again.';
   const messages: Record<string, string> = {
     invalid_agent_checkout: 'This agent checkout link is invalid. Ask your agent for the complete link.',
@@ -69,9 +73,9 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     cash_sales_not_ready: 'Cash sales are not launched yet. Check the network acceptance and site status before collecting money.',
     sms_delivery_disabled: 'SMS vouchers are switched off. Sell a new voucher or use the customer’s code instead.',
     sms_delivery_unavailable: 'SMS delivery isn’t working right now. Sell a new voucher or use the customer’s code instead.',
-    site_unavailable: 'New sales are paused or unavailable at this sales location. Paid receipts and existing allowances remain available.',
+    site_unavailable: 'This site is not selling at the moment. Receipts and bundles already paid for still work.',
     staff_changed: 'This staff record changed. Refresh and review the latest details.',
-    insufficient_inventory: 'There is not enough stock for this sale. Refresh inventory or ask an administrator to allocate stock.',
+    insufficient_inventory: 'There is not enough stock for this sale. Refresh the stock or ask an administrator for more.',
     out_of_stock: 'This agent has no more of this bundle in stock. Choose another bundle.',
     cash_confirmation_required: 'This unused request needs an explicit confirmation that the exact cash amount was received. Review the customer and amount before issuing a new sale.',
     cash_amount_mismatch: 'The cash confirmation does not match this bundle’s published price and currency. Refresh the catalogue and review the correct amount.',
@@ -88,11 +92,11 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     refund_payout_not_prepared: 'Reserve the approved refund against an open cash shift before returning money.',
     voucher_refunded: 'This sale has been withdrawn for a refund. Check the receipt and refund status with the agent.',
     refund_usage_review_required: 'This bundle has usage or unresolved network activity. Its refund needs an accounting review; no automatic refund was approved.',
-    refund_insufficient_cash: 'The open shift has insufficient recorded cash to pay this refund. Check the shift before returning money.',
+    refund_insufficient_cash: 'The open shift does not hold enough cash for this refund. Check the shift before returning money.',
     refund_already_requested: 'A refund request already exists for this sale. Refresh the refund list to review it.',
     refund_not_approved: 'An administrator must approve this refund before cash is returned.',
-    shift_required: 'Open a cash shift for this location and currency before receiving payment.',
-    shift_already_open: 'A shift is already open for this location and currency. Refresh shifts to use it.',
+    shift_required: 'Open a cash shift for this site and currency before you take cash.',
+    shift_already_open: 'A shift is already open for this site and currency. Refresh shifts to use it.',
     shift_already_closed: 'This shift is already closed. Refresh its recorded count before taking further action.',
     pairing_terms_mismatch: 'This code is for a different bundle or site. Check it again before you take cash.',
     pairing_already_paid: 'The agent already confirmed this sale. Check your receipt; the code can no longer be cancelled.',
@@ -111,7 +115,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     invalid_card_batch: 'Choose a bundle, between 1 and 500 cards, and a reason of at least 10 characters.',
     invalid_card_void: 'Give a reason of at least 10 characters.',
     invalid_card: 'Enter the 16-character code printed on the card.',
-    invalid_or_used: 'The voucher is invalid, unavailable or belongs to another account. Check its characters and the original receipt.',
+    invalid_or_used: 'This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
     time_only_unavailable: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.',
     time_only_site_unavailable: 'Unlimited bundles aren’t sold at this location yet. Choose a data bundle instead.',
@@ -142,9 +146,16 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     ecocash_payment_not_confirmed: 'Only a confirmed payment can be reversed.',
     ecocash_payment_already_reversed: 'This payment has already been reversed.',
     invalid_ecocash_decision: 'Check the amount and the reason, then try again.',
-    invalid_handoff: 'The handoff code has expired, was already used, or could not be verified. Create a new one on the original device.',
   };
   return messages[error.code] ?? (error.status >= 500 ? 'The service is temporarily unavailable. A request may still have completed; check its status before retrying.' : fallback);
+}
+
+/** For a question that changes nothing, such as a search. After a failure there is nothing to check first, only to ask again. */
+export function askAgainMessage(error: unknown, again: string) {
+  if (!(error instanceof ApiError)) return `No answer. Check your connection, then ${again}.`;
+  if (error.status === 428) return `Verify your staff sign-in, then ${again}.`;
+  if (error.status >= 500) return `PasoFi can’t answer right now. Wait a minute, then ${again}.`;
+  return messageFor(error, `That did not work. Wait a minute, then ${again}.`);
 }
 
 // Mutation retries survive panel closes/reloads. Requests are scoped by the authenticated owner.

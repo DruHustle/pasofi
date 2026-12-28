@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, ApiError } from '../api';
-import { messageFor } from '../business';
+import { type Staff, messageFor } from '../business';
+import ActionResult from './ActionResult';
 
 const endpoint = '/api/staff/administration';
 type AccessRequest = {
@@ -12,19 +13,29 @@ type AccessRequest = {
   status: 'pending' | 'active' | 'revoked';
 };
 
-export default function StaffAccessRequests() {
+export default function StaffAccessRequests({ users }: { users: Staff[] }) {
   const [requests, setRequests] = useState<AccessRequest[] | null>(null);
   const [email, setEmail] = useState('');
   const [invitation, setInvitation] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(''), [unread, setUnread] = useState('');
   const [busy, setBusy] = useState(false);
+  // Taking access away is asked once more, in the row itself.
+  const [asked, setAsked] = useState<{ id: string; status: 'rejected' | 'revoked' } | null>(null);
+  const question = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (asked) question.current?.focus(); }, [asked]);
+  function keep(event: MouseEvent<HTMLButtonElement>) {
+    const row = event.currentTarget.closest('li'); setAsked(null);
+    requestAnimationFrame(() => row?.querySelector<HTMLElement>('button:last-of-type')?.focus());
+  }
+  const rowId = (request: AccessRequest) => request.id + request.kind;
+  const nameOf = (request: AccessRequest) => users.find(user => user.email.toLowerCase() === request.email.toLowerCase())?.displayName || request.email;
 
   async function load(signal?: AbortSignal) {
     try {
       const result = await api<{ requests: AccessRequest[] }>(endpoint, { signal });
-      if (!signal?.aborted) setRequests(result.requests);
+      if (!signal?.aborted) { setRequests(result.requests); setUnread(''); }
     } catch (error) {
-      if (!signal?.aborted) setNotice(messageFor(error, 'Access requests could not be loaded.'));
+      if (!signal?.aborted) setUnread(messageFor(error, 'Access requests could not be loaded.'));
     }
   }
 
@@ -54,15 +65,17 @@ export default function StaffAccessRequests() {
 
   async function review(request: AccessRequest, status: 'active' | 'rejected' | 'revoked') {
     if (busy) return;
-    setBusy(true); setNotice('');
+    const name = nameOf(request);
+    setBusy(true); setNotice(''); setAsked(null);
     try {
       await api(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'review', id: request.id, revision: request.revision, kind: request.kind, status }),
       });
-      setNotice(status === 'revoked' ? 'Staff access removed. They can no longer sign in to PasoFi Staff. Use Restore staff access to give it back.'
-        : status === 'active' && request.status === 'revoked' ? 'Staff access restored. They can sign in to PasoFi Staff again.'
-        : status === 'active' && request.kind === 'staff' ? 'Staff access approved. Once this person signs in, assign their sites below.' : 'Access decision saved.');
+      setNotice(status === 'revoked' ? `${name}: access removed. They can no longer sign in here. Use Restore staff access to give it back.`
+        : status === 'rejected' ? `${name}: request declined.`
+        : request.status === 'revoked' ? `${name}: access restored. They can sign in again.`
+        : request.kind === 'staff' ? `Approved. Ask ${name} to sign in once. Then finish here: choose Review access beside their name.` : `${name}: administrator access approved.`);
       await load();
     } catch (error) { setNotice(messageFor(error, 'The decision could not be saved. Refresh the access requests and try again.')); }
     finally { setBusy(false); }
@@ -76,25 +89,30 @@ export default function StaffAccessRequests() {
   return <section className="workspace-card" aria-labelledby="staff-access-requests">
     <h3 id="staff-access-requests">Staff invitations and requests</h3>
     <form className="form-grid" onSubmit={invite}>
-      <label>Seller email<input type="email" maxLength={254} required value={email} onChange={event => setEmail(event.target.value)} /></label>
-      <button className="secondary" disabled={busy}>Create seller invitation</button>
+      <label>Agent’s email<input type="email" maxLength={254} required value={email} onChange={event => setEmail(event.target.value)} /></label>
+      <button className="secondary" disabled={busy}>Create invitation</button>
     </form>
     {invitation && <div className="form-grid">
       <label>One-time invitation link<input type="url" readOnly value={invitation} onFocus={event => event.currentTarget.select()} /></label>
       <button className="secondary" onClick={copyInvitation}>Copy invitation link</button>
-      <small>Share this link with the intended seller. It expires in 24 hours.</small>
+      <small>Share this link only with that agent. It expires in 24 hours.</small>
     </div>}
-    {notice && <p role="status">{notice}</p>}
+    <ActionResult text={notice} />
+    {unread && <p className="feedback" role="status">{unread}</p>}
     {requests?.length === 0 && <p>No access requests.</p>}
-    {requests && requests.length > 0 && <ul className="inventory-list">
-      {requests.map(request => <li key={request.id + request.kind}>
+    {requests && requests.length > 0 && <ul className="inventory-list request-list">
+      {requests.map(request => <li key={rowId(request)}>
         <div><strong>{request.email}</strong><small>{request.kind === 'administrator' ? 'Administrator request' : request.status === 'active' ? 'Staff access approved' : request.status === 'revoked' ? 'Staff access removed' : 'Staff request'}</small></div>
-        {request.status === 'pending' ? <div className="purchase-actions">
+        {asked?.id === rowId(request) ? <div className="access-question">
+          <p ref={question} tabIndex={-1}>{asked.status === 'rejected' ? `Decline ${nameOf(request)}’s request?` : `Remove ${nameOf(request)}’s access? They are signed out and cannot ${request.kind === 'administrator' ? 'manage PasoFi' : 'sell'}.`}</p>
+          <div className="purchase-actions"><button className="primary" disabled={busy} onClick={() => review(request, asked.status)}>{asked.status === 'rejected' ? 'Decline' : 'Remove'}</button>
+            <button className="secondary" disabled={busy} onClick={keep}>Keep</button></div>
+        </div> : request.status === 'pending' ? <div className="purchase-actions">
           <button className="secondary" disabled={busy} onClick={() => review(request, 'active')}>Approve {request.kind} access</button>
-          <button className="secondary" disabled={busy} onClick={() => review(request, 'rejected')}>Decline</button>
+          <button className="secondary" disabled={busy} onClick={() => setAsked({ id: rowId(request), status: 'rejected' })}>Decline request</button>
         </div> : request.status === 'revoked'
           ? <button className="secondary" disabled={busy} onClick={() => review(request, 'active')}>Restore staff access</button>
-          : <button className="secondary" disabled={busy} onClick={() => review(request, 'revoked')}>Revoke staff access</button>}
+          : <button className="secondary" disabled={busy} onClick={() => setAsked({ id: rowId(request), status: 'revoked' })}>Remove staff access</button>}
       </li>)}
     </ul>}
     <button className="text-button" disabled={busy} onClick={() => void load()}>Refresh access requests</button>

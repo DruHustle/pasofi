@@ -1,12 +1,20 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { currentSession } from './session';
-import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
+import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
+import { endsIn, hasEnded } from './page-clock';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
 import { captiveBrowser, pendingReconnectLifetimeMs, recentAutomaticReconnect, recordAutomaticReconnect, type ReconnectRequest } from './reconnect';
 import { chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
 
+/** What a blocked customer can read out, so that PasoFi finds the purchase under review at once. */
+function reviewedPurchase(hold?: UsageSnapshot['hold']) {
+  const { invoiceNumber, cardSerial, purchasedAt } = hold?.reference ?? {};
+  if (typeof invoiceNumber === 'string' && invoiceNumber) return `invoice ${invoiceNumber}`;
+  if (typeof cardSerial === 'string' && cardSerial) return `card ${cardSerial}`;
+  return typeof purchasedAt === 'string' && Number.isFinite(Date.parse(purchasedAt)) ? `the bundle from ${localDate(purchasedAt)}` : '';
+}
 type NetworkPoint = { nasId: string; siteId: string; siteName: string; name: string; loginUrl: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const formOrigins = (() => {
@@ -27,12 +35,20 @@ type Credential = { username: string; password: string; expiresAt: string; login
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
+// These speak about the prepared details, so they go when the details do.
+const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.', readyManuallyMessage = 'Your Wi-Fi is ready for this phone. Finish with the connection details below.';
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
 // have; the network service authorizes the connection itself.
 function hintedPoint(sites: NetworkPoint[]) {
   const hint = readHotspotHint();
   return hint ? sites.find(site => site.nasId.toLowerCase() === hint.nas) : undefined;
+}
+// A sign-in prepared for one hotspot gives way when this phone has been at another
+// one since; the router it is on now would refuse the earlier details.
+function movedSince(request: NetworkRequest, sites: NetworkPoint[]) {
+  const hint = readHotspotHint();
+  return !!hint && hint.nas !== request.nasId.toLowerCase() && hint.at > request.preparedAt && !!hintedPoint(sites);
 }
 // A connection the router has confirmed is the best record of where this phone is,
 // unless the phone has just opened a link from another router.
@@ -47,11 +63,12 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
-  const [credentials, setCredentials] = useState<Credential | null>(null);
+  const [credentials, setCredentials] = useState<(Credential & { shownUntil: number }) | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [problem, setProblem] = useState(''), [now, setNow] = useState(Date.now());
   const showProblem = (text: string) => { setProblem(text); setMessage(text); };
-  const request = useRef<NetworkRequest | null>(null), live = useRef(false), generation = useRef(0);
+  const retrying = useRef(false);
+  const request = useRef<NetworkRequest | null>(null), restored = useRef(false), live = useRef(false), generation = useRef(0);
   const [automatic, setAutomatic] = useState<Automatic | null>(null), [pausedFor, setPausedFor] = useState<string | null>(null);
   const submitOnReady = useRef(false), promptOnReady = useRef(false), loginForm = useRef<HTMLFormElement>(null), handledReconnect = useRef<ReconnectRequest | null>(null);
   const session = usage?.customerId === customerId ? usage.session : null;
@@ -68,9 +85,9 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   async function verifyOwner() { if (await currentSession() !== customerId) throw new ApiError(401, 'session_changed'); }
   useEffect(() => {
     live.current = true; ++generation.current;
-    request.current = capabilities.networkAccess ? readNetworkRequest(customerId) : null;
+    request.current = capabilities.networkAccess ? readNetworkRequest(customerId) : null; restored.current = !!request.current;
     if (!capabilities.networkAccess) clearNetworkRequest();
-    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current?.nasId ?? '');
+    setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current && justPrepared(request.current) ? request.current.nasId : '');
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => { live.current = false; ++generation.current; clearInterval(timer); };
   }, [customerId, capabilities.networkAccess]);
@@ -91,7 +108,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           // A router link for another hotspot means the phone has moved since this
           // sign-in was prepared; the router it is on now would refuse it.
           const linked = linkedHotspot();
-          const moved = !!saved && !!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked);
+          const moved = !!saved && (!!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked)
+            || !retrying.current && movedSince(saved, result.accessPoints));
           if (removed || moved) clearRequest();
           const hinted = hintedPoint(result.accessPoints);
           setSites(result.accessPoints); setHintedNas(hinted?.nasId ?? null);
@@ -101,7 +119,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     }
     return () => controller.abort();
   }, [customerId, capabilities.networkAccess, sitesAttempt]);
-  useEffect(() => { if (credentials && Date.parse(credentials.expiresAt) <= now) { setCredentials(null); clearRequest(); } }, [now, credentials]);
+  useEffect(() => { if (credentials && hasEnded(credentials.shownUntil)) { setCredentials(null); clearRequest(); } }, [now, credentials]);
+  useEffect(() => { if (!credentials) setMessage(value => [signingInMessage, readyMessage, readyManuallyMessage].includes(value) ? '' : value); }, [credentials]);
   useLayoutEffect(() => {
     const previous = validity.current;
     const grantEnded = !!previous.grantId && previous.grantId !== session?.grantId;
@@ -129,6 +148,12 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     const selected = sites.find(site => site.nasId === nasId);
     if (selected) await prepareFor(selected);
   }
+  const requestExpired = (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === 'credential_expired';
+  function newRequest(selected: NetworkPoint) {
+    request.current = { customerId, siteId: selected.siteId, nasId: selected.nasId, key: crypto.randomUUID(), preparedAt: Date.now() }; restored.current = false;
+    saveNetworkRequest(request.current);
+  }
+  const askForDetails = (selected: NetworkPoint) => api<Credential>('/api/network/credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ siteId: selected.siteId, nasId: selected.nasId, requestKey: request.current!.key }) });
   async function prepareFor(selected: NetworkPoint) {
     if (busy || sitesLoading || sitesError || !capabilities.networkAccess || !canShowCredentials || (session && !retryPending)) return;
     const revision = generation.current, verifiedRevision = validity.current.revision;
@@ -138,23 +163,23 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       await verifyOwner();
       if (!isCurrent(revision) || validity.current.revision !== verifiedRevision) return;
       if (!request.current || request.current.customerId !== customerId || request.current.siteId !== selected.siteId || request.current.nasId !== selected.nasId) {
-        request.current = { customerId, siteId: selected.siteId, nasId: selected.nasId, key: crypto.randomUUID(), expiresAt: Date.now() + networkRequestLifetimeMs };
-        saveNetworkRequest(request.current);
+        newRequest(selected);
       }
-      const result = await api<Credential>('/api/network/credentials', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ siteId: selected.siteId, nasId: selected.nasId, requestKey: request.current.key }) });
+      const result = await askForDetails(selected).catch(async error => {
+        // A request kept from before a reload can be long over, and only the server knows. It has just said so, so a new one is safe.
+        if (!restored.current || session || !requestExpired(error) || !isCurrent(revision)) throw error;
+        newRequest(selected);
+        return askForDetails(selected);
+      });
       if (!isCurrent(revision)) return;
       if (!validity.current.allowed || validity.current.revision !== verifiedRevision) { setMessage('Account status changed while preparing sign-in. Check the connection, then retry the prepared request safely.'); return; }
       const url = new URL(result.loginUrl);
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || (capabilities.allowanceContractVersion === 2 && result.accessContractVersion !== 1 && result.accessContractVersion !== 2) || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
-      if (request.current) {
-        request.current = { ...request.current, expiresAt: Math.min(request.current.expiresAt, Date.parse(result.expiresAt)) };
-        saveNetworkRequest(request.current);
-      }
-      if (isCurrent(revision)) { setCredentials(result); await refresh(); }
+      setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
     } catch (error) {
       if (isCurrent(revision)) {
         submitOnReady.current = false; promptOnReady.current = false;
-        const expired = error instanceof ApiError && error.status === 409 && error.code === 'credential_expired';
+        const expired = requestExpired(error);
         // A lost response must retry the same preparation. Rotate only after
         // the credential authority confirms it is no longer usable.
         if (expired) clearRequest();
@@ -188,6 +213,9 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;
+  retrying.current = retryPending;
+  // An unfinished connection can only be continued at its own hotspot.
+  useEffect(() => { if (retryPending && request.current) setNasId(request.current.nasId); }, [retryPending]);
   const connected = fresh && session?.connected === true && session.state === 'active';
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
@@ -224,7 +252,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // credentials would be refused by the router this phone is actually on.
     if (active.nasId && !sites.some(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase())) return stop('This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.');
     const byHost = active.via ? sites.filter(site => new URL(site.loginUrl).hostname === active.via) : [];
-    const saved = request.current ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
+    const saved = request.current && (retryPending || justPrepared(request.current) && !movedSince(request.current, sites)) ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
     const site = (active.nasId ? sites.find(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase()) : undefined) ?? saved ?? (byHost.length === 1 ? byHost[0] : undefined)
       ?? hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId);
     if (!site) return stop('Choose your PasoFi hotspot, then Connect to Wi-Fi.');
@@ -238,18 +266,18 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (!credentials || !canShowCredentials) return;
     if (promptOnReady.current) {
       promptOnReady.current = false;
-      setMessage(formOrigins.includes(new URL(credentials.loginUrl).origin) ? 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.' : 'Your Wi-Fi is ready for this phone. Finish with the connection details below.');
+      setMessage(formOrigins.includes(new URL(credentials.loginUrl).origin) ? readyMessage : readyManuallyMessage);
     }
     if (!submitOnReady.current || !loginForm.current) return;
     submitOnReady.current = false;
-    setMessage('Signing you in to PasoFi Wi-Fi…');
+    setMessage(signingInMessage);
     const form = loginForm.current;
     if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
   }, [credentials, canShowCredentials]);
-  return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
+  return <section className="workspace-card"><div className="workspace-section-head"><h3>Connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
     {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
-    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.</p>}
+    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.{reviewedPurchase(usage?.hold) && <> Tell them: <strong>{reviewedPurchase(usage?.hold)}</strong>.</>}</p>}
     {!session && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && <p className="customer-connection-guide">Join the PasoFi Wi-Fi on this phone first, then choose the same place below.</p>}
     {session && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}
@@ -284,7 +312,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           <button className="primary" type="submit">Connect now →</button>
         </form>
       </> : <p>This location needs a manual sign-in. Open the connection details below to continue.</p>}
-      <p>These details work until {localDate(credentials.expiresAt)}.</p>
+      <p>These details work for up to two minutes.</p>
       <details><summary>Manual connection details</summary>
         {/* A captive sign-in window cannot open a second tab; copy the details first, then open the page here. */}
         {captive ? <a className="secondary button-link" href={credentials.loginUrl} rel="noreferrer">Open registered hotspot sign-in</a> : <a className="secondary button-link" href={credentials.loginUrl} target="_blank" rel="noopener noreferrer">Open registered hotspot sign-in ↗</a>}

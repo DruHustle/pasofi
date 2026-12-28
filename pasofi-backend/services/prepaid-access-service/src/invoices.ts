@@ -33,7 +33,7 @@ export function normalizeInvoiceDelivery(input:unknown):InvoiceDelivery{
  throw new InvoiceError('invalid_invoice_delivery');
 }
 const deliveryHash=(delivery:InvoiceDelivery)=>hash(JSON.stringify(delivery));
-function decryptDelivery(row:Record<string,any>,keys:DeliveryKeys,aad:string):InvoiceDelivery{
+export function decryptDelivery(row:Record<string,any>,keys:DeliveryKeys,aad:string):InvoiceDelivery{
  if(row.channel==='download')return {channel:'download'};
  const body=JSON.parse(unseal({keyId:row.key_id,iv:row.payload_iv,cipher:row.payload_cipher,tag:row.payload_tag},keys,aad));
  return normalizeInvoiceDelivery({channel:row.channel,recipient:body.recipient});

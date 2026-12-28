@@ -50,10 +50,10 @@ const allowanceRoutes = [
   /^\/api\/(?:bundles|access|usage|orders|payments\/methods|agent-checkouts\/preview|receipt-pairings|vouchers\/redeem|network\/credentials)$/,
   new RegExp(`^/api/orders/${uuid}/(?:status|checkout|mock-payment|expire-unused|ecocash-code|demo-confirm)$`),
   new RegExp(`^/api/receipt-pairings/${uuid}(?:/cancel)?$`),
-  /^\/api\/staff\/(?:inventory|sales|agent-checkouts|cash-references\/lookup)$/,
+  /^\/api\/staff\/(?:inventory|sales(?:\/search)?|agent-checkouts|cash-references\/lookup)$/,
   new RegExp(`^/api/staff/sales/${uuid}/receipt$`),
   new RegExp(`^/api/staff/agent-checkouts/${uuid}$`),
-  /^\/api\/admin\/(?:inventory\/allocations|bundles(?:\/[a-z][a-z0-9-]{0,39})?)$/,
+  /^\/api\/admin\/(?:inventory\/(?:allocations|returns)|bundles(?:\/[a-z][a-z0-9-]{0,39})?)$/,
   /^\/api\/(?:admin\/voucher-cards\/batches|staff\/voucher-cards\/lookup)$/,
   new RegExp(`^/api/admin/voucher-cards/batches/${uuid}/(?:sheet|void)$`),
 ];

@@ -1,7 +1,8 @@
 import { notePurchase } from './purchase-notes';
 import { allowanceApiPath, allowanceContractVersion, decodeAllowanceResponse, isAllowanceRoute, observeAllowanceCapabilities } from './allowance-contract';
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, public retryAfterMs?: number) { super(code); }
+  /** `bundleId` names the bundle a stock request was refused for. */
+  constructor(public status: number, public code: string, public retryAfterMs?: number, public bundleId?: string) { super(code); }
 }
 
 export const hotspotPortal = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
@@ -30,7 +31,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
       if (response.status === 428 && body?.error === 'staff_mfa_required') window.dispatchEvent(new Event('pasofi:staff-mfa-required'));
       const retryAfter = response.headers.get('Retry-After');
       const delay = retryAfter ? /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
-      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined);
+      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, typeof body?.bundleId === 'string' ? body.bundleId : undefined);
     }
     return await read(response);
   } finally {

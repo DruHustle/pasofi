@@ -11,7 +11,7 @@ const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const reconnectTo = (nasId: string) => `/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${nasId}`;
 
-// My WiFi for a customer whose Wi-Fi is still signed in at Kuwadzana.
+// Connect to Wi-Fi for a customer whose Wi-Fi is still signed in at Kuwadzana.
 async function wifi(page: Page) {
   const state = { connected: true, requested: [] as string[] };
   await page.route(routerLogin, route => route.fulfill({ contentType: 'text/html', body: '<h1>Router sign-in</h1>' }));
@@ -207,17 +207,65 @@ test('a card payment that never started can be cancelled', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Continue to pay $5.00' })).toBeEnabled();
 });
 
-for (const code of ['time_only_unavailable', 'time_only_site_unavailable']) test(`a cash code refused with ${code} lets the customer choose again`, async ({ page }) => {
+for (const [code, status] of [['time_only_unavailable', 409], ['time_only_site_unavailable', 409], ['site_or_bundle_unavailable', 409], ['cash_site_not_accepted', 409], ['cash_sales_not_ready', 404]] as const) test(`a cash code refused with ${code} lets the customer choose again`, async ({ page }) => {
   const asked: string[] = [];
-  await shop(page, (path, _method, route) => path === '/api/receipt-pairings' ? (asked.push(route.request().postDataJSON().bundleId), json(route, { error: code }, 409)) : null, true);
+  await shop(page, (path, _method, route) => path === '/api/receipt-pairings' ? (asked.push(route.request().postDataJSON().bundleId), json(route, { error: code }, status)) : null, true);
   await page.goto('/#receipt');
   await page.getByLabel('Cash bundle').selectOption('flex');
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
   await expect.poll(() => asked).toEqual(['flex']);
+  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Try another bundle, or pay online.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);
   await expect(page.getByLabel('Cash bundle')).toBeEnabled();
   await page.getByLabel('Cash bundle').selectOption('mini');
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
   await expect.poll(() => asked).toEqual(['flex', 'mini']);
+});
+
+test('a refusal on a later try keeps the request, because an earlier one may still have made a code', async ({ page }) => {
+  const keys: string[] = []; let answer: [unknown, number] = [{ error: 'service_unavailable' }, 503];
+  await shop(page, (path, method, route) => path === '/api/receipt-pairings' && method === 'POST' ? (keys.push(route.request().headers()['idempotency-key']), json(route, ...answer))
+    : path === `/api/receipt-pairings/${pairingId}` ? json(route, { status: 'pending' }) : null, true);
+  await page.goto('/#receipt'); await page.getByLabel('Cash bundle').selectOption('flex');
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByText('We could not get your code. Do not pay yet.', { exact: false })).toBeVisible();
+  answer = [{ error: 'cash_sales_not_ready' }, 404];
+  const again = page.getByRole('button', { name: 'Get my code again' }); await again.click();
+  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Your request is saved, so you can try again later.', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Cash bundle')).toBeDisabled();
+  answer = [{ pairing: { id: pairingId, code: 'ABCD234567', expiresAt: future(), status: 'pending' } }, 201]; await again.click();
+  await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
+  expect(keys).toHaveLength(3); expect(new Set(keys).size).toBe(1);
+});
+
+for (const [name, change] of [['the bundle costs too little to pay online', { paymentMode: 'production' }], ['online payment is off', { paymentCheckout: false }]] as const) test(`a refused cash code never suggests paying online when ${name}`, async ({ page }) => {
+  await shop(page, (path, _method, route) => path === '/api/receipt-pairings' ? json(route, { error: 'site_or_bundle_unavailable' }, 409)
+    : path === '/api/bundles' ? json(route, { products: [{ id: 'mini', price_minor: 50, currency: 'USD', byte_limit: '1000000000', validity_seconds: 86400 }] })
+    : path === '/api/capabilities' ? json(route, { demo: false, paymentMode: 'sandbox', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: false, networkAccess: false, mobileCookies: false, ...change }) : null, true);
+  await page.goto('/#receipt?bundle=mini');
+  await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Try another bundle.', { exact: true })).toBeVisible();
+});
+
+test('a voucher that is refused is explained without naming which case it is, and the field names the card', async ({ page }) => {
+  await shop(page, (path, _method, route) => path === '/api/vouchers/redeem' ? json(route, { error: 'invalid_or_used' }, 409) : null, true);
+  await page.goto('/#voucher');
+  await expect(page.getByText('Use the code on your voucher card or receipt.', { exact: false })).toBeVisible();
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').locator('form').filter({ has: page.getByLabel('Voucher code', { exact: true }) })).not.toContainText('SMS');
+});
+
+test('a wrong sign-in code and a refused permission each say what to do', async ({ page }) => {
+  await shop(page, (path, _method, route) => path === '/api/handoff/redeem' ? json(route, { error: 'invalid_handoff' }, 401) : path === '/api/vouchers/redeem' ? json(route, { error: 'forbidden' }, 403) : null, true);
+  await page.goto('/handoff');
+  await page.getByLabel('One-time sign-in code').fill('x'.repeat(43)); await page.getByRole('checkbox').check();
+  await page.getByRole('button', { name: 'Confirm sign-in', exact: true }).click();
+  await expect(page.getByText('This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.', { exact: true })).toBeVisible();
+  await page.goto('/#voucher'); await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.', { exact: true })).toBeVisible();
 });
 
 test('a cash code stays open on a phone whose clock is wrong, until its five minutes or the server end it', async ({ page }) => {

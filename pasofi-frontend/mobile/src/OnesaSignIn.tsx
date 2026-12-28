@@ -52,6 +52,22 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const [creating, setCreating] = useState(signUp);
   // Until the service has answered, the screen goes by what was pressed.
   const signingUp = creating && (loading || ownLogin);
+  const signingInNow = useRef(signingIn); signingInNow.current = signingIn;
+  const stopWaiting = useRef(() => {});
+  useEffect(() => () => stopWaiting.current(), []);
+  /** Says so when the browser page is closed before the customer has finished. */
+  function awaitBrowser(create: boolean) {
+    stopWaiting.current();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const listener = Browser.addListener('browserFinished', () => {
+      clearTimeout(timer);
+      // A finished sign-in closes the page too, and shows here within moments. The saved attempt
+      // stays either way: the customer may still finish it from an email or another browser window.
+      timer = setTimeout(() => { if (!signingInNow.current) setMessage(`Not finished. Tap ${create ? 'Sign up' : 'Sign in'} to try again.`); }, 2_000);
+    });
+    stopWaiting.current = () => { clearTimeout(timer); void listener.then(handle => handle.remove()).catch(() => { /* Nothing was listening. */ }); };
+  }
+  function switchTo(create: boolean) { stopWaiting.current(); setCreating(create); setMessage(''); }
   async function openBrowser(reauthenticate: boolean, browserMode?: 'system', create = creating && ownLogin) {
     if (busy || !available || !mobileApiOrigin || !direct || !native || !platform || (browserMode && !canUseSystemBrowser)) return;
     setBusy(true); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
@@ -75,6 +91,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
           setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
         }
       } else {
+        awaitBrowser(create);
         await Browser.open({url});
         setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
       }
@@ -89,13 +106,13 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       : creating && ownLogin
         ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.{keepsPurchases && ' What you bought in this app is added to it.'}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{openingPage ? 'Opening sign-up…' : 'Sign up'}</button>
-          <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(false); setMessage(''); }}>Sign in</button></p></>
+          <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => switchTo(false)}>Sign in</button></p></>
         : <><p>PasoFi will reopen this screen when you sign in.{keepsPurchases && ' If you bought something in this app, sign up to keep it.'}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
-          {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Sign up</button></p>}
+          {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
           </>}
     {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}
-    {!loading && available && direct && staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
+    {!loading && available && direct && staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { stopWaiting.current(); void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
     {signingIn ? <p role="status">Signing you in…</p> : message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Try in your browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

@@ -451,9 +451,8 @@ test('Home account shortcuts and connection guidance preserve guest privacy and 
   await page.locator('.pasofi-home-guide').getByRole('button', { name: 'View bundles', exact: true }).click(); await expect(page).toHaveURL(/#bundles$/);
   await page.goto('/connect'); await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
   await expect(page.locator('.pasofi-home-hero, .pasofi-home-story')).toHaveCount(0);
-  const voucher = page.getByRole('region', { name: 'Have a voucher?' });
-  await expect(voucher.getByText('Voucher redemption is currently paused.', { exact: true })).toBeVisible();
-  await expect(voucher.getByRole('button', { name: 'Redeem voucher' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Vouchers paused']);
+  await expect(page.getByRole('button', { name: 'Vouchers paused', exact: true })).toBeDisabled();
   await page.goto('/connect#voucher');
   await expect(page.getByRole('heading', { name: 'Vouchers paused', exact: true })).toBeVisible();
   await expect(page.getByText('Voucher redemption is currently paused.', { exact: true })).toBeVisible();

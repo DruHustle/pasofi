@@ -12,7 +12,7 @@ import {SignJWT,jwtVerify} from 'jose';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
 import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError,normalized,voucherCodePattern} from './vouchers.js';
-import {cardForSale,createCardBatch,listCardBatches,lookupCard,readCardSheet,voidCards} from './voucher-cards.js';
+import {cardSerialSql,createCardBatch,listCardBatches,lookupCard,readCardSheet,voidCards} from './voucher-cards.js';
 import {loadDeliveryKeys,unseal} from './delivery-crypto.js';
 import {ecocashCheckoutAvailable,ecocashManualAvailable,paymentConfiguration,paymentSiteQualifier} from './checkout.js';
 import {ecocashManualConfiguration,registerEcoCashManualStaff} from './ecocash-manual.js';
@@ -24,6 +24,7 @@ import {InvoiceError,normalizeInvoiceDelivery} from './invoices.js';
 import {registerInvoices,invoiceDeliveryCapabilities} from './invoice-routes.js';
 import {SalesLocationError,setSalesLocationStatus} from './sales-locations.js';
 import {clientRateLimits} from './client-rate-limits.js';
+import {findPurchases,parsePurchaseSearch,purchaseSearchBody,type PurchaseSearchBody} from './purchase-search.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Staff={staffId:string;role:'admin'|'agent'|'support';siteIds:string[];version:number;mfaVerified:boolean};
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
@@ -53,7 +54,18 @@ export function approvedCashSiteIds(raw:string|undefined):Set<string> {
   return new Set<string>(value as string[]);
  }catch{return new Set<string>();}
 }
-function saleDto(row:Record<string,any>,version:AllowanceContractVersion=1){const cash=row.payment_method==='cash';return {id:row.id,shiftId:row.shift_id,agentId:row.agent_id,siteId:row.site_id,siteName:row.site_name,bundleId:row.bundle_id,priceMinor:row.price_minor,commissionMinor:row.commission_minor,commissionBps:row.commission_bps,currency:row.currency,...quoteAllowance(row,version),validitySeconds:row.validity_seconds,soldAt:row.sold_at,startBy:row.start_by,delivery:row.delivery,simulation:row.simulation,payment:{method:cash?'cash':'unrecorded',evidence:cash?'agent_attestation':'unrecorded',receivedMinor:cash?row.cash_received_minor:null,currency:cash?row.currency:null,confirmedAt:cash?row.cash_confirmed_at:null,confirmedBy:cash?row.agent_id:null}};}
+function saleDto(row:Record<string,any>,version:AllowanceContractVersion=1){const cash=row.payment_method==='cash';return {id:row.id,shiftId:row.shift_id,agentId:row.agent_id,siteId:row.site_id,siteName:row.site_name,bundleId:row.bundle_id,priceMinor:row.price_minor,commissionMinor:row.commission_minor,commissionBps:row.commission_bps,currency:row.currency,...quoteAllowance(row,version),validitySeconds:row.validity_seconds,soldAt:row.sold_at,startBy:row.start_by,delivery:row.delivery,...(row.card_serial?{cardSerial:row.card_serial}:{}),simulation:row.simulation,payment:{method:cash?'cash':'unrecorded',evidence:cash?'agent_attestation':'unrecorded',receivedMinor:cash?row.cash_received_minor:null,currency:cash?row.currency:null,confirmedAt:cash?row.cash_confirmed_at:null,confirmedBy:cash?row.agent_id:null}};}
+const saleRows=`SELECT s.*,${cardSerialSql('s.id')} AS card_serial FROM agent_sales s`;
+// Stock moves for one bundle, or for several in one request (items).
+type StockLine={bundleId:string;quantity:number};
+function stockLines(b:Record<string,unknown>):StockLine[]|null{
+ const several=b.items!==undefined,items=several?b.items:[{bundleId:b.bundleId,quantity:b.quantity}];
+ if(!Array.isArray(items)||items.length<1||items.length>50||(several&&(b.bundleId!==undefined||b.quantity!==undefined)))return null;
+ const lines=items.map(record).map(item=>({bundleId:item.bundleId,quantity:item.quantity}));
+ if(lines.some(line=>typeof line.bundleId!=='string'||!Number.isInteger(line.quantity)||Number(line.quantity)<1||Number(line.quantity)>100000)||new Set(lines.map(line=>line.bundleId)).size!==lines.length)return null;
+ // One fixed order, so two requests for the same agent cannot block each other.
+ return (lines as StockLine[]).sort((a,b)=>a.bundleId<b.bundleId?-1:1);
+}
 async function boundedJson(response:Response){if(!response.body)throw Error('unavailable');const chunks:Buffer[]=[];let size=0;for await(const part of response.body as unknown as AsyncIterable<Uint8Array>){size+=part.length;if(size>16384)throw Error('unavailable');chunks.push(Buffer.from(part));}return record(JSON.parse(Buffer.concat(chunks).toString('utf8')));}
 export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:Customer,originAllowed:(request:FastifyRequest)=>boolean){
  const keys=loadDeliveryKeys(),commission=Number(process.env.PAMOFI_AGENT_COMMISSION_BPS??0),cashCurrencies=configuredCashCurrencies(process.env.PAMOFI_CASH_CURRENCIES);
@@ -98,7 +110,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   }catch{reply.code(503).send({error:'identity_unavailable'});return null;}
  }
  async function account(request:FastifyRequest,reply:FastifyReply,requireCommerce=true){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
- async function visibleSale(s:Staff,id:string){if(!uuid.test(id))return null;const result=await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[id]);const row=result.rows[0];return row&&allowedSite(s,row.site_id)&&(s.role!=='agent'||row.agent_id===s.staffId)?row:null;}
+ async function visibleSale(s:Staff,id:string){if(!uuid.test(id))return null;const result=await pool!.query(`${saleRows} WHERE s.id=$1`,[id]);const row=result.rows[0];return row&&allowedSite(s,row.site_id)&&(s.role!=='agent'||row.agent_id===s.staffId)?row:null;}
  registerCashRefunds(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),limits);
  registerEcoCashManualStaff(app,pool,demo,(request,reply,roles,recent)=>staff(request,reply,roles,false,recent),limits);
  registerCashShifts(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),enabled,cashCurrencies,limits);
@@ -112,7 +124,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  if(pool&&keys)registerReceiptPrinting(app,pool,keys,demo,(request,reply,roles)=>staff(request,reply,roles,false),
   (request,reply)=>staff(request,reply,['admin'],false,true),row=>saleDto(row,2),nativeReceiptPrinting);
  const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof AllowanceError?error.status:error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof AllowanceError||error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
- app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),ecocashManual:ecocashManualAvailable(demo),ecocashManualReview:!!pool&&!!ecocashManualConfiguration(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,voucherCards:!!pool&&newCashSalesEnabled,voucherCardPrinting:!!pool&&!!keys,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,receiptPrinting:!!pool&&!!keys,nativeReceiptPrinting,nativeReceiptPrintingAndroid,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
+ app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),ecocashManual:ecocashManualAvailable(demo),ecocashManualReview:!!pool&&!!ecocashManualConfiguration(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,voucherCards:!!pool&&newCashSalesEnabled,voucherCardPrinting:!!pool&&!!keys,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,receiptPrinting:!!pool&&!!keys,nativeReceiptPrinting,nativeReceiptPrintingAndroid,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,stockReturns:!!pool,salesSearch:!!pool,cashDay:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
  // This endpoint remains public and never consumes a private customer cookie.
  // The authenticated /network/session read can prefer an owned connection.
  app.get('/v1/sites',async(_request,reply)=>{if(!pool)return reply.code(503).send({error:'unavailable'});try{return await customerSites();}catch{return reply.code(503).send({error:'unavailable'});}});
@@ -173,29 +185,45 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  for(const version of [1,2] as const)app.get(`/v${version}/staff/inventory`,async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;try{// Stock is one pool per agent, usable at whichever site they work.
    // Support staff see no stock: it is not tied to their sites any more.
    const rows=await pool!.query(`SELECT i.agent_id AS "agentId",i.bundle_id AS "bundleId",i.quantity,b.allowance_type FROM agent_stock i JOIN bundle_versions b ON b.id=i.bundle_id WHERE $1::boolean OR i.agent_id=$2 ORDER BY i.agent_id,i.bundle_id`,[s.role==='admin',s.role==='support'?null:s.staffId]);return {inventory:rows.rows.map(row=>{assertAllowanceContract(row,version);const {allowance_type,...item}=row;return {...item,...(version===2?{allowanceType:allowance_type}:{})};})};}catch(error){return errors(reply,error);}});
- for(const version of [1,2] as const)app.post(`/v${version}/admin/inventory/allocations`,{onRequest:limits.staff(30)},async(request,reply)=>{
-  const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request);
-  if(!key||typeof b.agentId!=='string'||!uuid.test(b.agentId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||typeof b.bundleId!=='string'||!Number.isInteger(b.quantity)||Number(b.quantity)<1||Number(b.quantity)>100000||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:'invalid_allocation'});
+ // Giving stock and taking it back share one replay rule. Taking back never goes
+ // below zero, and still works after an agent has left or a bundle was withdrawn.
+ for(const version of [1,2] as const)for(const kind of ['allocate','return'] as const)app.post(`/v${version}/admin/inventory/${kind==='return'?'returns':'allocations'}`,{onRequest:limits.staff(30)},async(request,reply)=>{
+  const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request),lines=stockLines(b),several=b.items!==undefined;
+  if(!key||!lines||typeof b.agentId!=='string'||!uuid.test(b.agentId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||typeof b.reason!=='string'||b.reason.trim().length<10||b.reason.length>500)return reply.code(400).send({error:kind==='return'?'invalid_return':'invalid_allocation'});
+  const agentId=b.agentId.toLowerCase(),reason=b.reason.trim();
+  const outcome=(ids:Map<string,string>,replayed:boolean)=>({...(several?{items:lines.map(line=>({id:ids.get(line.bundleId),...line}))}:{[kind==='return'?'returnId':'allocationId']:ids.get(lines[0]!.bundleId)}),replayed});
   try{
    const client=await pool!.connect();try{
     await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`allocation:${s.staffId}:${key}`]);
-    const previous=await client.query('SELECT a.*,b.allowance_type FROM inventory_allocations a JOIN bundle_versions b ON b.id=a.bundle_id WHERE a.actor_id=$1 AND a.request_key=$2',[s.staffId,key]);
-    if(previous.rowCount){const p=previous.rows[0];assertAllowanceContract(p,version);await client.query('ROLLBACK');// A site is no longer part of an allocation. Older clients still send one
+    const previous=(await client.query('SELECT a.*,b.allowance_type FROM inventory_allocations a JOIN bundle_versions b ON b.id=a.bundle_id WHERE a.actor_id=$1 AND (a.request_key=$2 OR a.batch_key=$2)',[s.staffId,key])).rows;
+    if(previous.length){for(const row of previous)assertAllowanceContract(row,version);await client.query('ROLLBACK');// A site is no longer part of an allocation. Older clients still send one
     // and older rows still store one; neither changes what was allocated.
-    if(p.agent_id!==b.agentId||p.bundle_id!==b.bundleId||p.quantity!==b.quantity||p.reason!==b.reason.trim())return reply.code(409).send({error:'idempotency_conflict'});return {allocationId:p.id,replayed:true};}
-    // Recover a committed allocation before consulting mutable target permissions.
-    // This distinct code proves the request passed the replay lock and rolled back;
-    // older deployments' agent_not_eligible responses remain ambiguous to clients.
-    const target=await identityStaff(request,demo,`/internal/v1/staff/users/${b.agentId}`,'staff:read'),agent=target.data;
-    // A service-authentication error or malformed response cannot establish the
-    // target's eligibility. Preserve the saved request until identity recovers.
-    if(target.status!==200||!agent||typeof agent.staffId!=='string'||!uuid.test(agent.staffId)||agent.staffId.toLowerCase()!==b.agentId.toLowerCase()||typeof agent.status!=='string'||!['pending','approved','rejected','disabled'].includes(agent.status)||(agent.role!==null&&(typeof agent.role!=='string'||!['admin','agent','support'].includes(agent.role)))||(agent.status==='approved'&&agent.role===null)||!Array.isArray(agent.siteIds)||agent.siteIds.some(value=>typeof value!=='string'||!uuid.test(value))||!Number.isSafeInteger(agent.version)||Number(agent.version)<1)throw Error('identity_unavailable');
-    if(agent.role!=='agent'||agent.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'allocation_agent_not_eligible'});}
-    const valid=await client.query('SELECT allowance_type FROM bundle_versions WHERE id=$1 AND published',[b.bundleId]);if(!valid.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'site_or_bundle_unavailable'});}
-    assertAllowanceSale(valid.rows[0],version);
-    const id=randomUUID();await client.query('INSERT INTO inventory_allocations(id,actor_id,request_key,agent_id,site_id,bundle_id,quantity,reason) VALUES($1,$2,$3,$4,NULL,$5,$6,$7)',[id,s.staffId,key,b.agentId,b.bundleId,b.quantity,b.reason.trim()]);
-    await client.query('INSERT INTO agent_stock(agent_id,bundle_id,quantity) VALUES($1,$2,$3) ON CONFLICT(agent_id,bundle_id) DO UPDATE SET quantity=agent_stock.quantity+EXCLUDED.quantity',[b.agentId,b.bundleId,b.quantity]);
-    await client.query("INSERT INTO commerce_audit(id,actor_id,action,target_id,reason,details) VALUES($1,$2,'inventory.allocate',$3,$4,$5)",[randomUUID(),s.staffId,id,b.reason.trim(),JSON.stringify({agentId:b.agentId,bundleId:b.bundleId,quantity:b.quantity})]);await client.query('COMMIT');return reply.code(201).send({allocationId:id,replayed:false});
+    if(previous.length!==lines.length||previous.some(p=>p.kind!==kind||(p.batch_key!==null)!==several||p.agent_id!==agentId||p.reason!==reason||!lines.some(line=>line.bundleId===p.bundle_id&&line.quantity===p.quantity)))return reply.code(409).send({error:'idempotency_conflict'});return outcome(new Map(previous.map(p=>[p.bundle_id,p.id])),true);}
+    if(kind==='allocate'){
+     // Recover a committed allocation before consulting mutable target permissions.
+     // This distinct code proves the request passed the replay lock and rolled back;
+     // older deployments' agent_not_eligible responses remain ambiguous to clients.
+     const target=await identityStaff(request,demo,`/internal/v1/staff/users/${agentId}`,'staff:read'),agent=target.data;
+     // A service-authentication error or malformed response cannot establish the
+     // target's eligibility. Preserve the saved request until identity recovers.
+     if(target.status!==200||!agent||typeof agent.staffId!=='string'||!uuid.test(agent.staffId)||agent.staffId.toLowerCase()!==agentId||typeof agent.status!=='string'||!['pending','approved','rejected','disabled'].includes(agent.status)||(agent.role!==null&&(typeof agent.role!=='string'||!['admin','agent','support'].includes(agent.role)))||(agent.status==='approved'&&agent.role===null)||!Array.isArray(agent.siteIds)||agent.siteIds.some(value=>typeof value!=='string'||!uuid.test(value))||!Number.isSafeInteger(agent.version)||Number(agent.version)<1)throw Error('identity_unavailable');
+     if(agent.role!=='agent'||agent.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'allocation_agent_not_eligible'});}
+    }
+    const bundles=(await client.query('SELECT id,allowance_type FROM bundle_versions WHERE id=ANY($1::text[]) AND (published OR $2::boolean)',[lines.map(line=>line.bundleId),kind==='return'])).rows,missing=lines.find(line=>!bundles.some(row=>row.id===line.bundleId));
+    if(missing){await client.query('ROLLBACK');return reply.code(409).send({error:'site_or_bundle_unavailable',bundleId:missing.bundleId});}
+    for(const row of bundles)if(kind==='return')assertAllowanceContract(row,version);else assertAllowanceSale(row,version);
+    const ids=new Map<string,string>();
+    for(const [index,{bundleId,quantity}] of lines.entries()){
+     const id=randomUUID();ids.set(bundleId,id);
+     if(kind==='return'){
+      const taken=await client.query('UPDATE agent_stock SET quantity=quantity-$3::integer WHERE agent_id=$1 AND bundle_id=$2 AND quantity>=$3::integer',[agentId,bundleId,quantity]);
+      if(!taken.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'insufficient_stock',bundleId});}
+     }else await client.query('INSERT INTO agent_stock(agent_id,bundle_id,quantity) VALUES($1,$2,$3) ON CONFLICT(agent_id,bundle_id) DO UPDATE SET quantity=agent_stock.quantity+EXCLUDED.quantity',[agentId,bundleId,quantity]);
+     // The first row carries the request key itself, so one key can only ever name one request.
+     await client.query('INSERT INTO inventory_allocations(id,actor_id,request_key,agent_id,site_id,bundle_id,quantity,reason,kind,batch_key) VALUES($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9)',[id,s.staffId,index===0?key:randomUUID(),agentId,bundleId,quantity,reason,kind,several?key:null]);
+     await client.query('INSERT INTO commerce_audit(id,actor_id,action,target_id,reason,details) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),s.staffId,`inventory.${kind}`,id,reason,JSON.stringify({agentId,bundleId,quantity})]);
+    }
+    await client.query('COMMIT');return reply.code(201).send(outcome(ids,false));
    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }catch(error){return errors(reply,error);}
  });
@@ -213,10 +241,26 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    // replay. An earlier enabled lookup could reject an in-flight paid retry
    // after its original sale committed and an administrator paused the site.
    const result=await sellVoucher(pool!,s.staffId,b.siteId,b.bundleId,key,keys,{allowanceVersion:version,siteInventory:true,replayOnly:!newCashSalesEnabled,commissionBps:commission,delivery:b.delivery as 'receipt'|'sms'|'both'|'paper'|'card',phone:destination??undefined,pairingCode:pairing,cardCode:card??undefined,simulation:demo,payment:b.payment,invoiceDelivery});
-   const sale=(await pool!.query('SELECT * FROM agent_sales WHERE id=$1',[result.saleId])).rows[0],invoice=(await pool!.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1',[result.saleId])).rows[0];return reply.code(result.replayed?200:201).send({sale:saleDto(sale,version),replayed:result.replayed,invoice:invoice?{...invoice,downloadPath:`/v1/staff/invoices/${invoice.id}/pdf`}:null,...(sale.delivery==='card'?{card:await cardForSale(pool!,sale.id)}:{})});
+   const sale=(await pool!.query(`${saleRows} WHERE s.id=$1`,[result.saleId])).rows[0],invoice=(await pool!.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1',[result.saleId])).rows[0];return reply.code(result.replayed?200:201).send({sale:saleDto(sale,version),replayed:result.replayed,invoice:invoice?{...invoice,downloadPath:`/v1/staff/invoices/${invoice.id}/pdf`}:null,...(sale.delivery==='card'?{card:{serial:sale.card_serial}}:{})});
   }catch(error){return errors(reply,error);}
  });
- for(const version of [1,2] as const)app.get(`/v${version}/staff/sales`,{schema:{querystring:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:100,default:50},offset:{type:'integer',minimum:0,maximum:1000000,default:0}},additionalProperties:false}}},async(request,reply)=>{const s=await staff(request,reply,setupRoles,false);if(!s)return;const q=request.query as {limit:number;offset:number};try{const rows=await pool!.query('SELECT * FROM agent_sales WHERE ($1::boolean OR site_id=ANY($2::uuid[])) AND ($3::boolean OR agent_id=$4) ORDER BY sold_at DESC,id DESC LIMIT $5 OFFSET $6',[s.role==='admin',s.siteIds,s.role!=='agent',s.staffId,q.limit+1,q.offset]);const hasMore=rows.rows.length>q.limit;return {sales:rows.rows.slice(0,q.limit).map(row=>saleDto(row,version)),hasMore,nextOffset:hasMore?q.offset+q.limit:null};}catch(error){return errors(reply,error);}});
+ async function listSales(s:Staff,version:AllowanceContractVersion,page:{limit:number;offset:number},found:Awaited<ReturnType<typeof findPurchases>>|null){
+  const rows=await pool!.query(`${saleRows} WHERE ($1::boolean OR s.site_id=ANY($2::uuid[])) AND ($3::boolean OR s.agent_id=$4) AND ($7::uuid[] IS NULL OR s.id=ANY($7)) ORDER BY s.sold_at DESC,s.id DESC LIMIT $5 OFFSET $6`,[s.role==='admin',s.siteIds,s.role!=='agent',s.staffId,page.limit+1,page.offset,found?.saleIds??null]);
+  const hasMore=rows.rows.length>page.limit;return {sales:rows.rows.slice(0,page.limit).map(row=>saleDto(row,version)),hasMore,nextOffset:hasMore?page.offset+page.limit:null,...(found?.incomplete?{searchIncomplete:true}:{})};
+ }
+ for(const version of [1,2] as const){
+  app.get(`/v${version}/staff/sales`,{schema:{querystring:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:100,default:50},offset:{type:'integer',minimum:0,maximum:1000000,default:0}},additionalProperties:false}}},async(request,reply)=>{
+   const s=await staff(request,reply,setupRoles,false);if(!s)return;
+   try{return await listSales(s,version,request.query as {limit:number;offset:number},null);}catch(error){return errors(reply,error);}
+  });
+  app.post<{Body:PurchaseSearchBody}>(`/v${version}/staff/sales/search`,{onRequest:limits.staff(60),schema:{body:purchaseSearchBody}},async(request,reply)=>{
+   const s=await staff(request,reply,setupRoles,false);if(!s)return;const search=parsePurchaseSearch(request.body.search);
+   if(!search)return reply.code(400).send({error:'invalid_search'});
+   // Only administrators may look a buyer up by address.
+   if(search.email&&s.role!=='admin')return reply.code(403).send({error:'forbidden'});
+   try{return await listSales(s,version,request.body,await findPurchases(pool!,search));}catch(error){return errors(reply,error);}
+  });
+ }
  for(const version of [1,2] as const)app.get<{Params:{id:string}}>(`/v${version}/staff/sales/:id/receipt`,async(request,reply)=>{if(!keys)return reply.code(404).send({error:'commerce_disabled'});const s=await staff(request,reply,['admin','agent'],false);if(!s)return;try{const sale=await visibleSale(s,request.params.id);if(!sale)return reply.code(404).send({error:'not_found'});return {receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)},simulation:sale.simulation};}catch(error){return errors(reply,error);}});
  for(const version of [1,2] as const)app.post(`/v${version}/receipt-pairings`,{onRequest:limits.customer(10)},async(request,reply)=>{
   if(!newCashSalesEnabled)return reply.code(404).send({error:'cash_sales_not_ready'});

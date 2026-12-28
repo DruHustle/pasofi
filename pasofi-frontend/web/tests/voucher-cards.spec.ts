@@ -205,6 +205,27 @@ test('a voucher card shown to the customer code scanner is still recognised as a
   expect(state.lookups).toEqual([{ code }]); expect(state.sales).toEqual([]);
 });
 
+test('an administrator scans a card to check it, and the scanner asks only for a card', async ({ page }) => {
+  await cameraShowing(page, printedVoucherUrl(code), false);
+  const lookups: unknown[] = [];
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/capabilities') return json(route, { ...capabilities, salesSearch: true });
+    if (path === '/api/staff/session') return json(route, admin);
+    if (path === '/api/staff/users') return json(route, { users: [admin, agent], nextCursor: null });
+    if (path === '/api/staff/sites' || path === '/api/sites') return json(route, { sites: [site] });
+    if (path === '/api/admin/bundles') return json(route, { products: [{ ...product, published: true }], currencies: ['USD'] });
+    if (path === '/api/staff/inventory') return json(route, { inventory: [] });
+    if (path === '/api/admin/voucher-cards/batches') return json(route, { batches: [] });
+    if (path === '/api/staff/voucher-cards/lookup') { lookups.push(request.postDataJSON()); return json(route, card); }
+    return json(route, { error: 'not_found' }, 404);
+  });
+  await page.goto('/admin'); await page.locator('#admin-nav').getByRole('button', { name: 'Voucher cards', exact: true }).click();
+  await page.getByRole('button', { name: 'Scan a card', exact: true }).click();
+  await expect(page.getByText('Card 7K3Q-001: Not activated yet.', { exact: true })).toBeFocused(); expect(lookups).toEqual([{ code }]);
+  await expect(page.getByRole('dialog', { name: 'Scan voucher card' })).toHaveCount(0);
+});
+
 test('agent can type the card code when the camera is unavailable, and sold cards are refused', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new DOMException('denied', 'NotAllowedError'); } } }));
   let sold = false;
@@ -229,12 +250,16 @@ test('agent can type the card code when the camera is unavailable, and sold card
   expect(state.sales).toEqual([]);
 });
 
-test('administrator prints ten cards per A4 sheet and never reprints sold codes', async ({ page }) => {
+for (const { terms, headline } of [
+  { terms: { validitySeconds: 604800, byteLimit: '5000000000', allowanceType: 'metered' }, headline: '5 GB · 7 days' },
+  // The longest headline that is sold must fit the same card.
+  { terms: { validitySeconds: 1800, byteLimit: null, allowanceType: 'time_only' }, headline: 'Unlimited data · 30 minutes' },
+]) test(`administrator prints ten ${headline} cards per A4 sheet and never reprints sold codes`, async ({ page }) => {
   const created: unknown[] = [];
   const cards = Array.from({ length: 12 }, (_, index) => ({ number: index + 1, serial: `7K3Q-${String(index + 1).padStart(3, '0')}`,
     state: index === 0 ? 'sold' : 'printed', code: index === 0 ? null : `ABCD-EFGH-JKLM-${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}` }));
   const batch = { id: batchId, label: '7K3Q', bundleId: 'flex', agentId: agent.staffId, quantity: 12, reason: 'Cards for Kuwadzana weekend', createdAt: now, createdBy: admin.staffId,
-    priceMinor: 100, currency: 'USD', validitySeconds: 604800, byteLimit: '5000000000', allowanceType: 'metered', published: true, counts: { printed: 11, sold: 1, void: 0 } };
+    priceMinor: 100, currency: 'USD', ...terms, published: true, counts: { printed: 11, sold: 1, void: 0 } };
   await page.addInitScript(() => {
     window.print = () => {
       const sheets = [...document.querySelectorAll('.voucher-card-print .voucher-sheet')];
@@ -243,18 +268,25 @@ test('administrator prints ten cards per A4 sheet and never reprints sold codes'
       document.body.dataset.printed = JSON.stringify({
         sheets: sheets.length, cards: articles.length, text: articles.map(article => article.textContent),
         qrs: document.querySelectorAll('.voucher-card-print .voucher-card-qr').length,
+        plans: articles.map(article => article.querySelector('.voucher-card-plan')?.textContent),
+        // Nothing may be cut off at the edge of a card, or lie on top of something else.
+        cutOff: articles.flatMap(article => {
+          const edge = article.getBoundingClientRect(), qr = article.querySelector('.voucher-card-qr')!.getBoundingClientRect(), words = article.querySelector('.voucher-card-terms')!.getBoundingClientRect();
+          return [...(words.right > qr.left ? ['terms over the QR code'] : []), ...[...article.querySelectorAll('header, header *, .voucher-card-body, .voucher-card-terms *, .voucher-card-qr, ol, li, footer')]
+            .filter(item => { const box = item.getBoundingClientRect(); return box.right > edge.right || box.bottom > edge.bottom; }).map(item => item.className || item.tagName)];
+        }),
         widthMm: first ? first.width * 25.4 / 96 : 0, heightMm: first ? first.height * 25.4 / 96 : 0,
       });
       window.dispatchEvent(new Event('afterprint'));
     };
   });
   await page.route('**/api/**', route => {
-    const request = route.request(), path = new URL(request.url()).pathname, method = request.method();
-    if (path === '/api/capabilities') return json(route, capabilities);
+    const request = route.request(), path = new URL(request.url()).pathname.replace('/api/v2/', '/api/'), method = request.method();
+    if (path === '/api/capabilities') return json(route, { ...capabilities, allowanceContractVersion: 2 });
     if (path === '/api/staff/session') return json(route, admin);
     if (path === '/api/staff/users') return json(route, { users: [admin, agent], nextCursor: null });
     if (path === '/api/staff/sites' || path === '/api/sites') return json(route, { sites: [site] });
-    if (path === '/api/admin/bundles' || path === '/api/bundles') return json(route, { products: [{ ...product, published: true }], currencies: ['USD'] });
+    if (path === '/api/admin/bundles' || path === '/api/bundles') return json(route, { products: [{ ...product, allowance_type: 'metered', published: true }], currencies: ['USD'] });
     if (path === '/api/staff/inventory') return json(route, { inventory: [] });
     if (path === '/api/admin/voucher-cards/batches' && method === 'POST') { created.push(request.postDataJSON()); return json(route, { batch, replayed: false }, 201); }
     if (path === '/api/admin/voucher-cards/batches') return json(route, { batches: [] });
@@ -274,7 +306,8 @@ test('administrator prints ten cards per A4 sheet and never reprints sold codes'
   await expect(page.getByText('Printing 11 cards from batch 7K3Q on 2 A4 sheets', { exact: false })).toBeVisible();
   expect(created).toEqual([{ bundleId: 'flex', agentId: agent.staffId, quantity: 12, reason: 'Cards for Kuwadzana weekend' }]);
   const printed = JSON.parse((await page.locator('body').getAttribute('data-printed'))!);
-  expect(printed).toMatchObject({ sheets: 2, cards: 11, qrs: 11 });
+  expect(printed).toMatchObject({ sheets: 2, cards: 11, qrs: 11, cutOff: [], plans: Array(11).fill(headline) });
+  expect(printed.text.join('\n')).not.toContain('FLEX');
   expect(printed.widthMm).toBeCloseTo(95, 0);
   expect(printed.heightMm).toBeCloseTo(54, 0);
   expect(printed.text.join('\n')).not.toContain('7K3Q-001');

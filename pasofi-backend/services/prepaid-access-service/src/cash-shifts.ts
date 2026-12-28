@@ -29,6 +29,38 @@ export async function shiftDto(client: Pick<PoolClient,'query'>, row: Record<str
  const totals=await shiftTotals(client,row.id),expected=BigInt(row.opening_minor)+BigInt(totals.salesMinor)-BigInt(totals.refundsMinor);
  return {id:row.id,refundOnly:row.refund_only,agentId:row.agent_id,siteId:row.site_id,currency:row.currency,openingMinor:String(row.opening_minor),openedAt:row.opened_at,closedAt:row.closed_at,countedMinor:row.counted_minor===null?null:String(row.counted_minor),expectedMinor:String(row.expected_minor??expected),differenceMinor:row.counted_minor===null?null:String(BigInt(row.counted_minor)-BigInt(row.expected_minor)),closeNote:row.close_note,...totals};
 }
+// One local day of cash per site and agent, and per currency for all of them.
+// Cash taken counts on the day of the sale, a refund on the day the cash was
+// handed back, and a short or over count on the day the shift was closed.
+export async function readCashDay(client: Pick<PoolClient,'query'>, day: string|null) {
+ const {rows}=await client.query(`WITH day AS (
+   SELECT d AS date,d::timestamp AT TIME ZONE 'Africa/Harare' AS starts,(d+1)::timestamp AT TIME ZONE 'Africa/Harare' AS ends
+   FROM (SELECT COALESCE($1::date,(now() AT TIME ZONE 'Africa/Harare')::date) AS d) AS chosen
+  ), entries AS (
+   SELECT s.site_id,s.agent_id,s.currency::text AS currency,s.price_minor::bigint AS sale,NULL::bigint AS refund,sh.closed_at IS NULL AS uncounted,NULL::bigint AS difference,NULL::timestamptz AS open_since
+   FROM day JOIN agent_sales s ON s.sold_at>=day.starts AND s.sold_at<day.ends LEFT JOIN cash_shifts sh ON sh.id=s.shift_id WHERE s.payment_method='cash'
+   UNION ALL
+   SELECT s.site_id,s.agent_id,s.currency::text,NULL,s.price_minor,sh.closed_at IS NULL,NULL,NULL
+   FROM day JOIN cash_refunds r ON r.state='paid' AND r.paid_at>=day.starts AND r.paid_at<day.ends JOIN agent_sales s ON s.id=r.sale_id JOIN cash_shifts sh ON sh.id=r.payout_shift_id
+   UNION ALL
+   SELECT sh.site_id,sh.agent_id,sh.currency,NULL,NULL,false,sh.counted_minor-sh.expected_minor,CASE WHEN sh.closed_at IS NULL THEN sh.opened_at END
+   FROM day JOIN cash_shifts sh ON (sh.closed_at>=day.starts AND sh.closed_at<day.ends) OR (sh.closed_at IS NULL AND sh.opened_at<day.ends)
+  ), grouped AS (
+   SELECT GROUPING(e.site_id)=1 AS overall,e.site_id,e.agent_id,e.currency,count(e.sale)::integer AS sales,COALESCE(sum(e.sale),0) AS taken,count(e.refund)::integer AS refunds,COALESCE(sum(e.refund),0) AS returned,
+    COALESCE(sum(COALESCE(e.sale,0)-COALESCE(e.refund,0)) FILTER (WHERE e.uncounted),0) AS uncounted,
+    COALESCE(sum(-e.difference) FILTER (WHERE e.difference<0),0) AS short,COALESCE(sum(e.difference) FILTER (WHERE e.difference>0),0) AS over,
+    count(e.difference)::integer AS closed,count(e.open_since)::integer AS open,min(e.open_since) AS open_since
+   FROM entries e GROUP BY GROUPING SETS ((e.site_id,e.agent_id,e.currency),(e.currency))
+  )
+  SELECT day.date::text AS date,g.*,l.name AS site_name FROM day LEFT JOIN grouped g ON true LEFT JOIN sales_locations l ON l.id=g.site_id
+  ORDER BY g.currency,l.name,g.site_id,g.agent_id`,[day]);
+ const amounts=(row:Record<string,any>)=>({currency:row.currency,saleCount:row.sales,salesMinor:row.taken,refundCount:row.refunds,refundsMinor:row.returned,netMinor:String(BigInt(row.taken)-BigInt(row.returned)),
+  uncountedMinor:row.uncounted,shortMinor:row.short,overMinor:row.over,closedShifts:row.closed,openShifts:row.open,openSince:row.open_since});
+ // A day without any cash still names its date, on one empty row.
+ const used=rows.filter(row=>row.currency!==null);
+ return {date:rows[0].date as string,timeZone:'Africa/Harare',totals:used.filter(row=>row.overall).map(amounts),
+  entries:used.filter(row=>!row.overall).map(row=>({siteId:row.site_id,siteName:row.site_name,agentId:row.agent_id,...amounts(row)}))};
+}
 export function registerCashShifts(app: FastifyInstance,pool:Pool|null,staff:CashStaffResolver,enabled:boolean,currencies:string[],limits:ClientRateLimits) {
  const fail=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof VoucherError?409:503).send({error:error instanceof VoucherError?error.code:'unavailable'});
  app.get<{Querystring:CashListQuery}>('/v1/staff/cash-shifts',{schema:cashListSchema},async(request,reply)=>{
@@ -50,6 +82,10 @@ export function registerCashShifts(app: FastifyInstance,pool:Pool|null,staff:Cas
     ORDER BY "siteName","siteId",sale.currency`,[s.staffId,s.siteIds,enabled,currencies])).rows : [];
    return {shifts:await Promise.all(page.map(row=>shiftDto(pool!,row))),refundOptions,currencies,nextCursor:rows.length>limit?page[limit-1].id:null};
   }catch(error){return fail(reply,error);}
+ });
+ app.get<{Querystring:{date?:string}}>('/v1/admin/cash-day',{schema:{querystring:{type:'object',additionalProperties:false,properties:{date:{type:'string',format:'date',pattern:'^20'}}}}},async(request,reply)=>{
+  const s=await staff(request,reply,['admin']);if(!s)return;
+  try{return await readCashDay(pool!,request.query.date??null);}catch(error){return fail(reply,error);}
  });
  app.post('/v1/staff/cash-shifts',{onRequest:limits.staff(10)},async(request,reply)=>{
   const s=await staff(request,reply,['agent']);if(!s)return;

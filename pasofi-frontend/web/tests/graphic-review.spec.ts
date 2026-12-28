@@ -9,6 +9,7 @@ const products = [
 
 // Synthetic records only: this review cannot publish offers or touch customer accounts.
 async function fixture(page: Page, signedIn = false) {
+  const state = { usageFails: false };
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -18,11 +19,14 @@ async function fixture(page: Page, signedIn = false) {
     if (path === '/api/sites') return reply({ sites: [] });
     if (path === '/api/network/sites') return reply({ accessPoints: [] });
     if (path === '/api/session') return reply(signedIn ? { customerId: usageCustomerId } : { error: 'not_authenticated' }, signedIn ? 200 : 401);
-    if (path === '/api/usage') return reply(usageSnapshot('1000000000'));
+    if (path === '/api/usage') return state.usageFails ? reply({ error: 'usage_unavailable' }, 503)
+      // One bundle in use and one that has not started.
+      : reply(usageSnapshot('1000000000', { allowanceBytes: '10000000000', queuedBytes: '5000000000' }));
     if (path === '/api/recovery/status') return reply({ configured: false });
     if (path === '/api/access') return reply({ customerId: usageCustomerId, entitlements: [{ id: usageEntitlementId, bundle_id: 'flex-v2', byte_limit: '5000000000', consumed_bytes: '1000000000', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: new Date(Date.now() + 86400000).toISOString() }], hasMore: false, nextOffset: null });
     return reply({ error: 'unexpected_review_request' }, 404);
   });
+  return state;
 }
 
 for (const width of [320, 390, 1280]) {
@@ -37,7 +41,7 @@ for (const width of [320, 390, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     const last = await page.locator('.pf-bundle-card').last().boundingBox();
     expect(last!.y + last!.height).toBeLessThan(width >= 1000 ? 900 : 1100);
-    for (const button of await page.locator('.pf-bundle-card button:visible, .pf-quick-actions button:visible, .pf-hotspot-voucher button:visible').all()) {
+    for (const button of await page.locator('.pf-bundle-card button:visible, .pf-quick-actions button:visible').all()) {
       const box = await button.boundingBox(); expect(box!.height).toBeGreaterThanOrEqual(44); expect(box!.width).toBeGreaterThanOrEqual(44);
     }
     await page.screenshot({ path: testInfo.outputPath(`connect-${width}.png`), fullPage: true });
@@ -45,10 +49,10 @@ for (const width of [320, 390, 1280]) {
 }
 
 test('customer usage metadata remains readable on the vivid blue surface, including offline state', async ({ page, context }, testInfo) => {
-  await fixture(page, true); await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/');
+  const state = await fixture(page, true); await page.setViewportSize({ width: 390, height: 844 }); await page.goto('/');
   await page.goto('/#usage');
-  await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  const selectors = ['.usage-card-top .eyebrow', '.usage-freshness', '.usage-meter-label', '.usage-validity dt', '.usage-validity small', '.usage-allowances dt', '.usage-allowances small', '.usage-ring-label', '.usage-explanation summary', '.usage-refresh'];
+  await expect(page.getByTestId('usage-remaining')).toHaveText('9.000 GB');
+  const selectors = ['.usage-card-top .eyebrow', '.usage-freshness', '.usage-meter-label', '.usage-validity dt', '.usage-validity small', '.usage-allowances dt', '.usage-allowances small', '.usage-ring-label', '.usage-explanation summary'];
   async function checkContrast(selector: string) {
     const element = page.locator(`.premium-usage ${selector}`).first(); await expect(element).toBeVisible();
     const ratio = await element.evaluate(node => {
@@ -68,6 +72,8 @@ test('customer usage metadata remains readable on the vivid blue surface, includ
   for (const selector of selectors) await checkContrast(selector);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('dashboard-390.png'), fullPage: true });
+  state.usageFails = true; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await checkContrast('.usage-refresh'); await checkContrast('.usage-freshness');
   await context.setOffline(true);
   await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible();
   await checkContrast('.usage-freshness');

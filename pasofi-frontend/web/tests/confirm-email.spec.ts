@@ -3,7 +3,7 @@ import { usageCustomerId as customerId, usageSnapshot } from './usage-fixture';
 
 // A new account works for seven days before its address is confirmed. The
 // session names that address. Account reminds the customer with a card, Home and
-// My WiFi with one line, and the screens for choosing and buying never.
+// Connect to Wi-Fi with one line, and the screens for choosing and buying never.
 const address = 'new.customer@example.com';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
 async function setup(page: Page, session: Record<string, unknown>, answers: { status: number; body: unknown }[] = []) {
@@ -71,8 +71,8 @@ test('a new email that cannot be sent says so and can be tried again', async ({ 
   expect(sent).toHaveLength(2);
 });
 
-// A sign-up on the router page ends on My WiFi and may never reach Account.
-for (const [screen, name] of [['home', 'Home'], ['wifi', 'My WiFi']]) test(`${name} names the seven days in one line and can send a new email`, async ({ page }, testInfo) => {
+// A sign-up on the router page ends on Connect to Wi-Fi and may never reach Account.
+for (const [screen, name] of [['home', 'Home'], ['wifi', 'Connect to Wi-Fi']]) test(`${name} names the seven days in one line and can send a new email`, async ({ page }, testInfo) => {
   const { sent, unexpected } = await setup(page, { guest: false, unconfirmedEmail: address });
   await page.goto('/#' + screen);
   await expect(line(page).locator('p').first()).toHaveText(lineText);
@@ -124,7 +124,7 @@ for (const [who, session] of [
   ['a confirmed customer', { guest: false, email: 'customer@example.com' }],
   ['a guest', { guest: true, unconfirmedEmail: address }],
   ['an address that is not one', { guest: false, unconfirmedEmail: 'not an address' }],
-] as const) test(`${who} sees no reminder in Account, on Home or on My WiFi`, async ({ page }) => {
+] as const) test(`${who} sees no reminder in Account, on Home or on Connect to Wi-Fi`, async ({ page }) => {
   await setup(page, session);
   for (const screen of ['home', 'wifi']) {
     const checked = page.waitForResponse('**/api/session*');

@@ -4,6 +4,8 @@ export type Invoice = {
   sourceType: 'cash' | 'digital'; saleId: string | null; orderId: string | null;
   pairingId?: string;
   simulation: boolean; requestedChannel: InvoiceDelivery['channel'];
+  /** What was bought. Only in staff lists, and left out by an older service. */
+  bundle?: { bundleId: string; allowanceType: string; byteLimit: string | null; validitySeconds: number };
 };
 export type InvoicePage = { invoices: Invoice[]; hasMore: boolean; nextOffset: number | null };
 export const invoiceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

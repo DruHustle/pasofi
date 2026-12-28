@@ -54,7 +54,8 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
     }
     return await read(response);
   } catch (error) {
-    if (error instanceof NativeApiError) throw new ApiError(error.code === 'session_changed' ? 401 : error.code === 'logout_pending' ? 409 : 503, error.code);
+    // The phone never got an answer. A real 502 without a body is also 'request_failed', so this one gets its own name.
+    if (error instanceof NativeApiError) throw new ApiError(error.code === 'session_changed' ? 401 : error.code === 'logout_pending' ? 409 : 503, error.code === 'request_failed' ? 'no_connection' : error.code);
     throw error;
   } finally { clearTimeout(timer); source?.removeEventListener('abort', abort); }
 }

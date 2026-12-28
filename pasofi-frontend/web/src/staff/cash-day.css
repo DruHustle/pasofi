@@ -1,0 +1,17 @@
+/* The cash of one day: the answer first, then one line for each agent and site. */
+.cash-day{display:grid;gap:14px}
+.cash-day-choice{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;gap:8px;width:100%;max-width:300px}
+.cash-day-choice button{min-height:46px;padding:0;font-size:18px}
+.cash-day-choice input{box-sizing:border-box;width:100%;min-width:0;min-height:46px;padding:8px 10px;border:1px solid #aac2b2;border-radius:10px;background:#fff;color:#254438;font:inherit;font-size:16px}
+.workspace .cash-day h3{margin:0;font-size:21px;line-height:1.3;overflow-wrap:anywhere}
+.workspace .cash-day p{margin:4px 0 0}
+.cash-day-total+.cash-day-total{margin-top:14px}
+/* These numbers still belong to the day shown before. */
+.cash-day[aria-busy=true] :is(.cash-day-total,.cash-day-entries,[role=status]>h3){opacity:.45}
+.cash-day>.secondary{justify-self:start}
+.cash-day-entries{margin:0;border-top:1px solid #e2ebe4}
+.cash-day-entries li{flex-wrap:wrap;gap:8px 16px;padding:12px 0}
+.cash-day-entries li:last-child{border-bottom:0;padding-bottom:0}
+.cash-day-entries li>p{display:flex;flex-wrap:wrap;gap:6px}
+.workspace .cash-day-entries li>p{margin:0}
+@media(max-width:359px){.cash-day-choice{grid-template-columns:44px minmax(0,1fr) 44px;gap:6px}.cash-day-choice input{padding:8px 6px}.cash-day-choice input::-webkit-calendar-picker-indicator{margin-left:0;padding:0}}

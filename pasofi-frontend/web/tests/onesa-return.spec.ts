@@ -108,7 +108,7 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   expect(await page.evaluate(() => localStorage.getItem('pasofi.accountKnown'))).toBe('1');
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(/\/#wifi$/);
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await page.goto('/#usage');
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');

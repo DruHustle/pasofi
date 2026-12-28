@@ -130,6 +130,8 @@ test('usage follows verified accounting once and preserves reservations through 
   await recordAccounting(f.pool,{...event,kind:'stop',upload:600n,download:400n});
   snapshot=await f.snapshot();assert.equal(snapshot.connectivity,'uncertain');assert.equal(snapshot.session.connected,false);
   assert.equal(snapshot.reservationOutstandingBytes,'9000');assert.equal(snapshot.totals.remainingBytes,'29000');
+  // An ordinary disconnect waiting for the router's confirmation needs no review.
+  assert.equal(Object.hasOwn(snapshot.hold,'reference'),false);
   const observedAt=new Date().toISOString();
   await reconcileGrant(f.pool,{grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:'usage-session',observationId:randomUUID(),observedAt,credentialRevokedAt:observedAt,absent:true});
   snapshot=await f.snapshot();assert.equal(snapshot.session,null);assert.equal(snapshot.connectivity,'none');assert.equal(snapshot.reservationOutstandingBytes,'0');assert.ok(snapshot.lastAccountingAt);
@@ -137,9 +139,26 @@ test('usage follows verified accounting once and preserves reservations through 
   const next=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'usage-next-session');
   await recordAccounting(f.pool,{...event,kind:'interim',upload:700n,download:400n});
   snapshot=await f.snapshot();assert.equal(snapshot.hold.active,true);assert.equal(snapshot.hold.reason,'usage_after_final_stop');
+  // An online payment without an issued invoice still names the bundle.
+  assert.equal(snapshot.hold.reference.bundleId,'flex');assert.equal(snapshot.hold.reference.invoiceNumber,null);assert.equal(snapshot.hold.reference.cardSerial,null);assert.ok(Date.parse(snapshot.hold.reference.purchasedAt));
   assert.equal(snapshot.connectivity,'held');assert.equal(snapshot.session.grantId,next.id);assert.equal(snapshot.session.state,'uncertain');assert.equal(snapshot.session.connected,false);
   assert.deepEqual(snapshot.sessions.map(session=>session.grantId).sort(),[grant.id,next.id].sort());
   assert.equal(snapshot.reservationOutstandingBytes,'18000');assert.equal(snapshot.totals.usedBytes,'1000');assert.equal(snapshot.totals.remainingBytes,'29000');
+ }finally{await f.cleanup();}
+});
+
+test('a session with contradictory counters names its purchase although the account has no hold',{skip:!url},async t=>{
+ const f=await fixture(t),site=randomUUID(),nas=randomUUID();
+ try{
+  const [entitlement]=await f.bundles(1,10000n);
+  const grant=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'usage-contradiction');
+  const event={grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:'usage-contradiction',kind:'start',upload:500n,download:500n};
+  await recordAccounting(f.pool,event);await recordAccounting(f.pool,{...event,kind:'interim',upload:100n,download:500n});
+  // Only an administrator can clear this session, so the customer is as blocked as with a hold.
+  await assert.rejects(issueGrant(f.pool,f.customer,site,nas,randomUUID(),'usage-next'),{code:'session_pending_or_active'});
+  const {hold,session}=await f.snapshot(),bought=(await f.pool.query('SELECT bundle_id,purchased_at FROM purchase_entitlements WHERE id=$1',[entitlement])).rows[0];
+  assert.equal(hold.active,false);assert.equal(session.accountingAnomaly,true);
+  assert.equal(hold.reference?.bundleId,bought.bundle_id);assert.equal(Date.parse(hold.reference.purchasedAt),bought.purchased_at.getTime());
  }finally{await f.cleanup();}
 });
 

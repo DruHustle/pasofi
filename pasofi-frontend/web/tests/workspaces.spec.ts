@@ -151,7 +151,7 @@ test('paper cash receipt is deliberate, needs no customer app, and recovers the 
   await page.getByRole('button', { name: 'Hide receipt', exact: true }).click();
   await openAgentSection(page, 'Recent sales');
   // Only a voucher sent by SMS has a delivery to follow.
-  await expect(page.getByRole('button', { name: 'Delivery status', exact: true })).toHaveCount(0); expect(deliveryReads).toBe(0);
+  await expect(page.getByRole('button', { name: 'SMS status', exact: true })).toHaveCount(0); expect(deliveryReads).toBe(0);
   await page.getByRole('button', { name: 'View receipt', exact: true }).click();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue('PAPERONLYVOUCHER2345'); expect(receiptReads).toBe(2);
   await page.evaluate(() => { window.print = () => {}; });
@@ -300,9 +300,11 @@ test('support sees scoped delivery evidence but cannot expose vouchers or resend
     if (path.endsWith('/delivery')) { await json(route, { state: 'unknown', simulation: true, attempts: [{ id: saleId, state: 'unknown', createdAt: new Date().toISOString(), deliveredAt: null, chargeAmount: null, chargeScale: null, chargeCurrency: null }] }); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Delivery status', exact: true }).click(); await expect(page.getByText('Simulated SMS: Delivery outcome unknown')).toBeVisible();
+  await openStaff(page); await page.getByRole('button', { name: 'SMS status', exact: true }).click(); await expect(page.getByText('Simulated SMS: Delivery outcome unknown')).toBeVisible();
+  // It opens under the sale that was tapped, and the focus goes there.
+  await expect(page.locator('tr.sale-detail').getByRole('heading', { name: 'Voucher by SMS', exact: true })).toBeFocused();
   await expect(page.getByRole('columnheader', { name: 'Commission' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'View private receipt' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'View receipt' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
 });
 
 test('administrators can reconcile recorded commission with the agent and sale reference', async ({ page }) => {
@@ -321,7 +323,7 @@ test('administrators can reconcile recorded commission with the agent and sale r
   await expect(row).toContainText('agent member');
   await expect(row).toContainText('0.50');
   await expect(row).toContainText('0.02');
-  await expect(row.getByRole('button', { name: 'View private receipt' })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'View receipt' })).toBeVisible();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByLabel('Publication reason')).toHaveCount(0);
@@ -407,11 +409,16 @@ test('administrator approval uses the reviewed version and allocation excludes u
     if (path === '/api/admin/inventory/allocations' && method === 'POST') { allocation = route.request().postDataJSON(); expect(route.request().headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/); await json(route, { allocated: true }, 201); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click(); await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
-  await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible();
+  await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click(); // An agent sells at any site, so there is nothing to tick.
+  await expect(page.getByRole('checkbox')).toHaveCount(0); await page.getByLabel('Reason', { exact: true }).fill('Verified staff application and assigned site'); await page.getByRole('button', { name: 'Save staff decision' }).click();
+  await expect(page.getByText('Saved. agent member can work as an agent after signing in again.', { exact: true })).toBeFocused();
+  await expect(page.getByRole('row').filter({ hasText: 'agent@staff.invalid' })).toContainText('All sites');
   expect(decision).toEqual({ expectedVersion: 1, status: 'approved', role: 'agent', siteIds: [siteId], reason: 'Verified staff application and assigned site' });
   await page.getByRole('button', { name: 'Agent stock', exact: true }).click(); await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
-  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true }).locator('option')).toHaveCount(2); await expect(page.getByLabel('Reason', { exact: true })).toHaveAttribute('minlength', '10'); await page.getByLabel('Quantity').fill('3'); await page.getByLabel('Reason', { exact: true }).fill('Three bundles for the reviewed pilot'); await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true }).locator('option')).toHaveCount(2); await expect(page.getByLabel('Reason', { exact: true })).toHaveAttribute('minlength', '10'); await page.getByLabel('Quantity').fill('3'); await page.getByLabel('Reason', { exact: true }).fill('Three bundles for the reviewed pilot'); await page.getByRole('button', { name: 'Give stock', exact: true }).click(); await expect(page.getByText('3 of 5 GB · 7 days given to agent member.', { exact: true })).toBeFocused();
+  // The next bundle for the same agent needs only the bundle and its number.
+  await expect(page.getByRole('combobox', { name: 'Agent', exact: true })).toHaveValue(agentId); await expect(page.getByRole('textbox', { name: 'Reason', exact: true })).toHaveValue('Three bundles for the reviewed pilot');
+  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue(''); await expect(page.getByLabel('Quantity')).toHaveValue('1');
   expect(allocation).toEqual({ agentId, bundleId: 'flex', quantity: 3, reason: 'Three bundles for the reviewed pilot' });
 });
 
@@ -483,14 +490,14 @@ test('the customer account omits device transfer but keeps the explicit app sign
   await page.goto('/#account');
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Continue on another device', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create one-time handoff code', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create one-time sign-in code', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Accept handoff', exact: true })).toHaveCount(0);
   await page.goto('/handoff');
   await page.getByRole('button', { name: 'Create a code for the PasoFi app', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'App sign-in code', exact: true })).toBeVisible();
   expect(created).toBe(0);
-  await page.getByRole('button', { name: 'Create one-time handoff code', exact: true }).click();
-  await expect(page.getByLabel('One-time handoff code')).toHaveValue(code);
+  await page.getByRole('button', { name: 'Create one-time sign-in code', exact: true }).click();
+  await expect(page.getByLabel('One-time sign-in code')).toHaveValue(code);
   expect(created).toBe(1);
   expect(page.url()).not.toContain(code);
 });
@@ -498,7 +505,7 @@ test('the customer account omits device transfer but keeps the explicit app sign
 test('handoff requires explicit consent and refuses a mismatched or blocked resulting cookie', async ({ page }) => {
   const code = 'h'.repeat(43); let requests = 0;
   await mock(page, async (route, path) => { if (path === '/api/handoff/redeem') { requests++; expect(route.request().postDataJSON()).toEqual({ handoffCode: code }); await json(route, { customerId: agentId }); return true; } return false; });
-  await page.goto('/handoff'); await page.getByLabel('One-time handoff code').fill(code); await expect(page.getByRole('button', { name: 'Confirm sign-in' })).toBeDisabled(); expect(requests).toBe(0); await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check(); await page.getByRole('button', { name: 'Confirm sign-in' }).click(); await expect(page.getByRole('alert')).toContainText('did not keep the transferred session'); expect(page.url()).not.toContain(code);
+  await page.goto('/handoff'); await page.getByLabel('One-time sign-in code').fill(code); await expect(page.getByRole('button', { name: 'Confirm sign-in' })).toBeDisabled(); expect(requests).toBe(0); await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check(); await page.getByRole('button', { name: 'Confirm sign-in' }).click(); await expect(page.getByRole('alert')).toContainText('did not keep the transferred session'); expect(page.url()).not.toContain(code);
 });
 
 for (const phase of ['initial session', 'MFA confirmation'] as const) {
@@ -686,8 +693,8 @@ test('managed staff can be approved when unrelated commerce reads fail', async (
     return false;
   });
   await openStaff(page); await page.getByRole('button', { name: 'Team', exact: true }).click(); await page.getByRole('button', { name: 'Review access' }).click();
-  await page.getByRole('checkbox', { name: site.name, exact: true }).check(); await page.getByLabel('Reason', { exact: true }).fill('Reviewed assigned-site agent application');
-  await page.getByRole('button', { name: 'Save staff decision' }).click(); await expect(page.getByText('Staff decision saved.', { exact: false })).toBeVisible(); expect(decided).toBe(true);
+  await page.getByLabel('Reason', { exact: true }).fill('Reviewed assigned-site agent application');
+  await page.getByRole('button', { name: 'Save staff decision' }).click(); await expect(page.getByText('Saved. agent member can work as an agent', { exact: false })).toBeVisible(); expect(decided).toBe(true);
   await page.getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Bundles could not be loaded.');
   await expect(page.getByRole('button', { name: 'Retry unavailable sections' })).toBeEnabled();
@@ -714,14 +721,14 @@ test('paused commerce allows administrator onboarding and stock preparation with
   await expect(page.getByLabel('Agent application link')).toHaveValue(new URL('/#staff?apply=1', page.url()).href);
   await page.getByRole('button', { name: 'Bundles', exact: true }).click();
   await page.getByLabel('Unique version ID').fill('review-draft'); await page.getByRole('combobox', { name: 'Currency', exact: true }).selectOption('ZWG'); await page.getByLabel('Price', { exact: true }).fill('1.50'); await page.getByLabel('Data allowance in GB').fill('3'); await page.getByLabel('Validity in days').fill('2'); await page.getByLabel('Reason', { exact: true }).fill('Prepare reviewed draft before launch');
-  await page.getByRole('button', { name: 'Save draft bundle' }).click(); await expect(page.getByText('A new draft bundle version is saved.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Save draft bundle' }).click(); await expect(page.getByText('Draft saved.', { exact: false })).toBeFocused();
   expect(draft).toEqual({ id: 'review-draft', priceMinor: 150, currency: 'ZWG', byteLimit: '3000000000', validitySeconds: 172800, published: false, reason: 'Prepare reviewed draft before launch' });
   await page.getByRole('button', { name: 'Agent stock', exact: true }).click();
   await expect(page.getByText('Customer sales are paused.', { exact: false })).toBeVisible();
   await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex');
   await page.getByLabel('Quantity', { exact: true }).fill('5'); await page.getByLabel('Reason', { exact: true }).fill('Prepare chosen agent before launch');
-  await page.getByRole('button', { name: 'Allocate inventory', exact: true }).click();
-  await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Give stock', exact: true }).click();
+  await expect(page.getByText('5 of 5 GB · 7 days given to agent member.', { exact: false })).toBeVisible();
   expect(allocated).toEqual({ agentId, bundleId: 'flex', quantity: 5, reason: 'Prepare chosen agent before launch' });
 });
 
@@ -842,12 +849,14 @@ test('allocation rollbacks permit correction while legacy rejection and lost res
   });
   await openStaff(page); await page.getByRole('button', { name: 'Agent stock', exact: true }).click();
   await page.getByRole('combobox', { name: 'Agent', exact: true }).selectOption(agentId); await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('flex'); await page.getByLabel('Reason', { exact: true }).fill('Allocate reviewed stock to assigned site');
-  await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('The selected agent is no longer approved', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
+  await page.getByRole('button', { name: 'Give stock', exact: true }).click(); await expect(page.getByText('This agent is no longer approved. No stock was given.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':allocation')))).toEqual([]);
-  await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByText('The selected site or bundle is no longer available.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
-  await page.getByRole('button', { name: 'Allocate inventory' }).click(); await expect(page.getByRole('button', { name: 'Retry saved allocation safely' })).toBeEnabled(); await expect(page.getByLabel('Quantity')).toBeDisabled();
-  await page.getByRole('button', { name: 'Retry saved allocation safely' }).click(); await expect.poll(() => keys.length).toBe(4); await expect(page.getByRole('button', { name: 'Retry saved allocation safely' })).toBeEnabled(); await expect(page.getByLabel('Quantity')).toBeDisabled();
-  await page.getByRole('button', { name: 'Retry saved allocation safely' }).click(); await expect(page.getByText('Inventory allocation confirmed.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Give stock', exact: true }).click(); await expect(page.getByText('This bundle is no longer available. No stock was given.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Quantity')).toBeEnabled();
+  await page.getByRole('button', { name: 'Give stock', exact: true }).click(); await expect(page.getByRole('button', { name: 'Send it again' })).toBeEnabled(); await expect(page.getByLabel('Quantity')).toBeDisabled();
+  await expect(page.getByText('No answer yet: 1 of 5 GB · 7 days for agent member', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Send it again' }).click(); await expect.poll(() => keys.length).toBe(4); await expect(page.getByRole('button', { name: 'Send it again' })).toBeEnabled(); await expect(page.getByLabel('Quantity')).toBeDisabled();
+  await expect(page.getByText('No answer yet: 1 of 5 GB · 7 days for agent member', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Send it again' }).click(); await expect(page.getByText('1 of 5 GB · 7 days given to agent member.', { exact: false })).toBeVisible();
   expect(keys).toHaveLength(5); expect(new Set(keys.slice(0, 3)).size).toBe(3); expect(keys[3]).toBe(keys[2]); expect(keys[4]).toBe(keys[2]);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':allocation')))).toEqual([]);
 });
@@ -872,7 +881,7 @@ test('administrator must confirm identity verification before recovering another
   await expect(page.getByRole('button', { name: 'Save staff decision' })).toBeDisabled();
   await page.getByRole('checkbox', { name: /I verified this person/ }).check();
   await page.getByRole('button', { name: 'Save staff decision' }).click();
-  await expect(page.getByText('Authenticator recovery started.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Recovery started.', { exact: false })).toBeVisible();
   expect(payload).toEqual({ expectedVersion: 1, reason: 'Verified identity by independent process' });
 });
 
@@ -920,9 +929,10 @@ test('refund cash reservation survives a lost response and cash is returned only
  });
  await openStaff(page);await openAgentSection(page,'Refunds');await page.getByRole('button',{name:'Prepare cash return',exact:true}).click();
  await page.getByRole('checkbox',{name:'The customer is present and I am ready to return the approved amount.'}).check();await page.getByRole('button',{name:'Reserve cash for refund'}).click();
- await expect(page.getByRole('button',{name:'Retry saved refund request'})).toBeEnabled();expect(payouts).toBe(0);
+ await expect(page.getByRole('button',{name:'Send it again'})).toBeEnabled();expect(payouts).toBe(0);
  await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAgentSection(page,'Refunds');
- await page.getByRole('checkbox',{name:'I am recovering the saved request and will not return cash a second time.'}).check();await page.getByRole('button',{name:'Retry saved refund request'}).click();
+ await expect(page.getByText(`Reserve the cash for the refund of 5 GB · 7 days · $1.00 from ${site.name}`,{exact:true})).toBeVisible();
+ await page.getByRole('checkbox',{name:'I will not return the cash a second time.'}).check();await page.getByRole('button',{name:'Send it again'}).click();
  await expect(page.getByText('Cash reserved.',{exact:false})).toBeVisible();expect(new Set(prepared).size).toBe(1);expect(prepared.length).toBe(2);expect(payouts).toBe(0);
  await page.getByRole('button',{name:'Record returned cash'}).click();await expect(page.getByRole('button',{name:'Confirm cash returned'})).toBeDisabled();
  await page.getByRole('checkbox',{name:'I have returned $1.00 in cash to this customer.'}).check();await page.getByRole('button',{name:'Confirm cash returned'}).click();
@@ -940,9 +950,10 @@ test('a lost shift-close response restores the original count and key after relo
   if(path===`/api/staff/cash-shifts/${shiftId}/close`){requests.push({key:route.request().headers()['idempotency-key'],body:route.request().postDataJSON()});closed=true;if(requests.length===1)await route.abort();else await json(route,{shift:shift(),replayed:true});return true;}
   return false;
  });
- await openStaff(page);await openAgentSection(page,'Cash shifts');await page.getByRole('button',{name:'Count and close'}).click();await page.getByLabel('Counted cash').fill('1.90');await page.getByLabel('Reconciliation note').fill('Ten cents short after count');await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
- await expect(page.getByRole('button',{name:'Retry saved shift request'})).toBeEnabled();await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAgentSection(page,'Cash shifts');
- await page.getByRole('checkbox',{name:'I am retrying the saved request without changing the cash count.'}).check();await page.getByRole('button',{name:'Retry saved shift request'}).click();await expect(page.getByText('Shift closed. Your count is saved.',{exact:true})).toBeVisible();await expect(page.getByText('Difference: USD -0.10')).toBeVisible();expect(requests).toHaveLength(2);expect(requests[1]).toEqual(requests[0]);
+ await openStaff(page);await openAgentSection(page,'Cash shifts');await page.getByRole('button',{name:'Count and close'}).click();await page.getByLabel('Counted cash').fill('1.90');await page.getByRole('textbox',{name:'Note',exact:true}).fill('Ten cents short after count');await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
+ await expect(page.getByRole('button',{name:'Send it again'})).toBeEnabled();await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAgentSection(page,'Cash shifts');
+ await expect(page.getByText(`Close the shift at ${site.name} with $1.90`,{exact:true})).toBeVisible();
+ await page.getByRole('checkbox',{name:'I have not changed the cash since then.'}).check();await page.getByRole('button',{name:'Send it again'}).click();await expect(page.getByText('Shift closed. Your count is saved.',{exact:true})).toBeVisible();await expect(page.getByText('Short $0.10',{exact:true})).toBeVisible();expect(requests).toHaveLength(2);expect(requests[1]).toEqual(requests[0]);
 });
 
 
@@ -1033,7 +1044,7 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
     await route.fulfill({ contentType: 'text/html', body: '<h1>Hotspot confirmed</h1>' });
   });
   await openCustomer(page); await page.goto('/#wifi');
-  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: /location|Hotspot site/ })).toHaveCount(0);
   // Private Relay sends the router-only sign-in name to Apple's resolver, so iPhones need this setting.
   await expect(page.getByText('iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.', { exact: true })).toBeVisible();
@@ -1069,15 +1080,15 @@ test('a rejected shift close releases the old count before the agent settles a r
   for (const count of ['1.00','0.50']) {
     await page.getByRole('button',{name:'Count and close'}).click();
     await page.getByLabel('Counted cash').fill(count);
-    await page.getByLabel('Reconciliation note').fill('Counted after the refund');
+    await page.getByRole('textbox',{name:'Note',exact:true}).fill('Counted after the refund');
     await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();
     await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
     if (count === '1.00') {
       await expect(page.getByText('A cash refund is reserved', {exact:false})).toBeVisible();
-      await expect(page.getByRole('button',{name:'Retry saved shift request'})).toHaveCount(0);
+      await expect(page.getByRole('button',{name:'Send it again'})).toHaveCount(0);
     }
   }
-  await expect(page.getByText('Difference: USD 0.00')).toBeVisible();
+  await expect(page.getByText('Count matches',{exact:true})).toBeVisible();
   expect(requests.map(item=>item.counted)).toEqual([100,50]);
   expect(requests[1].key).not.toBe(requests[0].key);
 });
@@ -1132,19 +1143,25 @@ test('production staff invitations and requests can be managed from PasoFi admin
 
   await page.goto('/admin'); await page.getByRole('button', { name: 'Team', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Staff invitations and requests' })).toBeVisible();
-  await page.getByLabel('Seller email').fill('new-agent@example.test');
-  await page.getByRole('button', { name: 'Create seller invitation' }).click();
+  await page.getByLabel('Agent’s email').fill('new-agent@example.test');
+  await page.getByRole('button', { name: 'Create invitation' }).click();
   await expect(page.getByLabel('One-time invitation link')).toHaveValue(invitationUrl);
   await page.getByRole('button', { name: 'Approve staff access', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Revoke staff access' })).toBeVisible();
+  await expect(page.getByText('Approved. Ask seller@example.test to sign in once. Then finish here', { exact: false })).toBeFocused();
   await expect(page).toHaveURL(/\/admin$/);
-  // Removed access stays listed and comes back in one step.
-  await page.getByRole('button', { name: 'Revoke staff access' }).click();
-  await expect(page.getByText('Staff access removed. They can no longer sign in to PasoFi Staff.', { exact: false })).toBeVisible();
+  // One tap only asks. Removed access stays listed and comes back in one step.
+  const sent = writes.length;
+  await page.getByRole('button', { name: 'Remove staff access' }).click();
+  await expect(page.getByText('Remove seller@example.test’s access? They are signed out and cannot sell.', { exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
+  expect(writes).toHaveLength(sent);
+  await page.getByRole('button', { name: 'Remove staff access' }).click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(page.getByText('seller@example.test: access removed. They can no longer sign in here.', { exact: false })).toBeFocused();
   await expect(page.getByText('Staff access removed', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Restore staff access' }).click();
-  await expect(page.getByText('Staff access restored. They can sign in to PasoFi Staff again.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Revoke staff access' })).toBeVisible();
+  await expect(page.getByText('seller@example.test: access restored. They can sign in again.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove staff access' })).toBeVisible();
   expect(writes).toEqual([
     { action: 'invite', email: 'new-agent@example.test' },
     { action: 'review', kind: 'staff', id: agentId, revision: 1, status: 'active' },

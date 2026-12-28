@@ -316,7 +316,9 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   const sections = page.getByRole('navigation', { name: 'History sections' });
   await expect(sections.getByRole('button')).toHaveText(['Purchases', 'Usage']); await expect(sections.getByRole('button', { name: 'Usage', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+  // One unused bundle is said once, and the page keeps itself up to date.
+  await expect(page.getByTestId('usage-queued')).toHaveCount(0); await expect(page.getByRole('button', { name: /^Refresh (bundles|data balance)$/ })).toHaveCount(0);
   // Usage is only about usage; the connection has its own screen, opened from Home.
   await expect(page.getByRole('main').getByRole('button', { name: /buy|browse|redeem|connect/i })).toHaveCount(0);
   await page.locator('.mobile-header').getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
@@ -534,6 +536,8 @@ test('mobile paid invoices stay compact and download over the configured credent
   await mock(page, async (route, path, method, reply) => {
     transports.push({ method, path });
     if (path === '/api/capabilities') { await reply({ ...capabilities, invoices: true, invoiceEmail: false, invoiceSms: false }); return true; }
+    // With data left the app has no reason to look for a bundle an agent sold while it was closed.
+    if (path === '/api/usage' && !route.request().url().includes('view=activity')) { await reply(usageSnapshot('0')); return true; }
     if (path === '/api/customer/invoices') { await reply({ invoices: [invoice], hasMore: false, nextOffset: null }); return true; }
     if (path === `/api/customer/invoices/${invoiceId}/pdf`) {
       await route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': configuredBaseURL, 'Access-Control-Allow-Credentials': 'true' }, contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' }); return true;
@@ -734,8 +738,7 @@ for (const transition of ['page reload', 'workspace remount'] as const) {
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
     expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
     const stored = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), preparedRequestStorage);
-    expect(stored).toEqual({ customerId, siteId: recoverySiteId, nasId: recoveryNasId, key: state.requests[0].requestKey, expiresAt: expect.any(Number) });
-    expect(stored.expiresAt).toBeLessThanOrEqual(Date.parse(state.expiresAt));
+    expect(stored).toEqual({ customerId, siteId: recoverySiteId, nasId: recoveryNasId, key: state.requests[0].requestKey, preparedAt: expect.any(Number) });
     expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/test-only-hotspot-(user|password)/);
   });
 }
@@ -756,12 +759,12 @@ test('a finished hotspot grant clears its prepared password and request key', as
   expect(state.requests).toHaveLength(1);
 });
 
-for (const invalid of ['malformed', 'expired', 'future expiry', 'different owner', 'invalid key', 'extra credential'] as const) {
+for (const invalid of ['malformed', 'no time', 'saved by an earlier version', 'different owner', 'invalid key', 'extra credential'] as const) {
   test('mobile invalid saved hotspot preparation: ' + invalid, async ({ page, configuredBaseURL }) => {
     const state = await mockNetworkRecovery(page); state.pending = true;
-    const saved: Record<string, unknown> = { customerId, siteId: recoverySiteId, nasId: recoveryNasId, key: '44444444-4444-4444-8444-444444444444', expiresAt: Date.now() + 120_000 };
-    if (invalid === 'expired') saved.expiresAt = Date.now() - 1;
-    if (invalid === 'future expiry') saved.expiresAt = Date.now() + 300_000;
+    const saved: Record<string, unknown> = { customerId, siteId: recoverySiteId, nasId: recoveryNasId, key: '44444444-4444-4444-8444-444444444444', preparedAt: Date.now() };
+    if (invalid === 'no time') saved.preparedAt = null;
+    if (invalid === 'saved by an earlier version') { delete saved.preparedAt; saved.expiresAt = Date.now() + 120_000; }
     if (invalid === 'different owner') saved.customerId = '99999999-9999-4999-8999-999999999999';
     if (invalid === 'invalid key') saved.key = 'invalid';
     if (invalid === 'extra credential') saved.password = 'test-only-forbidden-field';
@@ -774,6 +777,15 @@ for (const invalid of ['malformed', 'expired', 'future expiry', 'different owner
     expect(state.requests).toHaveLength(0);
   });
 }
+for (const [age, preparedAt] of [['an hour ago', -3_600_000], ['on a phone whose clock was ahead', 3_600_000]] as const) test('a hotspot preparation saved ' + age + ' stays until the service says it is over', async ({ page, configuredBaseURL }) => {
+  const state = await mockNetworkRecovery(page); state.pending = true; const key = '44444444-4444-4444-8444-444444444444';
+  state.requests.push({ siteId: recoverySiteId, nasId: recoveryNasId, requestKey: key });
+  await page.addInitScript(({ key, value }) => sessionStorage.setItem(key, value), { key: preparedRequestStorage, value: JSON.stringify({ customerId, siteId: recoverySiteId, nasId: recoveryNasId, key, preparedAt: Date.now() + preparedAt }) });
+  await openWifi(page, configuredBaseURL);
+  await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
+  expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
+});
 for (const change of ['removed router', 'changed site', 'paused network'] as const) {
   test('mobile restored hotspot preparation respects a ' + change, async ({ page, configuredBaseURL }) => {
     const state = await mockNetworkRecovery(page); await openWifi(page, configuredBaseURL); await prepareRecoveryRequest(page);

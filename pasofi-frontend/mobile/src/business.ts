@@ -43,13 +43,18 @@ const storageFaults: Record<string, string> = {
 };
 /** The sentence for a storage fault, or null when something else went wrong. */
 export const storageFault = (error: unknown): string | null => error instanceof ApiError ? storageFaults[error.code] ?? null : null;
-export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.', options: { readOnly?: boolean } = {}) {
+export function messageFor(error: unknown, ownText?: string, options: { readOnly?: boolean } = {}) {
+  // The step's own sentence knows best what is safe to repeat when no answer came back.
+  if (error instanceof ApiError && error.code === 'no_connection') return ownText ?? 'No connection. Check your signal and try again.';
+  const fallback = ownText ?? 'This request could not be completed. Please try again.';
   if (!(error instanceof ApiError)) return fallback;
-  if (error.code === 'session_changed') return 'Your account changed. Close My PasoFi and reopen it before continuing.';
+  if (error.code === 'session_changed') return 'Your account changed. Close the app and open it again before continuing.';
   if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
+  // A wrong sign-in code is answered with 401 too, and signing in again would not help.
+  if (error.code === 'invalid_handoff') return 'This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
-  if (error.status === 403) return 'This action is not available for your account or assigned site. Refresh your account permissions.';
+  if (error.status === 403) return 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.';
   if (error.status === 429) return 'Too many attempts. Wait a minute before trying again.';
   const messages: Record<string, string> = {
     invalid_agent_checkout: 'This agent checkout link is invalid. Ask your agent for the complete link.',
@@ -61,7 +66,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_storage_unavailable: 'This device could not save the agent checkout safely. Enable session storage, then reopen the link.',
     agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
-    logout_pending: 'Sign-out is waiting for confirmation. Reconnect, then close My PasoFi and reopen it to finish signing out.',
+    logout_pending: 'Sign-out is waiting for confirmation. Reconnect, then close the app and open it again to finish signing out.',
     session_retry_expired: 'That unfinished account setup has expired. Try again.',
     ...storageFaults,
     native_customer_disabled: 'Account access is paused for this app. Check the service connection again.',
@@ -103,7 +108,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     bundle_unavailable: 'This bundle version is unavailable. Refresh the published catalogue before choosing another.',
     invalid_phone: 'Check the customer phone number and use the supported international format.',
     card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
-    invalid_or_used: 'The voucher is invalid, unavailable or belongs to another account. Check its characters and the original receipt.',
+    invalid_or_used: 'This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
     time_only_unavailable: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.',
     time_only_site_unavailable: 'Unlimited bundles aren’t sold at this location yet. Choose a data bundle instead.',
@@ -126,7 +131,6 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     ecocash_code_limit: 'You have used all your tries for this order. Contact PasoFi and keep your EcoCash message ready.',
     ecocash_checks_waiting: 'Three of your EcoCash payments are still being checked. Send this code when one of them is done.',
     ecocash_payments_paused: 'EcoCash payments are paused. Do not send money. Choose another payment method.',
-    invalid_handoff: 'The handoff code has expired, was already used, or could not be verified. Create a new one on the original device.',
   };
   return messages[error.code] ?? (error.status >= 500 && !options.readOnly ? 'The service is temporarily unavailable. A request may still have completed; check its status before retrying.' : fallback);
 }

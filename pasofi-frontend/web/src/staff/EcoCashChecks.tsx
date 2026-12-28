@@ -34,7 +34,7 @@ function waited(since: string, now: number) {
 }
 
 /** Codes customers sent after paying the EcoCash number. A named person compares each with the account's own history. */
-export default function EcoCashChecks({ staff, users = [] }: { staff: Staff; users?: Staff[] }) {
+export default function EcoCashChecks({ staff, users = [], bundleName = planName }: { staff: Staff; users?: Staff[]; bundleName?: (bundleId: string) => string }) {
   const [view, setView] = useState<View>('waiting'), [search, setSearch] = useState(''), [page, setPage] = useState<Page | null>(null), [payments, setPayments] = useState<Payment[]>([]);
   const [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now);
   const [choice, setChoice] = useState<{ payment: Payment; action: Action } | null>(null), [draft, setDraft] = useState<Draft | null>(null);
@@ -139,7 +139,7 @@ export default function EcoCashChecks({ staff, users = [] }: { staff: Staff; use
     </>}
   </fieldset></form>;
   const card = (payment: Payment) => <li key={payment.id} className="ecocash-check">
-    <div className="ecocash-check-main"><div><strong className="ecocash-check-code">{payment.code ?? 'No approval code'}</strong><span>{money(payment.amountMinor, payment.currency)} · {planName(payment.bundleId)}</span></div>
+    <div className="ecocash-check-main"><div><strong className="ecocash-check-code">{payment.code ?? 'No approval code'}</strong><span>{money(payment.amountMinor, payment.currency)} · {bundleName(payment.bundleId)}</span></div>
       {view !== 'waiting' && <span className={`status-pill ${payment.state === 'confirmed' ? 'status-approved' : payment.state === 'to_check' ? 'status-pending' : ''}`}>{stateNames[payment.state]}</span>}</div>
     <small>{payment.submittedAt && <>Sent {localDate(payment.submittedAt)}{payment.state === 'to_check' && ` (${waited(payment.submittedAt, now)})`} · </>}Paid to {spacedNumber(payment.number)}{payment.submission > 1 && ` · Code ${payment.submission} for this order`}</small>
     {payment.state === 'to_check' && payment.codeUsed && <p className="notice">This code has already paid for another bundle. Do not confirm it.</p>}

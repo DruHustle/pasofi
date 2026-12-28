@@ -471,6 +471,8 @@ test('cash and digital sale workflows, recovery, staff and network routes are av
     ['GET', '/api/admin/network/connections'],
     ['GET', '/api/admin/voucher-cards/batches'], ['POST', '/api/admin/voucher-cards/batches'], ['GET', `/api/admin/voucher-cards/batches/${id}/sheet`], ['POST', `/api/admin/voucher-cards/batches/${id}/void`], ['POST', '/api/staff/voucher-cards/lookup'],
     ['GET', '/api/v2/admin/voucher-cards/batches'], ['POST', `/api/v2/admin/voucher-cards/batches/${id}/void`], ['POST', '/api/v2/staff/voucher-cards/lookup'],
+    ['POST', '/api/staff/sales/search'], ['POST', '/api/v2/staff/sales/search'], ['POST', '/api/staff/invoices/search'],
+    ['POST', '/api/admin/inventory/returns'], ['POST', '/api/v2/admin/inventory/returns'], ['GET', '/api/admin/cash-day?date=2001-03-05'],
     ['GET', '/api/admin/routers'], ['GET', `/api/admin/routers/${id}`],
     ['GET', `/api/admin/routers/${id}/changes`], ['POST', `/api/admin/routers/${id}/changes`],
     ['GET', `/api/admin/routers/${id}/changes/${id}`], ['POST', `/api/admin/routers/${id}/changes/${id}/apply`],

@@ -94,7 +94,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.goto(captive + '/connect');
   await unavailable;
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Retry sign-in' })).toHaveCount(0);
   await expect(page.getByText('Sign-in unavailable')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
@@ -105,7 +105,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign up', exact: true })).toHaveCount(0);
   await expect(page.getByText(/New to PasoFi/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'View bundles' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled();
   await expect(page.getByText('You appear to be offline.', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(authorize);
@@ -129,7 +129,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   completed = false;
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(captive + '/connect');
-  await page.getByRole('region', { name: 'Have a voucher?' }).getByRole('button', { name: 'Redeem voucher' }).click();
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher' }).click();
   await expect(page).toHaveURL(captive + '/connect#voucher');
   await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
   // The voucher form comes first; signing in is optional and stays beside it.
@@ -294,7 +294,7 @@ for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }
   expect(calls.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
   expect(calls.router).toEqual(['POST']);
 
-  // Used once: opening My WiFi again waits for a tap.
+  // Used once: opening Connect to Wi-Fi again waits for a tap.
   await page.goto(captive + '/#wifi');
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.includes('pendingReconnect')))).toEqual([]);
@@ -338,7 +338,7 @@ test('a guest with nothing left finds one way in behind the router page’s butt
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-test('a sign-in that is refused after the router page’s button leads back to My WiFi, and the next one connects the phone', async ({ page }) => {
+test('a sign-in that is refused after the router page’s button leads back to Connect to Wi-Fi, and the next one connects the phone', async ({ page }) => {
   const calls = await afterFreeTime(page, { left: '5000000000' });
   await page.goto(routerLink);
   await entry(page).click();
@@ -348,7 +348,7 @@ test('a sign-in that is refused after the router page’s button leads back to M
     await page.goto(captive + '/onesa-callback.html?' + refusal + '&state=' + state);
     await page.getByRole('link', { name: 'Return to PasoFi Wi-Fi', exact: true }).click();
     await expect(page).toHaveURL(captive + '/#wifi');
-    await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
     await expect(entry(page)).toBeInViewport({ ratio: 1 });
   }
   await entry(page).click();
@@ -394,7 +394,7 @@ test('a voucher added after the free minutes connects the phone, without offerin
   await page.getByRole('textbox', { name: 'Voucher code' }).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await expect(page.getByText('Sign up if you are new', { exact: false })).toHaveCount(0);
   await expect(entry(page)).toHaveCount(0);
   release();
@@ -490,7 +490,7 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   expect(await fits(page)).toBe(true);
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(captive + '/connect#wifi');
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await page.evaluate(() => { location.hash = '#usage'; });
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');

@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { type Site, type Staff, finishMutation, localDate, messageFor, mutationIntent } from '../business';
+import { planName } from '../planName';
 import { verifyStaff } from './staff-session';
+import './network-reviews.css';
 
-type Review = { id: string; customerId: string; siteId: string; nasId: string; state: string; version: string; uploadHigh: string; downloadHigh: string; chargedBytes: string; reservedBytes: string | null; absentVerifiedAt: string | null; credentialFencedAt: string | null; reason: string; accountingAnomaly: boolean };
+type Review = { id: string; customerId: string; siteId: string; nasId: string; state: string; version: string; uploadHigh: string; downloadHigh: string; chargedBytes: string; reservedBytes: string | null; absentVerifiedAt: string | null; credentialFencedAt: string | null; reason: string; accountingAnomaly: boolean;
+  /** What the customer bought. An older service sends none of these. */
+  bundleId?: string | null; purchasedAt?: string | null; invoiceNumber?: string | null; cardSerial?: string | null };
 type Resolution = { expectedVersion: string; finalUpload: string; finalDownload: string; reason: string; evidenceReference: string };
 const reasons: Record<string, string> = { usage_requires_reconciliation: 'the final usage was never confirmed' };
 // The server answers these after its replay check, so nothing was closed.
@@ -20,15 +24,25 @@ function megabytes(bytes: string) {
   const value = BigInt(bytes), whole = value / 1_000_000n, tenth = value % 1_000_000n / 100_000n;
   return `${new Intl.NumberFormat().format(whole)}.${tenth} MB`;
 }
+/** The use in one short amount, such as "786 MB" or "1.2 GB". */
+function used(bytes: bigint) {
+  const tenths = bytes / 100_000_000n;
+  return bytes >= 1_000_000_000n ? `${new Intl.NumberFormat().format(tenths / 10n)}${tenths % 10n ? `.${tenths % 10n}` : ''} GB` : bytes > 0n && bytes < 1_000_000n ? 'less than 1 MB' : `${bytes / 1_000_000n} MB`;
+}
+const shortTime = (value: string) => new Date(value).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const both = (bytes: string) => `${megabytes(bytes)} (${bytes} bytes)`;
-export default function NetworkReviews({ staff, sites = [] }: { staff: Staff; sites?: Site[] }) {
+export default function NetworkReviews({ staff, sites = [], bundleName = planName }: { staff: Staff; sites?: Site[]; bundleName?: (bundleId: string) => string }) {
   const [reviews, setReviews] = useState<Review[]>([]), [offset, setOffset] = useState<number | null>(null), [selected, setSelected] = useState<Review | null>(null);
   const [upload, setUpload] = useState(''), [download, setDownload] = useState(''), [reason, setReason] = useState(''), [evidence, setEvidence] = useState(''), [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (selected) heading.current?.focus(); }, [selected?.id]);
   const verify = () => verifyStaff(staff), owner = `staff:${staff.staffId}`;
-  const siteName = (id: string) => sites.find(site => site.id === id)?.name ?? `Site ${id}`;
+  const siteName = (id: string) => sites.find(site => site.id === id)?.name ?? 'Unknown site';
+  /** Tells the customer apart by what they can show: the printed card or the invoice of their bundle. */
+  const purchase = (review: Review) => !review.bundleId ? '' : [bundleName(review.bundleId), review.purchasedAt ? `bought ${shortTime(review.purchasedAt)}` : '',
+    review.cardSerial ? `card ${review.cardSerial}` : review.invoiceNumber ? `invoice ${review.invoiceNumber}` : ''].filter(Boolean).join(', ');
+  const references = (review: Review) => <>{review.cardSerial && review.invoiceNumber ? `Invoice ${review.invoiceNumber}. ` : ''}Session {review.id}, record version {review.version}.</>;
   async function reload(more = false) {
     await verify();
     const result = await api<{ reviews: Review[]; hasMore: boolean; nextOffset: number | null }>(`/api/admin/network/reviews${more && offset !== null ? `?offset=${offset}` : ''}`);
@@ -81,13 +95,15 @@ export default function NetworkReviews({ staff, sites = [] }: { staff: Staff; si
   }
   return <section className="workspace-card"><div className="workspace-section-head"><div><h3>Wi-Fi sessions to review</h3><p>These customers can’t start a new connection until you confirm how much data their last one used. Use the router’s final counters, never an estimate.</p></div><button className="secondary" disabled={busy} onClick={() => load()}>Refresh network reviews</button></div>
     {message && !selected && <p className="feedback" role="status">{message}</p>}
-    {!loaded ? !message && <p role="status">Loading sessions…</p> : reviews.length === 0 ? <p>No sessions need a review.</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Site</th><th>Recorded usage</th><th>Router check</th><th>Review</th></tr></thead><tbody>{reviews.map(review => <tr key={review.id}>
-      <td data-label="Site"><strong>{siteName(review.siteId)}</strong><small>Session {review.id}</small></td>
+    {!loaded ? !message && <p role="status">Loading sessions…</p> : reviews.length === 0 ? <p>No sessions need a review.</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>{reviews.some(review => review.bundleId) ? 'Customer' : 'Site'}</th><th>Recorded usage</th><th>Router check</th><th>Review</th></tr></thead><tbody>{reviews.map(review => <tr key={review.id}>
+      <td data-label={purchase(review) ? 'Customer' : 'Site'}><strong>{purchase(review) || siteName(review.siteId)}</strong>{purchase(review) && <small>{siteName(review.siteId)}</small>}<details className="session-details"><summary>Session details</summary><small>{references(review)}</small></details></td>
       <td data-label="Recorded usage">Upload {both(review.uploadHigh)}<small>Download {both(review.downloadHigh)}</small><small>{review.reservedBytes === null ? 'Unlimited bundle' : `Held for this session: ${both(review.reservedBytes)}`}</small></td>
       <td data-label="Router check">{review.absentVerifiedAt ? `Off the router since ${localDate(review.absentVerifiedAt)}` : 'Not confirmed off the router yet'}<small>{review.credentialFencedAt ? 'Old sign-in blocked' : 'Old sign-in not blocked yet'}</small></td>
       <td data-label="Review"><button className="secondary" disabled={busy} onClick={() => select(review)}>Review final accounting</button></td></tr>)}</tbody></table></div>}
     {offset !== null && <button className="secondary" disabled={busy} onClick={() => load(true)}>Load more network reviews</button>}
-    {selected && <form className="form-grid" onSubmit={resolve}><h4 ref={heading} tabIndex={-1}>Confirm final usage at {siteName(selected.siteId)}</h4><p>Why it’s here: {reasons[selected.reason] ?? selected.reason.replace(/_/g, ' ')}. Session {selected.id}, record version {selected.version}.</p>
+    {selected && <form className="form-grid network-review-form" onSubmit={resolve}><h4 ref={heading} tabIndex={-1}>Confirm final usage at {siteName(selected.siteId)}</h4>
+      <p>This customer cannot connect. Last recorded use: {used(BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh))}.{purchase(selected) && <small>{purchase(selected)}</small>}</p>
+      <details className="session-details"><summary>Session details</summary><p>Why it’s here: {reasons[selected.reason] ?? selected.reason.replace(/_/g, ' ')}. {references(selected)}</p></details>
       <p>Router counters: bytes-in and Acct-Input are the customer's upload. bytes-out and Acct-Output are their download.</p>
       {selected.reservedBytes !== null && BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh) > BigInt(selected.reservedBytes) &&
         <p className="notice">The router reported more than was held for this session. Check both final counters against separate evidence. The maximum customer charge is {both(selected.reservedBytes)}.</p>}

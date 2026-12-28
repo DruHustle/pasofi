@@ -24,7 +24,7 @@ async function mock(page: Page, handle: (route: Route, path: string) => Promise<
   });
 }
 async function open(page: Page) { await page.goto('/'); await page.goto('/#usage'); await expect(page.getByTestId('live-usage')).toBeVisible(); }
-async function openWifi(page: Page) { await page.goto('/'); await page.goto('/#wifi'); await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible(); }
+async function openWifi(page: Page) { await page.goto('/'); await page.goto('/#wifi'); await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible(); }
 
 test('hotspot preparation respects exhausted data and explains server-side eligibility changes', async ({ page }) => {
   let used = '5000000000', attempts = 0;
@@ -301,8 +301,7 @@ for (const transition of ['page reload', 'workspace remount'] as const) {
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
     expect(state.requests).toHaveLength(2); expect(state.requests[1]).toEqual(state.requests[0]);
     const stored = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), preparedRequestStorage);
-    expect(stored).toEqual({ customerId, siteId, nasId: secondNasId, key: state.requests[0].requestKey, expiresAt: expect.any(Number) });
-    expect(stored.expiresAt).toBeLessThanOrEqual(Date.parse(state.expiresAt));
+    expect(stored).toEqual({ customerId, siteId, nasId: secondNasId, key: state.requests[0].requestKey, preparedAt: expect.any(Number) });
     expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/test-only-hotspot-(user|password)/);
   });
 }
@@ -323,12 +322,10 @@ test('a finished hotspot grant clears its prepared password and request key', as
   expect(state.requests).toHaveLength(1);
 });
 
-for (const invalid of ['malformed', 'expired', 'future expiry', 'different owner', 'invalid key', 'extra credential'] as const) {
+for (const invalid of ['malformed', 'different owner', 'invalid key', 'extra credential'] as const) {
   test('invalid saved hotspot preparation: ' + invalid, async ({ page }) => {
     const state = await mockNetworkRecovery(page); state.pending = true;
-    const saved: Record<string, unknown> = { customerId, siteId: siteId, nasId: secondNasId, key: '44444444-4444-4444-8444-444444444444', expiresAt: Date.now() + 120_000 };
-    if (invalid === 'expired') saved.expiresAt = Date.now() - 1;
-    if (invalid === 'future expiry') saved.expiresAt = Date.now() + 300_000;
+    const saved: Record<string, unknown> = { customerId, siteId: siteId, nasId: secondNasId, key: '44444444-4444-4444-8444-444444444444' };
     if (invalid === 'different owner') saved.customerId = '99999999-9999-4999-8999-999999999999';
     if (invalid === 'invalid key') saved.key = 'invalid';
     if (invalid === 'extra credential') saved.password = 'test-only-forbidden-field';
@@ -341,6 +338,73 @@ for (const invalid of ['malformed', 'expired', 'future expiry', 'different owner
     expect(state.requests).toHaveLength(0);
   });
 }
+// The phone's clock can be wrong by minutes. Only the server knows whether a saved request has run out.
+for (const saved of ['by this version', 'by this version, an hour ago', 'by an earlier version', 'by an earlier version, looking expired', 'by an earlier version, looking far ahead'] as const) {
+  test('a hotspot preparation saved ' + saved + ' still continues its own connection', async ({ page }) => {
+    const state = await mockNetworkRecovery(page), key = '44444444-4444-4444-8444-444444444444'; state.pending = true;
+    const end = saved.endsWith('expired') ? { expiresAt: Date.now() - 300_000 } : saved.endsWith('ahead') ? { expiresAt: Date.now() + 300_000 } : saved.endsWith('ago') ? { preparedAt: Date.now() - 3_600_000 } : saved.endsWith('version') && saved.includes('earlier') ? {} : { preparedAt: Date.now() };
+    await page.addInitScript(({ name, value }) => sessionStorage.setItem(name, value), { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, ...end }) });
+    await openWifi(page);
+    await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
+    await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
+    expect(state.requests).toEqual([{ siteId, nasId: secondNasId, requestKey: key }]);
+  });
+}
+
+test('a hotspot preparation that ran out before a reload is replaced in the same tap', async ({ page }) => {
+  const state = await mockNetworkRecovery(page), key = '44444444-4444-4444-8444-444444444444', keys: string[] = [];
+  await page.route('**/api/network/credentials', async route => {
+    const input = route.request().postDataJSON() as RecoveryRequest; keys.push(input.requestKey);
+    if (input.requestKey === key) return json(route, { error: 'credential_expired' }, 409);
+    return route.fallback();
+  });
+  await page.addInitScript(({ name, value }) => { if (!sessionStorage.getItem(name)) sessionStorage.setItem(name, value); }, { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, preparedAt: Date.now() }) });
+  await openWifi(page);
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
+  await expect(page.getByText('Your prepared hotspot sign-in expired.', { exact: false })).toHaveCount(0);
+  expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(key); expect(state.requests).toHaveLength(1);
+});
+
+for (const [when, minutesAgo, hint, chosen] of [['a moment ago', 0, null, secondNasId], ['days ago', 4320, null, ''], ['a moment ago, before the phone joined another hotspot', 1, nasId, nasId], ['days ago, before the phone joined another hotspot', 4320, nasId, nasId]] as const) test(`a hotspot sign-in prepared ${when} ${chosen === secondNasId ? 'keeps' : 'no longer chooses'} its hotspot`, async ({ page }) => {
+  const state = await mockNetworkRecovery(page), key = '44444444-4444-4444-8444-444444444444', preparedAt = Date.now() - minutesAgo * 60_000;
+  await page.addInitScript(({ name, value, hint }) => { sessionStorage.setItem(name, value); if (hint) localStorage.setItem('pasofi.hotspotHint.v1', hint); }, { name: preparedRequestStorage, value: JSON.stringify({ customerId, siteId, nasId: secondNasId, key, preparedAt }), hint: hint && JSON.stringify({ nas: hint, at: Date.now() - 1_000 }) });
+  await openWifi(page);
+  const choice = page.getByRole('combobox', { name: 'Where are you?' }), connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await expect(choice).toBeEnabled(); await expect(choice).toHaveValue(chosen);
+  if (!chosen) { await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first, then choose the same place below.', { exact: true })).toBeVisible(); await expect(connect).toBeDisabled(); return; }
+  await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
+  expect(state.requests.map(request => request.nasId)).toEqual([chosen]);
+});
+
+test('details that are over take their sentence with them', async ({ page }) => {
+  await page.addInitScript(() => { HTMLFormElement.prototype.requestSubmit = () => {}; });
+  await page.clock.install(); const state = await mockNetworkRecovery(page);
+  state.points.splice(0, 2, accessPoint(secondNasId, 'Router B', 'login.pasofi.mobile.onesa.eu')); await openWifi(page);
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  // The router's page never opens, for example because the phone has left its Wi-Fi.
+  const sentence = page.getByText(/^(Signing you in to PasoFi Wi-Fi…|Your Wi-Fi is ready for this phone\..*)$/);
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password'); await expect(sentence).toBeVisible();
+  await page.clock.runFor(125_000);
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+  await expect(sentence).toHaveCount(0); await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+});
+
+for (const minutes of [5, -5]) test(`hotspot details stay for their two minutes on a phone whose clock is five minutes ${minutes > 0 ? 'fast' : 'slow'}`, async ({ page }) => {
+  await page.clock.install({ time: Date.now() + minutes * 60_000 });
+  const state = await mockNetworkRecovery(page); await openWifi(page); await prepareRecoveryRequest(page);
+  const password = page.getByLabel('Hotspot password', { exact: true });
+  await expect(page.getByText('These details work for up to two minutes.', { exact: true })).toBeVisible();
+  await page.clock.runFor(100_000);
+  await expect(password).toHaveValue('test-only-hotspot-password');
+  await page.clock.runFor(25_000);
+  await expect(password).toHaveCount(0);
+  expect(await page.evaluate(key => sessionStorage.getItem(key), preparedRequestStorage)).toBeNull();
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect(password).toHaveValue('test-only-hotspot-password');
+  expect(state.requests).toHaveLength(2); expect(state.requests[1].requestKey).not.toBe(state.requests[0].requestKey);
+});
+
 for (const change of ['removed router', 'changed site', 'paused network'] as const) {
   test('restored hotspot preparation respects a ' + change, async ({ page }) => {
     const state = await mockNetworkRecovery(page); await openWifi(page); await prepareRecoveryRequest(page);
@@ -398,9 +462,11 @@ test('queued data keeps the full percentage inside the ring and Usage offers not
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
   await expect(page.locator('.customer-bundles-panel')).toBeVisible();
+  // One bundle that has not started is told once, not again as "In use now 0" and "Not started yet".
+  await expect(page.locator('.usage-allowances')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toBeVisible();
-  // Usage is only about usage. Everything else on it is the History switch and its refresh buttons.
-  await expect(page.locator('.customer-workspace').getByRole('button')).toHaveText(['Purchases', 'Usage', 'Refresh data balance', 'Refresh bundles', 'Refresh history']);
+  // Usage is only about usage. The balance and the bundles update by themselves, so they have no buttons.
+  await expect(page.locator('.customer-workspace').getByRole('button')).toHaveText(['Purchases', 'Usage', 'Refresh history']);
   await expect(page.locator('.customer-workspace').getByText(/connection|hotspot|voucher|buy/i).filter({ visible: true })).toHaveCount(0);
 
   for (const [width, height, textScale] of [[414, 896, 100], [414, 896, 200], [375, 568, 200], [360, 640, 100], [320, 568, 200], [1280, 800, 100]]) {
@@ -432,7 +498,7 @@ test('queued data keeps the full percentage inside the ring and Usage offers not
   expect(prepares).toBe(0);
 });
 
-test('an unconfirmed balance is never called confirmed and My WiFi explains why connecting waits', async ({ page }) => {
+test('an unconfirmed balance is never called confirmed and Connect to Wi-Fi explains why connecting waits', async ({ page }) => {
   let available = false, prepares = 0;
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { demo: true, networkAccess: true }); return true; }
@@ -456,7 +522,7 @@ test('an unconfirmed balance is never called confirmed and My WiFi explains why 
   expect(prepares).toBe(0);
 });
 
-test('My WiFi without a usable bundle leads to bundles instead of a disabled dead end', async ({ page }) => {
+test('Connect to Wi-Fi without a usable bundle leads to bundles instead of a disabled dead end', async ({ page }) => {
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { demo: true, networkAccess: true }); return true; }
     if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
@@ -464,7 +530,7 @@ test('My WiFi without a usable bundle leads to bundles instead of a disabled dea
     return false;
   });
   await open(page);
-  // Usage only shows that the data is used up; the way forward is on My WiFi and Bundles.
+  // Usage only shows that the data is used up; the way forward is on Connect to Wi-Fi and Bundles.
   await expect(page.getByTestId('usage-remaining')).toHaveText('0.000 GB');
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toHaveCount(0);
   await page.goto('/#wifi');
@@ -474,7 +540,7 @@ test('My WiFi without a usable bundle leads to bundles instead of a disabled dea
   await expect(page).toHaveURL(/#bundles$/);
 });
 
-for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who redeems a voucher lands on My WiFi, ready to connect`, async ({ page }) => {
+for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who redeems a voucher lands on Connect to Wi-Fi, ready to connect`, async ({ page }) => {
   let redeemed = false;
   const starts: unknown[] = [];
   await mock(page, async (route, path) => {
@@ -504,14 +570,14 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who red
   }
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
-  await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   await expect(reminder).toHaveCount(0);
   // Past usage belongs to an account, so a guest sees only the balance and the bundles.
   await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(guest ? 0 : 1);
 });
 
 test('an ordinary disconnect does not send the customer to an agent; a connection under review does', async ({ page }) => {
-  let anomaly = false;
+  let anomaly = false, reference: Record<string, unknown> | undefined;
   await mock(page, async (route, path) => {
     if (path === '/api/capabilities') { await json(route, { demo: true, vouchers: true, networkAccess: true }); return true; }
     if (path === '/api/network/sites') { await json(route, { accessPoints: [accessPoint()] }); return true; }
@@ -519,7 +585,7 @@ test('an ordinary disconnect does not send the customer to an agent; a connectio
       const snapshot = usageSnapshot('1000000000');
       snapshot.connectivity = 'uncertain';
       snapshot.session = { grantId: entitlementId, entitlementId, siteId, nasId, state: 'uncertain', connected: false, issuedAt: new Date().toISOString(), deadline: future(), lastAccountingAt: snapshot.asOf, reservedBytes: '1000000000', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: !anomaly, accountingAnomaly: anomaly, accountingStale: false };
-      await json(route, snapshot); return true;
+      await json(route, { ...snapshot, hold: { ...snapshot.hold, ...(reference && { reference }) } }); return true;
     }
     return false;
   });
@@ -527,8 +593,18 @@ test('an ordinary disconnect does not send the customer to an agent; a connectio
   const review = page.getByText('A previous connection needs review', { exact: false });
   await expect(page.locator('.connection-state')).toHaveText('Disconnecting…');
   await expect(review).toHaveCount(0);
-  anomaly = true; await page.getByRole('button', { name: 'Check connection', exact: true }).click();
-  await expect(review).toBeVisible();
+  // A service that does not name the purchase yet: the notice stays as it is.
+  const check = page.getByRole('button', { name: 'Check connection', exact: true });
+  anomaly = true; await check.click();
+  await expect(review).toBeVisible(); await expect(review).not.toContainText('Tell them');
+  // Otherwise the customer reads out what administrators see in their review list.
+  const bought = { bundleId: 'flex', purchasedAt: '2026-12-28T10:00:00.000Z', invoiceNumber: null, cardSerial: null };
+  reference = { ...bought, invoiceNumber: 'PFI-20261228-0007', cardSerial: '2026-A-001' }; await check.click();
+  await expect(review).toContainText('Tell them: invoice PFI-20261228-0007.');
+  reference = { ...bought, cardSerial: '2026-A-001' }; await check.click();
+  await expect(review).toContainText('Tell them: card 2026-A-001.');
+  reference = bought; await check.click();
+  await expect(review).toContainText(/Tell them: the bundle from .*2026/);
 });
 
 test('the usage history is read again when the first data of a connection is counted', async ({ page }) => {
@@ -552,4 +628,81 @@ test('the usage history is read again when the first data of a connection is cou
   counted = true;
   await expect(page.getByText('Garden hotspot', { exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.getByText('No usage yet.', { exact: true })).toHaveCount(0);
+});
+
+test('a bundle added on another device appears on Usage by itself, and earlier pages stay open', async ({ page }) => {
+  const bundle = (index: number) => ({ id: `eeeeeeee-eeee-4eee-8eee-${String(index).padStart(12, '0')}`, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: future() });
+  const state = { owned: [bundle(1), bundle(2)], fails: false, reads: [] as string[] };
+  await page.clock.install();
+  await mock(page, async (route, path) => {
+    if (path === '/api/usage') { const snapshot = usageSnapshot('0', { allowanceBytes: `${state.owned.length * 5}000000000`, queuedBytes: `${state.owned.length * 5}000000000` }); snapshot.queued.bundleCount = snapshot.totals.bundleCount = state.owned.length; await json(route, snapshot); return true; }
+    if (path === '/api/access') {
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset') ?? 0); state.reads.push(String(offset));
+      if (state.fails) { await json(route, { error: 'service_unavailable' }, 503); return true; }
+      const more = offset + 1 < state.owned.length;
+      await json(route, { customerId, entitlements: state.owned.slice(offset, offset + 1), hasMore: more, nextOffset: more ? offset + 1 : null }); return true;
+    }
+    return false;
+  });
+  await open(page);
+  const rows = page.locator('[data-entitlement-id]'), refresh = page.getByRole('button', { name: 'Refresh bundles', exact: true });
+  await page.getByRole('button', { name: 'Show more bundles', exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  const settled = state.reads.length;
+  await page.clock.runFor(10_000);
+  expect(state.reads).toHaveLength(settled);
+  // Bought on another phone. The newest one comes first.
+  state.owned.unshift(bundle(3)); await page.clock.runFor(5_000);
+  await expect(page.getByTestId('usage-remaining')).toHaveText('15.000 GB');
+  await expect(rows).toHaveCount(3);
+  expect(await rows.evaluateAll(items => items.map(item => (item as HTMLElement).dataset.entitlementId))).toEqual(state.owned.map(item => item.id));
+  await expect(refresh).toHaveCount(0); await expect(page.getByRole('button', { name: 'Show more bundles', exact: true })).toHaveCount(0);
+  // Only when that reading fails is there something to tap.
+  state.fails = true; state.owned.unshift(bundle(4)); await page.clock.runFor(5_000);
+  await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
+  state.fails = false; await refresh.click();
+  await expect(rows).toHaveCount(4); await expect(refresh).toHaveCount(0);
+});
+
+for (const start of ['History', 'Usage'] as const) test(`a bundle added while ${start} was open and the balance was not read is still listed on Usage`, async ({ page }) => {
+  const bundle = (index: number) => ({ ...entitlement(), id: `eeeeeeee-eeee-4eee-8eee-${String(index).padStart(12, '0')}`, activated_at: null });
+  const state = { owned: [bundle(1)], down: start === 'Usage', reads: 0 };
+  await page.clock.install();
+  await mock(page, async (route, path) => {
+    if (path === '/api/usage') {
+      if (state.down) { await json(route, { error: 'usage_unavailable' }, 503); return true; }
+      const snapshot = usageSnapshot('0', { allowanceBytes: `${state.owned.length * 5}000000000`, queuedBytes: `${state.owned.length * 5}000000000` }); snapshot.queued.bundleCount = snapshot.totals.bundleCount = state.owned.length;
+      snapshot.entitlementUpdates = []; await json(route, snapshot); return true;
+    }
+    if (path === '/api/access') { state.reads++; await json(route, { customerId, entitlements: state.owned, hasMore: false, nextOffset: null }); return true; }
+    return false;
+  });
+  await page.goto('/'); await page.goto(`/#${start.toLowerCase()}`);
+  const rows = page.locator('[data-entitlement-id]'); await expect.poll(() => state.reads).toBeGreaterThan(0);
+  if (start === 'Usage') await expect(rows).toHaveCount(1);
+  const before = state.reads;
+  state.owned.unshift(bundle(2)); state.down = false;
+  if (start === 'History') await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
+  else await page.clock.runFor(35_000);
+  await expect(page.getByTestId('usage-remaining')).toHaveText('10.000 GB');
+  await expect(rows).toHaveCount(2);
+  // Read once, not with every balance.
+  await page.clock.runFor(20_000); expect(state.reads).toBe(before + 1);
+});
+
+test('Usage offers to refresh the balance only after an update has failed', async ({ page }) => {
+  let fails = false; await page.clock.install();
+  await mock(page, async (route, path) => {
+    if (path === '/api/usage') { await json(route, fails ? { error: 'usage_unavailable' } : usageSnapshot('0'), fails ? 503 : 200); return true; }
+    return false;
+  });
+  await open(page);
+  const refresh = page.getByRole('button', { name: 'Refresh data balance', exact: true });
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(refresh).toHaveCount(0);
+  // Coming back to the page checks the balance again without calling that a failure.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(refresh).toHaveCount(0);
+  fails = true; await page.clock.runFor(5_000);
+  await expect(refresh).toBeEnabled();
+  fails = false; await refresh.click();
+  await expect(refresh).toHaveCount(0); await expect(page.getByText('Updates automatically every 5 seconds', { exact: true })).toBeVisible();
 });

@@ -13,8 +13,8 @@ export default function AgentOnboarding({ demo }: { demo: boolean }) {
     <ol>
       <li>{demo ? 'Share this application link with each agent. They choose their own password and set up an authenticator.' :
         'Send staff to PasoFi Admin to request access. After approval, ask them to sign in and verify their authenticator.'}</li>
-      <li>Refresh staff records, review the person, choose the Agent role, assign their sites and save your approval.</li>
-      <li>Allocate published bundle stock under Inventory. The agent signs in again to see their approved access.</li>
+      <li>Refresh staff records, review the person, choose the Agent role and save your approval.</li>
+      <li>Give the agent vouchers to sell under Agent stock. The agent signs in again to see their approved access.</li>
     </ol>
     <label className="form-grid">Agent application link<input readOnly type="url" value={applicationUrl} onFocus={event => event.currentTarget.select()} /></label>
     <button className="secondary" onClick={copyLink}>Copy agent application link</button>

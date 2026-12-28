@@ -84,12 +84,12 @@ for (const failure of ['not set up', 'unreachable'] as const) test(`the welcome 
   // Guest paths stay, and nothing else asks for account details.
   const actions = page.getByRole('region', { name: 'Quick actions' });
   await expect(actions.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled();
-  await expect(actions.getByRole('button', { name: 'View bundles', exact: true })).toBeVisible();
+  await expect(actions.getByRole('button')).toHaveText(['Connect to Wi-Fi', 'Redeem voucher']);
   await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
 });
 
-for (const [screen, title] of [['account', 'Your account'], ['history', 'Your activity'], ['wifi', 'My WiFi']]) test(`the ${screen} screen has no dead sign-in box on the hotspot, and vouchers stay one tap away`, async ({ page }) => {
+for (const [screen, title] of [['account', 'Your account'], ['history', 'History'], ['wifi', 'Connect to Wi-Fi']]) test(`the ${screen} screen has no dead sign-in box on the hotspot, and vouchers stay one tap away`, async ({ page }) => {
   await portal(page);
   const answered = availabilityAnswered(page);
   await page.goto(origin + '/connect#' + screen);
@@ -176,4 +176,43 @@ test('card checkout on the hotspot explains it needs internet and creates no ord
   await expect(page.getByText('Card payment needs internet access. Pay during your free welcome time, switch to mobile data, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')))).toEqual([]);
+});
+
+test('Back from paying at the hotspot returns to the bundles, and from a voucher to the first page', async ({ page }) => {
+  await portal(page, { handle: (route, path) => path === '/api/capabilities' ? json(route, { ...capabilities, receiptPairing: true, agentCashPairing: true, staffSales: true }) : undefined });
+  await page.goto(origin + '/connect#bundles');
+  for (const screen of ['Cash with an agent', 'Online payment']) {
+    await page.getByRole('button', { name: /^Buy 5 GB for 7 days/ }).click();
+    await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: screen, exact: true }).click();
+    const back = page.getByRole('button', { name: 'Back to bundles', exact: true });
+    await expect(back).toHaveText('Bundles');
+    await back.click();
+    await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
+  }
+  await page.goto(origin + '/connect');
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
+});
+
+test('the hotspot says how to bring a bundle that was bought elsewhere without an account', async ({ page }) => {
+  await portal(page, { handle: (route, path) => path === '/api/onesa/availability' ? json(route, { origin: null, hotspotOrigin: origin, signup: true }) : undefined });
+  await page.goto(origin + '/connect#wifi');
+  const box = page.locator('.pf-onesa-sign-in');
+  await expect(box.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled();
+  await expect(box.getByText('Bought on the website or in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await page.goto(origin + '/#account');
+  await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+  await expect(page.getByText('Bought on the website or in the app', { exact: false })).toHaveCount(0);
+});
+
+test('the iPhone Wi-Fi window gives one way back to a bundle bought in Safari', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' }), page = await context.newPage();
+  await portal(page, { handle: (route, path) => path === '/api/onesa/availability' ? json(route, { origin: null, hotspotOrigin: origin, signup: true }) : undefined });
+  await page.goto(origin + '/connect#wifi');
+  await expect(page.getByRole('button', { name: 'Copy link for Safari', exact: true })).toBeVisible();
+  await expect(page.locator('.pf-onesa-sign-in').getByText('Bought in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Bought on the website', { exact: false })).toHaveCount(0);
+  await context.close();
 });

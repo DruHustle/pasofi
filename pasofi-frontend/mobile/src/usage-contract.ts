@@ -11,7 +11,9 @@ export type UsageSnapshot = {
     allowanceType?: 'metered' | 'time_only'; reservedBytes: string | null; chargedBytes: string; reservationOutstandingBytes: string | null;
     disconnectRequested: boolean; accountingAnomaly: boolean; accountingStale: boolean; connected: boolean;
   };
-  hold: { active: boolean; reason: string | null; since: string | null };
+  hold: { active: boolean; reason: string | null; since: string | null;
+    /** The purchase under review, as administrators see it. Older services leave it out. */
+    reference?: { bundleId: string; purchasedAt: string; invoiceNumber: string | null; cardSerial: string | null } };
   connectivity: 'none' | 'pending' | 'recent_accounting' | 'stale' | 'uncertain' | 'held';
   accounting: { expectedIntervalSeconds: number; staleAfterSeconds: number; pollAfterSeconds: number };
   entitlementUpdates: { allowance_type?: 'metered' | 'time_only'; id: string; consumed_bytes: string; activated_at: string | null; revoked_at: string | null; start_by: string; expires_at: string | null }[];

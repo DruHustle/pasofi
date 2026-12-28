@@ -296,7 +296,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
 
   await mainNavigation(page).getByRole('button', { name: 'History', exact: true }).click();
   await expect(page).toHaveURL(/#history$/);
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
 
   await button.click();
   await expect(menu.getByText(state.email, { exact: true })).toBeVisible();

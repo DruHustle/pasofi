@@ -145,7 +145,7 @@ test('shared duration filters keep fixed offers exact and planned unlimited offe
   expect(state.mutations).toEqual([]); expect(weeklyOnly.mutations).toEqual([]);
 });
 
-test('signed-out My WiFi says "New to PasoFi" once and offers bundles, and Usage only offers sign-in', async ({ page }) => {
+test('signed-out Connect to Wi-Fi says "New to PasoFi" once and offers bundles, and Usage only offers sign-in', async ({ page }) => {
   await fixture(page, { guest: true });
   // Sign-in is available, so its "New to PasoFi" hint is shown.
   await page.route('**/api/onesa/availability', route => json(route, { origin: new URL(route.request().url()).origin }));
@@ -155,7 +155,7 @@ test('signed-out My WiFi says "New to PasoFi" once and offers bundles, and Usage
   await expect(page.getByText(/New to PasoFi/)).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toHaveCount(0);
   await page.goto('/#wifi');
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await expect(page.getByText(/New to PasoFi/)).toHaveCount(1);
   await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);
@@ -272,7 +272,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
   await page.goto('/#usage');
-  await expect(page.getByTestId('usage-queued')).toHaveText('5.000 GB');
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   expect(state.sessionCreates).toBe(1); expect(state.redemptions).toBe(1);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
@@ -331,12 +331,12 @@ test('cash reference keeps the selected terms through a lost response, reload an
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);
 });
 
-test('confirmed voucher redemption survives a failed bundle read and a read-only retry', async ({ page }) => {
+for (const fault of ['one failed bundle read', 'a lasting fault and a read-only retry'] as const) test(`confirmed voucher redemption survives ${fault}`, async ({ page }) => {
   const state = await fixture(page, { guest: true });
-  let failNextRead = true;
+  let failing = true;
   await page.route('**/api/access', async route => {
-    if (state.redemptions && failNextRead) {
-      failNextRead = false;
+    if (state.redemptions && failing) {
+      failing = fault !== 'one failed bundle read';
       return json(route, { error: 'service_unavailable' }, 503);
     }
     return route.fallback();
@@ -347,8 +347,11 @@ test('confirmed voucher redemption survives a failed bundle read and a read-only
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
-  await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
-  await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
+  // After one failure the list is read again by itself, because the balance already counts the bundle.
+  if (fault !== 'one failed bundle read') {
+    await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
+    failing = false; await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
+  }
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);
   expect(state.redemptions).toBe(1);

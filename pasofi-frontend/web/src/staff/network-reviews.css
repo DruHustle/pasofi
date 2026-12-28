@@ -1,0 +1,6 @@
+/* Table details are smaller elsewhere; this one is opened with a thumb. */
+.workspace td .session-details>summary,.session-details>summary{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13px;cursor:pointer}
+.session-details summary::before{content:'+';font-size:16px}
+.session-details[open] summary::before{content:'–'}
+.session-details p,.workspace .network-review-form>p{margin:0}
+.network-review-form p>small{display:block;margin-top:4px;font-size:13px}

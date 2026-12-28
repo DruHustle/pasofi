@@ -1,4 +1,4 @@
 /* When the hotspot portal leaves out sign-in, its lead-in has nothing to point to. */
 .customer-workspace .customer-voucher-account:not(:has(.pf-onesa-sign-in)){display:none}
-/* One line above the buttons on My WiFi: what signing in does there. */
+/* One line above the buttons on Connect to Wi-Fi: what signing in does there. */
 .customer-workspace .pf-onesa-sign-in > .pf-onesa-sign-in-lead{flex-basis:100%;margin:0;font-size:14px;line-height:1.5;color:#405d69}

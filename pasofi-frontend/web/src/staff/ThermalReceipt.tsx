@@ -1,7 +1,7 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { allowanceDataLabel, bundleDuration, localDate, money } from '../business';
+import { bundleTerms, localDate, money } from '../business';
 import Icon from '../Icon';
 import { normalizePrintedVoucher, printedVoucherUrl } from '../printed-voucher';
 import { pasofiContact } from '../support-contact';
@@ -38,11 +38,10 @@ function ReceiptCopy({ receipt, paperWidth, copy, copies, reprint }: ReceiptLayo
       </section>}
       <dl>
         <div><dt>Receipt</dt><dd>{sale.id}</dd></div>
-        <div><dt>Outlet</dt><dd>{sale.siteName}</dd></div>
+        <div><dt>Site</dt><dd>{sale.siteName}</dd></div>
         <div><dt>Agent</dt><dd>{sale.agentId}</dd></div>
         <div><dt>Sold</dt><dd>{localDate(sale.soldAt)}</dd></div>
-        <div><dt>Bundle</dt><dd>{sale.bundleId.replace(/-v\d+$/i, '').toUpperCase()} · {allowanceDataLabel(sale)}</dd></div>
-        <div><dt>Validity</dt><dd>{bundleDuration(sale.validitySeconds)}</dd></div>
+        <div><dt>Bundle</dt><dd>{bundleTerms(sale, sale.validitySeconds)}</dd></div>
         <div><dt>Start by</dt><dd>{localDate(sale.startBy)}</dd></div>
         <div><dt>{sale.payment?.method === 'cash' ? 'Cash paid' : 'Sale amount'}</dt><dd><strong>{money(sale.priceMinor, sale.currency)} {sale.currency}</strong></dd></div>
       </dl>
