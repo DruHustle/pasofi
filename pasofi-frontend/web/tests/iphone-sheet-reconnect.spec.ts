@@ -3,7 +3,7 @@ import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as ent
 
 // An iPhone opens the router's PasoFi links in Safari during welcome time, so a
 // bundle bought there lives in Safari's cookies. The Wi-Fi sign-in window that
-// later shows "Reconnect my bundle" has separate cookies and is signed out.
+// later opens the router page's links has separate cookies and is signed out.
 // See docs/IPHONE_WIFI.md.
 const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login';
 const kuwadzana = { nasId: '11111111-1111-4111-8111-111111111111', siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: routerLogin };
@@ -141,8 +141,12 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await expect(card).toContainText('Your bundle is saved in Safari.', { timeout: 15_000 });
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
-  // Members can still sign in right here.
-  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  // The button that opened this says "Sign in or sign up": both come first, and the Safari steps follow.
+  const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }), signUp = page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true });
+  for (const entry of [signIn, signUp]) {
+    await expect(entry).toBeInViewport({ ratio: 1 });
+    expect((await entry.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
+  }
   await card.getByRole('button', { name: 'Copy link for Safari' }).click();
   await expect(card.getByRole('status')).toHaveText('Link copied. Now tap Cancel, then Use Without Internet.');
   const link = await page.evaluate(() => navigator.clipboard.readText());

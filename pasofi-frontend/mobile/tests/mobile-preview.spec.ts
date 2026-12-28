@@ -50,7 +50,7 @@ async function expectTimedBundles(page: Page) {
     await expect(catalogue.getByText('Showing 6 of 6 bundles', { exact: true })).toBeVisible();
   }
   const row = section.getByRole('list', { name: 'Unlimited bundles', exact: true });
-  await expect(catalogue.getByText('Unlimited data at your fingertips.', { exact: true })).toBeVisible();
+  await expect(catalogue.getByText('Buy once. Use it on all your devices, one at a time.', { exact: true })).toBeVisible();
   expect(await row.locator('.pf-bundle-quantity').first().evaluate(quantityStyle)).toEqual(fixedType);
   await expect(row.getByRole('heading')).toHaveText(['30 mins', '1 hour', '5 hours', '1 day', '7 days', '30 days']);
   await expect(row.locator('.pf-bundle-price strong')).toHaveText(['$0.50', '$0.75', '$1.50', '$2.00', '$6.00', '$15.00']);

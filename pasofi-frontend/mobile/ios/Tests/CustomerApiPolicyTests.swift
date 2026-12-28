@@ -73,6 +73,10 @@ struct CustomerApiPolicyTests {
         let closure = try request("/api/onesa/close-account", "POST", data: "{\"confirm\":\"delete-account\"}")
         check(!closure.changesIdentity && !closure.isPublicRead, "Account deletion sets no session; the following sign-out clears it")
         rejects("Account deletion requires POST") { _ = try request("/api/onesa/close-account") }
+        let confirmation = try request("/api/onesa/verification-email", "POST", data: "{\"email\":\"customer@example.com\"}")
+        check(!confirmation.changesIdentity && !confirmation.isPublicRead, "A new confirmation email changes no session")
+        rejects("A new confirmation email requires POST") { _ = try request("/api/onesa/verification-email") }
+        rejects("The address never enters a request URL") { _ = try request("/api/onesa/verification-email?email=customer%40example.com", "POST") }
         let preview = try request("/api/agent-checkouts/preview", "POST", data: "{\"id\":\"" + id + "\",\"code\":\"" + token + "\"}")
         check(preview.isPublicRead && !preview.changesIdentity, "Agent preview is a public quote read without customer or staff authority")
         rejects("Agent preview cannot use GET") { _ = try request("/api/agent-checkouts/preview") }

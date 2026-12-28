@@ -29,7 +29,11 @@
   // Without this tab's record (for example a sign-in finished in a new tab)
   // the entry is unknown. Never present a customer with a staff message.
   const kind = hotspot ? 'customer' : flow ? (flow.staff ? 'staff' : 'customer') : legacyCustomer ? 'customer' : 'unknown';
-  const customerDestination = knownCustomerDestination(flow?.returnTo) ? flow.returnTo : hotspot ? '/connect' : '/#account';
+  // The router page's button opens My WiFi and leaves the hotspot in this tab until it is used
+  // (src/reconnect.ts). While it waits, the way back is My WiFi, which connects the phone after signing in.
+  let hotspotWaiting = false;
+  try { hotspotWaiting = hotspot && sessionStorage.getItem('pasofi.pendingReconnect.v1') !== null; } catch { /* The start page offers everything too. */ }
+  const customerDestination = knownCustomerDestination(flow?.returnTo) ? flow.returnTo : hotspotWaiting ? '/#wifi' : hotspot ? '/connect' : '/#account';
   const destination = kind === 'staff' ? '/admin' : kind === 'customer' ? customerDestination : '/';
   function link(href, text) {
     if (!back) return;
@@ -134,7 +138,7 @@
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email })
         });
         if (result.status === 202) {
-          note.textContent = 'If ' + email + ' has a PasoFi account waiting for confirmation, a new email is on its way. It can take a few minutes to arrive.';
+          note.textContent = 'If ' + email + ' has a PasoFi account waiting for confirmation, look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.';
           pause = 30_000;
         } else if (result.status === 429) {
           note.textContent = 'Too many requests. Wait a few minutes, then try again.';

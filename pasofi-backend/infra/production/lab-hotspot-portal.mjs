@@ -61,7 +61,7 @@ check(callbackScript.status, 200, 'dedicated callback script');
 assert.match(callbackScript.headers['content-type'], /^(?:application|text)\/(?:x-)?javascript(?:;|$)/); checks++;
 check((await request('/hotspot-onesa-callback.html')).status, 404, 'internal callback asset has no public alias');
 check((await request('/onesa-callback.html/private')).status, 404, 'callback route is exact');
-for (const path of ['/internal/v1/session', '/v1/session', '/portal-api/internal/v1/session', '/portal-api/no-such-route', '/hotspot-build.json', '/run/secrets/vercel_proxy_token']) check((await request(path)).status, 404, path);
+for (const path of ['/internal/v1/session', '/v1/session', '/portal-api/internal/v1/session', '/portal-api/no-such-route', '/hotspot-build.json', '/run/secrets/vercel_proxy_token', '/downloads/', '/downloads/pasofi-1.2.3.apk']) check((await request(path)).status, 404, path);
 for (const path of ['/api/session', '/api/capabilities']) check((await request(path)).status, 403, 'Vercel boundary remains credential-protected');
 check((await request('/portal-api/session')).status, 401);
 for (const path of ['/portal-api/bundles', '/portal-api/capabilities', '/portal-api/help']) check((await request(path)).status, 200, path);

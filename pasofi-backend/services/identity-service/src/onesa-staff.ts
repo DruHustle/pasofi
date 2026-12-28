@@ -17,7 +17,7 @@ export type Configuration = {
     customer?: { clientId: string; connection: string };
   };
 };
-export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer'; staffRole?: true };
+export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer'; emailUnconfirmed?: true; passwordTime?: number; staffRole?: true };
 // Mirrors the Onesa post-login Action: a PasoFi customer ID derived from the
 // provider's immutable user ID (RFC 9562 version 8 layout).
 export function pasofiCustomerId(providerSubject: string) {
@@ -220,6 +220,9 @@ export class OnesaStaff {
     return { id, expires };
   }
 
+  /** Whether this sign-in may not go on because the password was reset after it. Only for customers. */
+  protected async endedByPasswordReset(_store: Store, _id: string, _identity: Admin) { return false; }
+
   protected async renewalIdentity(db: Store, id: string, staff: boolean, inTransaction = false): Promise<Admin> {
     return (await this.renewalSession(db, id, staff, inTransaction)).identity;
   }
@@ -271,6 +274,10 @@ export class OnesaStaff {
         return null;
       }
       const checked = await check(row,tokens.access_token);
+      if (await this.endedByPasswordReset(store,id,checked.identity)) {
+        await store.query("UPDATE onesa_session_renewals SET expires_at=now(),access_ciphertext='',refresh_ciphertext='' WHERE id=$1",[id]);
+        return null;
+      }
       await store.query(`UPDATE onesa_session_renewals SET access_ciphertext=$2,refresh_ciphertext=$3,access_expires_at=to_timestamp($4) WHERE id=$1`,
         [id,this.protectAccess(tokens.access_token,'onesa-access:' + id),
           this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.identity.expires]);
@@ -354,7 +361,12 @@ export class OnesaStaff {
         // customer role and the ID derived from its own provider user.
         if (realm !== 'pasofi-customer' || this.staffFlow || !managed.customer || payload.azp !== managed.customer.clientId ||
             roles.length !== 1 || roles[0] !== 'customer' || identity.subject !== pasofiCustomerId(payload.sub)) throw denied();
-        return { ...identity, realm: 'pasofi-customer' as const };
+        // A new customer may confirm the email later. Until the provider stops
+        // saying so, nothing here may take the address for the customer's own.
+        const confirmed = payload[ns + 'email_confirmed'], changed = payload[ns + 'password_time'];
+        return { ...identity, realm: 'pasofi-customer' as const,
+          ...(confirmed === undefined || confirmed === true ? {} : { emailUnconfirmed: true as const }),
+          ...(typeof changed === 'number' ? { passwordTime: changed } : {}) };
       }
       if (!this.staffFlow) {
         // Customer access requires its own product grant. Legacy global roles

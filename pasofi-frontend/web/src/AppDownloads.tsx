@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
+import { hotspotPortal } from './api';
 import { downloadStatus, publicDownloadUrl } from './downloadLinks';
+import { onlineOnlyText } from './offsite-link';
 
 const platforms = [
   { id: 'ios', name: 'iOS', icon: 'apple', configured: import.meta.env.VITE_ONESA_PASOFI_IOS_DOWNLOAD_URL },
@@ -12,6 +14,8 @@ const statusLabels = {
   play: 'Get it on Google Play',
   available: 'Open download page',
 };
+// Before the phone is online, the Wi-Fi portal can open only the file on its own host.
+const needsInternet = (href: string | undefined) => hotspotPortal && !!href && !href.startsWith('https://hotspot.pasofi.mobile.onesa.eu/');
 
 export default function AppDownloads() {
   const panel = useRef<HTMLElement>(null);
@@ -46,7 +50,7 @@ export default function AppDownloads() {
           const href = publicDownloadUrl(id, configured, import.meta.env.VITE_ONESA_PASOFI_ANDROID_APK_SHA256);
           const label = <>
             <img className="pf-platform-icon" src={`/platforms/${icon}.svg`} width="20" height="20" alt="" />
-            <span><strong>{name}</strong><small className="pf-platform-status">{statusLabels[downloadStatus(href)]}</small></span>
+            <span><strong>{name}</strong><small className="pf-platform-status">{needsInternet(href) ? onlineOnlyText : statusLabels[downloadStatus(href)]}</small></span>
           </>;
           return <li key={id}>{href
             ? <a className="pf-platform" href={href}>{label}</a>

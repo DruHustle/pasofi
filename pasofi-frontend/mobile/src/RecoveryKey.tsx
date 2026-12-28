@@ -59,7 +59,7 @@ export default function RecoveryKey({ initial, verify }: { initial: KeyStatus; v
       <dl><dt>Account reference</dt><dd data-testid="account-reference">{saved.accountReference}</dd><dt>Recovery key</dt><dd data-testid="recovery-key">{saved.recoveryKey}</dd></dl>
       <div className="purchase-actions"><button type="button" className="primary" onClick={() => void copy()}>Copy both</button><button type="button" className="secondary" onClick={() => { setSaved(null); setCopied(null); }}>I have saved them</button></div>
       {copied && <p role="status">{copied === 'copied' ? 'Copied. Paste them somewhere private.' : 'Copy did not work. Write both down.'}</p>}
-      <p>To use them, open Help and look for “recovery key”. Anyone who has both can open your account.</p>
+      <p>To use them, open Help and look for “recovery key”. Anyone who has both can open your account. After a password reset, create a new key.</p>
     </div>}
     {error && <p role="alert">{error}</p>}
     {!saved && (replacing

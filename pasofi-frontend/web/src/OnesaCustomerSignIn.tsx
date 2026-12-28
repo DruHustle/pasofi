@@ -15,8 +15,9 @@ import './onesa-customer-sign-in.css';
 // availability is checked. Other callers keep rendering nothing until it is known.
 // A new account always gets what a guest bought here; nobody has to choose it.
 // `otherwise` is shown in its place on the Wi-Fi portal when nobody can sign in there.
+// `lead` says what signing in does on this screen; it goes away with the box.
 // `keep` is the reminder after a purchase, with the screen to come back to: it appears only when it can be acted on.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; otherwise?: ReactNode }) {
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, lead, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; lead?: string; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
@@ -85,6 +86,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   const primary = prominent || hotspotPortal;
   const showSignup = primary && (!hotspotPortal || signupAvailable);
   return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={!!busy || pending}>
+    {lead && <p className="pf-onesa-sign-in-lead">{lead}</p>}
     <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={!!busy || pending} onClick={() => signIn()}>
       {busy ? opening : retryAccount ? 'Sign in with a different account' : 'Sign in'}
     </button>
@@ -99,7 +101,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
         }}>Sign up</a>}.</p>}
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={!!busy || pending} onClick={() => signIn()}>Forgot password?</button>}
-    {accountScreen && account === 'guest' && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}
+    {accountScreen && account === 'guest' && !lead && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

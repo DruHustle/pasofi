@@ -252,6 +252,8 @@ gosu postgres pgbackrest version
       for (const flag of ['invalid', 'true']) {
         const missingPortal = await compose(['run', '--rm', '--no-deps', '-e', `PASOFI_HOTSPOT_PORTAL=${flag}`, 'gateway'], { timeout: 15000, failureAllowed: true });
         assert.notEqual(missingPortal.status, 0, 'Portal activation must reject an invalid flag or missing qualified build');
+        const passthrough = await compose(['run', '--rm', '--no-deps', '-e', `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=${flag}`, 'gateway'], { timeout: 15000, failureAllowed: true });
+        assert.notEqual(passthrough.status, 0, 'Sign-in pass-through must reject an invalid flag and a gateway without the portal');
       }
       console.log('Split gateway startup rejects malformed credentials and non-DNS hostnames without logging credentials.');
     }
@@ -301,6 +303,8 @@ gosu postgres pgbackrest version
       noUnexpectedPorts(portalConfig);
       assert.equal(portalConfig.services.gateway.environment.PASOFI_HOTSPOT_PORTAL, 'true');
       assert.equal(portalConfig.services.gateway.volumes.find(item => item.target === '/opt/pasofi/hotspot-web').read_only, true);
+      assert.equal(portalConfig.services.gateway.environment.PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH, 'false');
+      for (const limit of ['mem_limit', 'sysctls']) config.services.gateway[limit] = portalConfig.services.gateway[limit];
       config.services.gateway.environment.PASOFI_HOTSPOT_PORTAL = 'true';
       config.services.gateway.environment.PASOFI_HOTSPOT_PUBLIC_HOST = portalConfig.services.gateway.environment.PASOFI_HOTSPOT_PUBLIC_HOST;
       config.services.gateway.volumes.push(
@@ -308,11 +312,19 @@ gosu postgres pgbackrest version
         { type: 'bind', source: portalAssets, target: '/opt/pasofi/hotspot-web', read_only: true },
       );
       for (const service of ['identity', 'prepaid-access']) config.services[service].environment.PUBLIC_ORIGIN_ALIASES = '["https://api.pamofi.test"]';
-      await writeFile(rendered, JSON.stringify(config), { mode: 0o600 });
-      await compose(['up', '-d', '--no-deps', '--wait', '--wait-timeout', '120', 'identity', 'prepaid-access', 'gateway'], { timeout: 150000 });
-      const portalAddress = (await compose(['port', 'gateway', '443'])).stdout.trim();
-      const portalResult = await run(process.execPath, [join(here, 'lab-hotspot-portal.mjs'), portalAddress.split(':')[1], secrets], { timeout: 60000 });
-      console.log(portalResult.stdout.trim());
+      // The whole portal must behave the same with the sign-in pass-through in
+      // front of it. New containers give the second round its own request limits.
+      for (const passthrough of ['false', 'true']) {
+        config.services.gateway.environment.PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH = passthrough;
+        await writeFile(rendered, JSON.stringify(config), { mode: 0o600 });
+        await compose(['up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '120', 'identity', 'prepaid-access', 'gateway'], { timeout: 150000 });
+        const portalAddress = (await compose(['port', 'gateway', '443'])).stdout.trim();
+        const portalResult = await run(process.execPath, [join(here, 'lab-hotspot-portal.mjs'), portalAddress.split(':')[1], secrets], { timeout: 60000 });
+        console.log(`Sign-in pass-through ${passthrough}: ${portalResult.stdout.trim()}`);
+      }
+      // Local stand-ins only; the real sign-in hosts are never contacted here.
+      await run(process.execPath, ['--test', join(here, 'signin-passthrough.test.mjs')], { env: { ...dockerEnvironment, PASOFI_TEST_OFFLINE: '1' }, timeout: 300000 });
+      console.log('Sign-in pass-through and app downloads passed with local stand-ins: fixed names only, own certificates, limits, loop and DNS failure.');
     }
     const internalScript = await readFile(join(here, 'lab-internal.mjs'), 'utf8');
     for (const service of serviceNames) { const result = await compose(['exec', '-T', service, 'node', '--input-type=module'], { input: internalScript, timeout: 30000 }); console.log(result.stdout.trim()); }

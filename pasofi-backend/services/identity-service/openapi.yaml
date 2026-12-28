@@ -49,6 +49,9 @@ paths:
       responses:
         '200':
           description: Authenticated customer identity
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/customerSession'}
         '204':
           description: No valid session during an optional restore check
         '401':
@@ -111,7 +114,8 @@ paths:
             authentication onesa and closure in-app (PasoFi's own login, deleted with
             /v1/onesa/close-account) or onesa-account (closed where the shared login was made).
             Where the account can have a recovery key, recoveryKey is available, or
-            sign-in-required for a session that was itself opened with the key.
+            sign-in-required for a session that was itself opened with the key. It is left out
+            until the customer has confirmed the email.
         '401':
           description: No valid session
   /v1/recovery/setup:
@@ -124,8 +128,9 @@ paths:
       responses:
         '201':
           description: Recovery reference and key
+        '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
-          description: Recovery is already configured, or onesa_sign_in_required
+          description: Recovery is already configured, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery/rotate:
     post:
       summary: Rotate a recovery key using the current version
@@ -144,8 +149,9 @@ paths:
       responses:
         '200':
           description: New account reference and key; the previous ones and every session opened with them are invalidated
+        '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
-          description: Recovery configuration changed concurrently, or onesa_sign_in_required
+          description: Recovery configuration changed concurrently, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery:
     post:
       summary: Restore a session using both the reference and recovery key
@@ -261,11 +267,13 @@ paths:
     post:
       summary: Ask for a new verification email for a PasoFi-login sign-up
       description: >-
-        Public, for the sign-in return page. Requires the configured web or hotspot Origin. The
+        Public, for the sign-in return page and for the reminder of a signed-in customer (send
+        the session's unconfirmedEmail). Requires the configured web or hotspot Origin. The
         answer is always 202 for a well-formed address, so it never reveals whether an account
         exists. In the background an email is sent only when exactly one unverified user in
         PasoFi's customer store has that address and its login was not closed; each address can
-        trigger at most one email every ten minutes, and each client ten requests every ten minutes.
+        trigger at most one email every ten minutes (at once again if the provider could not take
+        the request), and each client ten requests every ten minutes.
         Requires the provider credential to hold update:users (the same credential as account closure).
       requestBody:
         required: true
@@ -739,6 +747,19 @@ components:
             properties:
               code: {type: string, pattern: '^\d{6}$', writeOnly: true}
   schemas:
+    customerSession:
+      type: object
+      required: [customerId, guest]
+      properties:
+        customerId: {type: string, format: uuid}
+        guest: {type: boolean}
+        email: {type: string, maxLength: 254, description: Confirmed address of a signed-in customer. Left out for guests and when the provider cannot be asked.}
+        unconfirmedEmail:
+          type: string
+          maxLength: 254
+          description: >-
+            Only while a customer of PasoFi's own login has not confirmed the address, and never
+            together with email. For a reminder only; it proves nothing about the customer.
     staffSession:
       type: object
       required: [staffId, email, displayName, status, role, siteIds, version, mfaEnrolled, createdAt, mfaVerified]

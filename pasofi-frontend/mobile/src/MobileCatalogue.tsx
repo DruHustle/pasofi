@@ -9,7 +9,8 @@ import BundleQuantity, { durationQuantity } from './BundleQuantity';
 // Mirrors the web catalogue (pasofi-frontend/web/src/BundleCatalogue.tsx) so the
 // app shows the same filters, sorting and bundle cards. Example mode is the
 // unconfigured preview and never starts a purchase.
-const fixedCatchphrase = 'Bundle up. Let’s go.';
+// The first thing people ask before they buy: does it work on my other phone too?
+const devicesLine = 'Buy once. Use it on all your devices, one at a time.';
 type OfferTerms = Pick<Product, 'validity_seconds' | 'price_minor' | 'currency'>;
 const filters = [
   { id: 'all', label: 'All bundles', short: 'All', matches: (_: OfferTerms) => true },
@@ -76,8 +77,7 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
   const cardHeadingLevel = headingLevel === 1 ? 2 : 3;
   const CardHeading = cardHeadingLevel === 2 ? 'h2' : 'h3';
   const controls = <>
-    <p className="pf-bundle-description" id={`${catalogueId}-description`}>{type === 'fixed'
-      ? fixedCatchphrase : 'Unlimited data at your fingertips.'}</p>
+    <p className="pf-bundle-description" id={`${catalogueId}-description`}>{devicesLine}</p>
     {example && <p className="pf-example-note"><Icon name="info" />Example bundles. Prices and terms are illustrative and may change before launch.</p>}
     {!preview && <>
       <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
@@ -122,6 +122,6 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
     <BundleTypeTabs selected={type} onSelect={setType} controls={controls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleTimed.length ? <TimedBundles headingLevel={cardHeadingLevel} entries={visibleTimed} checking={checking}
       canBuy={!example && purchasable && allowanceContractVersion === 2}
       availabilityUnavailable={availabilityUnavailable || allowanceContractVersion !== 2} buy={choose} describedBy={`${catalogueId}-description`} /> : noMatches} />
-    {!preview && <div className="pf-bundle-terms"><Icon name="shield" /><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. One active connection per customer.</p></div>}
+    {!preview && <div className="pf-bundle-terms"><Icon name="shield" /><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. To use your bundle on another device, sign in there.</p></div>}
   </section>;
 }

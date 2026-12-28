@@ -8,7 +8,8 @@ import BundleQuantity, { durationQuantity } from './BundleQuantity';
 
 const hotspotBuild = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
 const narrowViewport = '(max-width: 599px)';
-const fixedCatchphrase = 'Bundle up. Let’s go.';
+// The first thing people ask before they buy: does it work on my other phone too?
+const devicesLine = 'Buy once. Use it on all your devices, one at a time.';
 type BundleTerms = Pick<Product, 'validity_seconds' | 'price_minor' | 'currency'>;
 
 const filters = [
@@ -115,7 +116,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     </div>
   </>;
   const sharedControls = <>
-    {hasBundleTypes && <p className="pf-bundle-description" id={`${catalogueId}-description`}>{bundleType === 'unlimited' ? 'Unlimited data at your fingertips.' : fixedCatchphrase}</p>}
+    {hasBundleTypes && <p className="pf-bundle-description" id={`${catalogueId}-description`}>{devicesLine}</p>}
     {preview ? null : compact || narrowHotspotCatalogue ? <details className="pf-catalogue-options"><summary>{narrowHotspotCatalogue ? 'Filter & sort' : 'Filter & sort bundles'}</summary>{controls}</details> : controls}
     {sort.startsWith('price-') && multipleCurrencies && <p className="pf-sort-note">Prices are grouped by currency.</p>}
     {/* The quick availability check shows on the Buy buttons ("Checking…"); a banner that
@@ -164,7 +165,7 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
     {hasBundleTypes ? <BundleTypeTabs selected={bundleType} onSelect={setBundleType} controls={sharedControls} fixed={fixedBundles} unlimited={error || publishedProducts === null ? null : visibleUnlimited.length === 0 ? noMatches : <TimedBundles headingLevel={cardHeadingLevel} entries={visibleUnlimited} describedBy={`${catalogueId}-description`}
       checking={checkingAvailability} canBuy={!demo && availableToBuy && capabilities?.allowanceContractVersion === 2}
       availabilityUnavailable={capabilities === null || capabilities.allowanceContractVersion !== 2} buy={choose} />} /> : <>{sharedControls}{fixedBundles}</>}
-    {!preview && <div className="pf-bundle-terms"><Icon name="shield"/><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. One active connection per customer.</p></div>}
+    {!preview && <div className="pf-bundle-terms"><Icon name="shield"/><p><strong>Simple, upfront terms.</strong> One-off prices. Time starts on your first successful connection. To use your bundle on another device, sign in there.</p></div>}
     {narrowHotspotCatalogue && accountEntry}
   </section>;
 }

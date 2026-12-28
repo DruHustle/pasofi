@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "status": "review_inventory_only",
   "routerConfigurationApplied": false,
-  "inventoryDate": "2026-11-29",
+  "inventoryDate": "2026-12-27",
   "scope": "Owner-published and repository-documented Onesa product websites, plus existing PasoFi customer entry points. This is not a complete runtime dependency list or proof of access before hotspot login.",
   "preserve": {
-    "trialLimitSeconds": 300,
+    "trialLimitSeconds": 600,
     "trialResetSeconds": 86400,
     "trialUploadBitsPerSecond": 1000000,
     "trialDownloadBitsPerSecond": 3000000,
@@ -13,6 +13,16 @@
     "guestIsolation": true,
     "trustedHttps": true,
     "paidAccessAccounting": true
+  },
+  "signInAfterFreeTime": {
+    "status": "prepared_not_installed",
+    "names": ["auth.onesa.eu", "cdn.auth0.com"],
+    "routerAnswer": "alias of hotspot.pasofi.mobile.onesa.eu",
+    "routerScripts": "pasofi-backend/pasofi-routeros/portal/sign-in-access",
+    "gateway": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md",
+    "evidence": "Virtual router with RouterOS 7.25.1 only, 2026-12-27",
+    "otherNames": "blocked",
+    "neverAdd": ["pasofi.mobile.onesa.eu: Vercel answers for every site it hosts on one connection, which would be free internet"]
   },
   "publicWebsiteHosts": [
     { "host": "onesa.eu", "purpose": "Company website and published product directory", "evidence": "https://onesa.eu/en/products" },
@@ -29,7 +39,10 @@
   "existingCustomerServiceHosts": [
     { "host": "hotspot.pasofi.mobile.onesa.eu", "purpose": "Dedicated hosted captive browser portal and same-origin portal API", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" },
     { "host": "account.onesa.eu", "purpose": "Onesa registration and account service", "evidence": "pasofi-frontend/web/src/registration.ts" },
-    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer; its actual asset/authentication dependencies remain to be qualified", "evidence": "AGENTS.md" }
+    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer. Its sign-in and sign-up pages load only from this host and cdn.auth0.com, and their tab icon from onesa.eu, which stays blocked after the free time", "evidence": "AGENTS.md" }
+  ],
+  "thirdPartyHosts": [
+    { "host": "cdn.auth0.com", "purpose": "Stylesheet and script of the sign-in and sign-up pages", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" }
   ],
   "existingWebsiteAliases": [
     { "host": "pasofi.onesa.eu", "purpose": "Existing PasoFi website alias; verify the canonical redirect", "evidence": "docs/CANONICAL_HOSTNAME.md" },
@@ -48,6 +61,7 @@
     "physicalSites": ["K0", "G0"],
     "newHostsRequireSourceReview": true,
     "sharedCdnIpAllowances": false,
+    "routerHostnameRules": "inactive_not_allowed_by_device_mode",
     "wildcardHostnameAllowances": false,
     "tlsInterception": false
   },

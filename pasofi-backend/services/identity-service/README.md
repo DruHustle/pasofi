@@ -10,7 +10,7 @@ Apply owned migrations as a separate release step with `DATABASE_URL=... npm run
 
 Rate limits are per client, because a hotspot site (or several sites behind one Starlink CGNAT address) shares one public IP. Session routes count each session cookie, `POST /v1/session` counts the existing session cookie or else the `Idempotency-Key` (20 a minute), recovery counts the account reference (8 a minute), handoff redemption counts the handoff code (10 a minute), native sign-in counts the submitted token and verification email counts the address (10 per 10 minutes). Staff routes count the staff session or sign-in flow cookie. Keys are HMACs under a per-process secret, never the raw value. Requests without a key share one budget per client address at the same limit. A per-address ceiling (600 a minute; 300 for guest-session creation and handoff redemption, 120 for recovery, 60 per 10 minutes for verification email) bounds one address cycling through many keys, and counts only requests that passed their own limit. Rejected requests return 429 with `Retry-After`.
 
-`GET /v1/session` returns `{customerId,guest,email?}` with `Cache-Control: no-store`.
+`GET /v1/session` returns `{customerId,guest,email?,unconfirmedEmail?}` with `Cache-Control: no-store`.
 The optional email is display metadata for the signed-in customer. Legacy sessions
 reuse their verified introspection email. Managed sessions use the current verified
 access token to request OIDC UserInfo on the configured issuer origin; UserInfo must
@@ -23,6 +23,8 @@ session resolution and handoff authorization do not request or return it. Client
 must support older responses without email. This addition needs an identity-service
 deployment but no migration, new secret or provider configuration change; email
 never selects, links or merges an account.
+`unconfirmedEmail` takes the place of `email` while a customer of PasoFi's own login
+has not confirmed the address; see [Confirming the email later](#confirming-the-email-later).
 
 Configure a distinct, secret, persistent `SESSION_CREATION_SECRET` of at least 32 bytes for each environment; do not reuse the demo value. The server derives the cookie using HMAC so it can reissue it without retaining plaintext. Changing that secret while requests are in flight makes their retries unavailable; already issued cookies continue to work. Coordinate rotation after the 24-hour retry period or implement a versioned key ring before production. Set `APP_ENV=demo` only locally. Production requires an HTTPS origin and rejects the demo secret.
 
@@ -38,7 +40,7 @@ A customer who is signed in with PasoFi's own login can create a recovery key in
 - `POST /v1/recovery` opens the account for 30 days. That session is the account and not a guest, but it carries no provider token, so it has no email address. It is not extended by visits. It cannot create or replace a key or make a sign-in code (`409 onesa_sign_in_required`), and it cannot delete the account (`401 not_authenticated`). Whoever has only the key can use the account but cannot take it over.
 - `GET /v1/recovery/status` tells a signed-in account in `recoveryKey` whether the key can be managed now (`available`) or only after signing in (`sign-in-required`). The field is missing where the account cannot have a key.
 - Closing the account ends its key and every session.
-- The key keeps working after a password reset. A customer who suspects someone else replaces the key too; Help says so. If a login is blocked or deleted by hand at the provider, end its key as well: give the account's `customer_recovery` row a new random `key_hash`, then revoke its `customer_sessions` rows with `recovered`.
+- A password reset ends the key and every session opened with it, because the key may be older than the person who now owns the login. The customer makes a new one in Account; the key card and Help say so. If a login is blocked or deleted by hand at the provider, end its key as well: give the account's `customer_recovery` row a new random `key_hash`, then revoke its `customer_sessions` rows with `recovered`.
 
 Accounts made with the shared Onesa login never have a recovery key (`409 onesa_sign_in_required`), and nor does an account opened by one. A key that a guest made in an older app works while there is no login. It never opens the account that guest signs up for: `customer_recovery.member` marks the keys that signed-in customers made. The website and app show nothing about recovery keys to a guest in Account.
 
@@ -185,7 +187,27 @@ Onesa's post-login Action issues a PasoFi-login token with `realm: pasofi-custom
 
 Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` first confirms the provider user belongs to the customer connection, then closes the local account in one transaction and deletes the provider user. Purchase records keep their account reference. An interrupted provider deletion is retried every 15 minutes and on start, and the closed login cannot open an account until it completes.
 
-`POST /v1/onesa/verification-email` lets a customer who never received the confirmation email ask for another from the sign-in return page. It always answers 202 for a well-formed address, so it reveals nothing about who has signed up; in the background it sends an email only to exactly one unverified PasoFi-login user with that address whose login was not closed, at most once every ten minutes per address. Emails to an address the email provider has suppressed after a bounce are still dropped there.
+`POST /v1/onesa/verification-email` lets a customer who never received the confirmation email ask for another from the sign-in return page. It always answers 202 for a well-formed address, so it reveals nothing about who has signed up; in the background it sends an email only to exactly one unverified PasoFi-login user with that address whose login was not closed, at most once every ten minutes per address. If the provider could not take the request, the next one may try again at once. Emails to an address the email provider has suppressed after a bounce are still dropped there.
+
+### Confirming the email later
+
+A phone without data can reach the sign-in page but not the mailbox, so Onesa's post-login Action lets a PasoFi-login customer sign in unconfirmed during the first seven days after the account was made (see `docs/product-sign-in.md` in `onesa-identity`). Its tokens then carry `email_confirmed: false`. The account works as usual; only the address counts for nothing yet:
+
+- `GET /v1/session` gives the address as `unconfirmedEmail`, never as `email`, so that the page can remind the customer and offer `POST /v1/onesa/verification-email`. It is read from the provider each time. After confirming, the next read returns `email` instead, without a new sign-in.
+- No account is found, joined or merged by address, confirmed or not. Invoices go only to an address the customer types for that purchase; the account's address is never used for them.
+- A recovery key cannot be made or replaced (`409 email_confirmation_required`), and `GET /v1/recovery/status` leaves out `recoveryKey`, so clients offer none. A key would outlast the seven days. It becomes available at the next token renewal after confirming, at most five minutes later.
+- Deleting the account works, because it follows the provider user and not the address.
+
+On day 8 the provider refuses the renewal: the session ends with `401 onesa_sign_in_required`, and the next sign-in shows the return page's "Verify your email first" with the resend button. After confirming, the same login opens the same account.
+
+If somebody signed up with another person's address, the owner of the address takes the account over with a password reset. The provider goes on renewing earlier sign-ins, and by then they may look confirmed: the owner can have opened the confirmation link before resetting. So the reset ends everything from before it, for every account of PasoFi's own login:
+
+- The first sign-in with the new password ends all sign-ins that began before `password_time`, together with every session handed over from them. Without it, each ends at its own next renewal, at most five minutes later if in use.
+- Both also end the recovery key, unless it was made since that first new sign-in, and the sessions opened with it. The `customer_recovery` row stays with a random `key_hash`. A key requested from an earlier sign-in at that very moment is refused (`401 not_authenticated`) or ends too.
+
+For any customer this means: after resetting the password on one device, sign in again on the others and make a new recovery key.
+
+Deploy this service before the Action. An earlier version ignores both claims and would give an unconfirmed customer a recovery key.
 
 ### What signing in does with a guest's purchases
 

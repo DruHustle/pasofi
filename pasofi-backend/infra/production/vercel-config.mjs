@@ -1,9 +1,15 @@
 import { constants } from 'node:fs';
-import { lstat, open, readFile, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isIP } from 'node:net';
 import { X509Certificate, createPrivateKey } from 'node:crypto';
+
+// The only names the gateway hands on for customers without internet access.
+// They are written out in gateway/vercel-entrypoint.sh; a test keeps both equal.
+// No name that Vercel serves: it answers for all its sites on one connection.
+export const signinPassthroughNames = ['auth.onesa.eu', 'cdn.auth0.com'];
+const appFile = /^pasofi-[0-9]+(?:\.[0-9]+){1,3}\.apk$/;
 
 const dnsHostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const allowedHostname = value => dnsHostname.test(value) && !value.endsWith('.local') && !value.endsWith('.localhost');
@@ -57,6 +63,18 @@ export async function protectedFile(directory, name, maximum = 65536, privateOnl
   } finally { await handle.close(); }
 }
 
+/** App files customers can download; anything else in the folder is a mistake. */
+async function inspectAppDownloads(folder) {
+  if (!isAbsolute(folder) || !(await lstat(folder)).isDirectory()) throw Error('Use the absolute folder that holds the Android app.');
+  const files = (await readdir(folder)).sort();
+  for (const name of files) {
+    const metadata = await lstat(join(folder, name));
+    // nginx reads the files as an unprivileged user, so they must be public.
+    if (!appFile.test(name) || !metadata.isFile() || !metadata.size || (metadata.mode & 0o004) === 0) throw Error('The downloads folder may hold only readable pasofi-<version>.apk files.');
+  }
+  return files;
+}
+
 export async function inspectVercelConfiguration(environment = process.env) {
   const origins = splitOrigins(environment);
   const directory = await protectedDirectory(environment.PAMOFI_SECRETS_DIR);
@@ -72,6 +90,9 @@ export async function inspectVercelConfiguration(environment = process.env) {
   let hotspotPortal;
   const hotspotCallback = environment.PASOFI_ONESA_HOTSPOT_REDIRECT_URI;
   if (hotspotCallback && environment.PASOFI_HOTSPOT_PORTAL !== 'true') throw Error('The hotspot callback requires the dedicated gateway.');
+  const passthrough = environment.PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH || 'false';
+  if (!['true', 'false'].includes(passthrough)) throw Error('Invalid sign-in pass-through flag.');
+  if ((passthrough === 'true' || environment.PASOFI_APP_DOWNLOADS_DIR) && environment.PASOFI_HOTSPOT_PORTAL !== 'true') throw Error('Sign-in pass-through and app downloads require the hotspot portal.');
   if (environment.PASOFI_HOTSPOT_PORTAL !== undefined && environment.PASOFI_HOTSPOT_PORTAL !== 'false') {
     if (environment.PASOFI_HOTSPOT_PORTAL !== 'true') throw Error('Invalid hotspot portal activation flag.');
     const value = environment.PASOFI_HOTSPOT_PUBLIC_ORIGIN;
@@ -91,6 +112,14 @@ export async function inspectVercelConfiguration(environment = process.env) {
     if (await readFile(join(assets, 'hotspot-build.json'), 'utf8') !== '{"apiPrefix":"/portal-api"}\n' ||
         !(await readFile(join(assets, 'index.html'), 'utf8')).includes('/assets/')) throw Error('Build the matching hotspot frontend.');
     hotspotPortal = { origin: value, apiPrefix: '/portal-api', status: 'prepared-only' };
+    if (passthrough === 'true') {
+      // A browser may reuse an open PasoFi connection for any other name that has the
+      // same address and is covered by its certificate. That request would never reach
+      // the real host, so the gateway certificate must not cover a passed name.
+      if (signinPassthroughNames.some(name => certificate.checkHost(name))) throw Error('The gateway certificate must not cover a name that is passed through.');
+      hotspotPortal.signinPassthrough = signinPassthroughNames;
+    }
+    if (environment.PASOFI_APP_DOWNLOADS_DIR) hotspotPortal.appDownloads = await inspectAppDownloads(environment.PASOFI_APP_DOWNLOADS_DIR);
     if (hotspotCallback) {
       if (hotspotCallback !== value + '/onesa-callback.html' || value === origins.browserOrigin ||
           (environment.PASOFI_ONESA_MODE || 'managed') !== 'managed' ||

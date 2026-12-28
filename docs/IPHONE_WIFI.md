@@ -11,7 +11,7 @@ Seen at G0 on 21 Dec 2026:
 
 1. During the free 10-minute welcome, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
 2. The customer buys or redeems there. Their guest session cookie is saved in Safari.
-3. After the welcome ends, the router's **Reconnect my bundle** opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
+3. After the welcome ends, the router's button (then **Reconnect my bundle**, now **Sign in or sign up**) opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
 
 Before this change the only way back took eight steps. You closed the window, chose Use Without Internet, opened Safari and went to Usage. Then you tapped Connect to a hotspot, picked the location, tapped Connect to Wi-Fi and tapped Connect now.
 
@@ -50,7 +50,7 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 **Bought or redeemed in Safari, and the welcome time has ended:**
 
-1. In the Wi-Fi window, tap **Reconnect my bundle**, then **Copy link for Safari**.
+1. In the Wi-Fi window, tap **Sign in or sign up**, then **Copy link for Safari**.
 2. Tap **Cancel**, then **Use Without Internet**.
 3. In Safari, touch and hold the address bar, then tap **Paste and Go**. PasoFi connects the phone.
 
@@ -58,7 +58,7 @@ iOS remembers **Use Without Internet**: it switches off **Auto-Login** for PasoF
 
 Or, with the PasoFi page still open in Safari: on **Home**, tap **Connect to Wi-Fi**, then **Connect to Wi-Fi** again on My WiFi.
 
-**Signed-in members** can sign in inside the Wi-Fi window and reconnect there. This flow is unchanged.
+**Customers with an account** can sign in inside the Wi-Fi window and reconnect there. After the free time this needs the prepared [sign-in access](../pasofi-backend/pasofi-routeros/portal/sign-in-access/README.md); without it, the page says that sign-in needs internet.
 
 ## Options not chosen
 

@@ -1644,7 +1644,7 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(bundle.locator('option:checked')).toHaveText('Unlimited · 30 minutes · $1.25');
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
-    await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · One active connection');
+    await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · Works on all your devices, one at a time');
     await expect(summary.locator('p')).toHaveText('Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.');
     await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);

@@ -5,15 +5,22 @@ import { clearNetworkRequest } from './network-request';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
 const storageKey = 'pamofi.sessionCreationRetry';
-export type CustomerSession = { customerId: string; guest?: boolean; email?: string };
+// `unconfirmedEmail` names the address of a new account whose owner has not yet opened the link we emailed.
+export type CustomerSession = { customerId: string; guest?: boolean; email?: string; unconfirmedEmail?: string };
 const customerIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function validEmail(value: unknown): string {
+  const email = typeof value === 'string' ? value.trim() : '';
+  return email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? email : '';
+}
 function validSession(value: CustomerSession): CustomerSession {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
-  const email = typeof value.email === 'string' ? value.email.trim() : '';
+  // Only a signed-in member's server-provided profile can supply these details.
+  const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
   return {
     customerId: value.customerId,
     ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}),
-    ...(value.guest === false && email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? { email } : {}),
+    ...(email ? { email } : {}),
+    ...(unconfirmedEmail ? { unconfirmedEmail } : {}),
   };
 }
 function retryKey(): string {

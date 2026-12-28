@@ -440,6 +440,13 @@
 .customer-workspace .customer-payment-card .summary-tile{padding:14px 16px;gap:4px}
 }
 
+/* A new account whose address is not confirmed yet, as shown in Account. */
+.customer-workspace .customer-confirm-email{max-width:720px;margin:18px 0}
+.customer-workspace .customer-confirm-email h3{margin:0 0 6px;font-size:16px}
+.customer-workspace .customer-confirm-email p{margin:0 0 12px;color:#4d5f58;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.customer-workspace .customer-confirm-email p[role="status"]{margin:10px 0 0}
+.customer-workspace .customer-confirm-email p[role="status"]:empty{margin:0}
+
 /* The recovery key, for a signed-in customer only. */
 .customer-workspace .customer-recovery-key{max-width:720px;margin:18px 0}
 .customer-workspace .customer-recovery-key h3{margin:0 0 6px;font-size:16px}

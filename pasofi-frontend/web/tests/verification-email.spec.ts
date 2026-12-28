@@ -32,7 +32,7 @@ test('a customer waiting for verification can ask for a new email, without learn
 
   await email.fill('  customer@example.com ');
   await send.click();
-  await expect(page.getByText('If customer@example.com has a PasoFi account waiting for confirmation, a new email is on its way.', { exact: false })).toBeVisible();
+  await expect(page.getByText('If customer@example.com has a PasoFi account waiting for confirmation, look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.')).toBeVisible();
   expect(sent).toEqual([{ email: 'customer@example.com' }]);
   await expect(email).not.toHaveAttribute('aria-invalid');
   // Repeated presses wait 30 seconds.

@@ -1,14 +1,14 @@
 // Real sign-in journeys, run by pasofi-backend/local-tools/onesa-signin-lab/run.mjs.
 // Identity routes reach the real identity service, configured as production is:
-// customers use PasoFi's own email-and-password login (direct sign-up, email
-// verification, 30-day renewed sessions, in-app account deletion) and staff
+// customers use PasoFi's own email-and-password login (direct sign-up, seven days
+// to verify the email, 30-day renewed sessions, in-app account deletion) and staff
 // use the shared Onesa sign-in. Both run against a local fake of the managed
 // issuer. Everything else the screens read (bundles, usage, orders…) is
 // answered here, so no other service, payment provider or router is involved.
 // Accounts are dummy addresses at lab.pasofi.test with generated passwords.
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Browser, type Page, type Route } from '@playwright/test';
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot } from './usage-fixture';
 
@@ -63,11 +63,24 @@ const labEvents = async (page: Page): Promise<LabEvent[]> => (await page.request
 const labUser = async (page: Page, email: string) => (await page.request.get(issuer + 'lab/account?email=' + encodeURIComponent(email))).json();
 const dummyAccount = (): Account => ({ email: `qa+${randomBytes(6).toString('hex')}@lab.pasofi.test`, password: 'Lab-' + randomBytes(12).toString('base64url') });
 // An existing account in PasoFi's customer store, made directly at the fake.
-async function labAccount(page: Page, verified = true) {
+async function labAccount(page: Page, { verified = true, ageDays = 0 } = {}) {
   const account = dummyAccount();
   const created = await page.request.post(issuer + 'lab/accounts', { data: { ...account, verified } });
   expect(created.status(), await created.text()).toBe(201);
+  if (ageDays) await changeAccount(page, account.email, { ageDays });
   return account;
+}
+// Moves the sign-up into the past, or resets the password as the link in the reset email does.
+async function changeAccount(page: Page, email: string, change: { ageDays: number } | { password: string }) {
+  const changed = await page.request.post(issuer + 'lab/account', { data: { email, ...change } });
+  expect(changed.status(), await changed.text()).toBe(200);
+}
+// Opens the newest verification email, as the customer does once online.
+async function verifyEmail(page: Page, email: string, emails = 1) {
+  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(email));
+  await expect(page.getByRole('link', { name: 'Verify my email' })).toHaveCount(emails);
+  await page.getByRole('link', { name: 'Verify my email' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
 }
 async function database<T>(work: (query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>) => Promise<T>) {
   const { default: pg } = await import(pathToFileURL(process.env.PAMOFI_ONESA_LAB_PG!).href);
@@ -114,8 +127,82 @@ async function startSignUp(page: Page) {
   await page.getByRole('main').getByRole('button', { name: 'Sign up', exact: true }).click();
   await atLogin(page, 'Sign up');
 }
+// The reminder to confirm the email: a card in Account, one line on Home and My WiFi.
+const reminder = (page: Page, screen: 'account' | 'home' | 'wifi') => page.getByRole(screen === 'account' ? 'region' : 'complementary', { name: 'Confirm your email', exact: true });
+const profile = async (page: Page) => (await page.request.get('/api/session')).json();
+// Every access token of the account has run out, so the next request renews it at the provider.
+const endAccessTokens = (customerId: string | null) => database(query => query(`UPDATE onesa_session_renewals SET access_expires_at = now()
+  WHERE expires_at > now() AND id IN (SELECT renewal_id FROM customer_onesa_sessions WHERE customer_id = $1)`, [customerId]));
+async function redeemVoucher(page: Page) {
+  await page.goto('/#voucher');
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page).toHaveURL(/\/#wifi$/);
+}
+async function seesBundle(page: Page) {
+  await page.goto('/#usage');
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+}
+// Another browser with its own cookies. The shop shows it what the first one holds
+// only while the identity service opens the same account there.
+async function anotherBrowser(browser: Browser, first: { customerId: string; entitlements: object[] }) {
+  const page = await (await browser.newContext()).newPage();
+  await services(page, { customerId: '', sessionFails: false, get entitlements() { return this.customerId === first.customerId ? first.entitlements : []; } });
+  return page;
+}
+async function closeBrowser(page: Page) {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.context().close();
+}
 
-test('a new customer signs up, verifies the email, then signs in', async ({ page }) => {
+// The button on the router page after the free minutes. The phone has no data then,
+// so it reaches the sign-in page but not the mailbox.
+const routerPageLink = '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=11111111-1111-4111-8111-111111111111';
+
+test('a new customer signs up from the router page without confirming the email, and a second browser finds the same bundle', async ({ page, browser }) => {
+  const seen = await services(page);
+  const account = dummyAccount();
+  await page.goto(routerPageLink);
+  await openLogin(page, 'Sign up');
+  await atLogin(page, 'Sign up');
+  await submit(page, account);
+  // Signed in at once and back on My WiFi, with the address only named as still to confirm.
+  await page.waitForURL(url => !url.href.startsWith(issuer) && url.hash === '#wifi');
+  await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${account.email}.`);
+  expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
+  const { customerId } = await session(page);
+  expect(await profile(page)).toEqual({ customerId, guest: false, unconfirmedEmail: account.email });
+
+  // Nothing about the email while choosing, buying or redeeming.
+  for (const [screen, heading] of [['bundles', 'Find your fit.'], ['checkout?bundle=flex', 'Checkout'], ['receipt?bundle=flex', 'Buy with an agent'], ['voucher', 'Redeem a voucher'], ['usage', 'Your usage']]) {
+    await page.goto('/#' + screen);
+    await expect(page.getByRole('main').getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    await expect(page.getByText('Checking your account…', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('Confirm your email', { exact: false })).toHaveCount(0);
+    await expect(page.getByText(account.email, { exact: false })).toHaveCount(0);
+  }
+  await redeemVoucher(page);
+  await expect(reminder(page, 'wifi')).toBeVisible();
+  await seesBundle(page);
+  await page.goto('/#home');
+  await expect(reminder(page, 'home')).toContainText(account.email);
+  await page.goto('/#account');
+  await expect(reminder(page, 'account')).toContainText(`We sent a link to ${account.email}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  // No recovery key yet: it would outlast the seven days.
+  await expect(page.getByRole('button', { name: 'Delete account…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create recovery key' })).toHaveCount(0);
+
+  const second = await anotherBrowser(browser, seen);
+  await signIn(second, account);
+  expect(await profile(second)).toEqual({ customerId, guest: false, unconfirmedEmail: account.email });
+  await expect(reminder(second, 'account')).toBeVisible();
+  await seesBundle(second);
+  // Both browsers stay signed in.
+  expect(await session(page)).toEqual({ status: 200, customerId });
+  await closeBrowser(second);
+});
+
+test('confirming the email ends the reminder without a new sign-in', async ({ page }) => {
   await services(page);
   const account = dummyAccount();
   await page.goto('/#account');
@@ -124,26 +211,134 @@ test('a new customer signs up, verifies the email, then signs in', async ({ page
   const start = (await labEvents(page)).filter(e => e.type === 'authorize').at(-1)!;
   expect(start).toMatchObject({ client: 'customer', ok: true, screenHint: 'signup', prompt: 'login', connection: 'pasofi-customers' });
   await submit(page, account);
-  // The account exists but cannot be used until the email is verified.
-  await refusedForVerification(page);
-  expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
-
-  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
-  await page.getByRole('link', { name: 'Verify my email' }).click();
-  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
-
-  await signIn(page, account);
+  await signedInToAccount(page);
   const signedIn = await session(page);
   expect(signedIn.status).toBe(200);
   expect(signedIn.customerId).toMatch(/^[0-9a-f-]{36}$/);
+  // The reminder's button sends a second email; the customer opens that one.
+  await reminder(page, 'account').getByRole('button', { name: 'Send a new email', exact: true }).click();
+  await expect(reminder(page, 'account').getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email' && e.email === account.email).length).toBe(1);
+  const signIns = (await labEvents(page)).filter(e => e.type === 'authorize').length;
+  await verifyEmail(page, account.email, 2);
+
+  for (const screen of ['wifi', 'home', 'account'] as const) {
+    const checked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/session' && response.request().method() === 'GET');
+    await page.goto('about:blank'); await page.goto('/#' + screen); await checked;
+    await page.waitForLoadState('networkidle');
+    await expect(reminder(page, screen)).toHaveCount(0);
+  }
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(await profile(page)).toEqual({ customerId: signedIn.customerId, guest: false, email: account.email });
+  // The recovery key follows at the next renewal, still without a new sign-in.
+  await endAccessTokens(signedIn.customerId);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Create recovery key' })).toBeVisible();
+  expect((await labEvents(page)).filter(e => e.type === 'authorize')).toHaveLength(signIns);
   await page.getByRole('button', { name: 'Your account' }).click();
   await expect(page.getByRole('menu', { name: 'Your account' }).getByText(account.email, { exact: true })).toBeVisible();
 });
 
-test('a customer who never got the verification email asks for a new one from the verify screen', async ({ page }) => {
-  await services(page);
+test('on day 8 without confirming the sign-in is refused with help, and the same account opens after confirming', async ({ page }) => {
+  const seen = await services(page);
   const account = dummyAccount();
   await startSignUp(page);
+  await submit(page, account);
+  await signedInToAccount(page);
+  await redeemVoucher(page);
+  await seesBundle(page);
+  const { customerId } = await session(page);
+  // Almost seven days later the session still renews.
+  await changeAccount(page, account.email, { ageDays: 6.99 });
+  await endAccessTokens(customerId);
+  expect(await session(page)).toEqual({ status: 200, customerId });
+
+  await changeAccount(page, account.email, { ageDays: 7.01 });
+  await endAccessTokens(customerId);
+  const ended = await page.request.get('/api/session');
+  expect([ended.status(), await ended.json()]).toEqual([401, { error: 'onesa_sign_in_required' }]);
+  await page.goto('about:blank'); await page.goto('/#account');
+  await openLogin(page);
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await refusedForVerification(page);
+  await expect(page.getByText('Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Didn’t get the email?' })).toBeVisible();
+  await page.getByLabel('Email address').fill(account.email);
+  await page.getByRole('button', { name: 'Send a new email' }).click();
+  await expect(page.getByText(`If ${account.email} has a PasoFi account waiting for confirmation, look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.`)).toBeVisible();
+  await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email' && e.email === account.email).length).toBe(1);
+
+  await verifyEmail(page, account.email, 2);
+  await signIn(page, account);
+  expect(await profile(page)).toEqual({ customerId, guest: false, email: account.email });
+  await expect(reminder(page, 'account')).toHaveCount(0);
+  expect(seen.customerId).toBe(customerId);
+  await seesBundle(page);
+});
+
+test('a password reset ends the other browser\'s session and the old recovery key', async ({ page, browser }) => {
+  const seen = await services(page);
+  const account = await labAccount(page);
+  await signIn(page, account);
+  const { customerId } = await session(page);
+  seen.entitlements = [unusedBundle()];
+  await page.getByRole('button', { name: 'Create recovery key' }).click();
+  const reference = await page.getByTestId('account-reference').innerText(), recoveryKey = await page.getByTestId('recovery-key').innerText();
+  const openWithKey = async (target: Page) => {
+    await target.goto('about:blank'); await target.goto('/#recover');
+    await target.getByLabel('Account reference').fill(reference);
+    await target.getByRole('textbox', { name: 'Recovery key' }).fill(recoveryKey);
+    await target.getByRole('button', { name: 'Open my account' }).click();
+  };
+  const byKey = await anotherBrowser(browser, seen);
+  await openWithKey(byKey);
+  await expect(byKey.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  expect(await session(byKey)).toEqual({ status: 200, customerId });
+  // All of this was an hour before the reset.
+  await database(async query => {
+    await query("UPDATE customer_onesa_sessions SET created_at = created_at - interval '1 hour' WHERE customer_id = $1", [customerId]);
+    await query("UPDATE customer_recovery SET updated_at = updated_at - interval '1 hour' WHERE customer_id = $1", [customerId]);
+  });
+
+  const changed = { email: account.email, password: dummyAccount().password };
+  await changeAccount(page, account.email, { password: changed.password });
+  const other = await anotherBrowser(browser, seen);
+  await other.goto('/#account');
+  await openLogin(other);
+  await atLogin(other, 'Log in');
+  await submit(other, account);
+  await expect(other.getByRole('alert')).toHaveText('Wrong email or password.');
+  await submit(other, changed);
+  await signedInToAccount(other);
+  expect(await session(other)).toEqual({ status: 200, customerId });
+
+  // The browser that knew the old password, and the one opened with the key, are signed out.
+  for (const earlier of [page, byKey]) {
+    expect((await session(earlier)).status).toBe(401);
+    await earlier.goto('about:blank'); await earlier.goto('/#account');
+    await expect(earlier.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(earlier.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+  }
+  await openWithKey(byKey);
+  await expect(byKey.getByRole('alert')).toHaveText('The reference and key do not match. Check both and try again.');
+  expect((await session(byKey)).status).toBe(401);
+  // The new sign-in goes on renewing, keeps the bundle and may make a new key.
+  await endAccessTokens(customerId);
+  expect(await session(other)).toEqual({ status: 200, customerId });
+  await seesBundle(other);
+  await other.goto('/#account');
+  await other.getByRole('button', { name: 'Create recovery key' }).click();
+  await expect(other.getByTestId('account-reference')).not.toHaveText(reference);
+  await closeBrowser(byKey); await closeBrowser(other);
+});
+
+test('a customer who never got the verification email asks for a new one from the verify screen', async ({ page }) => {
+  await services(page);
+  const account = await labAccount(page, { verified: false, ageDays: 8 });
+  await page.goto('/#account');
+  await openLogin(page);
+  await atLogin(page, 'Log in');
   await submit(page, account);
   await refusedForVerification(page);
   const origin = new URL(page.url()).origin;
@@ -158,17 +353,14 @@ test('a customer who never got the verification email asks for a new one from th
   await expect(page.getByRole('status').filter({ hasText: 'Enter the email address you signed up with.' })).toBeVisible();
   await page.getByLabel('Email address').fill(account.email);
   await page.getByRole('button', { name: 'Send a new email' }).click();
-  await expect(page.getByText(`If ${account.email} has a PasoFi account waiting for confirmation, a new email is on its way.`)).toBeVisible();
+  await expect(page.getByText(`If ${account.email} has a PasoFi account waiting for confirmation, look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.`)).toBeVisible();
   // A pause stops repeated presses.
   await expect(page.getByRole('button', { name: 'Send a new email' })).toBeDisabled();
-  await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email')).toEqual([{ type: 'verification-email', ok: true, email: account.email }]);
+  await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email' && e.email === account.email)).toEqual([{ type: 'verification-email', ok: true, email: account.email }]);
 
   await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(stranger));
   await expect(page.getByText('No messages.')).toBeVisible();
-  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
-  await expect(page.getByRole('link', { name: 'Verify my email' })).toHaveCount(2);
-  await page.getByRole('link', { name: 'Verify my email' }).last().click();
-  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  await verifyEmail(page, account.email, 2);
   await signIn(page, account);
   expect((await session(page)).status).toBe(200);
 });
@@ -195,7 +387,7 @@ test('a wrong password is refused', async ({ page }) => {
 
 test('a refused sign-in leaves a provider session, yet the next Sign in still asks for the password', async ({ page, context }) => {
   await services(page);
-  const account = await labAccount(page, false);
+  const account = await labAccount(page, { verified: false, ageDays: 8 });
   await page.goto('/#account');
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
   await atLogin(page, 'Log in');
@@ -296,14 +488,10 @@ test('a guest keeps this browser\'s purchases by signing up', async ({ page }) =
   await atLogin(page, 'Sign up');
   expect((await labEvents(page)).filter(e => e.type === 'authorize').at(-1)).toMatchObject({ client: 'customer', ok: true, screenHint: 'signup', prompt: 'login', maxAge: '0' });
   await submit(page, account);
-  // Until the email is confirmed this browser is still the same guest.
-  await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/onesa-callback.html');
-  await expect(page.getByRole('heading', { name: 'Verify your email first' })).toBeVisible();
-  expect(await session(page)).toEqual({ status: 200, customerId: guest });
-
-  await page.goto(issuer + 'lab/mailbox?to=' + encodeURIComponent(account.email));
-  await page.getByRole('link', { name: 'Verify my email' }).click();
-  await expect(page.getByRole('heading', { name: 'Email verified' })).toBeVisible();
+  // The guest becomes the new account, although the email is not confirmed yet.
+  await signedInToAccount(page);
+  expect(await profile(page)).toEqual({ customerId: guest, guest: false, unconfirmedEmail: account.email });
+  await signOut(page);
   await signIn(page, account);
   expect((await session(page)).customerId).toBe(guest);
   await signOut(page);
@@ -442,6 +630,7 @@ test('Account deletes the account and its login, and the email can sign up again
   await services(page);
   const account = await labAccount(page);
   await signIn(page, account);
+  const deleted = (await session(page)).customerId;
   await page.getByRole('button', { name: 'Your account' }).click();
   await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Delete account…' }).click();
@@ -454,7 +643,8 @@ test('Account deletes the account and its login, and the email can sign up again
   // The same email starts a new account.
   await startSignUp(page);
   await submit(page, account);
-  await refusedForVerification(page);
+  await signedInToAccount(page);
+  expect((await session(page)).customerId).not.toBe(deleted);
   expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
 });
 

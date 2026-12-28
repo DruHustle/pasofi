@@ -1,13 +1,21 @@
 # Onesa access without a purchased bundle
 
-`onesa-hosts.json` is a review inventory of exact first-party names. It is **not an
-applied RouterOS configuration**, a complete dependency list, or a record of
-physical acceptance. No tool consumes it to enable traffic. Both K0 and G0 need
-their own inspected configuration and guest-device result before deployment.
+`onesa-hosts.json` is a review inventory of exact names. It is **not an applied
+RouterOS configuration**, a complete dependency list, or a record of physical
+acceptance. No tool consumes it to enable traffic. Both K0 and G0 need their own
+inspected configuration and guest-device result before deployment.
 
-The intended behavior is to keep qualified Onesa websites and the customer
-purchase/recovery path reachable before a purchase and after the free ten
-minutes expire. General Internet access must still end at expiry. Keep the
+## What a phone reaches after the free ten minutes
+
+| Destination | State on 27 December 2026 |
+| --- | --- |
+| The router's own pages and the PasoFi portal `hotspot.pasofi.mobile.onesa.eu` | Reachable at both sites: the walled garden lets guests open TCP 443 to the gateway address. |
+| Sign-in and sign-up on the PasoFi portal | Prepared, not installed: the gateway passes two names on, and [two small scripts](../sign-in-access/README.md) lead those names to it. Tested on a virtual router only. |
+| The Android app as a file | Prepared, not published: the portal can serve it. See [app downloads](#app-downloads-are-a-separate-policy-decision). |
+| The PasoFi website `pasofi.mobile.onesa.eu` and the installed app | Blocked until the phone is online. [Passing this name on](../../../infra/production/HOTSPOT_PORTAL.md#sign-in-after-the-free-time) would open every site that Vercel hosts. |
+| The other Onesa websites, card payment, the app stores | Blocked. |
+
+General Internet access must still end at expiry. Keep the
 existing ten-minute/24-hour trial policy, trial rate limits, customer isolation,
 trusted HTTPS, RADIUS quotas and accounting separate from this allowance.
 
@@ -21,9 +29,10 @@ avoiding an unrestricted shared-CDN IP allowance. Cash sale without prior custom
 pairing, voucher redemption and actual hotspot admission remain separate
 application/operational steps; this inventory does not change their rules.
 
-The installed mobile client uses its compiled canonical customer origin. Making
-only the alternate captive portal reachable does not establish native app access
-without a bundle. Qualify the canonical hostname and its actual requests too.
+The installed mobile client uses its compiled canonical customer origin,
+`pasofi.mobile.onesa.eu`. That name is not part of the prepared sign-in access, so
+the app cannot sign in or load anything without a bundle. Its customers use the
+portal first, as described above.
 
 ## Inventory boundaries
 
@@ -32,8 +41,9 @@ without a bundle. Qualify the canonical hostname and its actual requests too.
   additional website origins. These sources identify the websites; they do not
   establish destination availability or all of their dependencies.
 - Customer registration/identity and the dedicated portal are separately listed
-  because the existing PasoFi flow uses them. Observe essential assets and
-  redirects on the intended flow before proposing additional exact hosts.
+  because the existing PasoFi flow uses them. The sign-in and sign-up pages load
+  only from `auth.onesa.eu` and `cdn.auth0.com`, and their tab icon from `onesa.eu`,
+  which stays blocked (observed 27 December 2026). Observe a changed flow again before proposing additional exact hosts.
 - The two historical website aliases need their canonical redirects tested.
   Router-local names must match the site's actual DNS and trusted certificate;
   they must not be treated as public management access.
@@ -67,8 +77,10 @@ without a bundle. Qualify the canonical hostname and its actual requests too.
 4. Current MikroTik guidance documents HTTPS matching by hostname only. Adding
    `path` or `method` does not constrain HTTPS traffic. IP-walled-garden
    `dst-host` creates dynamic address rules, so an exact hostname in that menu
-   does not isolate unrelated tenants on a shared address. Qualify the actual
-   firmware's host behavior first; this inventory does not require an upgrade.
+   does not isolate unrelated tenants on a shared address. On K0 and G0
+   host-name rules do not work at all: RouterOS marks them "not allowed by
+   device-mode", and the device mode stays as it is. Only an exact address of
+   our own can be allowed, which is why other names go through the gateway.
 5. Review the prepared exact diff under the existing physical-router deployment
    process. The inventory itself authorizes no router import, paid service,
    certificate bypass or network isolation change.
@@ -84,10 +96,10 @@ hashes; do not retain credentials or customer MAC addresses in public artifacts.
 | Before first trial | Trusted local portal opens and selected approved Onesa pages/assets load without paid access. |
 | During welcome | Router-reported remaining time decreases; existing trial rate limits remain; no paid entitlement is created by the trial. |
 | After ten minutes | Ordinary Internet is denied; local login and dedicated portal/catalogue/voucher screens still load. Repeat trial remains subject to the existing cooldown. |
-| Customer account | Intended registration/sign-in/recovery works through the qualified dependency set, retaining normal identity/session controls. No synthetic account result stands in for the real browser path. |
+| Customer account | After the [sign-in access](../sign-in-access/README.md) is installed, registration/sign-in/recovery works with the free time over, retaining normal identity/session controls. No synthetic account result stands in for the real browser path. |
 | Cash recovery | In a separately authorized supervised sale, the customer without an installed app can receive and redeem the issued voucher through the available portal. Purchase, redemption and actual network admission are recorded separately. |
 | Isolation | Unrelated sites, private/management addresses and ports, and any IPv6 bypass remain denied. Check the exact rule counters, not only a successful portal page. |
-| Native app | An already installed supported build reaches its compiled customer origin. App-store installation is a separate result below. |
+| Native app | With a bundle, an already installed supported build reaches its compiled customer origin; without one it stays offline. App-store installation is a separate result below. |
 
 ## App downloads are a separate policy decision
 
@@ -102,9 +114,12 @@ Before adding store connectivity, capture the necessary endpoint names on an
 eligible test phone and review the resulting scope and bandwidth implications.
 Verify an actual authorized install after expiry while unrelated traffic remains
 denied. An internal tester's successful install is not public store publication.
-For Android, an immutable first-party APK is an option only after a separate
-review of its actual signing identity, update compatibility, digest and release
-availability; this inventory publishes no APK and changes no distribution path.
+For Android, the gateway can serve our own signed APK at
+`https://hotspot.pasofi.mobile.onesa.eu/downloads/pasofi-<version>.apk`, inside the
+existing allowance (see [App download after the free time](../../../infra/production/HOTSPOT_PORTAL.md#app-download-after-the-free-time)).
+Publish one only after a separate review of its signing identity, update
+compatibility and digest. This inventory publishes no APK. The iPhone app comes
+only from Apple and cannot be downloaded without a bundle.
 
 ## Sources
 

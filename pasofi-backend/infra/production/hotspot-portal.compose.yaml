@@ -6,10 +6,26 @@ services:
     environment:
       PASOFI_ONESA_HOTSPOT_REDIRECT_URI: ${PASOFI_ONESA_HOTSPOT_REDIRECT_URI:-}
   gateway:
+    # Phones on a weak link read slowly. Without these limits each waiting connection
+    # may hold several megabytes, and a few hundred of them stop the whole gateway.
+    # A smaller send buffer would make the app download slow for a phone far away.
+    # signin-passthrough.test.mjs runs that case with exactly these values.
+    mem_limit: 512m
+    sysctls:
+      net.ipv4.tcp_wmem: 4096 16384 524288
+      net.ipv4.tcp_rmem: 4096 32768 131072
     environment:
       PASOFI_HOTSPOT_PORTAL: "true"
       PASOFI_HOTSPOT_PUBLIC_HOST: ${PASOFI_HOTSPOT_PUBLIC_HOST:?Set the exact qualified hotspot hostname}
       PASOFI_ONESA_HOTSPOT_REDIRECT_URI: ${PASOFI_ONESA_HOTSPOT_REDIRECT_URI:-}
+      # Read "Sign-in after the free time" in HOTSPOT_PORTAL.md before changing this.
+      PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: ${PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH:-false}
     volumes:
       - ./gateway/hotspot-portal.conf:/opt/pasofi/hotspot-portal.conf:ro
       - ${PASOFI_HOTSPOT_WEB_DIR:?Set the absolute qualified hotspot build directory}:/opt/pasofi/hotspot-web:ro
+      # Optional folder with the Android app. Without it, every download is a 404.
+      - type: bind
+        source: ${PASOFI_APP_DOWNLOADS_DIR:-/dev/null}
+        target: /opt/pasofi/app/downloads
+        read_only: true
+        bind: {create_host_path: false}

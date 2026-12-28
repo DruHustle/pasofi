@@ -4,7 +4,7 @@ import { currentSession } from './session';
 import { clearNetworkRequest, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
-import { captiveBrowser, claimAutomaticReconnect, type ReconnectRequest } from './reconnect';
+import { captiveBrowser, pendingReconnectLifetimeMs, recentAutomaticReconnect, recordAutomaticReconnect, type ReconnectRequest } from './reconnect';
 import { chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
 
 type NetworkPoint = { nasId: string; siteId: string; siteName: string; name: string; loginUrl: string };
@@ -64,6 +64,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const validity = useRef({ customerId, allowed: canShowCredentials, grantId: session?.grantId, revision: 0 });
   const isCurrent = (revision: number) => live.current && generation.current === revision && validity.current.customerId === customerId;
   function clearRequest() { request.current = null; clearNetworkRequest(); }
+  function reconnectUsed() { if (reconnect) onReconnectHandled?.(); }
   async function verifyOwner() { if (await currentSession() !== customerId) throw new ApiError(401, 'session_changed'); }
   useEffect(() => {
     live.current = true; ++generation.current;
@@ -131,7 +132,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   async function prepareFor(selected: NetworkPoint) {
     if (busy || sitesLoading || sitesError || !capabilities.networkAccess || !canShowCredentials || (session && !retryPending)) return;
     const revision = generation.current, verifiedRevision = validity.current.revision;
-    chooseHotspot(selected.nasId);
+    reconnectUsed(); chooseHotspot(selected.nasId);
     setBusy(true); setMessage(''); setCredentials(null); setShowPassword(false);
     try {
       await verifyOwner();
@@ -192,19 +193,24 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage ? '' : value); }, [fresh, session, message]);
   const active = automatic?.customerId === customerId ? automatic : null;
   const canMove = capabilities.networkAccess && fresh && !!session && !session.disconnectRequested && !retryPending && !usage?.hold.active && !noDataRemaining && !active && !credentials;
-  function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; setMessage('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.'); }
-  // A welcome-page link arms one automatic attempt per tab every two minutes.
+  function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; reconnectUsed(); setMessage('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.'); }
+  // A welcome-page link makes one automatic attempt per tab every two minutes.
+  // While there is nothing to connect with, the link stays unused: the customer
+  // may still sign in to an account with a bundle, or add one here. The last known
+  // balance decides, also while a newer one is loading. The link waits as well
+  // while the hotspots could not be loaded, and goes on when they are.
+  const linkWaits = noDataRemaining || sitesError;
   useEffect(() => {
-    if (!reconnect || handledReconnect.current === reconnect) return;
-    handledReconnect.current = reconnect; onReconnectHandled?.();
-    if (!capabilities.networkAccess) return;
-    setPausedFor(null);
-    if (claimAutomaticReconnect()) setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
-    else setPausedFor(customerId);
-  }, [reconnect, capabilities.networkAccess, customerId]);
+    if (!reconnect || handledReconnect.current === reconnect || linkWaits) return;
+    handledReconnect.current = reconnect; setPausedFor(null);
+    if (!capabilities.networkAccess || Date.now() - reconnect.at >= pendingReconnectLifetimeMs) return reconnectUsed();
+    if (recentAutomaticReconnect()) { setPausedFor(customerId); return reconnectUsed(); }
+    setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
+  }, [reconnect, capabilities.networkAccess, customerId, linkWaits]);
   useEffect(() => {
     if (!active || busy || credentials || sitesLoading) return;
-    const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (text) setMessage(text); };
+    if (active.kind === 'reconnect' && linkWaits && !usage?.hold.active) { handledReconnect.current = null; setAutomatic(null); return; }
+    const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (active.kind === 'reconnect') reconnectUsed(); if (text) setMessage(text); };
     if (!capabilities.networkAccess || sitesError || sites.length === 0) return stop('');
     if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : '');
     if (!fresh) return;
@@ -225,6 +231,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     setAutomatic(null); setNasId(site.nasId);
     submitOnReady.current = autoSubmit && formOrigins.includes(new URL(site.loginUrl).origin);
     promptOnReady.current = !submitOnReady.current;
+    if (active.kind === 'reconnect') recordAutomaticReconnect();
     void prepareFor(site);
   });
   useEffect(() => {
