@@ -35,6 +35,8 @@ type Credential = { username: string; password: string; expiresAt: string; login
 type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
+// These speak about the prepared details, so they go when the details do.
+const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.', readyManuallyMessage = 'Your Wi-Fi is ready for this phone. Finish with the connection details below.';
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
 // have; the network service authorizes the connection itself.
@@ -110,6 +112,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     return () => controller.abort();
   }, [customerId, capabilities.networkAccess, sitesAttempt]);
   useEffect(() => { if (credentials && hasEnded(credentials.shownUntil)) { setCredentials(null); clearRequest(); } }, [now, credentials]);
+  useEffect(() => { if (!credentials) setMessage(value => [signingInMessage, readyMessage, readyManuallyMessage].includes(value) ? '' : value); }, [credentials]);
   useLayoutEffect(() => {
     const previous = validity.current;
     const grantEnded = !!previous.grantId && previous.grantId !== session?.grantId;
@@ -252,11 +255,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (!credentials || !canShowCredentials) return;
     if (promptOnReady.current) {
       promptOnReady.current = false;
-      setMessage(formOrigins.includes(new URL(credentials.loginUrl).origin) ? 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.' : 'Your Wi-Fi is ready for this phone. Finish with the connection details below.');
+      setMessage(formOrigins.includes(new URL(credentials.loginUrl).origin) ? readyMessage : readyManuallyMessage);
     }
     if (!submitOnReady.current || !loginForm.current) return;
     submitOnReady.current = false;
-    setMessage('Signing you in to PasoFi Wi-Fi…');
+    setMessage(signingInMessage);
     const form = loginForm.current;
     if (typeof form.requestSubmit === 'function') form.requestSubmit(); else form.submit();
   }, [credentials, canShowCredentials]);

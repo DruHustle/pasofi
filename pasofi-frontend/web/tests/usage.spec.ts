@@ -366,6 +366,19 @@ test('a hotspot preparation that ran out before a reload is replaced in the same
   expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(key); expect(state.requests).toHaveLength(1);
 });
 
+test('details that are over take their sentence with them', async ({ page }) => {
+  await page.addInitScript(() => { HTMLFormElement.prototype.requestSubmit = () => {}; });
+  await page.clock.install(); const state = await mockNetworkRecovery(page);
+  state.points.splice(0, 2, accessPoint(secondNasId, 'Router B', 'login.pasofi.mobile.onesa.eu')); await openWifi(page);
+  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  // The router's page never opens, for example because the phone has left its Wi-Fi.
+  const sentence = page.getByText(/^(Signing you in to PasoFi Wi-Fi…|Your Wi-Fi is ready for this phone\..*)$/);
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password'); await expect(sentence).toBeVisible();
+  await page.clock.runFor(125_000);
+  await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+  await expect(sentence).toHaveCount(0); await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+});
+
 for (const minutes of [5, -5]) test(`hotspot details stay for their two minutes on a phone whose clock is five minutes ${minutes > 0 ? 'fast' : 'slow'}`, async ({ page }) => {
   await page.clock.install({ time: Date.now() + minutes * 60_000 });
   const state = await mockNetworkRecovery(page); await openWifi(page); await prepareRecoveryRequest(page);
