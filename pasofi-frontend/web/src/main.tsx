@@ -26,6 +26,7 @@ import './premium.css';
 import AppDownloads from './AppDownloads';
 import { loadScreen } from './update-reload';
 import AccountMenu from './AccountMenu';
+import StaffHereBar from './StaffHereBar';
 import WhatsAppLink from './WhatsAppLink';
 import HelpChat from './HelpChat';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
@@ -35,6 +36,10 @@ import './customer-journey.css';
 import './refinements.css';
 import './clean-layout.css';
 import './customer-shell.css';
+// Used by the customer screens and by the staff workspace, which are loaded on demand. A page asks for a
+// stylesheet once: were it shared by the two, one dropped request would leave the scanner without its look.
+import './code-scanner.css';
+import './success-mark.css';
 
 const DemoPurchase = lazy(() => loadScreen(() => import('./DemoPurchase')));
 const StaffWorkspace = lazy(() => loadScreen(() => import('./StaffWorkspace')));
@@ -45,7 +50,10 @@ const accountDeletedOnLoad = (() => {
   try { const shown = sessionStorage.getItem(accountDeletedKey) === '1'; sessionStorage.removeItem(accountDeletedKey); return shown; }
   catch { return false; }
 })();
-const CustomerAccess = lazy(() => loadScreen(() => import('./CustomerAccess')));
+// Asked for once: a tap while it is being fetched ahead waits for all of it, the styles included.
+let customerScreensAsked: Promise<typeof import('./CustomerAccess')> | undefined, customerScreensFailed = false;
+const customerScreens = () => customerScreensAsked ??= import('./CustomerAccess').catch(error => { customerScreensFailed = true; throw error; });
+const CustomerAccess = lazy(() => loadScreen(customerScreens, customerScreensFailed));
 const Handoff = lazy(() => loadScreen(() => import('./Handoff')));
 const UseRecoveryKey = lazy(() => loadScreen(() => import('./UseRecoveryKey')));
 type View = 'home' | 'usage' | 'bundles' | 'help' | 'history' | 'account' | 'wifi' | 'voucher' | 'connect' | 'checkout' | 'receipt' | 'staff' | 'handoff' | 'recover' | 'terms' | 'privacy';
@@ -108,6 +116,15 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     if (!workspace && !purchase) startStorefrontReplay();
   }, [view, workspace, purchase]);
   useEffect(() => { document.title = pageTitle(view); }, [view]);
+  // Fetched while the customer still reads this page, so that Redeem voucher or Connect opens at once on a slow phone.
+  useEffect(() => {
+    if (workspace || locationView() === 'staff') return;
+    const timer = setTimeout(() => {
+      if (!navigator.onLine || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+      void customerScreens().catch(() => { /* The tap opens a new page. */ });
+    }, 1_500);
+    return () => clearTimeout(timer);
+  }, [workspace]);
   useEffect(() => {
     if (capabilitiesChecking) return;
     setCatalogueChecking(true);
@@ -275,9 +292,10 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); content.current?.focus(); content.current?.scrollIntoView({ block: 'start', behavior: 'auto' }); }}>Skip to main content</a>
-    <header className="pf-header"><a className="pf-brand" href="#home" onClick={event => { event.preventDefault(); navigate('home'); }} aria-describedby="pasofi-product-family"><span className="pf-brand-mark"><Icon name="wifi"/></span><span>PasoFi<span className="pf-sr-only"> home</span><small id="pasofi-product-family" aria-hidden="true">An Onesa Mobile product</small></span></a><span className="pf-header-tagline">More from every connection.</span><div className="pf-header-actions"><button className="pf-icon-button" onClick={() => navigate('help')} aria-label="Help" aria-current={view === 'help' ? 'page' : undefined}><Icon name="help"/><span>Help</span></button><AccountMenu session={customerSession} onSession={setCustomerSession} current={view === 'account'} open={(tab, button) => openCustomer(tab, button)} help={button => navigate('help', button)} signedOut={signedOut}/></div>
+    <header className="pf-header"><a className="pf-brand" href="#home" onClick={event => { event.preventDefault(); navigate('home'); }} aria-describedby="pasofi-product-family"><span className="pf-brand-mark"><Icon name="wifi"/></span><span>PasoFi<span className="pf-sr-only"> home</span><small id="pasofi-product-family" aria-hidden="true">An Onesa Mobile product</small></span></a><span className="pf-header-tagline">More from every connection.</span><div className="pf-header-actions"><button className="pf-icon-button" onClick={() => navigate('help')} aria-label="Help" aria-current={view === 'help' ? 'page' : undefined}><Icon name="help"/><span>Help</span></button><AccountMenu session={customerSession} onSession={setCustomerSession} current={view === 'account'} open={(tab, button) => openCustomer(tab, button)} help={button => navigate('help', button)} staffWorkspace={button => openUtility('staff', button)} signedOut={signedOut}/></div>
     {workspace !== 'staff' && <nav className="pf-navigation" aria-label="Main navigation"><span className="pf-nav-title">YOUR PASOFI</span>{navItems.map(item => <button key={item.view} aria-current={activeNav === item.view ? 'page' : undefined} onClick={event => navigate(item.view, event.currentTarget)}><span className="pf-nav-icon"><Icon name={item.icon}/></span><span>{item.label}</span>{activeNav === item.view && <span className="pf-nav-dot"/>}</button>)}<div className="pf-nav-note"><Icon name="shield"/><strong>Connection on your terms.</strong><span>No subscriptions.<br/>Just the data you need.</span></div></nav>}</header>
     <main id="main-content" className={`pf-main ${view === 'connect' ? 'pf-captive' : view === 'home' ? 'pf-home' : ''}`} ref={content} tabIndex={-1}>
+      {workspace !== 'staff' && <StaffHereBar open={button => openUtility('staff', button)}/>}
       {!hotspotPortal && offline && <div className="connection-notice" role="status">You appear to be offline. Reconnect before checking an order.</div>}
       {notice && <div className="connection-notice" role="status">{notice}</div>}
       {showServiceStatus && <div className="demo pf-service-status" role="status" aria-live="polite" data-status={capabilitiesError ? 'unavailable' : !capabilities ? 'checking' : capabilities.demo ? 'demo' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'available' : 'preparation'}><span className="pf-status-dot"/><span><strong>{serviceLabel}</strong><span className="pf-service-detail">{serviceDetail}</span></span>{capabilitiesError && <button onClick={refreshCapabilities}>Retry service status</button>}</div>}

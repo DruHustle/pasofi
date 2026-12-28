@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const caps = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -219,8 +220,8 @@ for (const width of [320, 360, 414]) test(`the one account button fits a ${width
   for (const each of await page.getByRole('button').all()) expect(await selectable(each), await each.innerText()).toBe('none');
   expect(await selectable(page.locator('main p').first())).not.toBe('none');
   await page.goto('/#voucher');
-  await expect(page.getByRole('textbox').first()).toBeVisible();
-  expect(await selectable(page.getByRole('textbox').first())).not.toBe('none');
+  for (const each of await page.locator('.customer-voucher-scan').getByRole('button').all()) expect(await selectable(each), await each.innerText()).toBe('none');
+  expect(await selectable(await voucherField(page))).not.toBe('none');
 });
 
 test('without its own sign-up Account keeps the central registration beside Sign in', async ({ page }) => {
@@ -447,10 +448,14 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   await page.goto('/');
   await redeemFromHome(page);
   await expect(page).toHaveURL(/#voucher$/);
-  const field = page.getByLabel('Voucher code', { exact: true });
-  await expect(field).toBeInViewport();
   const card = page.locator('.customer-voucher-card');
-  expect((await card.boundingBox())!.height).toBeLessThan(width < 600 ? 380 : 260);
+  // Scanning comes first; the field is one tap away. Both views stay small.
+  await expect(card.getByRole('button', { name: 'Scan voucher', exact: true })).toBeInViewport();
+  expect((await card.boundingBox())!.height).toBeLessThan(width < 600 ? 380 : 300);
+  await page.screenshot({ path: info.outputPath(`voucher-scan-${width}.png`) });
+  const field = await voucherField(page);
+  await expect(field).toBeInViewport();
+  expect((await card.boundingBox())!.height).toBeLessThan(width < 600 ? 440 : 320);
   expect(await field.evaluate(input => parseFloat(getComputedStyle(input).fontSize))).toBeGreaterThanOrEqual(16);
   await expect(page.locator('.customer-voucher-art')).toHaveCount(0);
   await expect(page.getByText('You are not signed in.', { exact: true })).toHaveCount(0);

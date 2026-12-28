@@ -98,6 +98,24 @@ for (const voucherAvailable of [true, false]) {
   });
 }
 
+// The first try worked, but its answer was lost. The second must not call a bundle the customer has unavailable.
+test('trying a paid voucher again after its answer was lost confirms it without a cross', async ({page}) => {
+  const pairingId = '22222222-2222-4222-8222-222222222222', code = 'PRIVATEVOUCHER234567'; let tries = 0;
+  await mock(page, capabilities, async (route, path) => {
+    if (path === '/api/customer/invoices') { await json(route, {...invoicePage, invoices: [{...invoice, pairingId}]}); return true; }
+    if (path === `/api/receipt-pairings/${pairingId}`) { await json(route, {status: 'ready', receipt: {sale: sale(), voucher: {id: saleId, code, state: tries ? 'redeemed' : 'valid'}}}); return true; }
+    if (path === '/api/vouchers/redeem') { if (++tries === 1) await route.abort(); else await json(route, {entitlementId: saleId, replayed: true}); return true; }
+    return false;
+  });
+  await customer(page, 'History'); await page.locator('.invoice-history summary').click();
+  await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
+  await expect(page.getByText('The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.')).toBeVisible();
+  await expect(page.locator('.feedback-failed')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
+  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
+  await expect(page.locator('.feedback-failed')).toHaveCount(0); expect(tries).toBe(2);
+});
+
 test('a customer opens their paid cash receipt from invoice history during a sales pause', async ({page}) => {
   const pairingId = '22222222-2222-4222-8222-222222222222';
   const caps = {...capabilities, staffSales:false, receiptPairing:false, vouchers:false};

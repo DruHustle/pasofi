@@ -69,6 +69,8 @@ for (const [failure, reloads] of [
     const mutations = await guest(page, { staffSales: true, receiptPairing: true });
     const asset = '/assets/CustomerAccess-retired.js', recovers = failure === 'a newer release';
     let documents = 0, assetRequests = 0, checks = 0, answer = () => {};
+    // The tap is the first to ask here; fetching ahead has its own test below.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } }));
     const gone = failure === 'a newer release after the customer has gone elsewhere', held = new Promise<void>(resolve => { answer = resolve; });
     if (failure === 'a newer release without tab storage') {
       await page.addInitScript(() => {
@@ -122,6 +124,28 @@ for (const [failure, reloads] of [
     expect(mutations).toEqual([]);
   });
 }
+
+// The customer screens are fetched ahead. When the signal drops meanwhile, this page can never show them with
+// their styles, so the tap opens the chosen screen in a new page. Without signal it says so instead.
+for (const signal of [true, false]) test(`a screen that could not be fetched ahead ${signal ? 'opens in a new page at the tap' : 'says so while there is no signal'}`, async ({ page }) => {
+  await guest(page, { staffSales: true, receiptPairing: true });
+  const asset = '/assets/CustomerAccess-dropped.js'; let documents = 0, assetRequests = 0;
+  await page.route(url => url.pathname === '/', route => {
+    if (route.request().isNavigationRequest()) { documents++; return route.continue(); }
+    return signal ? route.continue() : route.abort('internetdisconnected');
+  });
+  await page.route(url => url.pathname === asset, route => { assetRequests++; return route.abort('internetdisconnected'); });
+  await page.route(url => url.pathname === '/src/main.tsx', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(/import\((['"])\/src\/CustomerAccess\.tsx(?:\?[^'"]*)?\1\)/, `import(${JSON.stringify(asset)})`) });
+  }, { times: 1 });
+  await page.goto('/#bundles');
+  await expect.poll(() => assetRequests, { timeout: 10_000 }).toBe(1); await page.waitForTimeout(300); expect(documents).toBe(1);
+  await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
+  if (signal) { await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible(); await expect(page.locator('.customer-order-summary')).toContainText(/8\s*GB\s*7 days/); }
+  else await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#receipt\?bundle=weekly$/); expect(documents).toBe(signal ? 2 : 1);
+});
 
 test('an unpublished checkout link never silently selects another bundle', async ({ page }) => {
   const mutations = await guest(page, { paymentCheckout: true });

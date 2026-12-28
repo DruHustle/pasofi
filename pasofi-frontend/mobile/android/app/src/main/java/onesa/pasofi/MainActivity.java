@@ -16,8 +16,14 @@ public class MainActivity extends BridgeActivity {
         if (receiptLink) getIntent().setData(null);
         registerPlugin(PasoFiStripePlugin.class);
         registerPlugin(PasoFiCustomerApiPlugin.class);
+        registerPlugin(PasoFiHotspotPlugin.class);
         super.onCreate(savedInstanceState);
-        if (getBridge() != null) getBridge().setWebViewClient(new PasoFiWebViewClient(getBridge()));
+        if (getBridge() != null) {
+            getBridge().setWebViewClient(new PasoFiWebViewClient(getBridge()));
+            // Android otherwise enlarges only the words by the phone's font size, and they no longer fit their
+            // buttons and cards. The phone's display size setting still enlarges the whole app evenly.
+            getBridge().getWebView().getSettings().setTextZoom(100);
+        }
         // A recreated activity never reopens a link that was already handled.
         if (receiptLink && savedInstanceState == null) openReceiptPrint(ticket);
     }

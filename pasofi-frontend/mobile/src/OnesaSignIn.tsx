@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { Browser } from '@capacitor/browser';
-import { flowKey, staffSignInUrl, startNativeSignIn, verifiedCallback, type NativeRegistration } from './native-oidc';
+import { flowKey, prepareNativeSignIn, startNativeSignIn, verifiedCallback, type NativeRegistration } from './native-oidc';
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
 import { readCustomerSession } from './session';
 import RegistrationLink from './RegistrationLink';
+import { openStaffWorkspace, staffAvailable } from './staff-here';
 import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './native-api';
 
-export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false, openNow = false, signingIn = false, opened }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean; openNow?: boolean; signingIn?: boolean; opened: () => void }) {
+export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false, openNow = false, signingIn = false, opened, staffOpened }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean; openNow?: boolean; signingIn?: boolean; opened: () => void; staffOpened: () => void }) {
   const [available, setAvailable] = useState(false), [loading, setLoading] = useState(true);
   const [native,setNative] = useState<NativeRegistration | null>(null);
   const platform=nativePlatform();
@@ -21,7 +22,6 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const keepsPurchases = !!guest && native?.claimGuest === true;
   const [browserRetry, setBrowserRetry] = useState(false);
   const canUseSystemBrowser = platform === 'ios' && native?.verifiedCallback === verifiedCallback;
-  const staffUrl = staffSignInUrl(mobileApiOrigin);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setAvailable(false); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
     Promise.all([
@@ -47,6 +47,8 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     if(resumeRegistration){usedRegistration();setCreating(false);}
     void openBrowser(!resumeRegistration,undefined,resumeRegistration ? false : undefined);
   },[resumeRegistration,openNow,available,direct,loading]);
+  // By the time somebody taps, the sign-in page's address is known already.
+  useEffect(() => { if (direct && native && platform) void prepareNativeSignIn(native, platform); }, [direct, native, platform]);
   // PasoFi's own login creates accounts on its own sign-in page.
   const ownLogin = Boolean(native?.connection);
   const [creating, setCreating] = useState(signUp);
@@ -98,7 +100,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     } catch { discardAttempt(); setBrowserFailed(true); setBrowserRetry(true); setMessage(`The ${create ? 'sign-up' : 'sign-in'} page could not be opened.`); }
     finally { setBusy(false); }
   }
-  return <section className="workspace" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
+  return <section className="workspace onesa-sign-in" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
     <div className="purchase-head"><h2 id="onesa-app-heading">{signingUp ? 'Create your PasoFi account' : 'Sign in'}</h2><button className="close-button" onClick={close} aria-label={signingUp ? 'Close sign-up' : 'Close sign-in'}>×</button></div>
     {loading ? <p role="status">{signingUp ? 'Preparing sign-up…' : 'Preparing sign-in…'}</p> : !available || !direct
       ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
@@ -106,13 +108,13 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       : creating && ownLogin
         ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.{keepsPurchases && ' What you bought in this app is added to it.'}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{openingPage ? 'Opening sign-up…' : 'Sign up'}</button>
-          <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => switchTo(false)}>Sign in</button></p></>
+          <p className="onesa-switch">Already have an account? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(false)}>Sign in</button></p></>
         : <><p>PasoFi will reopen this screen when you sign in.{keepsPurchases && ' If you bought something in this app, sign up to keep it.'}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
-          {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
+          {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p className="onesa-switch">New to PasoFi? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
           </>}
-    {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}
-    {!loading && available && direct && staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { stopWaiting.current(); void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
+    {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. Behind that page waits Account, with the way back to it. */}
+    {!loading && available && direct && staffAvailable() && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { stopWaiting.current(); void openStaffWorkspace().then(staffOpened, () => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
     {signingIn ? <p role="status">Signing you in…</p> : message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Try in your browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

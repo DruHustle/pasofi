@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { test, expect, type Browser, type Page, type Route } from '@playwright/test';
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const issuer = process.env.PAMOFI_ONESA_LAB_ISSUER!;
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
@@ -141,7 +142,7 @@ const endAccessTokens = (customerId: string | null) => database(query => query(`
   WHERE expires_at > now() AND id IN (SELECT renewal_id FROM customer_onesa_sessions WHERE customer_id = $1)`, [customerId]));
 async function redeemVoucher(page: Page) {
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(/\/#wifi$/);
 }
@@ -611,7 +612,7 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   const other = await context.newPage();
   await services(other, seen);
   await other.goto('/#voucher');
-  await other.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(other)).fill('ABCD-EFGH-JKLM-NPQR');
   await other.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(other).toHaveURL(/\/#wifi$/);
   await other.goto('/#usage');

@@ -61,5 +61,10 @@ test('the hotspot portal policy lets the page check the sign-in host it opens', 
   const check = readFileSync(new URL('../src/signin-reachability.ts', import.meta.url), 'utf8');
   const origin = /const signInOrigin = '([^']+)';/.exec(check)?.[1];
   assert.equal(origin, 'https://auth.onesa.eu');
-  assert.deepEqual(captiveGateway.match(/\bconnect-src ([^";]+)/)?.[1].split(' '), ["'self'", 'https://api.stripe.com', origin]);
+  const router = 'https://login.pasofi.mobile.onesa.eu';
+  assert.deepEqual(captiveGateway.match(/\bconnect-src ([^";]+)/)?.[1].split(' '), ["'self'", 'https://api.stripe.com', router, origin]);
+  // Every copy of the page may ask whether the hotspot's router answers this phone.
+  assert.ok(readFileSync(new URL('../src/router-reachability.ts', import.meta.url), 'utf8').includes(`const routerOrigin = '${router}'`));
+  const policy = config.headers?.flatMap(h => h.headers || []).find(h => h.key === 'Content-Security-Policy')?.value ?? '';
+  for (const source of [policy, readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8')]) assert.ok(source.match(/\bconnect-src ([^";]+)/)?.[1].split(' ').includes(router));
 });

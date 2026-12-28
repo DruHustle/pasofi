@@ -258,8 +258,6 @@
 .customer-workspace .customer-profile-card .eyebrow { font-size: 11px; }
 .customer-workspace .customer-page-heading p { font-size: 14px; }
 .customer-workspace .primary { color: #fff; background: var(--customer-forest); border-color: var(--customer-forest); font-size: 14px; }
-.customer-workspace:is([data-screen="purchase"], [data-screen="voucher"], [data-screen="wifi"]) .primary { background: #006f53; border-color: #006f53; color: #fff; }
-.customer-workspace:is([data-screen="purchase"], [data-screen="voucher"], [data-screen="wifi"]) .primary:hover:not(:disabled) { background: #103c35; border-color: #103c35; }
 .customer-workspace .primary:hover:not(:disabled) { color: #fff; background: #20574b; border-color: #20574b; }
 .customer-workspace .secondary { font-size: 14px; }
 .customer-workspace .text-button { font-size: 13px; }

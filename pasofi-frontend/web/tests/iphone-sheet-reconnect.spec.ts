@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page, type Route } from '@playwright/test';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 // An iPhone opens the router's PasoFi links in Safari during welcome time, so a
 // bundle bought there lives in Safari's cookies. The Wi-Fi sign-in window that
@@ -196,7 +197,7 @@ for (const usedHere of [false, true]) test(`after a refused code the Wi-Fi windo
   if (!usedHere) await page.route('**/api/access', route => json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null }));
   const card = page.getByRole('complementary', { name: 'Reconnect from Safari' });
   await page.goto('/connect#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR', { timeout: 15_000 });
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR', { timeout: 15_000 });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('This code did not work.', { exact: false })).toBeVisible();
   await page.goto('/#wifi');
@@ -205,5 +206,15 @@ for (const usedHere of [false, true]) test(`after a refused code the Wi-Fi windo
   await expect(page.getByText('You have no data left.', { exact: false })).toHaveCount(usedHere ? 1 : 0);
   await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);
+  await context.close();
+});
+
+// An iPad calls itself a Mac. Only its touch screen says that this is a phone-like Wi-Fi sign-in window.
+for (const [device, touchPoints, sheet] of [['an iPad', 5, true], ['a Mac', 0, false]] as const) test(`${device} ${sheet ? 'gets the way to Safari in' : 'is not taken for'} the Wi-Fi sign-in window`, async ({ browser }) => {
+  const { context, page } = await phone(browser, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)');
+  await page.addInitScript(points => Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, get: () => points }), touchPoints);
+  await setup(page, { signedIn: false });
+  await page.goto('/');
+  expect(await page.evaluate(async () => (await import('/src/hotspot-hint.ts' as string)).iphoneSignInWindow())).toBe(sheet);
   await context.close();
 });

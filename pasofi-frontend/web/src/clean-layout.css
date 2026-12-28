@@ -102,6 +102,8 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 
 /* Smallest phones: keep the brand line on one line. */
 @media (max-width:359px){.pf-app .pf-brand small{font-size:9px;white-space:nowrap}}
+/* Large text makes a phone's page this narrow: the account button matters more than the line. */
+@media (max-width:309px){.pf-app .pf-brand small{display:none}}
 
 /* Smallest phones: the price column sizes to its amount. */
 @media (max-width:359px){

@@ -92,7 +92,7 @@ test('a sale that never left the phone says so, and one without an answer is onl
   const state = await agentPhone(page);
   await enterCode(page, cardCode); await cashTick(page).check();
   state.offline = true; await button(page, 'Confirm cash and activate card').click();
-  await say(page, 'Not sent. No sale was recorded. Check your connection, then confirm again.');
+  await say(page, 'Not sent. No sale was recorded. Check your connection, then confirm again.'); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   expect(state.sales).toEqual([]); expect(await keptSales(page)).toBe(0);
   await expect(tile(page)).toContainText('Take exactly'); await expect(page.getByText('Don’t take cash again', { exact: false })).toHaveCount(0);
 
@@ -141,7 +141,7 @@ test('a sale by SMS that is refused for want of a shift stays a sale by SMS', as
   await page.getByLabel('Or sell a new voucher').selectOption('flex'); await page.getByLabel('Customer delivery').selectOption('sms');
   await page.getByLabel('Customer mobile number').fill('+263771234567'); await cashTick(page).check();
   state.answer = 'shift_required'; await page.locator('.sale-card button.primary').last().click();
-  await say(page, 'No sale was recorded.');
+  await say(page, 'No sale was recorded.'); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   await expect(page.getByLabel('Customer delivery')).toHaveValue('sms'); await expect(page.getByLabel('Customer mobile number')).toHaveValue('+263771234567');
   await expect(cashTick(page)).not.toBeChecked();
 });
@@ -158,6 +158,7 @@ test('a finished sale is out of the way when the next one starts', async ({ page
   await agentPhone(page);
   await page.getByLabel('Or sell a new voucher').selectOption('flex'); await cashTick(page).check(); await button(page, 'Confirm cash and issue voucher').click();
   await say(page, 'Sale confirmed: $1.00.');
+  await expect(page.locator('.feedback-success .success-mark')).toBeVisible();
   // The customer can scan the voucher straight from the agent's screen.
   const receipt = page.locator('.private-receipt');
   await expect(receipt.getByRole('img', { name: 'Voucher QR code' })).toBeVisible(); await expect(receipt.getByLabel('Voucher code', { exact: true })).toHaveValue(cardCode);
@@ -293,4 +294,20 @@ test('Back without a close button of its own leaves the section and ends the cam
   await page.goBack();
   await expect(page.locator('.card-scanner')).toHaveCount(0); await expect(page.locator('.admin-page-head h3')).toHaveText('Cash shifts');
   expect(await page.evaluate(() => (window as unknown as { camera: MediaStreamTrack }).camera.readyState)).toBe('ended');
+});
+
+// Every way an iPad shows a page: upright, on its side, and beside another app.
+for (const [width, height] of [[375, 1180], [507, 820], [744, 1133], [820, 1180], [1024, 1366], [1180, 820], [1366, 1024]]) test(`the agent page fits an iPad at ${width} by ${height}`, async ({ page }, info) => {
+  await agentPhone(page, { shifts: [] }); await page.setViewportSize({ width, height });
+  const names = (await page.locator('#agent-nav button').allTextContents()).map(name => name.replace(/ \(\d+\)$/, ''));
+  expect(names).toContain('Sell'); expect(names.length).toBeGreaterThan(3);
+  for (const name of names) {
+    await openAgentSection(page, name);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: info.outputPath(`${name}-${width}.png`) });
+  }
+  await openAgentSection(page, 'Sell');
+  const card = (await page.locator('.sale-card').boundingBox())!, panel = (await page.locator('.admin-panel').boundingBox())!;
+  if (width <= 860) expect(Math.abs(card.width - panel.width)).toBeLessThan(2);
+  await expect(scanButton(page)).toBeInViewport();
 });

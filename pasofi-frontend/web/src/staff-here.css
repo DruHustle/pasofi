@@ -1,0 +1,5 @@
+/* One calm line for signed-in staff on the customer pages. */
+.staff-here{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin:16px 0;padding:10px 12px 10px 16px;border:1px solid #c9dcf7;border-radius:14px;background:#eef5ff}
+.staff-here p{flex:1 1 180px;margin:0;color:#23405f;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.staff-here .staff-here-hide{display:block;text-align:left;min-height:0;margin:0;padding:4px 0;border:0;background:none;color:#4a6078;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}
+.staff-here .secondary{min-height:44px;margin:0;padding:10px 18px;border-radius:999px;font-size:14px;font-weight:700}

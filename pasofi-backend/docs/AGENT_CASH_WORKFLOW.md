@@ -75,8 +75,8 @@ administrator can cancel its unsold cards.
    permanently unusable. Sold cards are unaffected.
 
 Card printing and card lookup are blocked on the hotspot portal host; staff
-use the regular PasoFi site. The hotspot portal sends `camera=()`, so scanning
-also needs the regular site. Keep printed sheets out of public view: an unsold
+use the regular PasoFi site. The hotspot portal may open the camera only for its
+own page, where customers scan a voucher to redeem it. Keep printed sheets out of public view: an unsold
 card has no value, but its code becomes the customer's voucher once sold.
 
 Apply migration `049_voucher_cards.sql` and the updated grant manifest

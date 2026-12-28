@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHmac, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { voucherField } from './voucher-field';
 
 const execute = promisify(execFile);
 const identityDirectory = fileURLToPath(new URL('../../../pasofi-backend/services/identity-service/', import.meta.url));
@@ -59,7 +60,7 @@ test('real MFA approval, agent cash sale, private receipt, queued allowance and 
     const voucher = (await redemption).postDataJSON().code as string; expect(voucher.length).toBeGreaterThan(12);
     await expect(customerPage.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible(); await customerPage.goto('/#usage'); await expect(customerPage.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible(); expect(customerPage.url()).not.toContain(voucher);
     // The same customer opens Redeem voucher on Home and types the code in.
-    const redeemFromHome = async () => { await customerPage.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click(); await customerPage.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(customerPage).toHaveURL(/#voucher$/); await customerPage.getByLabel('Voucher code', { exact: true }).fill(voucher.toLowerCase()); await customerPage.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
+    const redeemFromHome = async () => { await customerPage.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click(); await customerPage.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(customerPage).toHaveURL(/#voucher$/); await (await voucherField(customerPage)).fill(voucher.toLowerCase()); await customerPage.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
     // Entering the same code again is safe: it cannot add a second bundle.
     await redeemFromHome(); await expect(customerPage.getByText('This voucher was already redeemed into your account.', { exact: true })).toBeVisible(); await customerPage.goto('/#usage'); await expect(customerPage.getByText('Ready · time starts when you connect', { exact: true })).toHaveCount(1);
     await openAgentSection(agentPage, 'Cash shifts'); await agentPage.getByRole('button', { name: 'Count and close' }).click(); await agentPage.getByLabel('Counted cash').fill('1.00'); await agentPage.getByRole('textbox', { name: 'Note', exact: true }).fill('One cash sale counted in isolated browser test'); await agentPage.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check(); await agentPage.getByRole('button', { name: 'Confirm counted cash and close' }).click(); await expect(agentPage.getByText('Count matches', { exact: true })).toBeVisible();

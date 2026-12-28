@@ -5,6 +5,7 @@ import { currentSession } from './session';
 import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
 import { endsIn, hasEnded } from './page-clock';
+import { SuccessNote } from './SuccessMark';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
 import { captiveBrowser, claimAutomaticReconnect, type ReconnectRequest } from './reconnect';
 import { readHotspotHint, rememberHotspot } from './hotspot-hint';
@@ -34,7 +35,10 @@ const formOrigins = (() => {
 type Credential = { username: string; password: string; expiresAt: string; loginUrl: string; siteId: string; nasId: string; accessContractVersion?: 1 | 2 };
 // An automatic sign-in is one bounded attempt for one customer. "move" waits for
 // the earlier connection's confirmed end; the ledger still decides when that is.
-type Automatic = { customerId: string; kind: 'reconnect' | 'move'; via: string | null; nasId: string | null; deadline: number };
+// "added" follows a bundle that was added just now on a phone at a hotspot.
+type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; via: string | null; nasId: string | null; deadline: number };
+/** `added`: a bundle was added just now, so the balance may still learn of it. */
+export type ConnectRequest = { nas: string | null; added: boolean };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
@@ -49,6 +53,9 @@ function movedSince(request: NetworkRequest, sites: NetworkPoint[]) {
   const hint = readHotspotHint();
   return !!hint && hint.nas !== request.nasId.toLowerCase() && hint.at > request.preparedAt && !!hintedPoint(sites);
 }
+const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
+// A router can take a while to report a connection it has made.
+const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 // How long the router's page may take to open before the way on is shown here.
 const signInPageWaitMs = 8_000;
@@ -65,7 +72,7 @@ export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean)
     if (!hint || hint.nas === session.nasId.toLowerCase() || !(Date.parse(session.issuedAt) <= hint.at)) rememberHotspot(session.nasId);
   }, [online, session?.nasId, session?.issuedAt]);
 }
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, reminder }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; reminder?: ReactNode }) {
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, onOnline, reminder }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; onOnline?: () => void; reminder?: ReactNode }) {
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
@@ -89,10 +96,13 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const validity = useRef({ customerId, allowed: canShowCredentials, grantId: session?.grantId, revision: 0 });
   const isCurrent = (revision: number) => live.current && generation.current === revision && validity.current.customerId === customerId;
   function clearRequest() { request.current = null; clearNetworkRequest(); }
+  // When this phone last prepared a sign-in here, also before the router's page took this one's place.
+  const joining = useRef(0), [arrived, setArrived] = useState(false);
   async function verifyOwner() { if (await currentSession() !== customerId) throw new ApiError(401, 'session_changed'); }
   useEffect(() => {
     live.current = true; ++generation.current;
     request.current = capabilities.networkAccess ? readNetworkRequest(customerId) : null; restored.current = !!request.current;
+    joining.current = request.current && justPrepared(request.current) ? request.current.preparedAt : 0; setArrived(false);
     if (!capabilities.networkAccess) clearNetworkRequest();
     setCredentials(null); setShowPassword(false); setBusy(false); setMessage(''); setSites([]); setNasId(request.current && justPrepared(request.current) ? request.current.nasId : '');
     const timer = setInterval(() => setNow(Date.now()), 1_000);
@@ -172,7 +182,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     const revision = generation.current, verifiedRevision = validity.current.revision;
     setBusy(true); setMessage(''); setCredentials(null); setShowPassword(false);
     try {
-      await verifyOwner();
+      // Connecting starts only from a fresh balance, and that balance has just confirmed this account.
       if (!isCurrent(revision) || validity.current.revision !== verifiedRevision) return;
       if (!request.current || request.current.customerId !== customerId || request.current.siteId !== selected.siteId || request.current.nasId !== selected.nasId) {
         newRequest(selected);
@@ -188,7 +198,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       const url = new URL(result.loginUrl);
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || (capabilities.allowanceContractVersion === 2 && result.accessContractVersion !== 1 && result.accessContractVersion !== 2) || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
       setShowDetails(!submitOnReady.current);
-      setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
+      joining.current = Date.now(); setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
     } catch (error) {
       if (isCurrent(revision)) {
         submitOnReady.current = false; promptOnReady.current = false;
@@ -230,6 +240,19 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   // Retrying repeats the prepared request, so it must keep that request's hotspot.
   useEffect(() => { if (retryPending && request.current) setNasId(request.current.nasId); }, [retryPending]);
   const connected = fresh && session?.connected === true && session.state === 'active';
+  // The sign-in prepared here has put this phone online, which also starts the bundle's time.
+  useEffect(() => {
+    if (!connected) { if (fresh) setArrived(false); return; }
+    if (!joining.current || Math.abs(Date.now() - joining.current) > onlineWithinMs) return;
+    joining.current = 0; setMessage(''); setArrived(true); onOnline?.();
+  }, [connected, fresh]);
+  // It is said once, at the moment it happens; afterwards "Connected" is enough.
+  useEffect(() => {
+    if (!arrived) return;
+    const end = () => setArrived(false), left = () => { if (document.hidden) end(); };
+    const timer = setTimeout(end, arrivedForMs); document.addEventListener('visibilitychange', left);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', left); };
+  }, [arrived]);
   // Once the connection has ended, "Disconnecting" is no longer true.
   useEffect(() => { if (fresh && !session) setMessage(value => value === disconnectingMessage || value === movingMessage ? '' : value); }, [fresh, session, message]);
   const active = automatic?.customerId === customerId ? automatic : null;
@@ -244,16 +267,27 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (claimAutomaticReconnect()) setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
     else setPausedFor(customerId);
   }, [reconnect, capabilities.networkAccess, customerId]);
+  // A bundle was just added on a phone that is on PasoFi Wi-Fi: one attempt, without another tap.
+  useEffect(() => {
+    if (!connect) return;
+    onConnectHandled?.();
+    // Someone who has tapped Connect meanwhile is on the way already.
+    if (!capabilities.networkAccess || connected || busy || credentials) return;
+    setPausedFor(null);
+    setAutomatic({ customerId, kind: 'added', added: connect.added, via: null, nasId: connect.nas, deadline: Date.now() + automaticReconnectWaitMs });
+  }, [connect]);
   useEffect(() => {
     if (!active || busy || credentials || sitesLoading) return;
     const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (text) setMessage(text); };
     if (!capabilities.networkAccess || sitesError || sites.length === 0) return stop('');
-    if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : '');
+    if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : active.kind === 'added' && session && !retryPending ? signedInElsewhere : '');
     if (!fresh) return;
+    // A bundle added just now may not be in this balance yet, and the connection it follows may still be closing.
+    if (active.added && !usage?.hold.active && !connected && (noDataRemaining || session && !retryPending)) return;
     if (usage?.hold.active || noDataRemaining) return stop('');
     if (session && !retryPending) {
       if (active.kind === 'move') return;
-      return stop('Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.');
+      return stop(active.kind === 'added' ? '' : signedInElsewhere);
     }
     if (!canShowCredentials) return;
     // A link that names a hotspot must never fall back to another site: its
@@ -262,7 +296,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     const byHost = active.via ? sites.filter(site => new URL(site.loginUrl).hostname === active.via) : [];
     const saved = request.current && (retryPending || justPrepared(request.current) && !movedSince(request.current, sites)) ? sites.find(site => site.nasId === request.current?.nasId && site.siteId === request.current?.siteId) : undefined;
     const site = (active.nasId ? sites.find(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase()) : undefined) ?? saved ?? (byHost.length === 1 ? byHost[0] : undefined)
-      ?? hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId);
+      // Nobody tapped Connect after adding a bundle, so an earlier visit must not choose between hotspots.
+      ?? (active.kind === 'added' && sites.length > 1 ? undefined : hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId));
     if (!site) return stop('Choose your PasoFi hotspot, then Connect to Wi-Fi.');
     setAutomatic(null); setNasId(site.nasId);
     submitOnReady.current = formOrigins.includes(new URL(site.loginUrl).origin);
@@ -292,6 +327,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   useEffect(() => { if (!credentials) setMessage(value => value === signingInMessage || value === signInPageMessage ? '' : value); }, [credentials]);
   const canChoose = capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length > 0 && (!session || retryPending);
   return <section className="workspace-card"><div className="workspace-section-head"><h3>Hotspot connection</h3><button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button></div>
+    {arrived && connected && <SuccessNote>You’re online. Your bundle is now active.</SuccessNote>}
     <p className={`connection-state ${connected ? 'connected' : ''}`} role="status">{!fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested ? 'Disconnecting…' : connected ? 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
     {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
     {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.{reviewedPurchase(usage?.hold) && <> Tell them: <strong>{reviewedPurchase(usage?.hold)}</strong>.</>}</p>}

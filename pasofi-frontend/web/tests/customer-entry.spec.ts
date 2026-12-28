@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const paused = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
 const bundle = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 86400 };
@@ -503,7 +504,7 @@ async function holdBack(page: Page, held: string) {
 /** Fills in a voucher, so that one tap redeems it. */
 async function readyToRedeem(tab: Page) {
   await tab.goto('/#voucher');
-  await tab.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
   const redeem = tab.getByRole('button', { name: 'Redeem voucher', exact: true });
   await expect(redeem).toBeEnabled();
   return { redeem, redeemed: () => expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible() };
@@ -586,7 +587,7 @@ const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
     await tab.goto('/#history'); await expect(tab.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   }],
   ['redeems a voucher', ['POST /api/vouchers/redeem'], async tab => {
-    await tab.goto('/#voucher'); await tab.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+    await tab.goto('/#voucher'); await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
     await tab.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
     await expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   }],

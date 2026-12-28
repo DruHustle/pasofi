@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 // A guest signs in with a login that already has a PasoFi account, from the
 // Account screen through the return page (public/onesa-callback.js) and back.
@@ -77,7 +78,7 @@ const signedIn = (page: Page) => expect(page.getByRole('main').getByRole('button
 const storedNote = (page: Page) => page.evaluate(key => localStorage.getItem(key), existingNote);
 const proceed = (page: Page) => page.getByRole('link', { name: 'Continue fixture sign-in', exact: true });
 async function redeemVoucher(page: Page) {
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
 }
 async function redeemed(page: Page) {

@@ -28,16 +28,37 @@ function valid(value: unknown, now: number): value is HotspotHint {
 }
 
 let memory: HotspotHint | null = null;
-// The hotspot named by a router link opened in this page. The phone was on that
+// The hotspot named by a router link opened in this browser. The phone was on that
 // router's Wi-Fi a moment ago, so it outranks an earlier connection elsewhere.
-let linked: HotspotHint | null = null;
-const linkedLifetimeMs = 30 * 60_000;
-export function linkedHotspot(now = Date.now()): string | null {
-  return linked && now - linked.at < linkedLifetimeMs ? linked.nas : null;
+// Only such a link writes it. Every tab reads it, because a voucher scanned with
+// the phone's own camera opens a new one, and so does signing in to an account.
+const linkedKey = 'pasofi.hotspotLinked.v1';
+let linkedHere: HotspotHint | null = null;
+function setLinked(value: HotspotHint | null) {
+  linkedHere = value;
+  try { if (value) localStorage.setItem(linkedKey, JSON.stringify(value)); else localStorage.removeItem(linkedKey); } catch { /* This page only. */ }
 }
+function readLinked(now: number): HotspotHint | null {
+  let saved: unknown = linkedHere;
+  try { saved = JSON.parse(localStorage.getItem(linkedKey) ?? 'null'); } catch { /* This page's memory. */ }
+  return valid(saved, now) ? saved : null;
+}
+const linkedLifetimeMs = 30 * 60_000, connectLifetimeMs = 15 * 60_000;
+export function linkedHotspot(now = Date.now(), withinMs = linkedLifetimeMs): string | null {
+  const linked = readLinked(now);
+  return linked && now - linked.at < withinMs ? linked.nas : null;
+}
+/**
+ * The hotspot this phone is at now, as far as a website can tell: its router's
+ * page led here a moment ago. Nothing else counts. The account may be online on
+ * another phone, and an older visit says nothing about today, so in every other
+ * case only the customer's own tap on Connect leaves this page.
+ */
+export const hotspotNow = (now = Date.now()) => linkedHotspot(now, connectLifetimeMs);
 /** The customer chose a hotspot here, which outranks a link that named another one. */
 export function chooseHotspot(nasId: string) {
-  if (linked && linked.nas !== nasId.toLowerCase()) linked = null;
+  const linked = readLinked(Date.now());
+  if (linked && linked.nas !== nasId.toLowerCase()) setLinked(null);
 }
 export function readHotspotHint(now = Date.now()): HotspotHint | null {
   try {
@@ -61,7 +82,7 @@ export function rememberHotspot(nasId: string, now = Date.now()): boolean {
 }
 
 export function forgetHotspot() {
-  memory = null; linked = null;
+  memory = null; setLinked(null);
   try { localStorage.removeItem(storageKey); } catch { /* Nothing stored. */ }
 }
 
@@ -80,7 +101,7 @@ export function captureHotspotHint(now = Date.now()): HotspotHint | null {
   if (!nases.length && !params.has('via')) return null;
   const nas = nases.length === 1 ? nases[0].toLowerCase() : '';
   const remembered = uuid.test(nas) && rememberHotspot(nas, now);
-  if (remembered) linked = { nas, at: now };
+  if (remembered) setLinked({ nas, at: now });
   if (params.get('reconnect') !== '1') {
     params.delete('nas'); params.delete('via');
     const rest = params.toString();
@@ -101,7 +122,9 @@ export function reconnectLink(origin: string, nas: string | null, via: string | 
  * The iPhone's own Wi-Fi sign-in window (Captive Network Assistant). Its user
  * agent is Apple WebKit without the Safari token. Never used for authorization.
  */
-export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true) {
-  if (standalone || !/\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || !/AppleWebKit\//.test(userAgent)) return false;
+export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true, touchPoints = navigator.maxTouchPoints) {
+  // An iPad calls itself a Mac; only its touch screen tells them apart.
+  const apple = /\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent) && touchPoints > 1;
+  if (standalone || !apple || !/AppleWebKit\//.test(userAgent)) return false;
   return !/\bSafari\//.test(userAgent) && !/\b(?:CriOS|FxiOS|EdgiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo)\//.test(userAgent);
 }

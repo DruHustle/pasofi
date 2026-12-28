@@ -4,6 +4,8 @@
     <string name="title_activity_main">PasoFi</string>
     <string name="package_name">onesa.pasofi</string>
     <string name="custom_url_scheme">com.onesa.pasofi</string>
+    <!-- Shown by Capacitor instead of the app when the phone has no usable WebView. -->
+    <string name="no_webview_text">PasoFi needs Android System WebView. Install or update it in the Play Store, then open PasoFi again.</string>
 
     <string name="netum_title">Print receipt</string>
     <string name="netum_section">NETUM printer</string>

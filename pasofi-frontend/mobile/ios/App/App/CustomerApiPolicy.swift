@@ -81,6 +81,18 @@ enum CustomerApiPolicy {
         return request
     }
 
+    /// The hotspot id in the links of the router's own page, or nil when it names none, or more than one.
+    static func hotspotId(in page: String) -> String? {
+        guard let link = try? NSRegularExpression(pattern: "[?&;]nas=([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-zA-Z-])") else { return nil }
+        let named = Set(link.matches(in: page, range: NSRange(page.startIndex..., in: page)).compactMap { Range($0.range(at: 1), in: page).map { String(page[$0]) } })
+        return named.count == 1 ? named.first : nil
+    }
+
+    /// Only a PasoFi router answers its sign-in name with a private address; everywhere else it is a public one.
+    static func answeredByRouter(_ address: UInt32) -> Bool {
+        address >> 24 == 10 || address >> 20 == 0xac1 || address >> 16 == 0xc0a8
+    }
+
     /// The sign-in sheet shows this router's own pages and nothing else.
     static func isRouterPage(_ url: URL, of signIn: URL) -> Bool {
         url.scheme == "https" && url.host == signIn.host && url.port == nil && url.user == nil && url.password == nil

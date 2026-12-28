@@ -151,6 +151,9 @@ test('only the captive portal static files are cached and compressed; every API 
   // so the security headers are never dropped by nginx's add_header inheritance.
   assert.match(template, /add_header Cache-Control \$pasofi_cache_control always;/);
   assert.doesNotMatch(template, /add_header Cache-Control no-store always;/);
+  // The hotspot portal scans vouchers with the camera, so its own pages may ask for it, and nobody else's.
+  assert.equal(template.match(/add_header Permissions-Policy/g).length, 1);
+  assert.match(template, /add_header Permissions-Policy "camera=\(self\), microphone=\(\), geolocation=\(\)" always;/);
   const map = /map "\$pasofi_hotspot_request:\$uri" \$pasofi_cache_control \{([\s\S]*?)\n\}/.exec(template)?.[1] ?? '';
   assert.match(map, /default "no-store";/);
   assert.match(map, /"~\^1:\/assets\/\[A-Za-z0-9\._-\]\+\$" "public, max-age=31536000, immutable";/);
