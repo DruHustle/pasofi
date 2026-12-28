@@ -219,3 +219,87 @@ test('Android keeps submitting the router form itself', async ({ page, appURL })
   await page.goto(appURL);
   expect(await page.evaluate(async () => (await import('/src/router-login.ts' as string)).usesNativeRouterLogin())).toBe(false);
 });
+
+// WebKit drops the click when content appears while a finger is down. Chromium
+// never does, so these send the touch without its click, as the iPhone does.
+async function touch(page: Page, selector: string, { hold = 60, moveBy = 0, scroll = false } = {}) {
+  await page.locator(selector).evaluate(async (target, { hold, moveBy, scroll }) => {
+    const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const send = (type: string, dx: number) => {
+      const point = new Touch({ identifier: 1, target, clientX: x + dx, clientY: y });
+      target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point], touches: type === 'touchend' ? [] : [point] }));
+    };
+    send('touchstart', 0);
+    if (moveBy) send('touchmove', moveBy);
+    if (scroll) document.dispatchEvent(new Event('scroll'));
+    await new Promise(done => setTimeout(done, hold));
+    send('touchend', moveBy);
+  }, { hold, moveBy, scroll });
+}
+async function probe(page: Page) {
+  await expect(nav(page, 'Main navigation')).toBeVisible();
+  await page.evaluate(() => {
+    const button = document.createElement('button'); button.id = 'probe'; button.textContent = 'Probe';
+    button.style.cssText = 'position:fixed;top:0;left:0;width:120px;height:60px;z-index:99999';
+    button.addEventListener('click', () => { button.dataset.clicks = String(Number(button.dataset.clicks ?? 0) + 1); });
+    document.body.append(button);
+  });
+  return async () => { await page.waitForTimeout(300); return Number(await page.locator('#probe').getAttribute('data-clicks') ?? 0); };
+}
+test.describe('taps on a phone', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('iPhone returns Home when the click of a logo tap goes missing', async ({ page, appURL }) => {
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    await nav(page, 'Main navigation').getByRole('button', { name: 'Account', exact: true }).tap();
+    await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
+    await touch(page, 'button[aria-label="PasoFi home"]');
+    await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
+  });
+
+  test('iPhone acts once for each tap, whether its click arrives on time, late or never', async ({ page, appURL }) => {
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    const clicks = await probe(page);
+    await page.locator('#probe').tap();
+    expect(await clicks()).toBe(1);
+    await touch(page, '#probe');
+    expect(await clicks()).toBe(2);
+    await page.mouse.click(60, 30); // The missing click arrives after all.
+    expect(await clicks()).toBe(2);
+    await page.locator('#probe').tap(); await page.locator('#probe').tap();
+    expect(await clicks()).toBe(4);
+    await touch(page, '#probe'); await page.waitForTimeout(150); await page.locator('#probe').tap(); // A second, real tap.
+    expect(await clicks()).toBe(6);
+  });
+
+  test('iPhone leaves drags, scrolling, long presses and disabled or covered buttons alone', async ({ page, appURL }) => {
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    const clicks = await probe(page);
+    await touch(page, '#probe', { moveBy: 24 });
+    await touch(page, '#probe', { scroll: true }); await page.waitForTimeout(150);
+    await touch(page, '#probe', { hold: 600 });
+    expect(await clicks()).toBe(0);
+    await page.locator('#probe').evaluate(button => { (button as HTMLButtonElement).disabled = true; });
+    await touch(page, '#probe');
+    expect(await clicks()).toBe(0);
+    await page.locator('#probe').evaluate(button => {
+      (button as HTMLButtonElement).disabled = false;
+      const cover = document.createElement('div'); cover.style.cssText = 'position:fixed;inset:0;z-index:100000'; document.body.append(cover);
+    });
+    await touch(page, '#probe');
+    expect(await clicks()).toBe(0);
+  });
+
+  test('Android taps are left to the phone', async ({ page, appURL }) => {
+    await nativeApp(page, 'android');
+    await page.goto(appURL);
+    const clicks = await probe(page);
+    await touch(page, '#probe');
+    expect(await clicks()).toBe(0);
+    await page.locator('#probe').tap();
+    expect(await clicks()).toBe(1);
+  });
+});
