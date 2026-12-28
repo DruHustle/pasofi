@@ -704,7 +704,7 @@ test('Account on the Wi-Fi portal still leads somewhere when nobody can sign in 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(captive + '/#account');
   const main = page.getByRole('main'), links = main.getByRole('navigation', { name: 'More from your account' });
-  await expect(links.getByRole('listitem')).toHaveText(['Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  await expect(links.getByRole('listitem')).toHaveText(['Help', 'Service terms', 'Privacy']);
   // Nothing on it belongs to an account.
   await expect(main.getByRole('button', { name: /^(?:Sign in|Sign up|Forgot password\?|Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
@@ -714,7 +714,9 @@ test('Account on the Wi-Fi portal still leads somewhere when nobody can sign in 
     await page.goBack();
     await expect(page).toHaveURL(captive + '/#account');
   }
-  await links.getByRole('button', { name: 'Redeem a voucher', exact: true }).click();
+  // A voucher is entered from Home, one tap away.
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
+  await main.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(captive + '/connect#voucher');
   await expect(main.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
   await page.unrouteAll({ behavior: 'ignoreErrors' });

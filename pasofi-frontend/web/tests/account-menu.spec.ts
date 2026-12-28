@@ -45,6 +45,11 @@ async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
   return state;
 }
 const accountButton = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true });
+const mainNavigation = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' });
+async function redeemFromHome(page: Page) {
+  await mainNavigation(page).getByRole('button', { name: 'Home', exact: true }).click();
+  await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+}
 
 for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the account menu and signs in directly at ${width}px`, async ({ page }, info) => {
   const state = await fixture(page, 'signed-out');
@@ -64,7 +69,7 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(menu.getByText(/Not signed in|keep your bundles everywhere/)).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
@@ -104,7 +109,7 @@ test('after a page load the account menu opens straight to the signed-in account
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveText('Signed in');
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'Account', 'Help', 'Sign out']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ customerId: state.customerId, guest: false, email: memberEmail }) });
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(memberEmail);
@@ -139,27 +144,21 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   await button.click();
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Help']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
   await expect(menu.getByRole('status')).toHaveCount(0);
   expect(state.sessionReads).toBe(0);
 });
 
-test('the account menu says vouchers are paused only once that is confirmed', async ({ page }) => {
+test('a voucher opened from Home says so when vouchers are paused', async ({ page }) => {
   await fixture(page, 'signed-out');
-  let held: Route | undefined;
-  await page.route('**/api/capabilities', route => { held = route; });
+  await page.route('**/api/capabilities', route => json(route, { ...caps, vouchers: false }));
   await page.goto('/');
-  await expect.poll(() => !!held).toBe(true);
-  const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
-  await expect(button).toHaveAttribute('data-session', 'signed-out');
-  await button.click();
-  // While availability is still loading the item keeps its name and waits.
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Redeem a voucher', 'Help']);
-  await expect(menu.getByRole('menuitem', { name: 'Redeem a voucher' })).toBeDisabled();
-  await held!.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...caps, vouchers: false }) });
-  await expect(menu.getByRole('menuitem', { name: 'Vouchers paused' })).toBeDisabled();
+  await redeemFromHome(page);
+  await expect(page).toHaveURL(/#voucher$/);
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Vouchers paused', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
 });
 
 test('account menu Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ page }) => {
@@ -198,7 +197,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText(state.email);
   expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(button).toHaveAttribute('data-session', 'member');
-  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'History & receipts', 'Redeem a voucher', 'Account', 'Help', 'Sign out']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['My bundles & usage', 'Account', 'Help', 'Sign out']);
 
   await menu.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
@@ -209,7 +208,9 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(profile.locator('.customer-profile-email')).toHaveText(state.email);
   // The account page is only the profile: Usage is in History, and connecting is part of Usage.
   await expect(profile.locator('..').getByRole('button', { name: /^(Usage|Wi-Fi|Profile)$/ })).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Purchases and receipts', 'Redeem a voucher', 'Help', 'Service terms', 'Privacy']);
+  // Purchases are under History and vouchers on Home: neither is repeated here.
+  await expect(page.getByRole('navigation', { name: 'More from your account' }).getByRole('listitem')).toHaveText(['Help', 'Service terms', 'Privacy']);
+  await expect(page.getByRole('main').getByText(/voucher|receipt|purchases/i)).toHaveCount(0);
   // Sign out comes after the shortcuts, and account deletion is set apart below it.
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
   const closure = page.getByRole('region', { name: 'Delete your account' });
@@ -220,8 +221,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   expect(await profile.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(state.email);
 
-  await button.click();
-  await menu.getByRole('menuitem', { name: 'History & receipts' }).click();
+  await mainNavigation(page).getByRole('button', { name: 'History', exact: true }).click();
   await expect(page).toHaveURL(/#history$/);
   await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
 
@@ -281,7 +281,7 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep what you buy');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   // The same entries as for a new visitor: nothing about keys, or about removing purchases.
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Redeem a voucher', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Help']);
   await page.keyboard.press('Escape');
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
@@ -384,8 +384,7 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   const state = await fixture(page, 'signed-out');
   await page.setViewportSize({ width, height: 760 });
   await page.goto('/');
-  await accountButton(page).click();
-  await page.getByRole('menuitem', { name: 'Redeem a voucher' }).click();
+  await redeemFromHome(page);
   await expect(page).toHaveURL(/#voucher$/);
   const field = page.getByLabel('Voucher code', { exact: true });
   await expect(field).toBeInViewport();
@@ -405,8 +404,7 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   expect(state.redemptions).toEqual(['ABCDEFGH23456789']);
   // The confirmation belongs to the screen it was shown on; another screen does not repeat it.
-  await accountButton(page).click();
-  await page.getByRole('menuitem', { name: 'Redeem a voucher' }).click();
+  await redeemFromHome(page);
   await expect(page).toHaveURL(/#voucher$/);
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toHaveCount(0);
 });

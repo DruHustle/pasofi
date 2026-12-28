@@ -977,9 +977,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     catch { setSafariLink('manual'); }
   }
   const keepReminder = recoveryReminder && owner && guestSession && <OnesaCustomerSignIn keep={readyTab === 'wifi' ? '/#wifi' : '/#usage'} guest />;
+  // Purchases are under History and vouchers on Home, so Account does not repeat them.
   const accountLinks = <nav className="customer-account-links" aria-label="More from your account"><ul>
-      {owner && <li><button type="button" onClick={() => selectTab('history')}><CustomerGlyph name="history" /><span>Purchases and receipts</span><CustomerGlyph name="arrow" /></button></li>}
-      {capabilities.vouchers && <li><button type="button" onClick={() => selectTab('voucher')}><CustomerGlyph name="voucher" /><span>Redeem a voucher</span><CustomerGlyph name="arrow" /></button></li>}
       <li><a href="#help"><CustomerGlyph name="help" /><span>Help</span><CustomerGlyph name="arrow" /></a></li>
       <li><a href="#terms"><CustomerGlyph name="document" /><span>Service terms</span><CustomerGlyph name="arrow" /></a></li>
       <li><a href="#privacy"><CustomerGlyph name="shield" /><span>Privacy</span><CustomerGlyph name="arrow" /></a></li>
