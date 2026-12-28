@@ -3,10 +3,10 @@ import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import { api, ApiError, mobileApiOrigin } from './api';
 import { storageFault } from './business';
-import { clearSessionSecrets, currentSession, announceSessionChange } from './session';
+import { clearSessionSecrets, currentSession, announceSessionChange, noteAccount } from './session';
 import { guestHoldsPurchases } from './guest-purchases';
 import { leaveGuestKey } from './purchase-notes';
-import { finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
+import { emailUnconfirmed, finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
 
 const appleReturn = new EventTarget();
@@ -41,7 +41,7 @@ function markReturnHandled(value: string) {
   const state = returnState(value);
   try { if (state) localStorage.setItem(handledKey, state); } catch { /* This page still remembers it. */ }
 }
-export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing', fault?: string) => void, onWorking: (working: boolean) => void = () => {}) {
+export async function watchNativeReturn(onSuccess: (destination: CustomerTab) => void, onFailure: (reason?: 'staff' | 'existing' | 'email', fault?: string) => void, onWorking: (working: boolean) => void = () => {}) {
   const platform = nativePlatform();
   if (!platform) return () => {};
   let active = true,
@@ -98,7 +98,16 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
         const url = staffSignInUrl(mobileApiOrigin);
         if (url) await Browser.open({ url }).catch(() => {});
         onFailure('staff');
-      } else if (active) onFailure(error instanceof ApiError && error.code === 'guest_transfer_requires_review' ? 'existing' : undefined, storageFault(error) ?? undefined);
+      } else if (active && emailUnconfirmed(error)) {
+        // The account exists now, so the account button opens sign-in next time.
+        noteAccount();
+        if (platform === 'android') await Browser.close().catch(() => {});
+        onFailure('email');
+      } else if (active) {
+        const existing = error instanceof ApiError && error.code === 'guest_transfer_requires_review';
+        if (existing) noteAccount();
+        onFailure(existing ? 'existing' : undefined, storageFault(error) ?? undefined);
+      }
     } finally {
       completing = false;
       onWorking(false);

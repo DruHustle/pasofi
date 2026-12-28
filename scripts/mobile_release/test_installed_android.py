@@ -70,7 +70,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         self.assertTrue(HELPER["guest_account_ready"](self.nodes))
 
     def test_guest_message_without_native_sign_in_does_not_qualify(self):
-        nodes = [node for node in self.nodes if node.get("text") != "Sign in"]
+        nodes = [node for node in self.nodes if node.get("text") != "Sign up or sign in"]
         self.assertFalse(HELPER["guest_account_ready"](nodes))
 
     def test_sign_in_control_without_guest_message_does_not_qualify(self):
@@ -133,7 +133,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         with patch.dict(verify.__globals__, {"screen": Mock(return_value=[fallback]), "tap_content": tap_content}):
             with self.assertRaisesRegex(RuntimeError, "web sign-in fallback"):
                 verify()
-        tap_content.assert_called_once_with("Sign in")
+        tap_content.assert_called_once_with("Sign up or sign in")
 
     def test_one_tap_opens_the_hosted_form_and_back_returns_to_the_signed_out_account(self):
         verify = HELPER["verify_onesa_sign_in_launch"]
@@ -141,18 +141,18 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         def app(*labels):
             return [ET.Element("node", {"package": "onesa.pasofi", "text": label, "bounds": "[1,1][130,30]"}) for label in labels]
         # The app's own screen shows the same words behind the browser. They are never tapped again.
-        waiting = app("Sign in", "PasoFi will reopen this screen when you sign in.", "Opening sign-in…")
-        returned = app("Close sign-in", "You are not signed in.")
+        waiting = app("Sign in instead", "PasoFi will reopen this screen when you finish.", "Opening sign-up…")
+        returned = app("Close sign-up", "You are not signed in.")
         actions = Mock()
         with patch.dict(verify.__globals__, {"screen": Mock(side_effect=[waiting, waiting, self.native_sign_in_nodes(), returned, returned]),
                         "tap_content": actions.tap_content, "adb": actions.adb, "time": Mock(monotonic=Mock(return_value=0))}):
             verify()
-        self.assertEqual(actions.mock_calls, [call.tap_content("Sign in"), call.adb("shell", "input", "keyevent", "KEYCODE_BACK"),
-                                              call.tap_content("Close sign-in")])
+        self.assertEqual(actions.mock_calls, [call.tap_content("Sign up or sign in"), call.adb("shell", "input", "keyevent", "KEYCODE_BACK"),
+                                              call.tap_content("Close sign-up")])
 
     def test_a_sign_in_page_that_cannot_open_fails_at_once(self):
         verify = HELPER["verify_onesa_sign_in_launch"]
-        failed = ET.Element("node", {"package": "onesa.pasofi", "text": "The sign-in page could not be opened.", "bounds": "[1,1][130,30]"})
+        failed = ET.Element("node", {"package": "onesa.pasofi", "text": "The sign-up page could not be opened.", "bounds": "[1,1][130,30]"})
         with patch.dict(verify.__globals__, {"screen": Mock(return_value=[failed]), "tap_content": Mock()}):
             with self.assertRaisesRegex(RuntimeError, "sign-in could not open"):
                 verify()

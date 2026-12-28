@@ -4,8 +4,7 @@ import {Browser} from '@capacitor/browser';
 import {Capacitor} from '@capacitor/core';
 import type {CustomerTab} from './CustomerAccess';
 import {nativePlatform} from './native-oidc-ui';
-import {isCustomerDestination, type NativeRegistration} from './native-oidc';
-import {api} from './api';
+import {isCustomerDestination} from './native-oidc';
 
 const returnUrl='com.onesa.pasofi.identity://login/registered';
 const key='pasofi.native.registration';
@@ -33,20 +32,14 @@ export async function watchRegistrationReturn(onReturn:(tab:CustomerTab)=>void) 
   return ()=>{active=false;void listener.remove();};
 }
 
-export default function RegistrationLink({tab,onOwnSignUp}:{tab:CustomerTab;onOwnSignUp?:()=>void}) {
+// The earlier shared login's registration on the Onesa account site. PasoFi's own
+// login creates accounts on its own page, so the app shows this only without it.
+export default function RegistrationLink({tab}:{tab:CustomerTab}) {
   const platform=nativePlatform();
   const [failed,setFailed]=useState(false);
   const href='https://account.onesa.eu/register?audience=user&product=pasofi&platform='+(platform??'web');
   async function open() {
     setFailed(false);
-    if(onOwnSignUp) {
-      // PasoFi's own login creates accounts on its own sign-in page; only the
-      // earlier shared login registers on the Onesa account site.
-      let native:NativeRegistration|undefined;
-      try { native=(await api<{native?:NativeRegistration}>('/api/onesa/availability')).native; }
-      catch { setFailed(true); return; }
-      if(native?.connection){onOwnSignUp();return;}
-    }
     try {
       localStorage.setItem(key,JSON.stringify({tab,expires:Date.now()+30*60*1000}));
       await Browser.open({url:href});

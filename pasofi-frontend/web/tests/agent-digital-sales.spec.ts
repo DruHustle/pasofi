@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { openAgentSection } from './agent-menu';
+import { codeEntry, openAgentSection } from './agent-menu';
 
 // UI contract tests use synthetic staff/API evidence. Only server verification
 // may mark a payment paid or a commission earned; these tests never contact Stripe.
@@ -55,32 +55,32 @@ async function fixture(page: Page, sites = [defaultSite], cashSales = false) {
   });
   await page.goto('/admin');
   await openPaymentLinks(page);
-  if (sites.length === 1) await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeEnabled();
+  if (sites.length === 1) await expect(page.getByRole('button', { name: 'Create payment link', exact: true })).toBeEnabled();
   return { state, calls };
 }
 async function openPaymentLinks(page: Page) {
-  // The section stays loaded while hidden; its own Refresh is enabled once its
-  // history read has finished, so a click cannot land while the form is busy.
+  // The section stays loaded while hidden; its form is enabled once its
+  // history read has finished, so a click cannot land while it is busy.
   await openAgentSection(page, 'Payment links');
-  await expect(page.getByRole('heading', { name: 'Card and wallet sales', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Refresh card and wallet sales', exact: true })).toBeEnabled();
+  await expect(page.getByRole('region', { name: 'Payment links', exact: true })).toBeVisible();
+  await expect(page.locator('.agent-digital-sales')).toHaveAttribute('aria-busy', 'false');
 }
 const selected = (page: Page) => page.locator('[aria-label="Selected card or wallet sale"]');
 async function create(page: Page) {
-  await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
+  await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
 }
 
 test('multi-site agents choose the location for shifts, cash sales and payment links', async ({ page }) => {
   const goromonzi = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', name: 'Goromonzi', cashSalesApproved: true };
   const { calls } = await fixture(page, [{ ...defaultSite, name: 'Kuwadzana' }, goromonzi], true);
-  const cash = page.getByRole('combobox', { name: 'Sale site', exact: true });
-  const digital = page.getByRole('combobox', { name: 'Digital sale site', exact: true });
-  const shift = page.getByRole('combobox', { name: 'Shift site', exact: true });
+  const cash = page.locator('.sale-card').getByLabel('Selling at'), digital = page.locator('.agent-digital-sales').getByLabel('Selling at');
+  const shift = page.getByRole('combobox', { name: 'Site', exact: true });
   const unchosen = async (picker: typeof cash) => { await expect(picker.locator('option')).toHaveCount(3); await expect(picker).toHaveValue(''); };
   await openAgentSection(page, 'Sell');
   await unchosen(cash);
-  await expect(page.getByRole('button', { name: 'Look up cash reference' })).toBeDisabled();
+  // A code can be scanned or typed before the agent says where they are.
+  await expect(codeEntry(page)).toBeEnabled();
   await cash.selectOption(goromonzi.id);
   await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
   await expect(cash).toHaveValue(goromonzi.id);
@@ -97,7 +97,7 @@ test('multi-site agents choose the location for shifts, cash sales and payment l
   await openPaymentLinks(page);
   await expect(digital).toHaveValue(goromonzi.id);
   await digital.selectOption('');
-  await expect(page.getByRole('button', { name: 'Create customer payment link' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Create payment link' })).toBeDisabled();
   await digital.selectOption(goromonzi.id);
   await page.getByRole('button', { name: 'Refresh inventory and sales' }).click();
   await expect(digital).toHaveValue(goromonzi.id);
@@ -125,21 +125,56 @@ for (const width of [390, 1280]) test(`agent creates a customer link and QR with
 
 test('reload recovers the original unclaimed QR with GET and never creates another link', async ({ page }) => {
   const f = await fixture(page); await create(page); await page.reload(); await openPaymentLinks(page);
-  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
+  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url); await expect(page.locator('.agent-checkout-qr')).toBeInViewport();
   expect(f.calls.creates).toHaveLength(1); expect(f.calls.details).toContain(checkoutId);
   expect(f.calls.mutations).toEqual(['/api/staff/agent-checkouts']);
+  // Once the agent moves on, the earlier customer's code never stands beside the next sale.
+  await page.getByRole('button', { name: 'New payment link', exact: true }).click(); await page.reload(); await openPaymentLinks(page);
+  await expect(page.getByRole('button', { name: 'Create payment link', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View payment details', exact: true })).toBeVisible(); await expect(page.locator('.agent-checkout-qr')).toHaveCount(0);
+  await page.getByRole('button', { name: 'View payment details', exact: true }).click();
+  await expect(page.locator('.agent-checkout-qr')).toBeInViewport(); expect(f.calls.creates).toHaveLength(1);
+});
+
+test('a check that failed is no longer reported once a later one succeeds, and the open link stays in view', async ({ page }) => {
+  await fixture(page); await create(page);
+  let down = true;
+  await page.route(`**/api/staff/agent-checkouts/${checkoutId}`, route => down ? route.abort('failed') : route.fallback());
+  await page.getByRole('button', { name: 'Check this payment', exact: true }).click();
+  const failed = page.getByText('This payment status could not be checked. Do not collect a second payment.', { exact: true });
+  await expect(failed).toBeVisible();
+  // The same sale is also the first row of the list. Opening it there keeps its QR code.
+  await page.getByRole('button', { name: 'View payment details', exact: true }).click();
+  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url); await expect(selected(page)).toBeInViewport();
+  await expect(failed).toBeVisible();
+  // The background check, every five seconds, finds it again.
+  down = false; await expect(failed).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
+});
+
+test('Refresh leaves a link that is being made to finish', async ({ page }) => {
+  const { calls } = await fixture(page);
+  let answer = () => {}; const waiting = new Promise<void>(resolve => { answer = resolve; });
+  await page.route('**/api/staff/agent-checkouts', async route => { if (route.request().method() === 'POST') await waiting; await route.fallback(); });
+  await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
+  await expect(page.locator('.agent-digital-sales')).toHaveAttribute('aria-busy', 'true');
+  const refresh = page.getByRole('button', { name: 'Refresh inventory and sales', exact: true }); await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'New payment link', exact: true })).toBeDisabled();
+  answer(); await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
+  expect(calls.creates).toHaveLength(1);
 });
 
 test('an ambiguous create response keeps its original owner-scoped key across reload and retry', async ({ page }) => {
   const f = await fixture(page); f.state.loseReply = true;
-  await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
-  await expect(page.getByText('The link response could not be confirmed.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
+  await expect(page.getByText('No answer yet. Try again to get the same link.', { exact: false })).toBeVisible();
   const original = f.calls.creates[0];
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toContain(original.key);
   await page.reload(); await openPaymentLinks(page);
-  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
+  await expect(page.getByText('One link is not confirmed yet.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(1);
-  await page.getByRole('button', { name: 'Retry saved payment link', exact: true }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByText('The original payment link was recovered.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(2); expect(f.calls.creates[1]).toEqual(original);
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
@@ -147,7 +182,7 @@ test('an ambiguous create response keeps its original owner-scoped key across re
 
 test('changed staff ownership is rejected before creating or saving a sale request', async ({ page }) => {
   const f = await fixture(page); f.state.staff = { ...staff, staffId: otherStaff, version: 2 };
-  await page.getByRole('button', { name: 'Create customer payment link', exact: true }).click();
+  await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
   await expect(page.locator('.agent-digital-sales').getByText('Your session or verification has expired.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(0); expect(f.calls.mutations).toHaveLength(0);
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
@@ -177,8 +212,9 @@ test('verified status drives pending, earned, and reversed commission without an
 test('pausing new sales retains status recovery and keeps new link creation disabled', async ({ page }) => {
   const f = await fixture(page); await create(page); f.state.selling = false; await page.reload(); await openPaymentLinks(page);
   await expect(page.getByText('New card and wallet sales are paused.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create customer payment link', exact: true })).toBeDisabled();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
   await page.getByRole('button', { name: 'Check this payment', exact: true }).click();
+  await page.getByRole('button', { name: 'New payment link', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Create payment link', exact: true })).toBeDisabled();
   expect(f.calls.creates).toHaveLength(1);
 });

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { Capabilities, Staff } from '../src/business';
-import { openAgentSection } from './agent-menu';
+import { codeEntry, enterCode, openAgentSection, sellingAt, scanButton } from './agent-menu';
 
 // Synthetic staff and API evidence only. These tests pin what staff see and what
 // the browser sends; the service keeps every financial decision.
@@ -46,16 +46,16 @@ const savedOperations = (page: Page) => page.evaluate(() => Object.keys(sessionS
 
 test('Sell starts at the only open shift with a walk-in voucher and one site choice', async ({ page }) => {
   await agentPage(page, undefined, { shifts: [shift(goromonzi.id)] });
-  await expect(page.getByText('Shift open at Goromonzi')).toBeVisible();
-  await expect(page.getByLabel('Sale site')).toHaveValue(goromonzi.id);
-  await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
+  await expect(page.getByText('Shift open', { exact: true })).toBeVisible();
+  await expect(sellingAt(page)).toHaveValue(goromonzi.id);
+  await expect(page.getByLabel('Or sell a new voucher')).toHaveValue('flex');
   await expect(cashTick(page)).not.toBeChecked();
   await cashTick(page).check();
-  await page.getByLabel('Sale site').selectOption(kuwadzana.id);
+  await sellingAt(page).selectOption(kuwadzana.id);
   await expect(cashTick(page)).not.toBeChecked();
   await expect(page.getByText('You have no open shift at Kuwadzana.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Open a shift', exact: true }).click();
-  await expect(page.getByLabel('Shift site')).toHaveValue(kuwadzana.id);
+  await expect(page.getByRole('combobox', { name: 'Site', exact: true })).toHaveValue(kuwadzana.id);
   await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
 });
 
@@ -73,9 +73,9 @@ test('Back returns to the previous staff section', async ({ page }) => {
 test('a time-only refusal clears the sale so the agent can sell something else', async ({ page }) => {
   await agentPage(page, (route, path, method) => path === '/api/staff/sales' && method === 'POST' ? answer(route, { error: 'time_only_site_unavailable' }, 409) : false, { shifts: [shift(goromonzi.id)] });
   await cashTick(page).check(); await confirmSale(page).click();
-  await expect(page.getByText('This request did not record a sale or debit inventory.', { exact: false })).toBeVisible();
+  await expect(page.getByText('No sale was recorded.', { exact: false })).toBeVisible();
   expect(await savedOperations(page)).toEqual([]);
-  await expect(page.getByLabel('Sale site')).toBeEnabled();
+  await expect(sellingAt(page)).toBeEnabled();
 });
 
 test('signing out with an unconfirmed sale warns first and keeps the saved request', async ({ page }) => {
@@ -110,13 +110,15 @@ test('an ended staff session offers a sign-in button instead of only a message',
   await expect(page.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 });
 
-test('refreshing staff access after the sign-in ended explains it and keeps the open section', async ({ page }) => {
+test('refreshing after the sign-in ended explains it and keeps the open section', async ({ page }) => {
   let ended = false;
   await agentPage(page, (route, path) => ended && path === '/api/staff/session' ? answer(route, { error: 'not_authenticated' }, 401) : false);
   await openAgentSection(page, 'Cash shifts');
   await expect(page.getByRole('button', { name: 'Refresh shifts' })).toBeEnabled();
   ended = true;
-  await page.getByRole('button', { name: 'Refresh staff access' }).click();
+  // An approved agent has one Refresh on each page, and no second one beside their name.
+  await expect(page.getByRole('button', { name: 'Refresh staff access' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Refresh shifts' }).click();
   await expect(page.getByRole('alert')).toContainText('Your staff sign-in has ended');
   await expect(page.getByRole('button', { name: 'Sign in again' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh shifts' })).toBeVisible();
@@ -125,11 +127,12 @@ test('refreshing staff access after the sign-in ended explains it and keeps the 
 test('closing a shift prefills the note only for a matching count and still needs the count confirmed', async ({ page }) => {
   let body: unknown, reads = 0, failReads = false;
   await agentPage(page, async (route, path, method) => {
-    if (path === `/api/staff/cash-shifts/${shiftId}/close`) { body = route.request().postDataJSON(); failReads = true; return answer(route, { shift: {} }); }
+    if (path === `/api/staff/cash-shifts/${shiftId}/close`) { body = route.request().postDataJSON(); failReads = true;
+      return answer(route, { shift: { ...shift(goromonzi.id), closedAt: new Date().toISOString(), countedMinor: '1500', differenceMinor: '0', closeNote: 'Counted cash matches the expected amount.' } }); }
     if (path === '/api/staff/cash-shifts' && method === 'GET') { reads++; return failReads ? answer(route, { error: 'service_unavailable' }, 503) : answer(route, { shifts: [shift(goromonzi.id)], currencies: ['USD'] }); }
     return false;
   });
-  await expect(page.getByText('Shift open at Goromonzi')).toBeVisible();
+  await expect(page.getByText('Shift open', { exact: true })).toBeVisible();
   const before = reads;
   await openAgentSection(page, 'Cash shifts');
   await expect.poll(() => reads).toBeGreaterThan(before);
@@ -145,8 +148,10 @@ test('closing a shift prefills the note only for a matching count and still need
   await expect(close).toBeDisabled();
   await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check(); await close.click();
   // The write succeeded. A failed reload must not turn it into an unconfirmed request.
-  await expect(page.getByText('Cash shift saved.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Shift closed. Your count is saved.', { exact: true })).toBeVisible();
   await expect(page.getByText('Cash shifts could not be refreshed.', { exact: false })).toBeVisible();
+  // The closed shift is known without the reload, here and on Sell.
+  await expect(page.getByRole('button', { name: 'Count and close' })).toHaveCount(0);
   expect(body).toEqual({ countedMinor: 1500, note: 'Counted cash matches the expected amount.' });
   expect(await savedOperations(page)).toEqual([]);
 });
@@ -158,13 +163,21 @@ test('a refund starts from its sale and a refused request never blocks the next 
     bodies.push(route.request().postDataJSON());
     return answer(route, { error: 'refund_sale_unavailable' }, 409);
   });
-  await openAgentSection(page, 'Recent sales');
+  await openAgentSection(page, 'Refunds');
+  // Nothing is asked before the sale is known; it is picked from the list or its reference is typed.
+  const reference = page.getByLabel('Or enter its sale reference');
+  await expect(page.getByLabel('Refund reason')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Choose the sale', exact: true }).click();
   await page.getByRole('button', { name: 'Request refund', exact: true }).click();
-  const reference = page.getByLabel('Refund sale reference'), tick = page.getByRole('checkbox', { name: 'I have checked this sale and confirm the recorded reason.' });
+  await expect(page.locator('.admin-page-head h3')).toHaveText('Refunds');
+  await expect(page.getByText('5 GB · 7 days · $1.00 · Goromonzi', { exact: false })).toBeVisible(); await expect(reference).toHaveCount(0);
+  await page.getByRole('button', { name: 'Choose another sale', exact: true }).click();
+  await expect(page.locator('.admin-page-head h3')).toHaveText('Recent sales');
+  await page.reload(); await openAgentSection(page, 'Refunds');
+  const tick = page.getByRole('checkbox', { name: 'I have checked this sale and confirm the recorded reason.' });
   const submit = page.getByRole('button', { name: 'Submit refund for approval' });
-  await expect(reference).toHaveValue(saleId);
-  await page.getByLabel('Refund reason').fill('Customer returned the unused voucher.');
-  await reference.fill('9999'); await tick.check(); await submit.click();
+  await reference.fill('9999'); await page.getByLabel('Refund reason').fill('Customer returned the unused voucher.');
+  await tick.check(); await submit.click();
   await expect(page.getByText('Enter the full sale reference.', { exact: false })).toBeVisible();
   expect(bodies).toEqual([]);
   await reference.fill(saleId); await tick.check(); await submit.click();
@@ -187,13 +200,13 @@ test('failed cash lists say so instead of claiming there are no records', async 
 test('the card scanner holds focus and Escape returns to the scan button', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => document.createElement('canvas').captureStream(1) } }));
   await agentPage(page, undefined, { shifts: [shift(goromonzi.id)] });
-  await page.getByRole('button', { name: 'Scan a voucher card' }).click();
+  await scanButton(page).click();
   const dialog = page.locator('.card-scanner'), close = dialog.getByRole('button');
   await expect(close).toBeFocused();
   await page.keyboard.press('Tab'); await expect(close).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Scan card', exact: true })).toBeFocused();
+  await expect(scanButton(page)).toBeFocused();
 });
 
 for (const available of [true, false]) test(`the phone share sheet is ${available ? 'offered only on a tap' : 'not offered without support'}`, async ({ page }) => {
@@ -203,7 +216,7 @@ for (const available of [true, false]) test(`the phone share sheet is ${availabl
   await agentPage(page, (route, path) => path === `/api/staff/sales/${saleId}/receipt`
     ? answer(route, { receipt: { sale, voucher: { id: saleId, code: 'PAPERONLYVOUCHER2345', state: 'valid' } } }) : false);
   await openAgentSection(page, 'Recent sales');
-  await page.getByRole('button', { name: 'View private receipt' }).click();
+  await page.getByRole('button', { name: 'View receipt' }).click();
   await expect(page.getByText('Voucher delivery')).toBeVisible();
   const share = page.getByRole('button', { name: 'Share voucher' });
   await expect(share).toHaveCount(available ? 1 : 0);
@@ -276,15 +289,15 @@ test('a refused paired receipt with SMS falls back to the paired receipt and kee
       quote: { siteId: goromonzi.id, siteName: 'Goromonzi', bundleId: 'flex', priceMinor: 100, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800 } });
     return path === '/api/staff/sales' && method === 'POST' ? answer(route, { error: 'sms_delivery_disabled' }, 409) : false;
   }, { shifts: [shift(goromonzi.id)], caps: { deliverySms: true } });
-  await expect(page.getByLabel('Sale site')).toHaveValue(goromonzi.id);
-  await page.getByLabel('Customer delivery').selectOption('both');
-  const code = page.getByLabel(/customer.*(reference|code)/i).first();
-  await code.fill('ABCDEFGHJK'); await page.getByLabel('Customer mobile number').fill('+263771234567');
-  await page.getByRole('button', { name: 'Look up cash reference' }).click();
+  await expect(sellingAt(page)).toHaveValue(goromonzi.id);
+  await enterCode(page, 'ABCDEFGHJK');
+  await page.getByLabel('Customer delivery').selectOption('both'); await page.getByLabel('Customer mobile number').fill('+263771234567');
   await cashTick(page).check(); await confirmSale(page).click();
-  await expect(page.getByText('This request did not record a sale or debit inventory.', { exact: false })).toBeVisible();
-  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
-  await expect(code).toHaveValue(/ABCDE-?FGHJK/); await expect(cashTick(page)).not.toBeChecked();
+  await expect(page.getByText('No sale was recorded.', { exact: false })).toBeVisible();
+  await expect(codeEntry(page)).toHaveValue(/ABCDE-?FGHJK/);
+  // Checking the same code again offers the customer's phone only.
+  await page.getByRole('button', { name: 'Check code', exact: true }).click();
+  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt'); await expect(cashTick(page)).not.toBeChecked();
 });
 
 test('an agent whose phone clock runs ahead can still look up and sell against a customer code', async ({ page }) => {
@@ -295,11 +308,9 @@ test('an agent whose phone clock runs ahead can still look up and sell against a
     if (path === '/api/staff/sales' && method === 'POST') { sales++; return answer(route, { error: 'pairing_expired' }, 409); }
     return false;
   }, { shifts: [shift(goromonzi.id)] });
-  await expect(page.getByLabel('Sale site')).toHaveValue(goromonzi.id);
-  await page.getByLabel('Customer delivery').selectOption('receipt');
-  await page.getByLabel(/customer.*(reference|code)/i).first().fill('ABCDEFGHJK');
-  await page.getByRole('button', { name: 'Look up cash reference' }).click();
-  await expect(page.getByText('Take exactly $1.00 in cash', { exact: false })).toBeVisible();
+  await expect(sellingAt(page)).toHaveValue(goromonzi.id);
+  await enterCode(page, 'ABCDEFGHJK');
+  await expect(page.getByText('Customer’s code ABCDEFGHJK', { exact: false })).toBeVisible();
   await cashTick(page).check(); await confirmSale(page).click();
   await expect.poll(() => sales).toBe(1);
 });

@@ -134,7 +134,7 @@ for (const session of ['signed-out', 'guest'] as const) test(`a ${session === 'g
   const state = await fixture(page, session);
   await page.goto('/#account');
   const account = page.getByRole('main').locator('.customer-workspace');
-  await expect(account.getByRole('button')).toHaveText(['Sign in', 'Sign up', 'Forgot password?']);
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await expect(page.getByText(/recover/i)).toHaveCount(0);
   expect(state.calls).toEqual([]);

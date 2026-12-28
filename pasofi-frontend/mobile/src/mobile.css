@@ -17,6 +17,9 @@ body { margin: 0; }
 button, input, a { font: inherit; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: not-allowed; }
+/* A firm press of half a second otherwise selects the label on an iPhone, and the
+   button never hears about it. Text fields and ordinary text stay selectable. */
+button, summary, [role=tab], [role=menuitem], a.primary, a.secondary, a.button-link, a.mobile-help-link, .payment-choice, .check-label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .mobile-app { min-height: 100dvh; padding-bottom: calc(98px + env(safe-area-inset-bottom)); background: #f8f9f5; color: var(--mobile-ink); }
 .mobile-app :is(button, summary, a, input):focus-visible { outline: 3px solid #c17a0b; outline-offset: 4px; }
 .mobile-app :is(h1, h2)[tabindex='-1']:focus { outline: none; }

@@ -12,7 +12,7 @@ This is an ordinary commercial payment record, labelled **not a ZIMRA fiscal tax
 
 ## Customer and staff flow
 
-The compact **Invoice copy** field appears alongside payment details. Email and SMS choices appear only when the backend advertises a configured channel. Choose the channel and check the recipient before creating the order or recording the cash sale; it is part of that request's immutable retry payload. **Download PDF** remains available from the resulting receipt and paid-invoice history.
+The compact **Invoice copy** field appears alongside a customer's payment details. An agent finds it under **Send an invoice (optional)** on the sale; otherwise the invoice is only there to download. Email and SMS choices appear only when the backend advertises a configured channel. Choose the channel and check the recipient before creating the order or recording the cash sale; it is part of that request's immutable retry payload. **Download PDF** remains available from the resulting receipt and paid-invoice history.
 
 - Email sends the exact saved PDF as an attachment.
 - SMS sends a private HTTPS link to that PDF. Ordinary SMS does not carry a PDF attachment. The link expires seven days after invoice issuance, and the SMS includes its actual UTC expiry.

@@ -1,7 +1,7 @@
 // iPhone only. When new content appears on the page while a finger is down,
 // WebKit takes the touch for a hover and never sends the click, so the button
 // looks dead just as a screen finishes loading. This sends that one click.
-const settleMs = 120, lateMs = 800, holdMs = 500, slopPx = 10, scrollMs = 100;
+const settleMs = 120, lateMs = 800, holdMs = 1500, slopPx = 10, scrollMs = 100;
 
 export function rescueLostTaps(page: Document = document): () => void {
   let press: { button: HTMLButtonElement; x: number; y: number; at: number } | null = null;

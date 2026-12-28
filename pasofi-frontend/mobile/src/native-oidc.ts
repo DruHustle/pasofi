@@ -148,6 +148,11 @@ export function staffSignInRequired(error: unknown) {
   return typeof value === 'object' && value !== null && (value.code === 'staff_sign_in_required' ||
     (value.error === 'access_denied' && value.error_description === 'Onesa access is unavailable for this application.'));
 }
+// A new customer account whose owner has not yet opened the link in our email.
+export function emailUnconfirmed(error: unknown) {
+  const value = error as { error?: unknown; error_description?: unknown } | null;
+  return typeof value === 'object' && value !== null && value.error === 'access_denied' && value.error_description === 'PasoFi email verification is required.';
+}
 export function staffSignInUrl(origin: string | null) {
   if (!origin) return null;
   try {

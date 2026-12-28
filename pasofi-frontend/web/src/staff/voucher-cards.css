@@ -40,9 +40,11 @@
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
 }
 
-.card-scanner p {
+.workspace .card-scanner p {
   max-width: 480px;
   margin: 0;
+  color: #fff;
+  font-size: 16px;
   text-align: center;
 }
 
@@ -50,6 +52,24 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.card-scan-actions > .feedback {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.voucher-code-entry {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.voucher-code-entry label {
+  flex: 1 1 15rem;
+  min-width: 0;
 }
 
 @page pasofi-cards {
@@ -193,8 +213,31 @@
 }
 
 /* Sell: whether a cash shift is open at the chosen site. */
-p.shift-state { margin: 0; color: #1d5c40; font-weight: 700; }
+p.shift-state { margin: -8px 0 0; color: #1d5c40; font-weight: 700; }
 p.shift-state::before { content: '✓ '; }
 div.shift-state { display: grid; gap: 10px; justify-items: start; }
 .stack-table details summary { min-height: 32px; padding: 6px 0; cursor: pointer; }
 .stack-table td button { margin: 6px 6px 0 0; }
+
+/* Agent pages: one thing at a time, everything else folded away. */
+.sale-card { max-width: 640px; }
+.card-scan-actions > button { flex: 1 1 14rem; }
+.workspace .voucher-code-entry label, .workspace .sale-bundle { display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: #3b554c; }
+.workspace .voucher-code-entry input, .workspace .sale-bundle select { width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #cbdcd2; border-radius: 10px; background: #fff; font: inherit; font-size: 16px; }
+.voucher-code-entry button { min-height: 48px; }
+.sale-bundle { margin: 16px 0 0; }
+.sale-card .form-grid { margin-top: 16px; }
+.sale-card [role="status"]:empty { display: none; }
+.sale-invoice summary, .agent-stock summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+.sale-invoice summary::before, .agent-stock summary::before { content: '+'; font-size: 18px; }
+.sale-invoice[open] summary::before, .agent-stock[open] summary::before { content: '–'; }
+.agent-stock { max-width: 640px; margin-top: 16px; }
+.sale-list { margin: 0; padding: 0; list-style: none; }
+.sale-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 14px 0; border-bottom: 1px solid #e2ebe4; }
+.sale-list li > div:first-child { display: grid; gap: 2px; flex: 1 1 14rem; }
+.sale-list .purchase-actions { margin: 0; }
+.card-scan-actions .voucher-code-entry { margin-top: 10px; }
+.workspace .sale-card .form-grid .check-label { align-items: center; min-height: 44px; }
+.workspace .sale-card .form-grid .check-label input { flex: none; width: 22px; height: 22px; min-height: 22px; margin: 0; padding: 0; }
+.receipt-qr { display: grid; justify-items: center; gap: 4px; text-align: center; }
+.receipt-qr svg { max-width: 100%; border-radius: 8px; }

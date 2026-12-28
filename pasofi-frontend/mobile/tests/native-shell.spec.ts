@@ -280,7 +280,7 @@ test.describe('taps on a phone', () => {
     const clicks = await probe(page);
     await touch(page, '#probe', { moveBy: 24 });
     await touch(page, '#probe', { scroll: true }); await page.waitForTimeout(150);
-    await touch(page, '#probe', { hold: 600 });
+    await touch(page, '#probe', { hold: 1700 });
     expect(await clicks()).toBe(0);
     await page.locator('#probe').evaluate(button => { (button as HTMLButtonElement).disabled = true; });
     await touch(page, '#probe');

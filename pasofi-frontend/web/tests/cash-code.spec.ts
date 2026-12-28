@@ -6,6 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import type { Capabilities, Staff } from '../src/business';
 import { cashCodeFromScan, cashCodeUrl } from '../src/cash-code';
 import { printedVoucherUrl } from '../src/printed-voucher';
+import { scanButton } from './agent-menu';
 
 const kuwadzana = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Kuwadzana', cashSalesApproved: true };
 const lawfield = { id: 'eeeeeeee-dddd-4ddd-8ddd-dddddddddddd', name: 'Lawfield Farm', cashSalesApproved: true };
@@ -89,11 +90,11 @@ test('an agent scans the customer’s screen, takes the cash and sells without t
   const state = await agentApi(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/admin');
-  await page.getByRole('button', { name: 'Scan customer’s code' }).click();
-  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible({ timeout: 10_000 });
+  await scanButton(page).click();
+  await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('.card-scanner')).toHaveCount(0);
   expect(state.lookups).toEqual([{ code, siteId: kuwadzana.id }]);
-  await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('mini');
+  await expect(page.locator('.sale-card .summary-tile')).toContainText('2 GB · 3 days'); await expect(page.locator('.sale-card .summary-tile')).toContainText(`Customer’s code ${code}`);
   // The scan alone sells nothing: the agent still confirms the cash, which is now in view.
   await expect(cashTick(page)).toBeInViewport(); await expect(cashTick(page)).not.toBeChecked();
   await expect(confirmSale(page)).toBeDisabled(); expect(state.sales).toEqual([]);
@@ -101,7 +102,7 @@ test('an agent scans the customer’s screen, takes the cash and sells without t
   await expect(page.getByText('Sale confirmed: $0.50.', { exact: false })).toBeVisible();
   expect(state.sales).toEqual([soldTo(kuwadzana.id)]);
   // Ready for the next customer, who may have no code.
-  await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
+  await expect(page.getByLabel('Or sell a new voucher')).toHaveValue(''); await expect(page.locator('.sale-card .summary-tile')).toHaveCount(0);
   expect(await stored(page)).not.toContain(code);
 });
 
@@ -109,16 +110,16 @@ test('the voucher card button also accepts a customer’s code', async ({ page }
   await cameraShowing(page, cashCodeUrl(code));
   const state = await agentApi(page);
   await page.goto('/admin');
-  await page.getByRole('button', { name: 'Scan a voucher card' }).click();
-  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByLabel('Customer delivery')).toHaveValue('receipt');
+  await scanButton(page).click();
+  await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.sale-card .summary-tile')).toContainText(`Customer’s code ${code}`);
   expect(state.lookups).toHaveLength(1);
 });
 
 test('a code opened with the phone’s camera is checked at the site of the open shift and leaves no trace in the address', async ({ page }) => {
   const state = await agentApi(page, { sites: [kuwadzana, lawfield], shiftAt: lawfield.id });
   await page.goto(link());
-  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible();
   expect(state.lookups).toEqual([{ code, siteId: lawfield.id }]);
   expect(new URL(page.url()).hash).toBe('');
   expect(await stored(page)).not.toContain(code);
@@ -127,13 +128,13 @@ test('a code opened with the phone’s camera is checked at the site of the open
   await expect.poll(() => state.sales).toEqual([soldTo(lawfield.id)]);
 });
 
-test('an agent without an open shift chooses the site first; the code is then checked by itself', async ({ page }) => {
+test('a customer’s code opened without a known site waits for the site, and is then checked by itself', async ({ page }) => {
   const state = await agentApi(page, { sites: [kuwadzana, lawfield] });
   await page.goto(link());
-  await expect(page.getByText('The customer’s code is ready. Choose the location where you’re selling.')).toBeVisible();
+  await expect(page.getByText('The customer’s code is ready. Choose where you’re selling to check it.')).toBeVisible();
   expect(state.lookups).toEqual([]);
-  await page.getByLabel('Sale site').selectOption(kuwadzana.id);
-  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Selling at', exact: true }).selectOption(kuwadzana.id);
+  await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible();
   expect(state.lookups).toEqual([{ code, siteId: kuwadzana.id }]);
 });
 
@@ -145,7 +146,7 @@ test('a code scanned before signing in waits for the agent, and a second scan re
   expect(state.lookups).toEqual([]);
   // Sign-in leaves this page and comes back to it.
   signedIn = true; await page.goto('/admin');
-  await expect(page.getByText('Take exactly $0.50 in cash', { exact: false })).toBeVisible();
+  await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible();
   await cashTick(page).check();
   await page.evaluate(hash => { location.hash = hash; }, new URL(cashCodeUrl('LMNPQRSTUV')).hash);
   await expect.poll(() => state.lookups.map(item => item.code)).toEqual([code, 'LMNPQRSTUV']);
@@ -157,9 +158,11 @@ test('an old code is refused, a broken link is ignored, and another role is told
   const state = await agentApi(page, { lookup: () => [{ error: 'pairing_unavailable' }, 409] });
   await page.goto(link());
   await expect.poll(() => state.lookups.length).toBe(1);
-  await expect(confirmSale(page)).toBeDisabled();
+  // The refusal is shown where codes are scanned or typed, and there is nothing to take cash for.
+  await expect(page.locator('.card-scan-actions [role="status"]')).toBeVisible();
+  await expect(confirmSale(page)).toHaveCount(0);
   await page.goto('about:blank'); await page.goto('/admin#cash?code=not-a-code');
-  await expect(page.getByRole('button', { name: 'Scan customer’s code' })).toBeVisible();
+  await expect(scanButton(page)).toBeVisible();
   expect(new URL(page.url()).hash).toBe(''); expect(state.lookups).toHaveLength(1);
   role = 'support';
   await page.route('**/api/staff/session', route => json(route, { ...agent, role }));

@@ -119,6 +119,14 @@ for (const [platform, redirect] of [['ios',callback],['android',callback],['ios'
     assert.equal(exchanges, 1);
   });
 
+test('a new account whose email is not confirmed yet is told apart from every other refusal', async () => {
+  const { emailUnconfirmed } = await import('../src/native-oidc.ts');
+  assert.equal(emailUnconfirmed({ error: 'access_denied', error_description: 'PasoFi email verification is required.' }), true);
+  for (const other of [null, undefined, 'access_denied', { error: 'access_denied' }, { error: 'server_error', error_description: 'PasoFi email verification is required.' },
+    { error: 'access_denied', error_description: 'Onesa access is unavailable for this application.' }])
+    assert.equal(emailUnconfirmed(other), false, JSON.stringify(other));
+});
+
 test('a staff account at the customer sign-in is recognised and sent to PasoFi Staff on the web', async () => {
   const { staffSignInRequired, staffSignInUrl } = await import('../src/native-oidc.ts');
   assert.equal(staffSignInRequired({ status: 403, code: 'staff_sign_in_required' }), true);

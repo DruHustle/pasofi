@@ -55,10 +55,14 @@ def locate(label, exact=False, nodes=None):
     return None
 
 
+# One button for new and returning customers. A fresh install opens sign-up.
+ACCOUNT_BUTTON = "Sign up or sign in"
+
+
 def guest_account_ready(nodes):
     # Require the signed-out text and the native-only sign-in control.
     return (locate("You are not signed in.", exact=True, nodes=nodes) is not None
-            and locate("Sign in", exact=True, nodes=nodes) is not None)
+            and locate(ACCOUNT_BUTTON, exact=True, nodes=nodes) is not None)
 
 
 def offered_catalogue_retry(nodes):
@@ -427,8 +431,8 @@ def open_bundles():
 
 
 def verify_onesa_sign_in_launch():
-    # One tap opens the hosted sign-in page in Chrome.
-    tap_content("Sign in")
+    # One tap opens the hosted sign-up page in Chrome.
+    tap_content(ACCOUNT_BUTTON)
     end = time.monotonic() + 100
     guest_setup_steps = 0
     nodes = []
@@ -436,10 +440,10 @@ def verify_onesa_sign_in_launch():
         nodes = screen()
         if hosted_onesa_form_ready(nodes):
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
-            visible("Close sign-in", exact=True)
-            tap_content("Close sign-in")
+            visible("Close sign-up", exact=True)
+            tap_content("Close sign-up")
             visible("You are not signed in.", exact=True)
-            print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-in form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
+            print("PASOFI_ANDROID_ONESA_BROWSER_CONFIRMED; Chrome displayed the auth.onesa.eu sign-up form and returned to guest PasoFi after dismissal. No credentials were entered.", flush=True)
             return
         guest_setup = chrome_guest_setup(nodes)
         if guest_setup is not None and guest_setup_steps < 2:
@@ -449,7 +453,7 @@ def verify_onesa_sign_in_launch():
             time.sleep(2)
             continue
         app_nodes = [node for node in nodes if node.get("package") == PACKAGE]
-        if locate("The sign-in page could not be opened.", exact=True, nodes=app_nodes):
+        if locate("The sign-up page could not be opened.", exact=True, nodes=app_nodes):
             raise RuntimeError("Installed PasoFi reported that native Onesa sign-in could not open")
         if locate("Open PasoFi on the web", exact=True, nodes=app_nodes):
             raise RuntimeError("Installed PasoFi offered only the web sign-in fallback")
@@ -589,7 +593,7 @@ if __name__ == "__main__":
             raise RuntimeError("The installed app did not show a recognized hosted access state")
         print("Installed app reached the configured customer service as a guest", flush=True)
         if REQUIRE_CONNECTION:
-            visible("Sign in", exact=True)
+            visible(ACCOUNT_BUTTON, exact=True)
             print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED", flush=True)
             checking_sign_in = True
             verify_onesa_sign_in_launch()

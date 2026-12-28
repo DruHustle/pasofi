@@ -17,8 +17,15 @@ function validEmail(value: unknown): string {
   const email = typeof value === 'string' ? value.trim() : '';
   return email.length <= 254 && /^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/.test(email) ? email : '';
 }
+// Whether an account has been used in this browser before. The one account button then
+// opens the sign-in page, otherwise sign-up. It holds no name and no address.
+const accountKnownKey = 'pasofi.accountKnown';
+export function accountKnown(): boolean { try { return localStorage.getItem(accountKnownKey) === '1'; } catch { return false; } }
+export function forgetAccount() { try { localStorage.removeItem(accountKnownKey); } catch { /* Nothing was noted. */ } }
+function noteAccount() { try { localStorage.setItem(accountKnownKey, '1'); } catch { /* Sign-up opens next time; it links to sign-in. */ } }
 function sessionProfile(value: CustomerSession): CustomerSession {
   const customerId = validSession(value);
+  if (value.guest === false) noteAccount();
   // Only a signed-in member's server-provided profile can supply these details.
   const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
   return { customerId, ...(typeof value.guest === 'boolean' ? { guest: value.guest } : {}), ...(email ? { email } : {}), ...(unconfirmedEmail ? { unconfirmedEmail } : {}) };
@@ -88,7 +95,11 @@ async function readProfile(path: string): Promise<CustomerSession | null> {
     if (session.guest === true) renewGuestSession();
     return session;
   } catch (error) {
-    if (sessionRevision === revision) clearCustomerProfile();
+    if (sessionRevision === revision) {
+      clearCustomerProfile();
+      // Only an account can have a sign-in that has run out.
+      if (error instanceof ApiError && error.code === 'onesa_sign_in_required') noteAccount();
+    }
     throw error;
   }
 }

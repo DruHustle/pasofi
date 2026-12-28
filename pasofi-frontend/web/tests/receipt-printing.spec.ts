@@ -153,8 +153,9 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
 
 async function confirmPaperSale(page: Page, queueReceipt = false) {
   await page.goto('/admin');
-  await page.getByLabel('Customer delivery').selectOption('paper');
-  await expect(page.getByRole('option', { name: /SMS voucher/ })).toHaveCount(0);
+  // SMS is off, so there is no delivery to choose.
+  await expect(page.getByRole('checkbox', { name: /received.*cash/i })).toBeVisible();
+  await expect(page.getByLabel('Customer delivery')).toHaveCount(0);
   await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
   if (queueReceipt) {
     const optIn = page.getByRole('checkbox', { name: 'Queue receipt print after this sale' });
@@ -164,7 +165,7 @@ async function confirmPaperSale(page: Page, queueReceipt = false) {
   await page.getByRole('checkbox', { name: /received.*cash/i }).check();
   await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
   await expect(page.getByText('Sale confirmed', { exact: false })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Private customer receipt' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Customer’s receipt' })).toBeFocused();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveValue(voucherCode);
 }
 

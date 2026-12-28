@@ -234,8 +234,9 @@ if (!mobile) test('Onesa sign-in receives only the bare checkout return and rest
   const f = await fixture(page, checkoutBaseURL); f.state.owner = null;
   await page.route('https://auth.onesa.eu/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }));
   await openOffer(page, checkoutBaseURL);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Sign up or sign in', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
+  // This sign-in has run out, so there is an account: the button opens sign-in.
   expect(f.calls.signIns).toEqual([{ returnTo: '/#checkout', leaveGuest: false }]);
   f.state.owner = customerId; await page.goto(checkoutBaseURL + '/#checkout');
   await expect(page.getByRole('heading', { name: 'Agent checkout', exact: true })).toBeVisible();

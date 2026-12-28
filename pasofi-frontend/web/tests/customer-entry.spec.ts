@@ -114,7 +114,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   ]);
 });
 
-test('Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ page }) => {
+test('with PasoFi\'s own sign-up one button serves new and returning customers', async ({ page }) => {
   const starts: unknown[] = [];
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
@@ -131,15 +131,15 @@ test('Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ 
   await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
     route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
   await page.goto('/#account');
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
-  // The central Onesa registration would make an account that PasoFi's Sign in does not accept.
+  // The central Onesa registration would make an account that PasoFi's sign-in does not accept.
   await expect(page.getByRole('link', { name: 'Sign up', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('button', { name: /^Sign (?:in|up)/ })).toHaveText(['Sign up or sign in']);
+  await page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize');
   expect(starts).toEqual([{ returnTo: '/#account', leaveGuest: false, signup: true }]);
 });
 
-test('Sign in, Sign up and Forgot password? on Account all keep what a guest bought', async ({ page }) => {
+test('the account button and Forgot password? on Account keep what a guest bought', async ({ page }) => {
   const starts: unknown[] = [];
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -158,12 +158,12 @@ test('Sign in, Sign up and Forgot password? on Account all keep what a guest bou
   await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   // Nobody has to choose between a plain sign-in and one that keeps purchases.
   await expect(page.getByRole('button', { name: /keep|recover/i })).toHaveCount(0);
-  for (const [name, body] of [['Sign in', kept], ['Sign up', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
+  for (const [name, body] of [['Sign up or sign in', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
     starts.length = 0;
     const entry = main.getByRole('button', { name, exact: true });
     await entry.click();
     await expect.poll(() => starts).toEqual([body]);
-    await expect(main.getByRole('alert')).toHaveText(`${name === 'Sign up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
+    await expect(main.getByRole('alert')).toHaveText(`${body.signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
     await expect(entry).toBeEnabled();
   }
 });
@@ -426,7 +426,7 @@ test('a bundle chosen while the sign-in page opens is the one the customer retur
   await page.goto('/#receipt?bundle=flex');
   await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
-  await page.getByRole('menu').getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   await start.arrived;
   await page.getByRole('combobox', { name: 'Cash bundle' }).selectOption('other');
   start.release(); await page.waitForURL('https://auth.example.invalid/**');
@@ -437,16 +437,16 @@ test('a bundle chosen while the sign-in page opens is the one the customer retur
 const comeBack = (page: Page, persisted: boolean) => page.evaluate(persisted => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted })); }, persisted);
 for (const from of ['Account', 'the account menu'] as const) test(`the sign-in buttons on ${from} work again after Back from the sign-in page`, async ({ page }) => {
   await guestService(page, {}, selling); await holdBack(page, '/api/onesa/start');
-  const inMenu = from === 'the account menu', role = inMenu ? 'menuitem' : 'button', area = inMenu ? page.getByRole('menu') : page.getByRole('main');
+  const inMenu = from === 'the account menu', name = inMenu ? 'Sign up or sign in' : 'Sign in', role = inMenu ? 'menuitem' : 'button', area = inMenu ? page.getByRole('menu') : page.getByRole('main');
   await page.goto('/#account');
   if (inMenu) await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
-  await area.getByRole(role, { name: 'Sign in', exact: true }).click();
-  const opening = area.getByRole(role, { name: 'Opening sign-in…', exact: true });
+  await area.getByRole(role, { name, exact: true }).click();
+  const opening = area.getByRole(role, { name: inMenu ? 'Opening…' : 'Opening sign-in…', exact: true });
   await expect(opening).toBeDisabled();
   // An ordinary load says nothing about a page that was left.
   await comeBack(page, false); await expect(opening).toBeDisabled();
   await comeBack(page, true);
-  await expect(area.getByRole(role, { name: 'Sign in', exact: true })).toBeEnabled(); await expect(area.getByRole(role, { name: inMenu ? 'Sign up' : 'Forgot password?', exact: true })).toBeEnabled();
+  await expect(area.getByRole(role, { name, exact: true })).toBeEnabled(); await expect(area.getByRole(role, { name: inMenu ? 'Help' : 'Forgot password?', exact: true })).toBeEnabled();
 });
 
 test('a cash code that could not be cancelled is not given up', async ({ page }) => {
@@ -525,7 +525,7 @@ for (const from of ['Account', 'the account menu'] as const) test(`a sign-in sta
   if (from === 'Account') await main.getByRole('button', { name: 'Sign in', exact: true }).click();
   else {
     await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   }
   await start.arrived;
   await go('Bundles'); await expect(page).toHaveURL(/#bundles$/);
@@ -882,7 +882,7 @@ test('the footer Staff entry opens PasoFi Staff and the account menu stays custo
   });
   await page.goto('/#home');
   await page.getByRole('button', { name: 'Your account' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /staff/i })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Staff', exact: true }).click();

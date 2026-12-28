@@ -4,11 +4,13 @@ import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
 import { captiveBrowser } from './reconnect';
 import { usePageRestored } from './page-restored';
-import { inspectBrowserSession, onSessionChange } from './session';
+import { accountKnown, inspectBrowserSession, onSessionChange } from './session';
 import './onesa-customer-sign-in.css';
 
-// Sign-in uses the product client. New accounts use PasoFi's own sign-up when the
-// service offers it; otherwise Onesa's approved enrollment client, returning
+// Sign-in uses the product client. Where the service offers PasoFi's own sign-up,
+// one button serves new and returning customers: it opens sign-up, or sign-in in a
+// browser that knows an account, and each of those pages links to the other.
+// Otherwise new accounts use Onesa's approved enrollment client, returning
 // through the browser's saved registration receipt.
 // `reserve` is for callers that already know the visitor is not a signed-in member
 // (a guest or signed-out account screen): the entry then holds its place while
@@ -76,29 +78,23 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>
   </div>;
 
+  const primary = prominent || hotspotPortal, both = signupAvailable && !retryAccount;
+  const label = busy ? opening : retryAccount ? 'Sign in with a different account' : both || pending ? 'Sign up or sign in' : 'Sign in';
+  const enter = () => signIn(both && !accountKnown());
   // A compact entry sits beside another task, such as voucher redemption.
   if (compact) return <div className="pf-onesa-sign-in pf-onesa-sign-in-compact" aria-busy={!!busy || pending}>
-    <button type="button" className="text-button" disabled={!!busy || pending} onClick={() => signIn()}>
-      {busy ? opening : 'Sign in'}
-    </button>
+    <button type="button" className="text-button" disabled={!!busy || pending} onClick={enter}>{label}</button>
     {error && <p role="alert">{error}</p>}
   </div>;
-  const primary = prominent || hotspotPortal;
-  const showSignup = primary && (!hotspotPortal || signupAvailable);
   return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={!!busy || pending}>
     {lead && <p className="pf-onesa-sign-in-lead">{lead}</p>}
-    <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={!!busy || pending} onClick={() => signIn()}>
-      {busy ? opening : retryAccount ? 'Sign in with a different account' : 'Sign in'}
-    </button>
+    <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={!!busy || pending} onClick={enter}>{label}</button>
     {/* Captive registration must stay within the product's permitted Auth0
-        flow. Only advertise a separate action when the service enables it. */}
-    {showSignup && <p className="pf-onesa-sign-in-hint">New to PasoFi? {signupAvailable
-        // PasoFi's own sign-up makes the account that Sign in accepts.
-        ? <button type="button" className="text-button" disabled={!!busy || pending} onClick={() => signIn(true)}>Sign up</button>
-        : <a href={registrationUrl('user')} aria-disabled={!!busy || pending || undefined} onClick={event => {
-          if (busy || pending) event.preventDefault();
-          else rememberRegistration();
-        }}>Sign up</a>}.</p>}
+        flow, so the hotspot never links to the central registration. */}
+    {primary && !pending && !signupAvailable && !hotspotPortal && <p className="pf-onesa-sign-in-hint">New to PasoFi? <a href={registrationUrl('user')} aria-disabled={!!busy || undefined} onClick={event => {
+      if (busy) event.preventDefault();
+      else rememberRegistration();
+    }}>Sign up</a>.</p>}
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={!!busy || pending} onClick={() => signIn()}>Forgot password?</button>}
     {accountScreen && account === 'guest' && !lead && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}

@@ -57,6 +57,10 @@
   // A bundle bought without signing in cannot be moved into an account that
   // already exists. Going back to it comes first; opening the account anyway is
   // a sign-in that says it leaves the guest's purchases behind.
+  // The account exists now, so the account button opens sign-in next time.
+  function noteAccount() {
+    try { localStorage.setItem('pasofi.accountKnown', '1'); } catch { /* Sign-up opens again; it links to sign-in. */ }
+  }
   function offerExistingAccount() {
     if (!back) return;
     const open = document.createElement('a');
@@ -197,7 +201,10 @@
         /^Onesa email verification (?:is required|request accepted|request is rate limited|request unavailable)\.$/.test(reason)) {
       failure('Verify your email first', 'Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.');
       // Only PasoFi customer accounts can ask for a new email here.
-      if (reason === 'PasoFi email verification is required.' && kind !== 'staff') offerVerificationEmail();
+      if (reason === 'PasoFi email verification is required.' && kind !== 'staff') {
+        noteAccount();
+        offerVerificationEmail();
+      }
     } else if (reason === 'PasoFi sign-in has moved. Return to PasoFi and sign in again.') {
       failure('Sign in again', 'PasoFi sign-in has changed. Return to PasoFi and sign in again.');
     } else if (reason === 'Onesa could not verify a fresh second factor.') {
@@ -262,6 +269,7 @@
       } else if (data.error === 'guest_transfer_requires_review') {
         link(hotspot ? '/connect#wifi' : '/#wifi', 'Back to my purchase');
         failure('You already have a PasoFi account', 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+        noteAccount();
         offerExistingAccount();
       } else if (customer && data.error === 'account_closed') {
         failure('This account was deleted', 'This PasoFi account has been deleted. To use PasoFi again, return to PasoFi and sign up for a new account.');

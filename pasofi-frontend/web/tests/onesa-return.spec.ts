@@ -71,7 +71,7 @@ async function guestWithAnAccount(page: Page, baseURL: string, entitlements: obj
 }
 async function signIn(page: Page) {
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
 }
 const signedIn = (page: Page) => expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 const storedNote = (page: Page) => page.evaluate(key => localStorage.getItem(key), existingNote);
@@ -93,7 +93,7 @@ test('a guest with nothing left goes straight into the account that already exis
   await signIn(page);
   await signedIn(page);
   await expect(page).toHaveURL(/\/#account$/);
-  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43), openExisting: true }]);
   expect(await storedNote(page)).toBeNull();
   expect(calls.mutations).toEqual([]);
@@ -104,6 +104,8 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }]);
+  // They have an account, so the account button opens sign-in from now on.
+  expect(await page.evaluate(() => localStorage.getItem('pasofi.accountKnown'))).toBe('1');
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(/\/#wifi$/);
   await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
@@ -120,7 +122,7 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   await signedIn(page);
   await expect(page).toHaveURL(/\/#account$/);
   // Signing in anyway tells the service that the guest is left behind, and carries no note.
-  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true }, { returnTo: '/#account', claimGuest: true }, { returnTo: '/#account', leaveGuest: true }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }, { returnTo: '/#account', claimGuest: true }, { returnTo: '/#account', leaveGuest: true }]);
   expect(calls.completions.slice(1)).toEqual([{ code: 'fixture', state: '2'.repeat(43) }, { code: 'fixture', state: '3'.repeat(43) }]);
   expect(await storedNote(page)).toBeNull();
   expect(calls.mutations).toEqual([]);
@@ -143,7 +145,7 @@ test('something bought in another tab while the sign-in page is open brings the 
 
   await proceed(page).click();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }]);
   expect(calls.signedIn).toBe(false);
   expect(calls.mutations).toEqual(['POST /api/vouchers/redeem']);
@@ -155,7 +157,7 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   calls.guest = false; calls.holdSignIn = true;
   await signIn(page);
   await expect(proceed(page)).toBeVisible();
-  expect(calls.starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#account', leaveGuest: false, signup: true }]);
 
   const other = await context.newPage();
   await other.goto('/#voucher');
@@ -174,14 +176,14 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest, and asks before anything is given up.
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signIn(page);
   await proceed(page).click();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(/\/#wifi$/);
   await page.goto('/#usage'); await redeemed(page);
   await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
-  expect(calls.starts.slice(1)).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  expect(calls.starts.slice(1)).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }, { code: 'fixture', state: '2'.repeat(43) }]);
   expect(calls.signedIn).toBe(false);
   expect(calls.mutations).toEqual(['POST /api/session', 'POST /api/vouchers/redeem']);
@@ -196,7 +198,7 @@ test('a sign-in started while the session cannot be checked still asks before an
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
   // The page could not tell whether there is a guest, and says so; the service knows.
-  expect(calls.starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#account', leaveGuest: false, signup: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }]);
   expect(await storedNote(page)).toBeNull();
   calls.sessionFails = false;

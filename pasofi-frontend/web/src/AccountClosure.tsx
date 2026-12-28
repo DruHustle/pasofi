@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, hotspotPortal } from './api';
-import { currentSession, signOutCustomer } from './session';
+import { currentSession, forgetAccount, signOutCustomer } from './session';
 import type { LogoutResponse } from './onesa-browser-logout';
 import { OffsiteText, offsiteLink } from './offsite-link';
 import RecoveryKey, { type KeyStatus } from './RecoveryKey';
@@ -25,6 +25,7 @@ function AccountClosure({ inApp = false, onDeleted }: { inApp?: boolean; onDelet
       if (closed?.closed !== true) throw Error('closure_unconfirmed');
       // The account is closed. Sign-out clears this browser's session either way.
       try { await signOutCustomer(); } catch { /* Every session was already revoked by the server. */ }
+      forgetAccount();
       if (!mounted.current) return;
       // The app shell confirms the deletion once the account view has closed.
       if (onDeleted) { onDeleted({ endSessionUrl: closed.endSessionUrl }); return; }
