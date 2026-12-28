@@ -1,4 +1,5 @@
-import { type Product, type Site, bundleTerms, money } from '../business';
+import { type Product, type Site, bundleTerms, money, validCamelAllowanceTerms } from '../business';
+import type { Invoice } from '../invoice-delivery';
 import { planName } from '../planName';
 
 /** A bundle as customers ask for it, such as "5 GB · 7 days". A version that is no longer listed keeps its internal name. */
@@ -11,6 +12,12 @@ export function bundleLabel(products: Product[], id: string) {
 export function pricedBundle(products: Product[], id: string) {
   const product = products.find(item => item.id === id);
   return bundleLabel(products, id) + (product ? ` · ${money(product.price_minor, product.currency)}` : '');
+}
+
+/** What an invoice is for. Empty when the service does not say. */
+export function boughtTerms(invoice?: Pick<Invoice, 'bundle'>) {
+  const bundle = invoice?.bundle;
+  return bundle && validCamelAllowanceTerms(bundle) && Number.isSafeInteger(bundle.validitySeconds) && bundle.validitySeconds > 0 ? bundleTerms(bundle, bundle.validitySeconds) : '';
 }
 
 /** How a sale reached the customer. */

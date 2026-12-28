@@ -20,7 +20,8 @@ const sale = (changes = {}) => ({ id: cardSaleId, agentId: agent.staffId, siteId
   payment: { method: 'cash', evidence: 'agent_attestation', receivedMinor: 1000, currency: 'USD', confirmedAt: soldAt, confirmedBy: agent.staffId }, ...changes });
 const paperSale = () => sale({ id: paperSaleId, delivery: 'paper', cardSerial: undefined, soldAt: earlier });
 const invoice = (changes = {}) => ({ id: cashInvoiceId, number: 'PFI-0000000123', issuedAt: soldAt, paidAt: soldAt, currency: 'USD', totalMinor: 1000, sourceType: 'cash', saleId: cardSaleId, orderId: null, simulation: false, requestedChannel: 'download', ...changes });
-const onlineInvoice = () => invoice({ id: onlineInvoiceId, number: 'PFI-0000000124', paidAt: earlier, issuedAt: earlier, totalMinor: 200, sourceType: 'digital', saleId: null, orderId, requestedChannel: 'email' });
+const onlineInvoice = () => invoice({ id: onlineInvoiceId, number: 'PFI-0000000124', paidAt: earlier, issuedAt: earlier, totalMinor: 200, sourceType: 'digital', saleId: null, orderId, requestedChannel: 'email',
+  bundle: { bundleId: 'unlimited-1d-v1', allowanceType: 'time_only', byteLimit: null, validitySeconds: 86400 } });
 const card = (changes = {}) => ({ serial, state: 'sold', bundleId: product.id, priceMinor: 1000, currency: 'USD', validitySeconds: 604800, byteLimit: product.byte_limit, allowanceType: 'metered', published: true, ...changes });
 const soldTo = { id: cardSaleId, agentId: agent.staffId, siteId: site.id, siteName: site.name, soldAt };
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -45,7 +46,7 @@ async function open(page: Page, as: Staff, handle: Handler = () => false, able: 
     if (path === '/api/staff/invoices') return json(route, { invoices: [invoice(), onlineInvoice()], hasMore: false, nextOffset: null });
     if (path === '/api/staff/sales/search') return json(route, { sales: [sale()], hasMore: false, nextOffset: null });
     if (path === '/api/staff/invoices/search') return json(route, { invoices: [invoice(), onlineInvoice()], hasMore: false, nextOffset: null });
-    if (path === `/api/staff/invoices/${onlineInvoiceId}`) return json(route, { invoice: { ...onlineInvoice(), snapshot: { line: { allowanceType: 'time_only', byteLimit: null, validitySeconds: 86400 } }, delivery: { state: 'sent' } } });
+    if (path === `/api/staff/invoices/${onlineInvoiceId}`) return json(route, { invoice: { ...onlineInvoice(), delivery: { state: 'sent' } } });
     if (path === `/api/staff/sales/${cardSaleId}/receipt`) return json(route, { receipt: { sale: sale(), voucher: { id: 'voucher', code: 'ABCD-EFGH-JKLM-NPQR', state: 'valid' } } });
     if (path === '/api/staff/voucher-cards/lookup') return json(route, card({ sale: soldTo }));
     if (path === '/api/staff/onesa/availability') return json(route, { origin: null });
@@ -79,7 +80,7 @@ test('an administrator finds cash sales and online payments with one search, eac
   await expect(page.getByRole('heading', { name: 'Agents’ cash sales' })).toHaveCount(0);
   const hits = found(page).locator(':scope > li'); await expect(hits).toHaveCount(2);
   await expect(hits.nth(0)).toContainText('5 GB · 7 days · $10.00'); await expect(hits.nth(0)).toContainText('Cash with Tendai at Kuwadzana'); await expect(hits.nth(0)).toContainText(`Card ${serial} · PFI-0000000123`);
-  // An online payment has no sale: its own invoice says what was bought.
+  // An online payment has no sale: the search answer itself says what was bought.
   await expect(hits.nth(1)).toContainText('Unlimited data · 1 day · $2.00'); await expect(hits.nth(1)).toContainText('Paid online'); await expect(hits.nth(1)).toContainText('PFI-0000000124');
   await expect(hits.nth(1).getByRole('button', { name: 'View receipt' })).toHaveCount(0);
   await expect(hits.nth(1).getByRole('button', { name: 'Invoice email status for PFI-0000000124' })).toBeVisible();
@@ -95,11 +96,15 @@ test('an administrator finds cash sales and online payments with one search, eac
 
 test('the same field stands above the paid invoices and names the agent there too', async ({ page }) => {
   await open(page, admin); await openSales(page);
-  await page.getByRole('button', { name: 'Paid invoices', exact: true }).click(); await expect(page.getByRole('list', { name: 'Paid invoices' })).toBeVisible();
-  await find(page, serial); await expectAnswer(page, '2 purchases found.');
+  const choice = page.getByRole('group', { name: 'Show sales' });
+  // It is the first thing on the page, above the choice between the two lists.
+  expect((await field(page).boundingBox())!.y).toBeLessThan((await choice.boundingBox())!.y);
+  await page.getByRole('button', { name: 'Paid invoices', exact: true }).click(); const paidList = page.getByRole('list', { name: 'Paid invoices' }); await expect(paidList).toBeVisible();
+  await expect(paidList).toContainText('Unlimited data · 1 day · $2.00 · Paid online');
+  await find(page, serial); await expectAnswer(page, '2 purchases found.'); await expect(choice).toHaveCount(0);
   await expect(found(page)).toContainText('Cash with Tendai at Kuwadzana'); await expect(page.getByRole('list', { name: 'Paid invoices' })).toHaveCount(0);
   await searchBox(page).getByRole('button', { name: 'Clear search' }).click();
-  await expect(field(page)).toBeFocused(); await expect(field(page)).toHaveValue(''); await expect(page.getByRole('list', { name: 'Paid invoices' })).toBeVisible();
+  await expect(field(page)).toBeFocused(); await expect(field(page)).toHaveValue(''); await expect(paidList).toBeVisible();
 });
 
 test('an SMS sale found by a search shows its message status, and more pages can be read', async ({ page }) => {
@@ -273,7 +278,7 @@ test('a card sold by an agent who has left still names them', async ({ page }) =
 for (const { name, status, error, text } of [
   { name: 'unknown', status: 404, error: 'card_not_found', text: 'This card wasn’t recognised. Scan it again or enter the voucher code printed on it.' },
   { name: 'closed to this sign-in', status: 401, error: 'unauthorized', text: 'Your session or verification has expired. Sign in again to continue.' },
-  { name: 'not allowed', status: 403, error: 'forbidden', text: 'This action is not available for your account or assigned site. Refresh your account permissions.' },
+  { name: 'not allowed', status: 403, error: 'forbidden', text: 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.' },
   { name: 'waiting for the sign-in check', status: 428, error: 'staff_mfa_required', text: 'Verify your staff sign-in, then check the card again.' },
   { name: 'unreadable for now', status: 503, error: 'service_unavailable', text: 'PasoFi can’t answer right now. Wait a minute, then check the card again.' },
   { name: 'asked for offline', status: 0, error: '', text: 'No answer. Check your connection, then check the card again.' },

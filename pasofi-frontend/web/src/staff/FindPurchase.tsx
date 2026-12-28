@@ -1,11 +1,11 @@
 import { type ReactNode, useContext, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { type Staff, askAgainMessage, bundleTerms, localDate, messageFor, money, validCamelAllowanceTerms } from '../business';
+import { type Staff, askAgainMessage, bundleTerms, localDate, messageFor, money } from '../business';
 import { InvoiceDownload } from '../InvoiceActions';
 import { type Invoice, parseInvoicePage } from '../invoice-delivery';
 import type { Sale } from './AgentWorkspace';
 import ActionResult from './ActionResult';
-import { sentBySms } from './labels';
+import { boughtTerms, sentBySms } from './labels';
 import { useOpenedSale } from './OpenedSale';
 import PurchaseField, { type SalesPage, checkNumber, searchRequest, searchSales } from './PurchaseField';
 import { StaffCapabilities } from './staff-capabilities';
@@ -16,8 +16,6 @@ type Hit = { id: string; at: string; sale?: Sale; invoice?: Invoice };
 type Found = { search: string; sales: Sale[]; invoices: Invoice[]; nextSales: number | null; nextInvoices: number | null; incomplete: boolean };
 const nothing: Found = { search: '', sales: [], invoices: [], nextSales: null, nextInvoices: null, incomplete: false };
 const noSales: SalesPage = { sales: [], hasMore: false, nextOffset: null };
-// Each of these reads one invoice, and the service allows thirty in a minute.
-const namedOnline = 10;
 
 function hits({ sales, invoices }: Found): Hit[] {
   const list = new Map<string, Hit>(sales.map(sale => [sale.id, { id: sale.id, at: sale.soldAt, sale }]));
@@ -34,7 +32,7 @@ function answer(found: Found) {
 /** An administrator's search over the agents' cash sales and the online payments together. Without it, or with an empty field, the usual lists are shown. */
 export default function FindPurchase({ staff, users = [], children }: { staff: Staff; users?: Staff[]; children: ReactNode }) {
   const capabilities = useContext(StaffCapabilities), available = capabilities?.salesSearch === true && staff.role === 'admin', invoicesEnabled = capabilities?.invoices === true;
-  const [found, setFound] = useState<Found | null>(null), [bundles, setBundles] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [moreProblem, setMoreProblem] = useState(''), [team, setTeam] = useState<Staff[]>([]);
+  const [found, setFound] = useState<Found | null>(null), [busy, setBusy] = useState(false), [moreProblem, setMoreProblem] = useState(''), [team, setTeam] = useState<Staff[]>([]);
   const sale = useOpenedSale({ staff, verify, deliveryEnabled: capabilities?.deliverySms === true }), latest = useRef<() => boolean>(() => false), shown = useRef(found);
   shown.current = found;
   /** Before a receipt or an invoice of a result. Once the sign-in has ended, other people's purchases leave the screen. */
@@ -50,29 +48,17 @@ export default function FindPurchase({ staff, users = [], children }: { staff: S
     return { search: from.search, sales: [...from.sales, ...sales.sales], invoices: [...from.invoices, ...invoices.invoices], nextSales: sales.hasMore ? sales.nextOffset : null, nextInvoices: invoices.hasMore ? invoices.nextOffset : null,
       incomplete: from.incomplete || sales.searchIncomplete === true || invoices.incomplete };
   }
-  /** An online payment has no sale that names its bundle, so its invoice is asked. The list does not wait for it. */
-  async function nameOnline(invoices: Invoice[], current: () => boolean) {
-    for (const { id } of invoices.filter(invoice => !invoice.saleId && !bundles[invoice.id]).slice(0, namedOnline)) {
-      try {
-        const { invoice } = await api<{ invoice: { snapshot?: { line?: { validitySeconds?: unknown } } } }>(`/api/staff/invoices/${id}`), line = invoice.snapshot?.line;
-        if (!current()) return;
-        if (validCamelAllowanceTerms(line) && Number.isSafeInteger(line.validitySeconds) && Number(line.validitySeconds) > 0) setBundles(previous => ({ ...previous, [id]: bundleTerms(line, Number(line.validitySeconds)) }));
-      } catch { return; /* The price, date and number are already there, and the PDF has the rest. */ }
-    }
-  }
   /** Who sold it. Not every page that shows this field knows the team. */
   async function nameAgents(sales: Sale[], current: () => boolean) {
     if (sales.every(item => agentName(item.agentId))) return;
     try { const result = await api<{ users: Staff[] }>('/api/staff/users'); if (current()) setTeam(result.users); } catch { /* The site and the receipt still name the sale. */ }
   }
-  function show(result: Found, before: Found, current: () => boolean) {
-    setFound(result); void nameAgents(result.sales, current); void nameOnline(result.invoices.slice(before.invoices.length), current);
-  }
+  function show(result: Found, current: () => boolean) { setFound(result); void nameAgents(result.sales, current); }
   async function find(search: string, current: () => boolean) {
     latest.current = current; sale.hide(); setMoreProblem('');
     try {
       const result = await read({ ...nothing, search }, true); if (!current()) return '';
-      setBusy(false); show(result, nothing, current); return answer(result);
+      setBusy(false); show(result, current); return answer(result);
     } catch (error) {
       // Without access, other people's purchases leave the screen too.
       if (current()) setFound(error instanceof ApiError && [401, 403].includes(error.status) ? nothing : null);
@@ -84,7 +70,7 @@ export default function FindPurchase({ staff, users = [], children }: { staff: S
     // A new search can answer first. These rows belong only below the ones they continue.
     const from = found, asked = latest.current, current = () => asked() && shown.current === from; setBusy(true); setMoreProblem('');
     try {
-      const result = await read(from, false); if (current()) show(result, from, asked);
+      const result = await read(from, false); if (current()) show(result, asked);
     } catch (error) { if (current()) { if (error instanceof ApiError && [401, 403].includes(error.status)) setFound(nothing); setMoreProblem(askAgainMessage(error, 'try again')); } }
     finally { setBusy(false); }
   }
@@ -94,7 +80,7 @@ export default function FindPurchase({ staff, users = [], children }: { staff: S
   function opened(hit: Hit) { const detail = sale.saleId === hit.id && sale.detail(hit.sale); return detail && <div className="sale-opened">{detail}</div>; }
   return <><section className="workspace-card"><PurchaseField hint="Card number, invoice number or the buyer’s email" byEmail find={find} onClear={() => { sale.hide(); setMoreProblem(''); setBusy(false); setFound(null); }} />
     {list.length > 0 && <ul className="sale-list purchase-hits" aria-label="Purchases found">{list.map(hit => <li key={hit.id}>
-      <div><strong>{[hit.sale ? bundleTerms(hit.sale, hit.sale.validitySeconds) : bundles[hit.id], hit.sale ? money(hit.sale.priceMinor, hit.sale.currency) : money(hit.invoice!.totalMinor, hit.invoice!.currency)].filter(Boolean).join(' · ')}</strong>
+      <div><strong>{[hit.sale ? bundleTerms(hit.sale, hit.sale.validitySeconds) : boughtTerms(hit.invoice), hit.sale ? money(hit.sale.priceMinor, hit.sale.currency) : money(hit.invoice!.totalMinor, hit.invoice!.currency)].filter(Boolean).join(' · ')}</strong>
         <small>{paid(hit)}</small><small>{localDate(hit.at)}{(hit.sale ?? hit.invoice)!.simulation ? ' · Demo' : ''}</small>
         <small>{[hit.sale?.cardSerial && `Card ${hit.sale.cardSerial}`, hit.invoice?.number].filter(Boolean).join(' · ')}</small></div>
       <div className="purchase-actions">{(hit.sale || hit.invoice?.saleId) && <button type="button" className="secondary" disabled={sale.busy} onClick={event => void sale.openReceipt(hit.id, event.currentTarget)}>View receipt</button>}

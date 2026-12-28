@@ -69,10 +69,10 @@ export function registerInvoices(app:FastifyInstance,pool:Pool|null,demo:boolean
      WHERE p.sale_id=i.sale_id AND p.customer_id=$1 AND s.start_by>=now()
       AND EXISTS(SELECT 1 FROM issued_vouchers v WHERE v.sale_id=s.id AND v.state='valid')
       AND NOT EXISTS(SELECT 1 FROM cash_refunds r WHERE r.sale_id=s.id AND r.state IN ('approved','paying','paid'))
-    ) AS pairing_id` : '';
+    ) AS pairing_id` : `, i.snapshot->'line' AS line`;
     const result=await pool!.query(`SELECT ${columns}${receiptColumn} FROM paid_invoices i JOIN invoice_deliveries d ON d.invoice_id=i.id WHERE ${actor.where}
      AND ($${index+1}::uuid IS NULL OR i.sale_id=$${index+1}) AND ($${index+2}::uuid IS NULL OR i.order_id=$${index+2}) AND ($${index+5}::uuid[] IS NULL OR i.id=ANY($${index+5})) ORDER BY i.issued_at DESC,i.id DESC LIMIT $${index+3} OFFSET $${index+4}`,[...actor.values,saleId??null,orderId??null,limit+1,offset,found?.invoiceIds??null]);
-    const hasMore=result.rows.length>limit;return {invoices:result.rows.slice(0,limit).map(row => ({...invoiceDto(row), ...(row.pairing_id ? {pairingId:row.pairing_id} : {})})),hasMore,nextOffset:hasMore?offset+limit:null,...(found?.incomplete?{searchIncomplete:true}:{})};
+    const hasMore=result.rows.length>limit;return {invoices:result.rows.slice(0,limit).map(row => ({...invoiceDto(row), ...(row.pairing_id ? {pairingId:row.pairing_id} : {}), ...(row.line ? {bundle:{bundleId:row.line.bundleId,allowanceType:row.line.allowanceType??'metered',byteLimit:row.line.byteLimit??null,validitySeconds:row.line.validitySeconds}} : {})})),hasMore,nextOffset:hasMore?offset+limit:null,...(found?.incomplete?{searchIncomplete:true}:{})};
   }
   app.get<{Querystring:Page}>(base,{schema:{querystring:querySchema}},async(request,reply)=>{
    try{const actor=await principal(request,reply);return actor?await list(actor,request.query,null):undefined;}

@@ -1639,6 +1639,9 @@ test('staff find a sale by card, invoice, reference or address only inside their
    for(const who of ['admin','agent','support'])assert.deepEqual(await found(value,who),[mine.sale.id],`${who}: ${value}`);
    assert.deepEqual(await found(value,'other'),[],'another agent never sees the sale');
    assert.deepEqual(await found(value,'agent','invoices'),[mine.sale.id]);assert.deepEqual(await found(value,'other','invoices'),[]);
+   // The answer itself says what was bought, so nobody has to open the invoice for it.
+   const {bundle}=(await search(value,'agent','invoices')).json().invoices[0];assert.equal(bundle.bundleId,mine.sale.bundleId);assert.equal(bundle.allowanceType,mine.sale.allowanceType??'metered');
+   assert.equal(bundle.byteLimit,mine.sale.byteLimit);assert.equal(bundle.validitySeconds,mine.sale.validitySeconds);
   }
   // Support reads only its own site; an unsold card has no sale to show.
   assert.deepEqual(await found(`${batch.label}-002`,'support'),[]);assert.deepEqual(await found(`${batch.label}-002`),[theirs.sale.id]);

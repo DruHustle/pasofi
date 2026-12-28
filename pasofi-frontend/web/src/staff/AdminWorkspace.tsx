@@ -3,6 +3,7 @@ import CashDay from './CashDay';
 import CashRefunds from './CashRefunds';
 import CashShifts, { type Shift } from './CashShifts';
 import EcoCashChecks from './EcoCashChecks';
+import FindPurchase from './FindPurchase';
 import AgentOnboarding from './AgentOnboarding';
 import StaffAccessRequests from './StaffAccessRequests';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -372,10 +373,10 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} waiting={waiting} savedStock={stockList ? stockRequestWaits(owner) : pendingAllocation || listWaits}
       capabilities={capabilities} busy={busy} open={openTab} review={reviewPerson} retry={load} />}
-    {tab === 'sales' && <>{capabilities?.invoices && <div className="button-row ecocash-views" role="group" aria-label="Show sales">
+    {tab === 'sales' && <FindPurchase staff={staff} users={users}>{capabilities?.invoices && <div className="button-row ecocash-views" role="group" aria-label="Show sales">
       <button type="button" className="secondary" aria-pressed={!invoicesShown} onClick={() => setInvoicesShown(false)}>Agents’ cash sales</button>
       <button type="button" className="secondary" aria-pressed={invoicesShown} onClick={() => setInvoicesShown(true)}>Paid invoices</button></div>}
-      {invoicesShown && capabilities?.invoices ? <PaidInvoices staff={staff} /> : <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}</>}
+      {invoicesShown && capabilities?.invoices ? <PaidInvoices staff={staff} /> : <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}</FindPurchase>}
     {tab === 'cash' && <>{cashDay && <CashDay staff={staff} users={users} reads={cashReads} />}<CashRefunds staff={staff} users={users} bundleName={bundleName} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} onRefresh={() => setCashReads(count => count + 1)} /></>}
     {tab === 'ecocash' && capabilities?.ecocashManualReview && <EcoCashChecks staff={staff} users={users} bundleName={bundleName} />}
     {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
