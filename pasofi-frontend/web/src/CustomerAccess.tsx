@@ -923,9 +923,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const back = hotspotPortal || !onBuyData ? close : onBuyData;
   const signedOutHere = !loading && !owner && !memberSignInRequired;
   // "Sign in or sign up" on the router page opens My WiFi. A guest with nothing left to connect must find both there.
-  const balance = usage.fresh && usage.snapshot?.customerId === owner ? usage.snapshot : null;
-  const guestNothingLeft = tab === 'wifi' && !!owner && guestSession && !!balance && !balance.session && !balance.hold.active
+  // The last known balance decides, so a slow check never takes the two away again;
+  // while a voucher is being added it is known to be out of date.
+  const balance = usage.snapshot?.customerId === owner ? usage.snapshot : null;
+  const nothingLeft = tab === 'wifi' && !!owner && !busy && !!balance && !balance.session && !balance.hold.active
     && (balance.contractVersion === 2 ? balance.hasUsableAllowance !== true : balance.totals.remainingBytes === '0');
+  const guestNothingLeft = nothingLeft && guestSession;
   // Where a bundle that is ready takes the customer next.
   const readyTab: CustomerTab = capabilities.networkAccess ? 'wifi' : 'access';
   // An order carries only its bundle ID; name it by the published terms when the catalogue has them.
@@ -963,6 +966,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   </section>;
   // My WiFi shows no balance card, so the connection panel carries the balance state and the way to buy.
   const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reconnect={reconnect} onReconnectHandled={onReconnectHandled} />;
+  const confirmLine = owner && unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />;
   // In the iPhone's Wi-Fi sign-in window a Safari purchase is invisible: the window
   // keeps its own cookies. Send the customer to Safari, where the bundle is, with a
   // link that carries only the hotspot id and runs Reconnect there.
@@ -1022,9 +1026,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {!guestSession && <CustomerActivity connection={connectionKey} owner={owner} verify={identity} invalid={invalidateAccount} onUpgradeRequired={() => setUpgradeRequired(true)} />}
     </>}
 
+    {/* Right after signing up there is nothing to connect with, and the line would sit below the screen. */}
     {tab === 'wifi' && <>
+      {nothingLeft && confirmLine}
       {owner && <div className="customer-detail-grid">{connectionPanel}</div>}
-      {owner && unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />}
+      {!nothingLeft && confirmLine}
       {signedOutHere && <button className="text-button customer-browse-link" onClick={buyData}>Browse bundles<CustomerGlyph name="arrow" /></button>}
     </>}
 

@@ -10,7 +10,7 @@ inspected configuration and guest-device result before deployment.
 | Destination | State on 27 December 2026 |
 | --- | --- |
 | The router's own pages and the PasoFi portal `hotspot.pasofi.mobile.onesa.eu` | Reachable at both sites: the walled garden lets guests open TCP 443 to the gateway address. |
-| Sign-in and sign-up on the PasoFi portal | Prepared, not installed: the gateway passes three names on, and [two small scripts](../sign-in-access/README.md) lead those names to it. Tested on a virtual router only. |
+| Sign-in and sign-up on the PasoFi portal | Prepared, not installed: the gateway passes two names on, and [two small scripts](../sign-in-access/README.md) lead those names to it. Tested on a virtual router only. |
 | The Android app as a file | Prepared, not published: the portal can serve it. See [app downloads](#app-downloads-are-a-separate-policy-decision). |
 | The PasoFi website `pasofi.mobile.onesa.eu` and the installed app | Blocked until the phone is online. [Passing this name on](../../../infra/production/HOTSPOT_PORTAL.md#sign-in-after-the-free-time) would open every site that Vercel hosts. |
 | The other Onesa websites, card payment, the app stores | Blocked. |
@@ -42,8 +42,8 @@ portal first, as described above.
   establish destination availability or all of their dependencies.
 - Customer registration/identity and the dedicated portal are separately listed
   because the existing PasoFi flow uses them. The sign-in and sign-up pages load
-  only from `auth.onesa.eu`, `cdn.auth0.com` and `onesa.eu` (observed 27 December
-  2026). Observe a changed flow again before proposing additional exact hosts.
+  only from `auth.onesa.eu` and `cdn.auth0.com`, and their tab icon from `onesa.eu`,
+  which stays blocked (observed 27 December 2026). Observe a changed flow again before proposing additional exact hosts.
 - The two historical website aliases need their canonical redirects tested.
   Router-local names must match the site's actual DNS and trusted certificate;
   they must not be treated as public management access.

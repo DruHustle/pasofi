@@ -163,6 +163,17 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
     return !!(await pool!.query('SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()',
       [tokenHash(request.cookies[cookieName]!), customerId])).rowCount;
   }
+  // The first sign-in after a password reset ends earlier sign-ins together with their key. A request
+  // for a key may be under way just then: here it waits for that, and learns that its sign-in has ended.
+  async function stillSignedIn(client: pg.PoolClient, request: FastifyRequest) {
+    const hash = tokenHash(request.cookies[cookieName]!);
+    await client.query(`SELECT 1 FROM onesa_session_renewals
+      WHERE id=(SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1) FOR SHARE`, [hash]);
+    // Not now(): this transaction may have begun before the one it waited for.
+    return !!(await client.query(`SELECT 1 FROM customer_onesa_sessions s LEFT JOIN onesa_session_renewals r ON r.id=s.renewal_id
+      WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+        AND (r.id IS NULL OR r.expires_at>clock_timestamp())`, [hash])).rowCount;
+  }
   // Recovery values are displayed once, never logged or sent in URLs.
   app.post('/v1/recovery/setup', { onRequest: customerLimit(10) }, async (request, reply) => {
     reply.header('Cache-Control','no-store');
@@ -172,11 +183,17 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const session=await currentSession(request),id=session?.customerId;if(!session||!id)return reply.code(401).send({error:'not_authenticated'});
       const owner=await keyOwner(request,session);if(owner!=='guest'&&owner!=='member')return reply.code(409).send({error:owner});
       const accountReference=randomBytes(10).toString('base64url'), recoveryKey=randomBytes(32).toString('base64url');
-      // A key from the time before this account had a login is replaced, never reused.
-      const row=await pool.query(`INSERT INTO customer_recovery(customer_id,account_reference,key_hash,member) VALUES ($1,$2,$3,$4)
-        ON CONFLICT(customer_id) DO UPDATE SET account_reference=EXCLUDED.account_reference,key_hash=EXCLUDED.key_hash,member=true,version=1,updated_at=now()
-        WHERE EXCLUDED.member AND NOT customer_recovery.member RETURNING customer_id`,[id,accountReference,tokenHash(recoveryKey),owner==='member']);
-      if(!row.rowCount)return reply.code(409).send({error:'recovery_already_set'});
+      const client=await pool.connect();
+      try {
+        await client.query('BEGIN');
+        if(owner==='member'&&!await stillSignedIn(client,request)){await client.query('ROLLBACK');return reply.code(401).send({error:'not_authenticated'});}
+        // A key from the time before this account had a login, or one that a password reset ended, is replaced, never reused.
+        const row=await client.query(`INSERT INTO customer_recovery(customer_id,account_reference,key_hash,member) VALUES ($1,$2,$3,$4)
+          ON CONFLICT(customer_id) DO UPDATE SET account_reference=EXCLUDED.account_reference,key_hash=EXCLUDED.key_hash,member=true,version=1,updated_at=now()
+          WHERE EXCLUDED.member AND NOT customer_recovery.member RETURNING customer_id`,[id,accountReference,tokenHash(recoveryKey),owner==='member']);
+        await client.query('COMMIT');
+        if(!row.rowCount)return reply.code(409).send({error:'recovery_already_set'});
+      } catch(error){await client.query('ROLLBACK');throw error;} finally{client.release();}
       return reply.code(201).send({accountReference,recoveryKey});
     } catch {return reply.code(503).send({error:'identity_unavailable'});}
   });
@@ -211,6 +228,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       const client=await pool.connect();
       try {
         await client.query('BEGIN');
+        if(owner==='member'&&!await stillSignedIn(client,request)){await client.query('ROLLBACK');return reply.code(401).send({error:'not_authenticated'});}
         const changed=await client.query(`UPDATE customer_recovery SET account_reference=$2,key_hash=$3,version=version+1,updated_at=now()
           WHERE customer_id=$1 AND version=$4 AND member=$5`,[id,accountReference,tokenHash(recoveryKey),request.body.expectedVersion,owner==='member']);
         if(!changed.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'recovery_changed'});}

@@ -128,6 +128,7 @@ paths:
       responses:
         '201':
           description: Recovery reference and key
+        '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
           description: Recovery is already configured, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery/rotate:
@@ -148,6 +149,7 @@ paths:
       responses:
         '200':
           description: New account reference and key; the previous ones and every session opened with them are invalidated
+        '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
           description: Recovery configuration changed concurrently, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery:
@@ -270,7 +272,8 @@ paths:
         answer is always 202 for a well-formed address, so it never reveals whether an account
         exists. In the background an email is sent only when exactly one unverified user in
         PasoFi's customer store has that address and its login was not closed; each address can
-        trigger at most one email every ten minutes, and each client ten requests every ten minutes.
+        trigger at most one email every ten minutes (at once again if the provider could not take
+        the request), and each client ten requests every ten minutes.
         Requires the provider credential to hold update:users (the same credential as account closure).
       requestBody:
         required: true

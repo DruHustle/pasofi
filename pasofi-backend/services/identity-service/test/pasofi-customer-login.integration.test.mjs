@@ -42,7 +42,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
   const accounts = [], verificationJobs = [];
   // Logins whose email the provider knows as something other than the usual confirmed one.
   const profiles = new Map();
-  let managementDown = false, deleteFails = false;
+  let managementDown = false, jobsDown = false, deleteFails = false;
   // Everyone this test signs in. Other test files use the same database at the same time.
   const people = new Set();
   const sign = (claims, target, subject, ttl = 300) => people.add(subject).add(claims[ns+'user_id']) && new SignJWT(claims).setIssuer(issuer).setAudience(target).setSubject(subject)
@@ -66,6 +66,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
       }
       if (target === management + '/api/v2/jobs/verification-email') {
         assert.equal(init.method,'POST');
+        if (jobsDown) return Response.json({error:'too_many_requests'},{status:429});
         verificationJobs.push(JSON.parse(init.body));
         return Response.json({id:'job_synthetic',status:'pending',type:'verification_email'},{status:201});
       }
@@ -136,6 +137,14 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     const created = await request('POST','session',undefined,undefined,{origin,'idempotency-key':randomBytes(32).toString('base64url')});
     assert.equal(created.statusCode,201,created.body);
     return {id:created.json().customerId,cookie:cookieOf(created,'demo_session')};
+  };
+  /** Until a request waits in the database for a lock that somebody else holds. */
+  const waiting = async statement => {
+    for (let tries = 0; tries < 200; tries++) {
+      if ((await db.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1",[statement+'%'])).rowCount) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail('the two requests did not meet');
   };
   const mappings = async () => Number((await db.query('SELECT count(*) FROM customer_onesa_identities WHERE subject::text=ANY($1)',[[...people].filter(Boolean)])).rows[0].count);
 
@@ -388,13 +397,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
 
     // An account that is being opened with the old key at that very moment is signed out too.
     await rebuild();
-    const holder = await db.connect(), waiting = async statement => {
-      for (let tries = 0; tries < 200; tries++) {
-        if ((await db.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1",[statement+'%'])).rowCount) return;
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
-      assert.fail('the two requests did not meet');
-    };
+    const holder = await db.connect();
     let opening, replacing;
     try {
       await holder.query('BEGIN');
@@ -528,6 +531,30 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal((await ask('not-an-email')).statusCode,400);
     assert.equal((await request('POST','onesa/verification-email',{email:'waiting@example.invalid',extra:true})).statusCode,400);
     assert.equal((await ask('waiting@example.invalid',{})).statusCode,403,'only PasoFi pages can ask');
+  });
+
+  await t.test('asking again works at once if the provider could not send the email', async () => {
+    await rebuild();
+    const settled = async done => {
+      for (const end=Date.now()+5000; !done() && Date.now()<end;) await new Promise(resolve=>setTimeout(resolve,20));
+      await new Promise(resolve=>setTimeout(resolve,150));
+    };
+    // The provider fails at each of its three steps in turn: access, finding the login, and sending.
+    for (const [step,call] of [['access','POST /oauth/token'],['login','GET /api/v2/users-by-email'],['email','POST /api/v2/jobs/verification-email']]) {
+      const email = step+'.outage@example.invalid', login = 'auth0|' + randomBytes(12).toString('hex');
+      accounts.push({email,user_id:login,connection:'pasofi-customers',verified:false});
+      const ask = async () => assert.equal((await request('POST','onesa/verification-email',{email})).statusCode,202);
+      const calls = managementCalls.length, sent = verificationJobs.length;
+      if (step === 'email') jobsDown = true; else managementDown = true;
+      try { await ask(); await settled(()=>managementCalls.slice(calls).some(made=>made.startsWith(call))); }
+      finally { managementDown = jobsDown = false; }
+      assert.ok(managementCalls.at(-1).startsWith(call),step+' failed');
+      assert.equal(verificationJobs.length,sent);
+      await ask(); await settled(()=>verificationJobs.length>sent);
+      assert.deepEqual(verificationJobs.slice(sent).map(job=>job.user_id),[login],'the next request sends it: '+step);
+      await ask(); await settled(()=>true);
+      assert.equal(verificationJobs.length,sent+1,'then it is one email every ten minutes again');
+    }
   });
 
   // The provider's rule lets a new customer in for the first days before the
@@ -745,6 +772,95 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal((await request('GET','session',undefined,laptop)).statusCode,200);
     await renewNow(stranger);
     assert.equal((await request('GET','session',undefined,stranger)).statusCode,200,'other accounts are not affected');
+  });
+
+  await t.test('a key that is being made while the owner signs in after a reset ends as well', async () => {
+    await rebuild();
+    const useKey = saved => request('POST','recovery',{accountReference:saved.accountReference,recoveryKey:saved.recoveryKey});
+    const hash = cookie => createHash('sha256').update(cookie.split('=')[1]).digest();
+    /** Two earlier sign-ins of one customer, and then a password reset. */
+    const customerAfterReset = async () => {
+      const provider = own('auth0|' + randomBytes(12).toString('hex'));
+      let first = cookieOf(await signIn(provider),'demo_session'), second = cookieOf(await signIn(provider),'demo_session');
+      const {customerId:id} = await session(first);
+      await later(id);
+      reset(provider,'customer@example.invalid');
+      // `first` is the one that the owner's sign-in reaches first: the order in which the rows are stored.
+      const stored = await db.query('SELECT s.token_hash FROM customer_onesa_sessions s JOIN onesa_session_renewals r ON r.id=s.renewal_id WHERE s.customer_id=$1 ORDER BY r.ctid',[id]);
+      if (!stored.rows[0].token_hash.equals(hash(first))) [first,second] = [second,first];
+      return {provider,first,second,id};
+    };
+    const held = async (sql,value,meanwhile) => {
+      const holder = await db.connect();
+      try { await holder.query('BEGIN'); await holder.query(sql,[value]); await meanwhile(); }
+      finally { await holder.query('ROLLBACK'); holder.release(); }
+    };
+    const customerRow = 'SELECT 1 FROM customers WHERE id=$1 FOR UPDATE';
+    const setup = cookie => request('POST','recovery/setup',undefined,cookie);
+    let owner, key;
+
+    // One earlier sign-in is renewing, so the owner's sign-in waits. The other one makes a key meanwhile.
+    const one = await customerAfterReset();
+    await held('SELECT 1 FROM onesa_session_renewals WHERE id=(SELECT renewal_id FROM customer_onesa_sessions WHERE token_hash=$1) FOR UPDATE',hash(one.first),async () => {
+      owner = signIn(one.provider); await waiting('UPDATE onesa_session_renewals');
+      key = setup(one.second); await Promise.race([key,new Promise(resolve=>setTimeout(resolve,3000))]);
+    });
+    key = await key; owner = await owner;
+    assert.equal(key.statusCode,201,key.body);
+    assert.equal(owner.statusCode,200,owner.body);
+    assert.equal((await useKey(key.json())).statusCode,401,'a key made while the owner was signing in opens nothing');
+    assert.equal((await status(cookieOf(owner,'demo_session'))).configured,false);
+
+    // The request for the key came first: the owner's sign-in waits for it and then ends the key.
+    const two = await customerAfterReset();
+    await held(customerRow,two.id,async () => {
+      key = setup(two.second); await waiting('INSERT INTO customer_recovery');
+      owner = signIn(two.provider); await waiting('UPDATE onesa_session_renewals');
+    });
+    key = await key; owner = await owner;
+    assert.equal(key.statusCode,201,key.body);
+    assert.equal(owner.statusCode,200,owner.body);
+    assert.equal((await useKey(key.json())).statusCode,401,'a key requested just before the owner signed in opens nothing');
+
+    // The owner's sign-in came first: the request began with a sign-in that has ended by the time it writes.
+    const three = await customerAfterReset();
+    let late;
+    await held(customerRow,three.id,async () => {
+      owner = signIn(three.provider); await waiting('INSERT INTO customer_onesa_sessions');
+      late = setup(three.second); await waiting('SELECT 1 FROM onesa_session_renewals');
+    });
+    late = await late; owner = await owner;
+    assert.equal(owner.statusCode,200,owner.body);
+    assert.equal(late.statusCode,401,late.body);
+    assert.deepEqual(late.json(),{error:'not_authenticated'});
+    const newest = cookieOf(owner,'demo_session');
+    assert.equal((await status(newest)).configured,false);
+    // The owner makes and replaces a key as usual.
+    assert.equal((await setup(newest)).statusCode,201);
+    const replaced = await request('POST','recovery/rotate',{expectedVersion:1},newest);
+    assert.equal(replaced.statusCode,200,replaced.body);
+    assert.equal((await useKey(replaced.json())).statusCode,200);
+  });
+
+  await t.test('a sign-in handed over to the app after a reset still counts as the earlier one', async () => {
+    await rebuild();
+    const provider = own('auth0|' + randomBytes(12).toString('hex'));
+    const browser = cookieOf(await signIn(provider),'demo_session'), {customerId:id} = await session(browser);
+    await later(id);
+    reset(provider,'customer@example.invalid');
+    // Within the last five minutes of the earlier sign-in it is handed over, and the app makes a key.
+    const code = (await request('POST','handoff',{},browser)).json().handoffCode;
+    const inApp = cookieOf(await request('POST','handoff/redeem',{handoffCode:code}),'demo_session');
+    const made = await request('POST','recovery/setup',undefined,inApp);
+    assert.equal(made.statusCode,201,made.body);
+    // The sign-in ends at the provider, and its record is cleaned up when somebody else signs in later.
+    await db.query(`UPDATE onesa_session_renewals SET expires_at=now()-interval '11 minutes' WHERE provider_subject=$1`,[provider.sub]);
+    await signIn(own('auth0|' + randomBytes(12).toString('hex')));
+    assert.equal((await db.query('SELECT 1 FROM onesa_session_renewals WHERE provider_subject=$1',[provider.sub])).rowCount,0);
+    const owner = await signIn(provider);
+    assert.equal(owner.json().customerId,id,owner.body);
+    assert.equal((await status(cookieOf(owner,'demo_session'))).configured,false);
+    assert.equal((await request('POST','recovery',made.json())).statusCode,401,'the key from before the owner came back opens nothing');
   });
 
   await t.test('account deletion is refused until it is safe', async () => {

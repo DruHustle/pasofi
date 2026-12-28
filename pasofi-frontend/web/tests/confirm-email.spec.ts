@@ -47,7 +47,7 @@ test('Account names the address to confirm and sends one new email', async ({ pa
   expect(sent).toEqual([]);
   const send = reminder(page).getByRole('button', { name: 'Send a new email', exact: true });
   await send.click();
-  await expect(reminder(page).getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  await expect(reminder(page).getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
   // A pause stops repeated presses from sending a stream of emails.
   await expect(send).toBeDisabled();
   expect(sent.map(request => request.body)).toEqual([{ email: address }]);
@@ -82,7 +82,7 @@ for (const [screen, name] of [['home', 'Home'], ['wifi', 'My WiFi']]) test(`${na
   await line(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`${screen}.png`) });
   const send = line(page).getByRole('button', { name: 'Send a new email', exact: true });
   await send.click();
-  await expect(line(page).getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  await expect(line(page).getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
   await expect(send).toBeDisabled();
   expect(sent.map(request => request.body)).toEqual([{ email: address }]);
   expect(unexpected).toEqual([]);

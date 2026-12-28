@@ -190,12 +190,14 @@ export class OnesaCustomer extends OnesaStaff {
   // provider itself goes on renewing those sign-ins.
   private async endEarlierKey(store: Store, identity: Admin, customerId: string) {
     // An earlier sign-in can still make a key in the minutes until it ends. Only
-    // a key made since the first new sign-in after the reset is the owner's.
-    const removed = await store.query(`DELETE FROM customer_recovery WHERE customer_id=$1 AND updated_at<COALESCE(
-      (SELECT min(s.created_at) FROM customer_onesa_sessions s WHERE s.customer_id=$1 AND s.created_at>=to_timestamp($2)
-        AND NOT EXISTS (SELECT 1 FROM customer_onesa_sessions e WHERE e.renewal_id=s.renewal_id AND e.created_at<to_timestamp($2))),now())`,
-    [customerId, identity.passwordTime]);
-    if (removed.rowCount) await store.query('UPDATE customer_sessions SET revoked_at=now() WHERE customer_id=$1 AND recovered AND revoked_at IS NULL', [customerId]);
+    // a key made since the first new sign-in after the reset is the owner's, so
+    // before that sign-in no key is, not even one made while this was waiting.
+    // The row stays (the service may not delete it) and no longer counts as a key.
+    const ended = await store.query(`UPDATE customer_recovery SET member=false,key_hash=$3,updated_at=now()
+      WHERE customer_id=$1 AND member AND updated_at<COALESCE((SELECT min(created_at) FROM customer_onesa_sessions
+        WHERE customer_id=$1 AND created_at>=to_timestamp($2)),'infinity')`,
+    [customerId, identity.passwordTime, randomBytes(32)]);
+    if (ended.rowCount) await store.query('UPDATE customer_sessions SET revoked_at=now() WHERE customer_id=$1 AND recovered AND revoked_at IS NULL', [customerId]);
   }
   private async endEarlierAccess(store: Store, identity: Admin, customerId: string) {
     if (!identity.realm || identity.passwordTime === undefined) return;
@@ -296,8 +298,9 @@ export class OnesaCustomer extends OnesaStaff {
       const handoff=await client.query('SELECT customer_id,source_session_hash FROM customer_onesa_handoffs WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',[codeHash]);
       if(!current.rowCount||!handoff.rowCount||current.rows[0].customer_id!==source.customer_id||handoff.rows[0].customer_id!==source.customer_id||!handoff.rows[0].source_session_hash.equals(source.token_hash)||expires<=Math.floor(Date.now()/1000))throw denied();
       await client.query('UPDATE customer_onesa_handoffs SET consumed_at=now() WHERE code_hash=$1',[codeHash]);
-      await client.query('INSERT INTO customer_onesa_sessions(token_hash,customer_id,access_ciphertext,expires_at,renewal_id) VALUES($1,$2,$3,to_timestamp($4),$5)',
-        [hash,source.customer_id,this.protectAccess(access,'onesa-customer:'+hash.toString('hex')),expires,source.renewal_id]);
+      // It is still the sign-in it came from, so it keeps that time: a password reset since then ends it too.
+      await client.query('INSERT INTO customer_onesa_sessions(token_hash,customer_id,access_ciphertext,expires_at,renewal_id,created_at) VALUES($1,$2,$3,to_timestamp($4),$5,$6)',
+        [hash,source.customer_id,this.protectAccess(access,'onesa-customer:'+hash.toString('hex')),expires,source.renewal_id,source.created_at]);
       await client.query('COMMIT');
       return {customerId:source.customer_id as string,token,maxAge:this.cookieAge(expires)};
     } catch(error) {await client.query('ROLLBACK');throw error;} finally {client.release();}
@@ -406,8 +409,9 @@ export class OnesaCustomer extends OnesaStaff {
   }
   // A customer who never received or lost the verification email asks for a
   // new one by address. Only an unverified login in PasoFi's own customer store
-  // gets one, at most every ten minutes per address. Callers answer the same
-  // way whatever happens here, so the address never reveals an account.
+  // gets one, at most every ten minutes per address. If the provider could not
+  // take the request, the next one may try again at once. Callers answer the
+  // same way whatever happens here, so the address never reveals an account.
   get verificationResendAvailable() { return this.closureAvailable; }
   private verificationResends = new Map<string, number>();
   async resendVerification(db: pg.Pool, email: string) {
@@ -416,11 +420,16 @@ export class OnesaCustomer extends OnesaStaff {
     const now = Date.now(), key = opaqueHash('pasofi-verification-resend:' + email).toString('hex');
     for (const [address, until] of this.verificationResends) if (until <= now) this.verificationResends.delete(address);
     if (this.verificationResends.has(key) || this.verificationResends.size >= 10000) return false;
+    // Set before asking the provider, so that two requests at once send one email.
     this.verificationResends.set(key, now + 10 * 60 * 1000);
+    try { return await this.sendVerification(db, customer, email); }
+    catch (error) { this.verificationResends.delete(key); throw error; }
+  }
+  private async sendVerification(db: pg.Pool, customer: { clientId: string; connection: string }, email: string) {
     const found = await this.management('users-by-email?email=' + encodeURIComponent(email) +
       '&fields=user_id%2Cemail_verified%2Cidentities&include_fields=true', 'GET');
     const users = found.ok ? await found.json().catch(() => null) as unknown : null;
-    if (!Array.isArray(users)) return false;
+    if (!Array.isArray(users)) throw new OnesaError(503, 'onesa_unavailable');
     const own = users.filter((user: { user_id?: unknown; identities?: { connection?: unknown; provider?: unknown }[] }) =>
       typeof user?.user_id === 'string' && /^auth0\|[A-Za-z0-9_-]{1,128}$/.test(user.user_id) &&
       Array.isArray(user.identities) && user.identities.length === 1 &&
@@ -432,7 +441,8 @@ export class OnesaCustomer extends OnesaStaff {
     // Naming PasoFi's own application gives the email PasoFi's look.
     const sent = await this.management('jobs/verification-email', 'POST',
       { user_id: subject, client_id: customer.clientId, identity: { user_id: subject.slice('auth0|'.length), provider: 'auth0' } });
-    return sent.ok;
+    if (!sent.ok) throw new OnesaError(503, 'onesa_unavailable');
+    return true;
   }
   // Only a user of PasoFi's own customer store can be deleted from here.
   // Returns false when the provider user is already gone.

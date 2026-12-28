@@ -12,7 +12,7 @@ const commands = script => script.replace(/^#.*$/gm, '').replace(/"(?:[^"\\]|\\.
 
 test('the routers lead exactly the names that the gateway passes on', () => {
   const passed = [...gateway.matchAll(/^ {4}(\S+) \1:443;$/gm)].map(match => match[1]);
-  assert.deepEqual(names, ['auth.onesa.eu', 'cdn.auth0.com', 'onesa.eu']);
+  assert.deepEqual(names, ['auth.onesa.eu', 'cdn.auth0.com']);
   assert.deepEqual(names, passed);
   assert.deepEqual(JSON.parse(inventory).signInAfterFreeTime.names, names);
   for (const name of names) assert.ok(readme.includes(`| \`${name}\` |`), name);

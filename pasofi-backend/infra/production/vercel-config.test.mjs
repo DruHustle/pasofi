@@ -135,7 +135,7 @@ test('sign-in pass-through refuses a gateway certificate that covers a passed na
   await writeFile(join(secrets, 'vercel_proxy_token'), randomBytes(32).toString('hex') + '\n', { mode: 0o400 });
   await writeFile(join(assets, 'index.html'), '<script type="module" src="/assets/index.js"></script>');
   await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/portal-api"}\n');
-  for (const covered of ['onesa.eu', 'auth.onesa.eu', '*.onesa.eu']) {
+  for (const covered of ['auth.onesa.eu', '*.onesa.eu', 'cdn.auth0.com']) {
     const certificate = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(secrets, 'public_tls_key'), '-out', join(secrets, 'public_tls_cert'), '-days', '1', '-subj', '/CN=api.pamofi.test', '-addext', `subjectAltName=DNS:api.pamofi.test,DNS:${covered}`], { encoding: 'utf8', timeout: 15000 });
     assert.equal(certificate.status, 0, certificate.stderr);
     const env = { ...origins, PAMOFI_SECRETS_DIR: secrets, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: assets };

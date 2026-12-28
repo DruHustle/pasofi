@@ -24,18 +24,21 @@ The run starts and later removes:
 - the identity service in managed mode, set up as production: PasoFi's own customer login (`PASOFI_ONESA_CUSTOMER_CLIENT_ID`, `PASOFI_ONESA_CUSTOMER_CONNECTION=pasofi-customers`), session renewal with 30-day customer sessions, direct sign-up and in-app account deletion (`PASOFI_ONESA_MANAGEMENT_ORIGIN`);
 - the web app on Vite over HTTPS.
 
-It then runs `pasofi-frontend/web/tests/onesa-signin.lab.ts` with `playwright.onesa-lab.config.ts`, passing the issuer, the identity database URL and the identity service's `pg` module so journeys can inspect and age a session. The normal web test run does not include it.
+It then runs `pasofi-frontend/web/tests/onesa-signin.lab.ts` with `playwright.onesa-lab.config.ts`, passing the issuer, the identity database URL and the identity service's `pg` module so journeys can inspect and age a session. Bundles, vouchers and usage are answered by the journeys themselves, for the account that the identity service has open. The normal web test run does not include it.
 
 Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with generated passwords, held only in the fake's memory. The journeys covered:
 
-- Sign up → "Verify your email first" → verify from the lab mailbox → sign in (the password form is shown) → the account menu shows the email.
-- "Didn't get the email?" on the verify screen sends a new verification email for an unverified account (the same answer, and no email, for an unknown address; the button pauses after a send) → verify from the newest email → sign in.
+- Sign up from the router page's button without confirming the email → signed in at once, back on My WiFi. My WiFi, Home and Account remind the customer; the bundle list, checkout, agent purchase, voucher and usage screens never do. A redeemed voucher's bundle is there in a second browser after signing in to the same account. No recovery key is offered yet.
+- "Send a new email" in the reminder → confirm from the newest email → the reminder is gone and the account menu shows the email, without a new sign-in. The recovery key is offered from the next renewal.
+- Day 8 without confirming → the session ends at its next renewal and the sign-in is refused with "Verify your email first" and the resend button → after confirming, the same account opens with its bundle.
+- A password reset → the first sign-in with the new password ends the other browser's session, the old recovery key and the session opened with it. The new sign-in goes on renewing and may make a new key.
+- "Didn't get the email?" on the verify screen sends a new verification email for an unverified account that is more than seven days old (the same answer, and no email, for an unknown address; the button pauses after a send) → verify from the newest email → sign in.
 - Signing up with a registered email says "This email is already registered. Sign in instead."
 - A wrong password says "Wrong email or password."
-- A sign-in refused for an unverified email leaves a provider session, yet the next Sign in still shows the password form (`prompt=login`); a control request without it shows the session would otherwise be reused silently.
+- A sign-in refused for an unverified email (day 8) leaves a provider session, yet the next Sign in still shows the password form (`prompt=login`); a control request without it shows the session would otherwise be reused silently.
 - Sign out, then Sign in asks again and opens the same PasoFi account.
 - An expired access token is renewed with a rotated refresh token; the session stays signed in and ends about 30 days after sign-in.
-- A guest keeps this browser's purchases by signing in or signing up with a login that has no PasoFi account yet.
+- A guest keeps this browser's purchases by signing in or signing up with a login that has no PasoFi account yet, also before the new email is confirmed.
 - A guest with nothing left opens the account that already exists without a question. A guest with a bundle is asked first: **Back to my purchase** opens the bundle and changes nothing; **Sign in anyway** opens the existing account and leaves the guest behind.
 - A guest whose page could not check its session (`leaveGuest: false`) is still tied to the sign-in by the service: the purchases are kept, or asked about when the login already has an account.
 - A visitor without a session who redeems a voucher in another tab while the login page is open gets **Please sign in again**. No sign-in is used and no account is made; the browser is still the new guest, and the next sign-in keeps the bundle or asks about it.
@@ -44,14 +47,14 @@ Customer accounts are dummy addresses (`qa+<random>@lab.pasofi.test`) with gener
 - A staff email at the customer Sign in is refused on the login page ("Wrong email or password.", as the real tenant does); the footer's Staff entry then leads to PasoFi Staff, where the administrator signs in.
 - If the customer login ever returned a staff account (the post-login refusal, or a staff token for the customer client), the callback opens PasoFi Staff with no customer account or session created. The fake arms this once through `POST <issuer>lab/staff-on-customer-login` with `{"persona":"agent","mode":"deny"|"token"}`.
 
-Add `--open` to keep everything running and try it by hand. Customer Sign in and Sign up show an email-and-password page; verification mail is at `<issuer>lab/mailbox?to=<email>`. Staff sign-in shows the test personas, so no password is needed.
+Add `--open` to keep everything running and try it by hand. Customer Sign in and Sign up show an email-and-password page; verification mail is at `<issuer>lab/mailbox?to=<email>`. `POST <issuer>lab/account` changes an account: `{"email":"…","ageDays":8}` moves its sign-up into the past, and `{"email":"…","password":"…"}` does what the link in a password reset email does. Staff sign-in shows the test personas, so no password is needed.
 
 What the fake mirrors from the tenant, and must change with it:
 
 - the customer client's rules: only the `pasofi-customers` connection, `acr_values` containing `urn:onesa:authentication:pasofi-customer`, PKCE without a secret, passwords of at least 10 characters;
-- the post-login rule: an unverified email is refused with `access_denied` and `PasoFi email verification is required.`; any other account on the customer client is refused with `Onesa access is unavailable for this application.`;
-- the claims the tenant's Action adds under `https://onesa.eu/claims/`: `user_id`, `products`, `roles`, `mfa_time` for staff, and for customers `realm: pasofi-customer` with `user_id` derived from the provider user (`pasofiCustomerId`);
-- refresh-token rotation, `/userinfo`, and the Management API user read and delete, users-by-email and `jobs/verification-email`.
+- the post-login rule, for every sign-in and refresh: an email not verified within seven days of the sign-up (`PASOFI_CUSTOMER_CONFIRM_DAYS`) is refused with `access_denied` and `PasoFi email verification is required.`; any other account on the customer client is refused with `Onesa access is unavailable for this application.`;
+- the claims the tenant's Action adds under `https://onesa.eu/claims/`: `user_id`, `products`, `roles`, `mfa_time` for staff, and for customers `realm: pasofi-customer` with `user_id` derived from the provider user (`pasofiCustomerId`), `email_confirmed: false` while the email is unverified and `password_time` once the password has been changed;
+- refresh-token rotation (a password reset leaves earlier refresh tokens valid), `/userinfo`, and the Management API user read and delete, users-by-email and `jobs/verification-email`.
 
 Requirements: Docker (unless you give a database URL), OpenSSL, Node 22+, and `npm ci` in `services/identity-service` and `pasofi-frontend/web`.
 

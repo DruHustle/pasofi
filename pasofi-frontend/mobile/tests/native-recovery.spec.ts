@@ -920,7 +920,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform}: Account r
   await send.click();
   await expect(card.getByRole('status')).toHaveText('A new email could not be sent right now. Try again in a few minutes.');
   await send.click();
-  await expect(card.getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  await expect(card.getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
   await expect(send).toBeDisabled();
   expect(sent(requests, 'POST', '/api/onesa/verification-email').map(request => JSON.parse(request.data!))).toEqual([{ email: unconfirmedEmail }, { email: unconfirmedEmail }]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -938,7 +938,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform}: Account r
   await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
   answers.push(202);
   await line.getByRole('button', { name: 'Send a new email', exact: true }).click();
-  await expect(line.getByRole('status')).toHaveText('A new email is on its way. It can take a few minutes to arrive. Check your spam folder too.');
+  await expect(line.getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 

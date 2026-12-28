@@ -14,7 +14,8 @@ opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
 where a new customer can create an account and a customer with a bundle is
 reconnected after signing in. Both need the gateway to pass the sign-in page
 through after the free time; until then the portal says that sign-in needs
-internet. The status and logout pages keep **Reconnect my bundle**. The
+internet. A bundle bought on the same phone without an account is reconnected by
+this button without signing in. The status and logout pages keep **Reconnect my bundle**. The
 generator substitutes the selected HotSpot hostname and customer-app origin.
 The page itself never redirects, so a refused login cannot loop. See
 [phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
@@ -190,6 +191,10 @@ under 20% with at least 7.5 MB free.
 4. Compare the two folders again: only the changed pages may differ.
 5. Switch with one command, `/ip hotspot profile set PROFILE html-directory=NEW-FOLDER`,
    and read it back. The same command with the old folder is the undo.
+
+Never rename or replace a page in the folder that is **live**: until the new one has
+its name, phones that open the PasoFi page get "404 Not Found". Always work in the
+new folder and switch as in step 5.
 
 **Never run `/file copy` on a whole portal folder.** On RouterOS 7.25.1 it
 crashes the file service: the command returns at once, the last file is missing

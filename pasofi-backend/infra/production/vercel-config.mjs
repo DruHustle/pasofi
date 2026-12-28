@@ -8,7 +8,7 @@ import { X509Certificate, createPrivateKey } from 'node:crypto';
 // The only names the gateway hands on for customers without internet access.
 // They are written out in gateway/vercel-entrypoint.sh; a test keeps both equal.
 // No name that Vercel serves: it answers for all its sites on one connection.
-export const signinPassthroughNames = ['auth.onesa.eu', 'cdn.auth0.com', 'onesa.eu'];
+export const signinPassthroughNames = ['auth.onesa.eu', 'cdn.auth0.com'];
 const appFile = /^pasofi-[0-9]+(?:\.[0-9]+){1,3}\.apk$/;
 
 const dnsHostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;

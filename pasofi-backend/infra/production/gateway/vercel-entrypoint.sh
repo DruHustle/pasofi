@@ -149,7 +149,6 @@ stream {
     default "";
     auth.onesa.eu auth.onesa.eu:443;
     cdn.auth0.com cdn.auth0.com:443;
-    onesa.eu onesa.eu:443;
   }
   # The first rule stops a loop: if a name ever resolves to this server itself,
   # the returning connection is answered here instead of being handed on again.

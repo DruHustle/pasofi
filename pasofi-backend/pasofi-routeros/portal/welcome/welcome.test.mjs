@@ -80,9 +80,10 @@ test('one first button signs in, signs up or reconnects, and carries no device a
     assert.match(link[0], /^<a class="button" /, 'only the first action is the main one');
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
-    // Under the button: one bundle works on every device. Below: the same button reconnects.
+    // Under the button: one bundle works on every device. Below: the same button reconnects,
+    // also for a customer who bought without an account and so has nothing to sign in with.
     assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. One device can be online at a time\.<\/p>/);
-    assert.match(page, /Have a bundle\? Sign in to reconnect this phone\. To buy a voucher, ask your local PasoFi agent\./);
+    assert.match(page, /Have a bundle\? Tap Sign in or sign up to reconnect\. A bundle bought on this phone needs no account\. To buy a voucher, ask your local PasoFi agent\./);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     // The customer app makes at most one automatic attempt; the router page never redirects itself.
     assert.doesNotMatch(page, /<script>|http-equiv="refresh"/);

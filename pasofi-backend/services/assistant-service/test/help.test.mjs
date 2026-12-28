@@ -37,9 +37,10 @@ test('account help covers sign-in on another device, a forgotten password, a sav
     assert.match(answer('sign-out'), /choose Sign out.*bundles stay in your account/s);
     assert.match(answer('sign-out'), /does not end a Wi-Fi connection that is already running/);
     // The Wi-Fi page after the free minutes has one button for signing in, signing up and reconnecting.
+    // The router's other pages, and a page not yet replaced, call it Reconnect my bundle. A customer
+    // who bought without an account has nothing to sign in with and must not be told to.
     const moved = articles.find(a => a.id === 'moved-phone').answer;
-    assert.match(moved, /choose Sign in or sign up on the PasoFi Wi-Fi page and sign in\./);
-    assert.doesNotMatch(moved, /Reconnect my bundle/);
+    assert.match(moved, /on the PasoFi Wi-Fi page, choose Sign in or sign up, or Reconnect my bundle\. Sign in if it asks you to; a bundle bought on this phone needs no account\./);
     assert.match(answer('help-scope'), /Do not enter payment details, voucher codes or passwords/);
     // Only a signed-in customer can have made a key, and the new password always comes first.
     assert.match(answer('recovery-key'), /^Open Account and choose Forgot password\..*saved a recovery key while you were signed in.*choose Use a recovery key\..*A password reset ends the key, so create a new one afterwards\. Never send the key to support or paste it into chat\.$/s);

@@ -10,7 +10,7 @@
 //   - Customers use PasoFi's own public client (PKCE, no secret) on the PasoFi
 //     customer connection: an email-and-password login and sign-up page, a
 //     verification mail in a local mailbox, an SSO session cookie, and the
-//     post-login rule that refuses an unverified email.
+//     post-login rule that refuses an email not verified within seven days.
 //   - Refresh tokens rotate on every use (both clients) when offline_access is
 //     asked for; /userinfo returns the profile; the Management API serves the
 //     user read and delete that in-app account deletion needs, and the email
@@ -23,6 +23,8 @@ const ns = 'https://onesa.eu/claims/';
 const customerAcr = 'urn:onesa:authentication:pasofi-customer';
 const ssoCookie = 'onesa_lab_sso';
 const accessLifetime = 300;
+// The tenant's PASOFI_CUSTOMER_CONFIRM_DAYS: a new customer may sign in this long before verifying the email.
+const confirmDays = 7, day = 86400_000;
 const b64 = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
 
 /** Staff personas, with fixed subjects so each signs in as the same person every time. */
@@ -70,7 +72,7 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
   // Accounts of PasoFi's customer store.
   function createUser(email, password, verified = false) {
     const salt = randomBytes(16), sub = 'auth0|' + randomBytes(12).toString('hex');
-    const user = { sub, email, salt, hash: passwordHash(password, salt), verified };
+    const user = { sub, email, salt, hash: passwordHash(password, salt), verified, created: Date.now(), passwordChanged: 0 };
     users.set(sub, user); byEmail.set(email, sub);
     if (!verified) sendVerification(user);
     return user;
@@ -113,14 +115,18 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
       challenge: q.get('code_challenge'), redirectUri: q.get('redirect_uri'), expires: Date.now() + 60_000 });
     redirectTo(response, q, { code });
   }
-  // The tenant's post-login rule for the customer connection.
+  // The tenant's post-login rule for the customer connection. It decides every
+  // sign-in and every refresh.
+  function refusal(user) {
+    if (user.verified || Date.now() - user.created <= confirmDays * day) return null;
+    events.push({ type: 'refused', reason: 'email_unverified', email: user.email });
+    return { error: 'access_denied', error_description: 'PasoFi email verification is required.' };
+  }
   function finishCustomer(response, q, sub, authTime) {
     const user = users.get(sub);
     if (!user) return redirectTo(response, q, { error: 'login_required', error_description: 'Sign in again.' });
-    if (!user.verified) {
-      events.push({ type: 'refused', reason: 'email_unverified', email: user.email });
-      return redirectTo(response, q, { error: 'access_denied', error_description: 'PasoFi email verification is required.' });
-    }
+    const refused = refusal(user);
+    if (refused) return redirectTo(response, q, refused);
     issueCode(response, q, { kind: 'customer', sub, authTime });
   }
   function startSso(sub, authTime) {
@@ -135,7 +141,8 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
     if (grant.kind === 'customer') {
       const user = users.get(grant.sub);
       access = { sub: grant.sub, azp: customer.clientId, [ns + 'user_id']: pasofiCustomerId(grant.sub), [ns + 'products']: ['pasofi'],
-        [ns + 'roles']: ['customer'], [ns + 'realm']: 'pasofi-customer' };
+        [ns + 'roles']: ['customer'], [ns + 'realm']: 'pasofi-customer', ...(user.verified ? {} : { [ns + 'email_confirmed']: false }),
+        ...(user.passwordChanged ? { [ns + 'password_time']: Math.floor(user.passwordChanged / 1000) } : {}) };
       idClaims = { sub: grant.sub, aud: customer.clientId, email: user.email, email_verified: user.verified, name: user.email };
     } else {
       const persona = personas[grant.persona], sub = 'auth0|lab' + grant.userId.replaceAll('-', '');
@@ -293,6 +300,8 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
             events.push({ type: 'refresh', ok: false, reused: retiredRefresh.has(presented) });
             return send(400, { error: 'invalid_grant', error_description: 'Unknown or invalid refresh token.' });
           }
+          const refused = grant.kind === 'customer' ? refusal(users.get(grant.sub)) : null;
+          if (refused) return send(403, refused);
           // Rotation: the presented token is spent and a new one replaces it.
           refreshTokens.delete(presented); retiredRefresh.add(presented);
           const body = tokens(grant);
@@ -363,7 +372,7 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
         if (!user) return page(response, 410, 'Link expired', '<h1>Link expired</h1><p>This verification link is no longer valid.</p>');
         user.verified = true;
         events.push({ type: 'verified', email: user.email });
-        return page(response, 200, 'Email verified', '<h1>Email verified</h1><p>Your email was verified. Return to PasoFi and sign in.</p>');
+        return page(response, 200, 'Email verified', '<h1>Email verified</h1><p>Your email was verified. Return to PasoFi.</p>');
       }
       if (request.method === 'POST' && url.pathname === '/lab/accounts') {
         const body = JSON.parse(await readBody(request) || '{}'), email = normalEmail(body.email);
@@ -373,6 +382,19 @@ export async function startFakeOnesa({ key, cert, clientId, clientSecret, audien
       if (request.method === 'GET' && url.pathname === '/lab/account') {
         const user = users.get(byEmail.get(normalEmail(url.searchParams.get('email'))));
         return send(200, { exists: Boolean(user), verified: user?.verified ?? false });
+      }
+      // Moves the sign-up some days into the past, or does what the link in a
+      // password reset email does: a new password, and the email is verified.
+      // Like the tenant, it leaves refresh tokens from before the reset valid.
+      if (request.method === 'POST' && url.pathname === '/lab/account') {
+        const body = JSON.parse(await readBody(request) || '{}'), user = users.get(byEmail.get(normalEmail(body.email)));
+        const reset = body.password !== undefined;
+        if (!user || (reset ? String(body.password).length < 10 : !Number.isFinite(body.ageDays))) return send(400, { error: 'invalid_request' });
+        if (reset) {
+          Object.assign(user, { hash: passwordHash(body.password, user.salt), verified: true, passwordChanged: Date.now() });
+          events.push({ type: 'password-reset', email: user.email });
+        } else user.created = Date.now() - body.ageDays * day;
+        return send(200, { exists: true, verified: user.verified });
       }
       if (request.method === 'GET' && url.pathname === '/lab/events') return send(200, events);
       if (request.method === 'POST' && url.pathname === '/lab/staff-on-customer-login') {

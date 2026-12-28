@@ -80,26 +80,26 @@ which would open before login too.
 sign in when their free time is over. It is off by default, needs the hotspot
 portal, and any other value stops the gateway from starting.
 
-The router answers three names with this gateway's address. The gateway reads
-only the name at the start of each connection on port 443 and hands these three
+The router answers two names with this gateway's address. The gateway reads
+only the name at the start of each connection on port 443 and hands these two
 on, still encrypted, to the real host of the same name:
 
 | Name | Needed for |
 |---|---|
 | `auth.onesa.eu` | The sign-in and sign-up pages |
 | `cdn.auth0.com` | Their stylesheet and script |
-| `onesa.eu` | Their logo |
 
 The browser still checks the real host's own certificate, and the gateway cannot
 read or change anything. Every other name, or none, gets the ordinary PasoFi
 pages. The names are written in `gateway/vercel-entrypoint.sh`, not in a setting.
 Never add a wildcard or `cloudflare-ech.com`, which would open every site behind
-Cloudflare. onesa.eu publishes a key with which browsers hide that name behind
-`cloudflare-ech.com`; the gateway cannot pass such a connection on, and then all of
-`https://onesa.eu` fails, not only the logo. The router entries prevent this for
-phones that use the router's DNS, because they answer that question with "none". A
-browser with its own encrypted DNS does not see the router's entries at all, so
-none of the three names reaches this gateway from it.
+Cloudflare. A browser with its own encrypted DNS does not see the router's entries
+at all, so neither name reaches this gateway from it.
+
+**`onesa.eu` is left out on purpose.** The pages take only their tab icon from it
+and open equally well without. Passing it on would open the whole website without a
+bundle and send every customer's visits to it through this server. Browsers can also
+hide that name behind `cloudflare-ech.com`, and such a connection cannot be passed on.
 
 **`pasofi.mobile.onesa.eu` is left out on purpose.** Vercel serves it, and Vercel
 answers for every site it hosts on a connection opened for one of them. Checked on
@@ -107,7 +107,7 @@ answers for every site it hosts on a connection opened for one of them. Checked 
 `nextjs.org` got that site. Passing the name on would give everyone at a hotspot
 free internet. After the free time, customers therefore sign up and sign in on the
 PasoFi page of the hotspot, which does everything through this gateway. The PasoFi
-website and the installed app work again once the phone is online. The three hosts
+website and the installed app work again once the phone is online. The two hosts
 in the table refuse a request for another site; the last test checks this against
 the real hosts. Repeat it when one of them moves to another provider. To let the
 app sign in as well, this gateway would have to answer that name itself, with its
@@ -121,24 +121,23 @@ and socket limits in `hotspot-portal.compose.yaml` belong to these numbers: with
 earlier 96 MB, 200 phones that stopped reading ended the whole gateway; with these,
 450 use about 200 of 512 MB. The send buffer also decides how fast one phone can
 download: measured at 220 ms delay, 512 KB gives about 11 Mbit/s and 128 KB only 4.
-Change them together and run `signin-passthrough.test.mjs` again. If DNS fails, only the three
+Change them together and run `signin-passthrough.test.mjs` again. If DNS fails, only the two
 names stop working. If one of them ever resolves to this gateway, the connection
 ends instead of looping. Visited names and customer addresses are not logged.
 
 Keep these effects in mind:
 
 - The answer from the router applies to every customer at the site, also with a
-  bundle. Their traffic to the three hosts then runs through this server, and
+  bundle. Their traffic to the two hosts then runs through this server, and
   those hosts see this server's address for all sites together. Step 1 below
   prepares the sign-in service for that.
 - The pass-through is not limited to the sites, because their addresses are not
   fixed. Watch the sign-in service's limits for this address.
-- The gateway certificate must not cover any of the three names. Otherwise a
+- The gateway certificate must not cover either of the two names. Otherwise a
   browser may send their requests to PasoFi over an open connection.
   `preflight-vercel.mjs` refuses such a certificate.
-- The three names share one address at the sites, so none of their own certificates
-  may cover another of them either. Do not issue a `*.onesa.eu` certificate for
-  onesa.eu while the pass-through is on.
+- Both names share this gateway's address at the sites, so neither host's own
+  certificate may cover the other name or this portal either.
 - As long as the router entries exist, every release and rollback of this gateway
   must keep `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=true` and its memory and socket limits.
 - An iPhone whose free time ends without a purchase can stop sending anything over
@@ -165,36 +164,29 @@ Keep these effects in mind:
    docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.Sysctls}}' <gateway container>
    ```
 
-3. From another network, check each name through the gateway. All three must
+3. From another network, check each name through the gateway. Both must
    answer without a certificate error, and `example.com` must fail with one:
 
    ```sh
-   for name in auth.onesa.eu cdn.auth0.com onesa.eu example.com; do
+   for name in auth.onesa.eu cdn.auth0.com example.com; do
      curl -sS -o /dev/null -w "$name %{http_code}\n" --connect-to "::hotspot.pasofi.mobile.onesa.eu:443" "https://$name/"
    done
    ```
 
-4. Only then add the three names to the routers, one router at a time, with the
+4. Only then add the two names to the routers, one router at a time, with the
    script in [sign-in-access](../../pasofi-routeros/portal/sign-in-access/README.md).
    Its entries are aliases of `hotspot.pasofi.mobile.onesa.eu`. Never enter plain
-   addresses by hand: the router would then still pass on onesa.eu's key for hiding
-   its name, and `https://onesa.eu` would fail for everyone at the site. On the first
-   router, confirm that the key does not come through; the answer must hold no data:
-
-   ```sh
-   dig @<router address on the PasoFi Wi-Fi> onesa.eu TYPE65
-   ```
-
-   If it still does, leave `onesa.eu` out here and on the routers. Only the logo
-   needs it. The existing rule for TCP 443 to the gateway is enough; add no other
-   walled garden or firewall rule.
+   addresses by hand: the router would then still pass on the real hosts' other
+   records, and an iPhone could follow them to the blocked address. The existing
+   rule for TCP 443 to the gateway is enough; add no other walled garden or
+   firewall rule.
 5. Test sign-up and sign-in with an Android phone and an iPhone, with mobile data off
    and the free time over. Confirm that unrelated sites stay blocked.
 
-**Switch off**, in the opposite order: first remove the three DNS entries from
+**Switch off**, in the opposite order: first remove the two DNS entries from
 every router and wait until phones have dropped the old answer, then set
 `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=false` and recreate `gateway`. In the wrong
-order, the three names show certificate errors at every site.
+order, both names show certificate errors at every site.
 
 ## App download after the free time
 
@@ -224,7 +216,7 @@ production data. It is not evidence of physical hotspot commissioning.
 
 The lab repeats the portal checks with the sign-in pass-through switched on. It
 then runs `signin-passthrough.test.mjs`, which starts the real gateway container
-with generated secrets and local stand-ins for the three hosts. Run that file on
+with generated secrets and local stand-ins for the two hosts. Run that file on
 its own with `node --test signin-passthrough.test.mjs`: it then also opens one
 connection to each real host to check its certificate. `PASOFI_TEST_OFFLINE=1`
 leaves that last check out. None of this proves that a router is set up correctly.

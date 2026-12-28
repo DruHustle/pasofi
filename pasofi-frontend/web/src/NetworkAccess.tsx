@@ -196,18 +196,20 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; reconnectUsed(); setMessage('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.'); }
   // A welcome-page link makes one automatic attempt per tab every two minutes.
   // While there is nothing to connect with, the link stays unused: the customer
-  // may still sign in to an account with a bundle, or add one here.
-  const nothingToUse = fresh && noDataRemaining;
+  // may still sign in to an account with a bundle, or add one here. The last known
+  // balance decides, also while a newer one is loading. The link waits as well
+  // while the hotspots could not be loaded, and goes on when they are.
+  const linkWaits = noDataRemaining || sitesError;
   useEffect(() => {
-    if (!reconnect || handledReconnect.current === reconnect || nothingToUse) return;
+    if (!reconnect || handledReconnect.current === reconnect || linkWaits) return;
     handledReconnect.current = reconnect; setPausedFor(null);
     if (!capabilities.networkAccess || Date.now() - reconnect.at >= pendingReconnectLifetimeMs) return reconnectUsed();
     if (recentAutomaticReconnect()) { setPausedFor(customerId); return reconnectUsed(); }
     setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
-  }, [reconnect, capabilities.networkAccess, customerId, nothingToUse]);
+  }, [reconnect, capabilities.networkAccess, customerId, linkWaits]);
   useEffect(() => {
     if (!active || busy || credentials || sitesLoading) return;
-    if (active.kind === 'reconnect' && nothingToUse && !usage?.hold.active) { handledReconnect.current = null; setAutomatic(null); return; }
+    if (active.kind === 'reconnect' && linkWaits && !usage?.hold.active) { handledReconnect.current = null; setAutomatic(null); return; }
     const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (active.kind === 'reconnect') reconnectUsed(); if (text) setMessage(text); };
     if (!capabilities.networkAccess || sitesError || sites.length === 0) return stop('');
     if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : '');

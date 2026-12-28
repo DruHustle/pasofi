@@ -24,7 +24,7 @@ const image = 'nginx:1.30.6-alpine3.24';
 const project = `pasofi-signin-test-${randomBytes(4).toString('hex')}`;
 const apiHost = 'api.pasofi.test', hotspotHost = 'hotspot.pasofi.test';
 // The PasoFi website is among them: Vercel would answer there for every site it hosts.
-const refusedNames = ['example.com', 'cloudflare-ech.com', 'pasofi.mobile.onesa.eu', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'www.onesa.eu', 'auth0.com'];
+const refusedNames = ['example.com', 'cloudflare-ech.com', 'pasofi.mobile.onesa.eu', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'onesa.eu', 'www.onesa.eu', 'auth0.com'];
 const token = randomBytes(32).toString('hex');
 const apk = Buffer.concat([Buffer.from('PK\x03\x04'), randomBytes(5000)]);
 let directory, composeFile, ca, clientAddress;
@@ -163,7 +163,7 @@ before(async () => {
     looping: gateway(on, { loop: { aliases: ['auth.onesa.eu'] } }),
     web: helper({ lab: {}, loop: {} }, 'web.conf'),
     upstream: helper({ lab: { aliases: [...names, ...refusedNames] } }, 'upstream.conf'),
-    relay: helper({ loop: { aliases: ['onesa.eu'] } }, 'relay.conf', '/etc/nginx/nginx.conf'),
+    relay: helper({ loop: { aliases: ['cdn.auth0.com'] } }, 'relay.conf', '/etc/nginx/nginx.conf'),
     second: { ...helper({ lab: {} }, 'second.conf', '/etc/nginx/nginx.conf'), ports: [{ target: 443, host_ip: '127.0.0.1', protocol: 'tcp' }] },
     client: { ...helper({ lab: {}, loop: {} }), entrypoint: ['sleep', '900'], command: [] },
   };
@@ -199,7 +199,7 @@ test('switched off, the rendered configuration is the one from before the switch
 
 test('the names are fixed in the start script and match the preflight list', async () => {
   const script = await readFile(join(here, 'gateway/vercel-entrypoint.sh'), 'utf8');
-  assert.deepEqual(names, ['auth.onesa.eu', 'cdn.auth0.com', 'onesa.eu']);
+  assert.deepEqual(names, ['auth.onesa.eu', 'cdn.auth0.com']);
   const map = /map \$ssl_preread_server_name \$pasofi_signin_host \{\n([\s\S]*?)\n {2}\}/.exec(script)[1];
   assert.deepEqual(map.split('\n').map(line => line.trim()), ['default "";', ...names.map(name => `${name} ${name}:443;`)]);
   // Nothing else in the stream block may choose a destination.
@@ -210,7 +210,7 @@ test('startup refuses every unclear combination', { skip }, async () => {
   for (const change of [
     ['PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=yes'], ['PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=TRUE'],
     ['PASOFI_HOTSPOT_PORTAL=false'],
-    ['PASOFI_HOTSPOT_PUBLIC_HOST=onesa.eu'], ['PAMOFI_PUBLIC_HOST=auth.onesa.eu'],
+    ['PASOFI_HOTSPOT_PUBLIC_HOST=cdn.auth0.com'], ['PAMOFI_PUBLIC_HOST=auth.onesa.eu'],
   ]) {
     const refused = await compose(['run', '--rm', '--no-deps', ...change.flatMap(value => ['-e', value]), 'on'], { timeout: 20000, failureAllowed: true });
     assert.equal(refused.status, 1, change.join());
@@ -339,7 +339,7 @@ test('a name that leads back to this server cannot loop', { skip }, async () => 
   await assertPasofi(ports.looping, { servername: 'auth.onesa.eu' });
   // Through another address: the limit for one address ends it.
   const socket = await rawConnection(ports.looping);
-  socket.write(await clientHello('onesa.eu'));
+  socket.write(await clientHello('cdn.auth0.com'));
   await until(() => socket.ended, 'an indirect loop must end by itself');
   assert.equal(socket.received.length, 0);
   await assertPasofi(ports.looping, { servername: hotspotHost });

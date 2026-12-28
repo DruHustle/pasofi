@@ -16,7 +16,7 @@
   },
   "signInAfterFreeTime": {
     "status": "prepared_not_installed",
-    "names": ["auth.onesa.eu", "cdn.auth0.com", "onesa.eu"],
+    "names": ["auth.onesa.eu", "cdn.auth0.com"],
     "routerAnswer": "alias of hotspot.pasofi.mobile.onesa.eu",
     "routerScripts": "pasofi-backend/pasofi-routeros/portal/sign-in-access",
     "gateway": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md",
@@ -39,7 +39,7 @@
   "existingCustomerServiceHosts": [
     { "host": "hotspot.pasofi.mobile.onesa.eu", "purpose": "Dedicated hosted captive browser portal and same-origin portal API", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" },
     { "host": "account.onesa.eu", "purpose": "Onesa registration and account service", "evidence": "pasofi-frontend/web/src/registration.ts" },
-    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer. Its sign-in and sign-up pages load only from this host, cdn.auth0.com and onesa.eu", "evidence": "AGENTS.md" }
+    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer. Its sign-in and sign-up pages load only from this host and cdn.auth0.com, and their tab icon from onesa.eu, which stays blocked after the free time", "evidence": "AGENTS.md" }
   ],
   "thirdPartyHosts": [
     { "host": "cdn.auth0.com", "purpose": "Stylesheet and script of the sign-in and sign-up pages", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" }

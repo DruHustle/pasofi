@@ -187,7 +187,7 @@ Onesa's post-login Action issues a PasoFi-login token with `realm: pasofi-custom
 
 Apply migration 016 before enabling deletion. `POST /v1/onesa/close-account` first confirms the provider user belongs to the customer connection, then closes the local account in one transaction and deletes the provider user. Purchase records keep their account reference. An interrupted provider deletion is retried every 15 minutes and on start, and the closed login cannot open an account until it completes.
 
-`POST /v1/onesa/verification-email` lets a customer who never received the confirmation email ask for another from the sign-in return page. It always answers 202 for a well-formed address, so it reveals nothing about who has signed up; in the background it sends an email only to exactly one unverified PasoFi-login user with that address whose login was not closed, at most once every ten minutes per address. Emails to an address the email provider has suppressed after a bounce are still dropped there.
+`POST /v1/onesa/verification-email` lets a customer who never received the confirmation email ask for another from the sign-in return page. It always answers 202 for a well-formed address, so it reveals nothing about who has signed up; in the background it sends an email only to exactly one unverified PasoFi-login user with that address whose login was not closed, at most once every ten minutes per address. If the provider could not take the request, the next one may try again at once. Emails to an address the email provider has suppressed after a bounce are still dropped there.
 
 ### Confirming the email later
 
@@ -203,7 +203,7 @@ On day 8 the provider refuses the renewal: the session ends with `401 onesa_sign
 If somebody signed up with another person's address, the owner of the address takes the account over with a password reset. The provider goes on renewing earlier sign-ins, and by then they may look confirmed: the owner can have opened the confirmation link before resetting. So the reset ends everything from before it, for every account of PasoFi's own login:
 
 - The first sign-in with the new password ends all sign-ins that began before `password_time`, together with every session handed over from them. Without it, each ends at its own next renewal, at most five minutes later if in use.
-- Both also end the recovery key, unless it was made since that first new sign-in, and the sessions opened with it.
+- Both also end the recovery key, unless it was made since that first new sign-in, and the sessions opened with it. The `customer_recovery` row stays with a random `key_hash`. A key requested from an earlier sign-in at that very moment is refused (`401 not_authenticated`) or ends too.
 
 For any customer this means: after resetting the password on one device, sign in again on the others and make a new recovery key.
 
