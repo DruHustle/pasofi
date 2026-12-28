@@ -28,21 +28,24 @@ function valid(value: unknown, now: number): value is HotspotHint {
 }
 
 let memory: HotspotHint | null = null;
-// The hotspot named by a router link opened in this page. The phone was on that
+// The hotspot named by a router link opened in this browser. The phone was on that
 // router's Wi-Fi a moment ago, so it outranks an earlier connection elsewhere.
-// It stays with this tab, because signing in to an account leaves this page and
-// comes back to a new one.
+// Only such a link writes it. Every tab reads it, because a voucher scanned with
+// the phone's own camera opens a new one, and so does signing in to an account.
 const linkedKey = 'pasofi.hotspotLinked.v1';
-let linked: HotspotHint | null = (() => {
-  try { const saved: unknown = JSON.parse(sessionStorage.getItem(linkedKey) ?? 'null'); return valid(saved, Date.now()) ? saved : null; }
-  catch { return null; }
-})();
+let linkedHere: HotspotHint | null = null;
 function setLinked(value: HotspotHint | null) {
-  linked = value;
-  try { if (value) sessionStorage.setItem(linkedKey, JSON.stringify(value)); else sessionStorage.removeItem(linkedKey); } catch { /* This page only. */ }
+  linkedHere = value;
+  try { if (value) localStorage.setItem(linkedKey, JSON.stringify(value)); else localStorage.removeItem(linkedKey); } catch { /* This page only. */ }
+}
+function readLinked(now: number): HotspotHint | null {
+  let saved: unknown = linkedHere;
+  try { saved = JSON.parse(localStorage.getItem(linkedKey) ?? 'null'); } catch { /* This page's memory. */ }
+  return valid(saved, now) ? saved : null;
 }
 const linkedLifetimeMs = 30 * 60_000, connectLifetimeMs = 15 * 60_000;
 export function linkedHotspot(now = Date.now(), withinMs = linkedLifetimeMs): string | null {
+  const linked = readLinked(now);
   return linked && now - linked.at < withinMs ? linked.nas : null;
 }
 /**
@@ -54,6 +57,7 @@ export function linkedHotspot(now = Date.now(), withinMs = linkedLifetimeMs): st
 export const hotspotNow = (now = Date.now()) => linkedHotspot(now, connectLifetimeMs);
 /** The customer chose a hotspot here, which outranks a link that named another one. */
 export function chooseHotspot(nasId: string) {
+  const linked = readLinked(Date.now());
   if (linked && linked.nas !== nasId.toLowerCase()) setLinked(null);
 }
 export function readHotspotHint(now = Date.now()): HotspotHint | null {

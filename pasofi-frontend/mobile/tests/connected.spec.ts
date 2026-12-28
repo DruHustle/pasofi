@@ -364,7 +364,7 @@ test('mobile shows a refused voucher as a problem', async ({ page, configuredBas
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).scrollIntoViewIfNeeded();
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const refused = page.getByText('This card isn’t active yet.', { exact: false });
-  await expect(refused).toHaveClass(/feedback-problem/);
+  await expect(refused).toHaveClass(/feedback-failed/);
   // The button is far below the message on a phone: the customer must still see why it failed.
   await expect(refused).toBeInViewport({ ratio: 1 });
 });

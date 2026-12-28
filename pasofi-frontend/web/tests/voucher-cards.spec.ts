@@ -244,7 +244,7 @@ test('agent can type the card code when the camera is unavailable, and sold card
   sold = true;
   await page.getByRole('button', { name: 'Start again', exact: true }).click();
   await expect(entry).toHaveValue(''); await entry.fill(code); await check.click();
-  await expect(page.getByText('Card 7K3Q-001 is already activated', { exact: false })).toBeVisible();
+  await expect(page.getByText('Card 7K3Q-001 is already activated', { exact: false })).toBeVisible(); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm cash and activate card' })).toHaveCount(0);
   expect(state.lookups).toEqual([{ code }, { code }]);
   expect(state.sales).toEqual([]);
@@ -333,5 +333,5 @@ test('a customer who scans a card before paying is told to ask the agent to acti
   const refused = page.getByText('This card isn’t active yet. Pay a PasoFi agent and ask them to scan it', { exact: false });
   await expect(refused).toBeVisible();
   // A refusal must not look like a success.
-  await expect(refused).toHaveClass(/feedback-problem/);
+  await expect(refused).toHaveClass(/feedback-failed/);
 });

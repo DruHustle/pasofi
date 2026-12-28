@@ -50,6 +50,7 @@ async function phone(page: Page, { shows = printed, refuse, lateBalance = 0, con
     if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
     if (path === '/api/vouchers/redeem') {
       state.redeemed.push(request.postDataJSON());
+      if (state.refuse === 'no answer') return route.abort();
       return state.refuse ? json(route, { error: state.refuse }, 409) : json(route, { entitlementId, replayed: false });
     }
     const added = state.redeemed.length > 0 && !state.refuse;
@@ -113,7 +114,7 @@ test('a typed voucher connects as well', async ({ page }) => {
   expect(state.redeemed).toEqual([{ code }]);
 });
 
-// Only the router's own page, opened in this tab a moment ago, says that this phone is there now.
+// Only the router's own page, opened in this browser a moment ago, says that this phone is there now.
 // An earlier visit, or an account that is online on another phone, does not.
 for (const [seen, link, hint] of [
   ['never', null, null], ['by an earlier visit only', null, 1], ['by a router page 16 minutes ago', 16, 16], ['by a router page 14 minutes ago', 14, 14],
@@ -121,7 +122,7 @@ for (const [seen, link, hint] of [
   const state = await phone(page);
   await page.addInitScript(([nas, link, hint]) => {
     const note = (minutes: unknown) => JSON.stringify({ nas, at: Date.now() - Number(minutes) * 60_000 });
-    if (link !== null) sessionStorage.setItem('pasofi.hotspotLinked.v1', note(link));
+    if (link !== null) localStorage.setItem('pasofi.hotspotLinked.v1', note(link));
     if (hint !== null) localStorage.setItem('pasofi.hotspotHint.v1', note(hint));
   }, [kuwadzana.nasId, link, hint] as const);
   await page.goto('/#voucher'); await scan(page).click();
@@ -130,6 +131,38 @@ for (const [seen, link, hint] of [
   await expect(connectButton(page)).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
+});
+
+test('a voucher scanned with the phone’s own camera opens another tab and still connects by itself', async ({ page, context }) => {
+  await phone(page); await page.goto(fromRouterPage); await expect(scan(page)).toBeEnabled();
+  const second = await context.newPage(), state = await phone(second);
+  await second.goto(`/connect#voucher?code=${code}`); await expect(field(second)).toHaveValue(code);
+  await second.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await online(second); expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
+});
+
+// Under the router's name a phone on mobile data, or an iPhone with Private Relay, reaches our public server,
+// and the browser would put a certificate warning in this page's place. So the router is asked first.
+for (const [what, { cellular = false, permission = '', answers = false, connects, asked }] of Object.entries({
+  'mobile data': { cellular: true, connects: false, asked: false },
+  'a router that does not answer': { connects: false, asked: true },
+  'a router that answers': { answers: true, connects: true, asked: true },
+  'a browser that would question its user first': { permission: 'prompt', connects: true, asked: false },
+  'a browser that may ask': { permission: 'granted', connects: false, asked: true },
+} as Record<string, { cellular?: boolean; permission?: string; answers?: boolean; connects: boolean; asked: boolean }>)) test(`a redeemed voucher and ${what}: ${connects ? 'the phone connects' : 'the page stays and says what to do'}`, async ({ page }) => {
+  const state = await phone(page); let requests = 0;
+  await page.addInitScript(({ cellular, permission }) => {
+    if (cellular) Object.defineProperty(navigator, 'connection', { configurable: true, value: { type: 'cellular' } });
+    navigator.permissions.query = async ({ name }) => { if (!permission || String(name) !== 'local-network-access') throw new TypeError(name); return { state: permission } as PermissionStatus; };
+  }, { cellular, permission });
+  await page.route('https://login.pasofi.mobile.onesa.eu/pasofi.css', route => { requests++; return answers ? route.fulfill({ contentType: 'text/css', body: '' }) : route.abort('failed'); });
+  await page.goto(fromRouterPage); await scan(page).click();
+  if (connects) { await online(page); expect(requests > 0).toBe(asked); return; }
+  await expect(page.getByText('This phone isn’t reaching the hotspot. Join PasoFi Wi-Fi and turn off mobile data, then choose Connect to Wi-Fi.')).toBeVisible();
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  expect(requests > 0).toBe(asked); expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
+  // The customer's own tap still goes.
+  await connectButton(page).click(); await online(page);
 });
 
 test('signing in to an account on the way does not lose the hotspot this phone is at', async ({ page }) => {
@@ -248,11 +281,39 @@ test('a refused voucher says why and keeps the scanned code for another try', as
   const state = await phone(page, { refuse: 'voucher_unavailable' });
   await page.goto(fromRouterPage); await scan(page).click();
   await expect(field(page)).toHaveValue(code);
-  await expect(page.locator('.feedback-problem')).toBeVisible();
+  const failed = page.locator('.feedback-failed'); await expect(failed).toBeVisible(); await expect(failed.locator('.failure-mark')).toBeVisible();
   expect(state.redeemed).toHaveLength(1);
   state.refuse = undefined;
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await online(page);
+});
+
+test('a red cross says that a voucher failed, and only when that is certain', async ({ page }) => {
+  const state = await phone(page, { shows: null, refuse: 'invalid_or_used' }), failed = page.locator('.feedback-failed');
+  const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
+  await page.goto('/#voucher');
+  // A code that is too short is never sent.
+  await field(page).fill('ABCD'); await redeem.click();
+  await expect(failed.locator('.failure-mark')).toBeVisible(); expect(state.redeemed).toEqual([]);
+  await field(page).fill(code); await redeem.click();
+  await expect(failed).toContainText('This code did not work.'); await expect(failed.locator('.failure-mark')).toBeVisible(); await expect(page.locator('.feedback-success')).toHaveCount(0);
+  // The same answer to a second try is a new cross, not the old one left standing.
+  await failed.evaluate(element => { element.id = 'first-answer'; });
+  await redeem.click(); await expect.poll(() => state.redeemed.length).toBe(2);
+  await expect(failed).toBeVisible(); await expect(page.locator('#first-answer')).toHaveCount(0);
+  // Without an answer the voucher may have worked, so there is neither a cross nor a tick.
+  state.refuse = 'no answer'; await redeem.click();
+  await expect(page.getByText('The voucher response could not be confirmed.', { exact: false })).toBeVisible();
+  await expect(page.locator('.failure-mark, .success-mark')).toHaveCount(0);
+  state.refuse = undefined; await redeem.click();
+  await expect(page.locator('.feedback-success .success-mark')).toBeVisible(); await expect(failed).toHaveCount(0);
+});
+test('the tick and the cross stand still for people who asked for less motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await phone(page, { shows: null, refuse: 'invalid_or_used' }); await page.goto('/#voucher');
+  await field(page).fill(code); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  const mark = page.locator('.failure-mark'); await expect(mark).toBeVisible();
+  expect(await mark.evaluate(element => [element, ...element.querySelectorAll('path')].map(part => getComputedStyle(part).animationName))).toEqual(['none', 'none', 'none']);
 });
 
 test('a window without a camera offers the field alone', async ({ page }) => {

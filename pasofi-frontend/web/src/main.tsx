@@ -36,6 +36,10 @@ import './customer-journey.css';
 import './refinements.css';
 import './clean-layout.css';
 import './customer-shell.css';
+// Used by the customer screens and by the staff workspace, which are loaded on demand. A page asks for a
+// stylesheet once: were it shared by the two, one dropped request would leave the scanner without its look.
+import './code-scanner.css';
+import './success-mark.css';
 
 const DemoPurchase = lazy(() => loadScreen(() => import('./DemoPurchase')));
 const StaffWorkspace = lazy(() => loadScreen(() => import('./StaffWorkspace')));

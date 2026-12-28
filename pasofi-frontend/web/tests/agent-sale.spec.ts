@@ -92,7 +92,7 @@ test('a sale that never left the phone says so, and one without an answer is onl
   const state = await agentPhone(page);
   await enterCode(page, cardCode); await cashTick(page).check();
   state.offline = true; await button(page, 'Confirm cash and activate card').click();
-  await say(page, 'Not sent. No sale was recorded. Check your connection, then confirm again.');
+  await say(page, 'Not sent. No sale was recorded. Check your connection, then confirm again.'); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   expect(state.sales).toEqual([]); expect(await keptSales(page)).toBe(0);
   await expect(tile(page)).toContainText('Take exactly'); await expect(page.getByText('Don’t take cash again', { exact: false })).toHaveCount(0);
 
@@ -141,7 +141,7 @@ test('a sale by SMS that is refused for want of a shift stays a sale by SMS', as
   await page.getByLabel('Or sell a new voucher').selectOption('flex'); await page.getByLabel('Customer delivery').selectOption('sms');
   await page.getByLabel('Customer mobile number').fill('+263771234567'); await cashTick(page).check();
   state.answer = 'shift_required'; await page.locator('.sale-card button.primary').last().click();
-  await say(page, 'No sale was recorded.');
+  await say(page, 'No sale was recorded.'); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   await expect(page.getByLabel('Customer delivery')).toHaveValue('sms'); await expect(page.getByLabel('Customer mobile number')).toHaveValue('+263771234567');
   await expect(cashTick(page)).not.toBeChecked();
 });

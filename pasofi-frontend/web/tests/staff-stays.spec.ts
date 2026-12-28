@@ -135,7 +135,7 @@ test('someone whose access was taken away can put the staff line away for good',
   // The service answers removed access and a sign-in that ran out alike.
   state.signedIn = false; await page.goto('/');
   await expect(bar(page)).toContainText('Your staff sign-in has ended.');
-  await bar(page).getByRole('button', { name: 'Not staff? Hide this' }).click();
+  await bar(page).getByRole('button', { name: 'Not staff? Hide' }).click();
   await expect(bar(page)).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible(); await expect(bar(page)).toHaveCount(0);

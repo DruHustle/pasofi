@@ -1693,6 +1693,16 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect(success).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Connected');
 });
+for (const [what, status, cross] of [['a red cross says that a voucher failed', 409, true], ['a voucher without an answer gets neither tick nor cross', 503, false]] as const) test(what, async ({ page, appURL }) => {
+  await cameraShowing(page, scannedCode);
+  const answers = redeeming();
+  const requests = await nativeApp(page, sent => sent.path === '/api/vouchers/redeem' ? reply({ error: cross ? 'invalid_or_used' : 'request_failed' }, status) : answers(sent), { nearby: true });
+  await scanVoucher(page, appURL);
+  if (cross) { await expect(page.locator('.feedback-failed')).toContainText('This code did not work.'); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible(); await expect(page.locator('.success-mark:not(.failure-mark)')).toHaveCount(0); }
+  else { await expect(page.locator('.feedback-problem')).toBeVisible(); await expect(page.locator('.success-mark')).toHaveCount(0); }
+  // The code stays for another try, and nothing is connected.
+  await expect(page.getByLabel('Voucher code')).toHaveValue(/ABCD/); expect(asked(requests)).toBe(0);
+});
 const second = { ...here, nasId: '99999999-9999-4999-8999-999999999999', siteId: '88888888-8888-4888-8888-888888888888', siteName: 'Second site', name: 'Second hotspot' };
 test('with two hotspots the phone connects at the one whose router answered, whatever was visited before', async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
@@ -1766,7 +1776,7 @@ test('a customer who opened the staff page by mistake is not taken for staff, an
   await fromHelp(); await openedPages(2); await page.evaluate(() => (window as any).closeBrowser());
   await page.waitForTimeout(300); await expect(bar).toBeVisible();
   await page.reload(); await expect(bar).toBeVisible();
-  await bar.getByRole('button', { name: 'Not staff? Hide this' }).click(); await expect(bar).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Not staff? Hide' }).click(); await expect(bar).toHaveCount(0);
   await page.reload(); await expect(page.getByRole('button', { name: 'Redeem voucher' }).first()).toBeVisible(); await expect(bar).toHaveCount(0);
 });
 

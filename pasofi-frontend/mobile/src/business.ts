@@ -43,6 +43,8 @@ const storageFaults: Record<string, string> = {
 };
 /** The sentence for a storage fault, or null when something else went wrong. */
 export const storageFault = (error: unknown): string | null => error instanceof ApiError ? storageFaults[error.code] ?? null : null;
+/** The PasoFi service itself said no, so nothing was done. Without its answer the request may still have worked. */
+export const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 426, 428].includes(error.status) && error.code !== 'request_failed';
 export function messageFor(error: unknown, ownText?: string, options: { readOnly?: boolean } = {}) {
   // The step's own sentence knows best what is safe to repeat when no answer came back.
   if (error instanceof ApiError && error.code === 'no_connection') return ownText ?? 'No connection. Check your signal and try again.';

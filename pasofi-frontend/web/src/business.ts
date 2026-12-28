@@ -39,6 +39,8 @@ export type Staff = {
 };
 export const money = (minor: number, currency = 'USD') => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(minor / 100);
 export const localDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+/** The PasoFi service itself said no, so nothing was done. Without its answer the request may still have worked. */
+export const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 426, 428].includes(error.status) && error.code !== 'request_failed';
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.') {
   if (!(error instanceof ApiError)) return fallback;
   if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';

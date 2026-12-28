@@ -5,6 +5,7 @@ import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetwor
 import { type Capabilities, localDate, messageFor } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { SuccessNote } from './SuccessMark';
+import { routerReachable } from './router-reachability';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
 import { captiveBrowser, pendingReconnectLifetimeMs, recentAutomaticReconnect, recordAutomaticReconnect, type ReconnectRequest } from './reconnect';
 import { chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
@@ -34,7 +35,7 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // An automatic sign-in is one bounded attempt for one customer. "move" waits for
 // the earlier connection's confirmed end; the ledger still decides when that is.
 // "added" follows a bundle that was added just now on a phone at a hotspot.
-type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; via: string | null; nasId: string | null; deadline: number };
+type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; reachable?: boolean; via: string | null; nasId: string | null; deadline: number };
 /** `added`: a bundle was added just now, so the balance may still learn of it. */
 export type ConnectRequest = { nas: string | null; added: boolean };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
@@ -265,7 +266,9 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // Someone who has tapped Connect meanwhile is on the way already.
     if (!capabilities.networkAccess || connected || busy || credentials) return;
     setPausedFor(null);
-    setAutomatic({ customerId, kind: 'added', added: connect.added, via: null, nasId: connect.nas, deadline: Date.now() + automaticReconnectWaitMs });
+    const attempt: Automatic = { customerId, kind: 'added', added: connect.added, via: null, nasId: connect.nas, deadline: Date.now() + automaticReconnectWaitMs };
+    setAutomatic(attempt);
+    void routerReachable().then(reachable => setAutomatic(current => current === attempt ? { ...attempt, reachable } : current));
   }, [connect]);
   useEffect(() => {
     if (!active || busy || credentials || sitesLoading) return;
@@ -282,6 +285,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       return stop(active.kind === 'added' ? '' : signedInElsewhere);
     }
     if (!canShowCredentials) return;
+    // Without a tap this page is left only for a router that answers this phone.
+    if (active.kind === 'added') {
+      if (active.reachable === undefined) return;
+      if (!active.reachable) return stop('This phone isn’t reaching the hotspot. Join PasoFi Wi-Fi and turn off mobile data, then choose Connect to Wi-Fi.');
+    }
     // A link that names a hotspot must never fall back to another site: its
     // credentials would be refused by the router this phone is actually on.
     if (active.nasId && !sites.some(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase())) return stop('This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.');

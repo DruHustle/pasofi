@@ -6,7 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { cashCodeUrl } from './cash-code';
 import { api, ApiError, usesNativeCustomerApi } from './api';
 import { accountKnown, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestRenewalDue, renewGuestSession, type CustomerSession } from './session';
-import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, bundleDuration, storageFault } from './business';
+import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, refused, bundleDuration, storageFault } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
 import { AccountSafety } from './AccountClosure';
@@ -28,7 +28,7 @@ import WhatsAppHelp from './WhatsAppHelp';
 import './customer-premium.css';
 import './customer-voucher.css';
 import VoucherForm from './VoucherForm';
-import SuccessMark from './SuccessMark';
+import SuccessMark, { FailureMark } from './SuccessMark';
 import { pasoFiHotspot } from './router-login';
 import { rememberHotspot } from './hotspot-hint';
 import { normalizePrintedVoucher as normalizeVoucherCode, voucherCharacters } from './printed-voucher';
@@ -155,9 +155,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [renewing, setRenewing] = useState(false), renewingNow = useRef(false);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [problem, setProblem] = useState(''), [now, setNow] = useState(Date.now());
   // A message that reports a failure is shown as one, never in the success colour.
-  const showProblem = (text: string) => { setProblem(text); setMessage(text); };
+  const showProblem = (text: string) => { setFailure(last => last.text ? { ...last, text: '' } : last); setProblem(text); setMessage(text); };
   const [success, setSuccess] = useState('');
   const showSuccess = (text: string) => { setSuccess(text); setMessage(text); };
+  // The voucher was certainly not redeemed. Counted, so that the same answer to a second try is shown again.
+  const [failure, setFailure] = useState({ text: '', times: 0 });
+  const showFailure = (text: string) => { showProblem(text); setFailure(last => ({ text, times: last.times + 1 })); };
   // Says what is still waiting. A guest's Account shows neither this text nor the button it belongs to.
   const waitingNote = useRef(''), noteWaiting = (text: string) => waitingNote.current = text;
   const [access, setAccess] = useState<Entitlement[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
@@ -541,7 +544,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     if (busy || !capabilities.vouchers) return;
     // Reject typing errors before creating a guest account or spending a redemption attempt.
     if (event && !voucherCharacters.test(normalizeVoucherCode(voucherCode))) {
-      showProblem(voucherFormatMessage);
+      showFailure(voucherFormatMessage);
       return;
     }
     const revision = generation.current; setBusy(true); if (!paid?.found) setMessage('');
@@ -556,7 +559,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         if (!isCurrent(revision)) return;
         if (result.status !== 'ready' || result.receipt?.sale.id !== paid.saleId || !receiptVoucherAvailable(result.receipt, Date.now())) {
           if (paid.found) setPaidWaiting(false);
-          else showProblem('This paid voucher is unavailable. Refresh your invoices to check its current status.');
+          else showFailure('This paid voucher is unavailable. Refresh your invoices to check its current status.');
           return;
         }
         await identity(); // Confirm the same customer before submitting the private code.
@@ -588,7 +591,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) {
       if (!isCurrent(revision)) return;
       if (paid?.found) setPaidWaiting(true);
-      else showProblem(customerMessage(error, 'The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.'));
+      else (refused(error) ? showFailure : showProblem)(customerMessage(error, 'The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.'));
     }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
@@ -1111,7 +1114,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {sectionNavigation}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
-    {message && (showWaiting || message !== waitingNote.current) && <p ref={feedback} key={message === success ? message : 'message'} className={message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === success && <SuccessMark />}{message}</p>}
+    {message && (showWaiting || message !== waitingNote.current) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>}
     {paidWaiting && (tab === 'wifi' || tab === 'access') && <p className="feedback" role="status">{paidBundleWaiting}</p>}
     {!loading && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
