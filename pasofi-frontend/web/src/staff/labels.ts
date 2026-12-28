@@ -15,6 +15,8 @@ export function pricedBundle(products: Product[], id: string) {
 
 /** How a sale reached the customer. */
 export const saleKinds: Record<string, string> = { card: 'Printed card', paper: 'New voucher', receipt: 'Customer’s code', sms: 'SMS', both: 'Customer’s code and SMS' };
+/** The same for one sale. A printed card is named by its number, which the customer still holds. */
+export const saleKind = (sale: { delivery: string; cardSerial?: string }) => sale.cardSerial ? `Card ${sale.cardSerial}` : saleKinds[sale.delivery] ?? sale.delivery;
 export const sentBySms = (delivery: string) => delivery === 'sms' || delivery === 'both';
 
 const voucherStates: Record<string, string> = {

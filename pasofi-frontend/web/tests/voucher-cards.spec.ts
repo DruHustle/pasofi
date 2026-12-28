@@ -205,6 +205,27 @@ test('a voucher card shown to the customer code scanner is still recognised as a
   expect(state.lookups).toEqual([{ code }]); expect(state.sales).toEqual([]);
 });
 
+test('an administrator scans a card to check it, and the scanner asks only for a card', async ({ page }) => {
+  await cameraShowing(page, printedVoucherUrl(code), false);
+  const lookups: unknown[] = [];
+  await page.route('**/api/**', route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    if (path === '/api/capabilities') return json(route, { ...capabilities, salesSearch: true });
+    if (path === '/api/staff/session') return json(route, admin);
+    if (path === '/api/staff/users') return json(route, { users: [admin, agent], nextCursor: null });
+    if (path === '/api/staff/sites' || path === '/api/sites') return json(route, { sites: [site] });
+    if (path === '/api/admin/bundles') return json(route, { products: [{ ...product, published: true }], currencies: ['USD'] });
+    if (path === '/api/staff/inventory') return json(route, { inventory: [] });
+    if (path === '/api/admin/voucher-cards/batches') return json(route, { batches: [] });
+    if (path === '/api/staff/voucher-cards/lookup') { lookups.push(request.postDataJSON()); return json(route, card); }
+    return json(route, { error: 'not_found' }, 404);
+  });
+  await page.goto('/admin'); await page.locator('#admin-nav').getByRole('button', { name: 'Voucher cards', exact: true }).click();
+  await page.getByRole('button', { name: 'Scan a card', exact: true }).click();
+  await expect(page.getByText('Card 7K3Q-001: Not activated yet.', { exact: true })).toBeFocused(); expect(lookups).toEqual([{ code }]);
+  await expect(page.getByRole('dialog', { name: 'Scan voucher card' })).toHaveCount(0);
+});
+
 test('agent can type the card code when the camera is unavailable, and sold cards are refused', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new DOMException('denied', 'NotAllowedError'); } } }));
   let sold = false;

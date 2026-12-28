@@ -11,6 +11,8 @@ export type Capabilities = {
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean; receiptPrinting?: boolean; nativeReceiptPrinting?: boolean; nativeReceiptPrintingAndroid?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; voucherCards?: boolean; voucherCardPrinting?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
   routerFleet?: boolean; routerFleetWrite?: boolean;
+  /** One purchase can be found by its card number, invoice number or the buyer's email. */
+  salesSearch?: boolean;
 };
 export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
 export type TimeOnlyProduct = Product & TimeOnlyAllowance;
@@ -146,6 +148,14 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     invalid_ecocash_decision: 'Check the amount and the reason, then try again.',
   };
   return messages[error.code] ?? (error.status >= 500 ? 'The service is temporarily unavailable. A request may still have completed; check its status before retrying.' : fallback);
+}
+
+/** For a question that changes nothing, such as a search. After a failure there is nothing to check first, only to ask again. */
+export function askAgainMessage(error: unknown, again: string) {
+  if (!(error instanceof ApiError)) return `No answer. Check your connection, then ${again}.`;
+  if (error.status === 428) return `Verify your staff sign-in, then ${again}.`;
+  if (error.status >= 500) return `PasoFi can’t answer right now. Wait a minute, then ${again}.`;
+  return messageFor(error, `That did not work. Wait a minute, then ${again}.`);
 }
 
 // Mutation retries survive panel closes/reloads. Requests are scoped by the authenticated owner.

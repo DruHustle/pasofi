@@ -11,6 +11,7 @@ import AgentWorkspace from './staff/AgentWorkspace';
 import AdminWorkspace from './staff/AdminWorkspace';
 import SalesHistory from './staff/SalesHistory';
 import EcoCashChecks from './staff/EcoCashChecks';
+import { StaffCapabilities } from './staff/staff-capabilities';
 import { clearStaffReturn, saveStaffReturn, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
@@ -251,7 +252,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       {staff.status === 'pending' && <div className="empty"><h3>{staff.role==='admin'?'Administrator account signed in':'Waiting for administrator approval'}</h3><p>Your authenticator is ready. An administrator must review your application and assign a role and sites before you can work with customer sales.</p></div>}
       {(staff.status === 'disabled' || staff.status === 'rejected') && <div className="empty"><h3>Staff access is {staff.status}</h3><p>This account cannot perform staff actions. Contact your PasoFi administrator to resolve access.</p></div>}
       {staff.status === 'approved' && staff.role === 'agent' && <AgentWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}
-      {staff.status === 'approved' && staff.role === 'admin' && <AdminWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}
+      {staff.status === 'approved' && staff.role === 'admin' && <StaffCapabilities.Provider value={capabilities}><AdminWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} /></StaffCapabilities.Provider>}
       {staff.status === 'approved' && staff.role === 'support' && capabilities?.ecocashManualReview && <EcoCashChecks key={`${staff.staffId}:${staff.version}`} staff={staff} />}
       {staff.status === 'approved' && staff.role === 'support' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} />}
     </>}

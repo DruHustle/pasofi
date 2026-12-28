@@ -54,10 +54,10 @@ async function createDecoder(): Promise<Decoder> {
 }
 
 /** Full-screen camera view that returns the first PasoFi code it reads, from a card or a customer's screen. */
-export default function CardScanner({ cards, onCode, onClose }: { cards: boolean; onCode: (kind: ScannedKind, code: string) => void; onClose: (problem?: string) => void }) {
+export default function CardScanner({ cards, customers = true, onCode, onClose }: { cards: boolean; customers?: boolean; onCode: (kind: ScannedKind, code: string) => void; onClose: (problem?: string) => void }) {
   const video = useRef<HTMLVideoElement>(null), closeButton = useRef<HTMLButtonElement>(null), callbacks = useRef({ onCode, onClose });
   callbacks.current = { onCode, onClose };
-  const aim = cards ? 'Point the camera at the QR code on the voucher or on the customer’s phone.' : 'Point the camera at the QR code on the customer’s phone.';
+  const aim = !customers ? 'Point the camera at the QR code on the voucher card.' : cards ? 'Point the camera at the QR code on the voucher or on the customer’s phone.' : 'Point the camera at the QR code on the customer’s phone.';
   const [status, setStatus] = useState('Starting the camera…');
   useEffect(() => {
     let stopped = false, timer = 0, slow = 0, muted = 0, stream: MediaStream | null = null;
@@ -99,10 +99,10 @@ export default function CardScanner({ cards, onCode, onClose }: { cards: boolean
           try { aimedPart(element, picture, context!, shares[turn++ % shares.length]); text = await decode(picture, context!); } catch { text = null; }
           if (stopped) return;
           if (text) {
-            const card = voucherCodeFromScan(text), cash = cashCodeFromScan(text);
+            const card = voucherCodeFromScan(text), cash = customers ? cashCodeFromScan(text) : null;
             if (card) { stop(); callbacks.current.onCode('card', card); return; }
             if (cash) { stop(); callbacks.current.onCode('cash', cash); return; }
-            setStatus('That isn’t a PasoFi code.');
+            setStatus(customers ? 'That isn’t a PasoFi code.' : 'That isn’t a PasoFi voucher card.');
           }
         }
         timer = window.setTimeout(() => void tick(), 120);
@@ -129,7 +129,7 @@ export default function CardScanner({ cards, onCode, onClose }: { cards: boolean
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
-  return <div className="card-scanner" role="dialog" aria-modal="true" aria-label={cards ? 'Scan voucher or customer’s code' : 'Scan customer’s code'}>
+  return <div className="card-scanner" role="dialog" aria-modal="true" aria-label={!customers ? 'Scan voucher card' : cards ? 'Scan voucher or customer’s code' : 'Scan customer’s code'}>
     <div className="card-scanner-view">
       <video ref={video} muted playsInline autoPlay />
       <div className="card-scanner-target" aria-hidden="true" />

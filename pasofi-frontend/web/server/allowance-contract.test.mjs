@@ -48,7 +48,7 @@ test('only explicit advertised v2 changes exact commercial routes', () => {
   for (const path of ['/api/bundles', '/api/access?limit=10', '/api/usage?view=activity',
     '/api/orders?requestKey=abcdefghijklmnop', `/api/orders/${id}/status`, '/api/payments/methods',
     `/api/orders/${id}/demo-confirm`, '/api/agent-checkouts/preview', '/api/receipt-pairings', `/api/receipt-pairings/${id}/cancel`,
-    '/api/vouchers/redeem', '/api/network/credentials', '/api/staff/inventory', '/api/staff/sales',
+    '/api/vouchers/redeem', '/api/network/credentials', '/api/staff/inventory', '/api/staff/sales', '/api/staff/sales/search',
     `/api/staff/sales/${id}/receipt`, '/api/admin/inventory/allocations', '/api/admin/bundles/unlimited-day-v1']) {
     assert.equal(allowanceApiPath(path), path.replace('/api/', '/api/v2/'));
   }

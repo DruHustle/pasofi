@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { bundleTerms, finishMutation, localDate, messageFor, money, mutationIntent, type Product, type Staff } from '../business';
+import { askAgainMessage, bundleTerms, finishMutation, localDate, messageFor, money, mutationIntent, type Product, type Staff } from '../business';
+import { formatVoucherCode, normalizePrintedVoucher, voucherCharacters } from '../printed-voucher';
 import ActionResult from './ActionResult';
-import { bundleLabel } from './labels';
+import CardScanner from './CardScanner';
+import CodeEntry, { lookUpCard } from './CodeEntry';
+import { bundleLabel, shortDay } from './labels';
+import { useOpenedSale } from './OpenedSale';
+import { StaffCapabilities } from './staff-capabilities';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
 import { CARDS_PER_SHEET, clearVoucherCardPrint, printVoucherCards, type CardBatch, type SheetCard } from './VoucherCardSheet';
 
@@ -11,6 +16,41 @@ type Form = { bundleId: string; agentId: string; quantity: string; reason: strin
 const operation = 'voucher-cards';
 // Only these answers come after the server's replay check and a rollback.
 const rejected = ['invalid_card_batch', 'card_agent_not_eligible', 'bundle_unavailable', 'time_only_unavailable'];
+
+/** What became of one printed card, in a sentence. */
+function CheckCard({ staff, agents, verify }: { staff: Staff; agents: Staff[]; verify: () => Promise<void> }) {
+  const invoicesEnabled = useContext(StaffCapabilities)?.invoices === true, sale = useOpenedSale({ staff, verify, invoicesEnabled });
+  const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [scanning, setScanning] = useState(false), [answer, setAnswer] = useState<{ text: string; saleId?: string }>({ text: '' }), live = useRef(false), scanOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  function clear() { setAnswer({ text: '' }); sale.hide(); }
+  function scan() { clear(); scanOpener.current = document.activeElement as HTMLElement | null; setScanning(true); }
+  /** Closed without a card: back to the button, or on to the reason. */
+  function stopScan(problem?: string) { setScanning(false); if (problem) setAnswer({ text: problem }); else scanOpener.current?.focus({ preventScroll: true }); }
+  async function check(raw: string) {
+    if (busy) return; const wanted = normalizePrintedVoucher(raw); clear();
+    if (!voucherCharacters.test(wanted)) {
+      setCode(raw); setAnswer({ text: /^[A-Z0-9]{4}[0-9]{1,3}$/.test(wanted) ? 'That is the number of the card. Type the 16-character code printed below it, or find its purchase under Sales.' : 'That code is not complete. A voucher card has 16 letters and numbers.' }); return;
+    }
+    setCode(formatVoucherCode(wanted)); setBusy(true);
+    try {
+      await verify(); const card = await lookUpCard(wanted), seller = (team: Staff[]) => team.find(person => person.staffId === card.sale?.agentId)?.displayName;
+      // The list for printing names only today's agents; one who has left still sold this card.
+      const name = card.sale && (seller(agents) ?? seller((await api<{ users: Staff[] }>('/api/staff/users').catch(() => ({ users: [] }))).users) ?? 'an agent'); if (!live.current) return;
+      const sold = card.sale && ` by ${name} at ${card.sale.siteName} on ${shortDay(card.sale.soldAt)}`;
+      setAnswer({ text: `Card ${card.serial}: ${card.state === 'printed' ? 'Not activated yet' : card.state === 'void' ? 'Cancelled' : `Sold${sold ?? ''}`}.`, saleId: card.sale?.id });
+    } catch (error) { if (live.current) setAnswer({ text: askAgainMessage(error, 'check the card again') }); }
+    finally { if (live.current) setBusy(false); }
+  }
+  return <section className="workspace-card">
+    <h3>Check a card</h3>
+    <CodeEntry scanLabel="Scan a card" label="Or type the 16-character code" value={code} busy={busy} onScan={scan} onChange={value => { setCode(value); clear(); }} onCheck={event => { event.preventDefault(); void check(code); }}>
+      <ActionResult text={answer.text} />
+      {answer.saleId && <button type="button" className="secondary" disabled={sale.busy} onClick={event => void sale.openReceipt(answer.saleId!, event.currentTarget)}>Open this sale</button>}
+    </CodeEntry>
+    <div className="sale-opened">{sale.detail()}</div>
+    {scanning && <CardScanner cards customers={false} onCode={(_, scanned) => { setScanning(false); void check(scanned); }} onClose={stopScan} />}
+  </section>;
+}
 
 export default function VoucherCards({ staff, products, agents, verify }: {
   staff: Staff; products: (Product & { published: boolean })[]; agents: Staff[]; verify: () => Promise<void>;
@@ -111,8 +151,9 @@ export default function VoucherCards({ staff, products, agents, verify }: {
     finally { if (live.current) setBusy(false); }
   }
 
-  const selected = published.find(product => product.id === bundleId);
-  return <div className="workspace-columns voucher-cards-admin">
+  const selected = published.find(product => product.id === bundleId), canCheck = useContext(StaffCapabilities)?.salesSearch === true;
+  return <div className="workspace-columns voucher-cards-admin"><div className="admin-stack">
+    {canCheck && <CheckCard staff={staff} agents={agents} verify={verify} />}
     <section className="workspace-card">
       <h3>Print voucher cards</h3>
       <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one voucher from that agent’s stock, so give stock as usual.</p>
@@ -134,7 +175,7 @@ export default function VoucherCards({ staff, products, agents, verify }: {
         <button className="primary" disabled={busy}>{pending ? 'Send it again' : 'Create and print cards'}</button>
         {answer()}
       </form>
-    </section>
+    </section></div>
     <section className="workspace-card">
       <div className="workspace-section-head"><h3>Card batches</h3><button className="secondary" disabled={busy} onClick={() => void load()}>Refresh</button></div>
       {message.at === 'list' && <p className="feedback" role="status">{message.text}</p>}

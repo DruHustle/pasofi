@@ -43,6 +43,9 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
   const resendKey = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null), busy = action !== null;
   const known = invoice ?? resolved, exportAction = invoiceExportAction();
+  // Staff see this button once the invoice is known to have been sent, and it says what it checks.
+  const forStaff = scope === 'staff', statusShown = forStaff ? !!known && known.requestedChannel !== 'download' : !invoice || invoice.requestedChannel !== 'download';
+  const statusName = !forStaff ? 'Delivery status' : known?.requestedChannel === 'sms' ? 'Invoice SMS status' : 'Invoice email status';
   useEffect(() => {
     setAction(null); setMessage(''); setResolved(null); setCanResend(false); resendKey.current = null;
     return () => { active.current?.abort(); active.current = null; };
@@ -92,7 +95,7 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
     } catch (error) { if (current()) setMessage(next === 'status' && !(error instanceof ApiError && [401, 403].includes(error.status)) ? 'Delivery status is unavailable. The PDF is still available.' : next === 'resend' ? messageFor(error, 'Could not queue the invoice resend. Try again or download the PDF.') : invoiceFailure(error)); }
     finally { if (current()) { active.current = null; setAction(null); } }
   }
-  return <span className="invoice-action"><button type="button" className="secondary invoice-button" disabled={disabled || busy} onClick={() => perform('pdf')} aria-label={invoice ? `${exportAction} invoice ${invoice.number}` : undefined}>{action === 'pdf' ? 'Loading PDF…' : exportAction === 'Save or share' ? 'Save or share PDF' : invoice ? 'PDF' : 'Invoice PDF'}</button>{(!invoice || invoice.requestedChannel !== 'download') && <button type="button" className="text-button invoice-status-button" disabled={disabled || busy} onClick={() => perform('status')} aria-label={invoice ? `Delivery status for invoice ${invoice.number}` : 'Invoice delivery status'}>{action === 'status' ? 'Checking…' : 'Delivery status'}</button>}{canResend && <button type="button" className="text-button" disabled={disabled || busy} onClick={() => perform('resend')}>Resend invoice</button>}{message && <small className="invoice-status" role="status">{message}</small>}</span>;
+  return <span className="invoice-action"><button type="button" className="secondary invoice-button" disabled={disabled || busy} onClick={() => perform('pdf')} aria-label={invoice ? `${exportAction} invoice ${invoice.number}` : undefined}>{action === 'pdf' ? 'Loading PDF…' : exportAction === 'Save or share' ? 'Save or share PDF' : invoice ? 'PDF' : 'Invoice PDF'}</button>{statusShown && <button type="button" className="text-button invoice-status-button" disabled={disabled || busy} onClick={() => perform('status')} aria-label={forStaff ? `${statusName} for ${known?.number}` : invoice ? `Delivery status for invoice ${invoice.number}` : 'Invoice delivery status'}>{action === 'status' ? 'Checking…' : statusName}</button>}{canResend && <button type="button" className="text-button" disabled={disabled || busy} onClick={() => perform('resend')}>Resend invoice</button>}{message && <small className="invoice-status" role="status">{message}</small>}</span>;
 }
 
 export function InvoiceHistory({ scope, ownerKey, verify, onRedeem, onViewReceipt, redeeming = false }: {
