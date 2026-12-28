@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rememberRegistration, screenChanged, startProductSignIn } from './registration';
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
+import { iphoneSignInWindow } from './hotspot-hint';
 import { captiveBrowser } from './reconnect';
 import { usePageRestored } from './page-restored';
 import { accountKnown, inspectBrowserSession, onSessionChange } from './session';
@@ -17,7 +18,7 @@ import './onesa-customer-sign-in.css';
 // availability is checked. Other callers keep rendering nothing until it is known.
 // A new account always gets what a guest bought here; nobody has to choose it.
 // `otherwise` is shown in its place on the Wi-Fi portal when nobody can sign in there.
-// `lead` says what signing in does on this screen; it goes away with the box.
+// `lead` says what signing in does on Connect to Wi-Fi; it goes away with the box.
 // `keep` is the reminder after a purchase, with the screen to come back to: it appears only when it can be acted on.
 export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, lead, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; lead?: string; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -61,11 +62,17 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
 
   if (account === 'member' && !retryAccount) return null;
   // The reminder leads back to the bundle, ready to connect, from whichever screen it was on.
-  if (keep) return available !== true ? null : <aside className="notice customer-recovery-reminder">
-    <strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong>
-    <button type="button" className="secondary" disabled={!!busy} onClick={() => signIn(signupAvailable, keep)}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
-    {error && <p role="alert">{error}</p>}
-  </aside>;
+  if (keep) {
+    if (available !== true) return null;
+    // Only this browser holds the bundle, and the hotspot's own window is another one. A new account takes it along; one that exists cannot.
+    const website = signupAvailable && !hotspotPortal && !captiveBrowser(), known = website && accountKnown();
+    return <aside className="notice customer-recovery-reminder">
+      {website ? <p>{known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.' : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.'}</p>
+        : <strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong>}
+      <button type="button" className={known ? 'text-button' : 'secondary'} disabled={!!busy} onClick={() => signIn(signupAvailable, keep)}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
+      {error && <p role="alert">{error}</p>}
+    </aside>;
+  }
   // Keep the entry in place while availability is checked: rendering nothing and
   // inserting it later shifts every card below it on the account screens.
   const pending = available === null;
@@ -98,6 +105,9 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={!!busy || pending} onClick={() => signIn()}>Forgot password?</button>}
     {accountScreen && account === 'guest' && !lead && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}
+    {/* What was bought without an account stays where it was bought, and this window is a different place.
+        In the iPhone's Wi-Fi window the Safari card below has its own, shorter way back from the website. */}
+    {lead && hotspotPortal && signupAvailable && <p className="pf-onesa-sign-in-hint">Bought {iphoneSignInWindow() ? '' : 'on the website or '}in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

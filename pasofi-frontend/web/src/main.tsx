@@ -24,9 +24,7 @@ import '@fontsource-variable/plus-jakarta-sans';
 import './style.css';
 import './premium.css';
 import AppDownloads from './AppDownloads';
-import { watchForUpdates } from './update-reload';
-
-watchForUpdates();
+import { loadScreen } from './update-reload';
 import AccountMenu from './AccountMenu';
 import WhatsAppLink from './WhatsAppLink';
 import HelpChat from './HelpChat';
@@ -38,9 +36,8 @@ import './refinements.css';
 import './clean-layout.css';
 import './customer-shell.css';
 
-const DemoPurchase = lazy(() => import('./DemoPurchase'));
-const StaffWorkspace = lazy(() => import('./StaffWorkspace'));
-const checkoutChunkReloaded = 'pasofi.checkoutChunkReloaded';
+const DemoPurchase = lazy(() => loadScreen(() => import('./DemoPurchase')));
+const StaffWorkspace = lazy(() => loadScreen(() => import('./StaffWorkspace')));
 const accountDeletedKey = 'pasofi.accountDeleted';
 const accountDeletedNotice = 'Your PasoFi account has been deleted and you are signed out. You can sign up again with the same email at any time.';
 // Read once at load, outside React's development double render.
@@ -48,15 +45,9 @@ const accountDeletedOnLoad = (() => {
   try { const shown = sessionStorage.getItem(accountDeletedKey) === '1'; sessionStorage.removeItem(accountDeletedKey); return shown; }
   catch { return false; }
 })();
-const CustomerAccess = lazy(() => import('./CustomerAccess').then(module => {
-  try { sessionStorage.removeItem(checkoutChunkReloaded); } catch { /* The module still loads without storage. */ }
-  return module;
-}, error => {
-  recoverCheckoutChunk(error);
-  throw error;
-}));
-const Handoff = lazy(() => import('./Handoff'));
-const UseRecoveryKey = lazy(() => import('./UseRecoveryKey'));
+const CustomerAccess = lazy(() => loadScreen(() => import('./CustomerAccess')));
+const Handoff = lazy(() => loadScreen(() => import('./Handoff')));
+const UseRecoveryKey = lazy(() => loadScreen(() => import('./UseRecoveryKey')));
 type View = 'home' | 'usage' | 'bundles' | 'help' | 'history' | 'account' | 'wifi' | 'voucher' | 'connect' | 'checkout' | 'receipt' | 'staff' | 'handoff' | 'recover' | 'terms' | 'privacy';
 const customerViews: Partial<Record<View, CustomerTab>> = { usage: 'access', history: 'history', account: 'recovery', wifi: 'wifi', voucher: 'voucher', checkout: 'purchase', receipt: 'receipt' };
 const customerView: Record<CustomerTab, View> = { access: 'usage', history: 'history', recovery: 'account', wifi: 'wifi', voucher: 'voucher', receipt: 'receipt', purchase: 'checkout' };
@@ -72,7 +63,7 @@ const statusViews: View[] = ['bundles', 'voucher', 'checkout', 'receipt', 'conne
 // screen readers) can tell screens apart. Home keeps the site's own title.
 const siteTitle = document.title;
 const viewTitles: Record<View, string> = {
-  home: siteTitle, usage: 'Your usage', bundles: 'Bundles', help: 'Help', history: 'History', account: 'Your account', wifi: 'My WiFi',
+  home: siteTitle, usage: 'Your usage', bundles: 'Bundles', help: 'Help', history: 'History', account: 'Your account', wifi: 'Connect to Wi-Fi',
   voucher: 'Redeem a voucher', connect: 'Connect', checkout: 'Checkout', receipt: 'Buy with an agent', staff: 'Staff', handoff: 'Sign-in code',
   recover: 'Use a recovery key',
   terms: 'Service terms', privacy: 'Privacy',
@@ -91,24 +82,6 @@ function locationBundleId() {
   if (!['checkout', 'receipt'].includes(locationView())) return null;
   const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('bundle');
   return id && /^[a-z][a-z0-9-]{0,39}$/.test(id) ? id : null;
-}
-
-// An old document can refer to an asset that was removed by a deployment.
-// This only runs before CustomerAccess mounts, so it cannot interrupt a payment.
-function recoverCheckoutChunk(error: unknown) {
-  const view = locationView();
-  if ((view !== 'checkout' && view !== 'receipt') || !navigator.onLine || !(error instanceof TypeError)) return;
-
-  const assetUrl = /^(?:Failed to fetch dynamically imported module|error loading dynamically imported module): (.+)$/i.exec(error.message)?.[1];
-  const prefix = `${location.origin}/assets/CustomerAccess-`;
-  const failedCustomerAsset = assetUrl?.startsWith(prefix) && /^[a-z0-9_-]+\.js$/i.test(assetUrl.slice(prefix.length));
-  if (!failedCustomerAsset && error.message !== 'Importing a module script failed.') return;
-
-  try {
-    if (sessionStorage.getItem(checkoutChunkReloaded)) return;
-    sessionStorage.setItem(checkoutChunkReloaded, '1');
-    window.location.reload();
-  } catch { /* The screen boundary offers manual recovery when storage is unavailable. */ }
 }
 
 function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVoucher: ReturnType<typeof capturePrintedVoucher>; initialReconnect: ReconnectRequest | null }) {
@@ -286,7 +259,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : 'Purchases and connection status cannot be confirmed. Retry to check availability.';
   const serviceDetail = capabilities === null ? capabilitiesError ? unavailableServiceDetail : 'Checking purchases and connection options…' : capabilities.demo ? 'Candidate bundles · purchases and connections are not yet available' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'Your account shows confirmed purchases and connection status' : 'Purchases and connections are not yet available';
 
-  const tabHeading = view === 'account' ? 'Your account' : view === 'history' ? 'Your activity' : null;
+  const tabHeading = view === 'account' ? 'Your account' : view === 'history' ? 'History' : null;
   const pendingWorkspace = tabHeading ? <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
     <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{tabHeading}</h2></div></div>
     <p role="status">Loading…</p>
@@ -312,21 +285,11 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       {showWelcome && view === 'connect' && <>
         <div className="pf-page-intro"><h1 tabIndex={-1}>Connect to PasoFi</h1></div>
         <OnesaCustomerSignIn prominent/>
-        <section className="pf-hotspot-voucher" aria-labelledby="hotspot-voucher-heading">
-          <span className="pf-hotspot-voucher-icon" aria-hidden="true"><Icon name="ticket"/></span>
-          <div>
-            <h2 id="hotspot-voucher-heading">Have a voucher?</h2>
-            <p aria-live="polite">{capabilities?.vouchers ? 'Use the code from your receipt or SMS.' : capabilities?.vouchers === false
-              ? 'Voucher redemption is currently paused.' : capabilitiesError ? 'Voucher availability could not be checked.' : 'Checking voucher availability…'}</p>
-          </div>
-          {capabilities?.vouchers && <button className="pf-button pf-button-primary" onClick={event => openCustomer('voucher', event.currentTarget)}>Redeem voucher <Icon name="arrow"/></button>}
+        {/* The bundles follow right below, and Help stays in the header. */}
+        <section className="pf-quick-actions" aria-label="Quick actions">
+          <button disabled={!capabilities} onClick={event => openCustomer('wifi', event.currentTarget)}><span><Icon name="wifi"/></span><strong>Connect to Wi-Fi</strong></button>
+          <button disabled={!capabilities?.vouchers} onClick={event => openCustomer('voucher', event.currentTarget)}><span><Icon name="ticket"/></span><strong>{capabilities?.vouchers === false ? 'Vouchers paused' : 'Redeem voucher'}</strong></button>
         </section>
-        <section className="pf-quick-actions" aria-label="Quick actions">{([
-          { label: 'View bundles', icon: 'plus' as IconName, action: (b: HTMLButtonElement) => navigate('bundles', b), disabled: false },
-          { label: capabilities?.vouchers === false ? 'Vouchers paused' : 'Redeem voucher', icon: 'ticket' as IconName, action: (b: HTMLButtonElement) => openCustomer('voucher', b), disabled: !capabilities?.vouchers, className: 'pf-captive-voucher-quick-action' },
-          { label: 'My WiFi', icon: 'wifi' as IconName, action: (b: HTMLButtonElement) => openCustomer('wifi', b), disabled: !capabilities },
-          { label: 'Get help', icon: 'help' as IconName, action: (b: HTMLButtonElement) => navigate('help', b), disabled: false },
-        ]).map(action => <button key={action.label} className={action.className} disabled={action.disabled} onClick={event => action.action(event.currentTarget)}><span><Icon name={action.icon}/></span><strong>{action.label}</strong></button>)}</section>
       </>}
       {purchase && <Suspense fallback={<div className="pf-empty" role="status">Loading your account tools…</div>}>{<DemoPurchase key={purchase === 'access' ? 'access' : purchase.id} bundle={purchase === 'access' ? null : purchase} close={closeWorkspace} signedOut={() => { closeWorkspace(); setNotice('Signed out of this device.'); }}/>}</Suspense>}
       {workspaceContent ? <Suspense fallback={pendingWorkspace}>{workspaceContent}</Suspense>

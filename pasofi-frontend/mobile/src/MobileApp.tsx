@@ -32,7 +32,7 @@ const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 
   .map(([id, price, gb, days]) => ({ id, price_minor: price, currency: 'USD', byte_limit: String(gb * 1_000_000_000), validity_seconds: days * 86400 }));
 const questions = [
   ...policyHelpArticles.map(article => ({ id: article.id, q: article.question, a: article.answer })),
-  { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle and My PasoFi shows the ways to pay that the service currently offers.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
+  { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle to see how you can pay for it.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
   { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; your usage is still shown.' },
   { q: 'How will I use a voucher?', a: 'Choose Redeem voucher and enter the code from your voucher. The bundle is added for you; then connect at a PasoFi hotspot.' },
   { q: 'Can I use more than one device?', a: 'Yes. Sign in with the same account on the other device. One device can be connected at a time. Without an account, a bundle stays on the device where you bought it.' },
@@ -219,7 +219,7 @@ export default function MobileApp() {
         <p className="mobile-account-explainer"><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">PasoFi account on the web</a> · <RegistrationLink tab="access"/></p>
         <p className="mobile-account-explainer"><AccountClosureLink /></p>
         <div className="mobile-settings-list">
-          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="devices" /></span><span><strong>My WiFi & devices</strong><small>Learn how connecting will work</small></span><Icon name="chevron" /></button>
+          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="devices" /></span><span><strong>Wi-Fi & devices</strong><small>Learn how connecting will work</small></span><Icon name="chevron" /></button>
           <div className="mobile-setting-row"><span className="mobile-setting-icon"><Icon name="globe" /></span><span><strong>Language</strong><small>English</small></span><span className="mobile-setting-value">EN</span></div>
           <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="help" /></span><span><strong>Help & support</strong><small>Clear answers, whenever you need them</small></span><Icon name="chevron" /></button>
         </div>

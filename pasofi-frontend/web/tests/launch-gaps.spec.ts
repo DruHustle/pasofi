@@ -165,7 +165,7 @@ for (const [code, text] of [
     return json(route, { error: 'unexpected_request' }, 500);
   });
   await page.goto('/'); await page.goto('/#wifi');
-  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
   await expect(page.getByText('Connection details could not be verified.', { exact: false })).toHaveCount(0);

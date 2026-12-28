@@ -24,7 +24,7 @@ Primary controls and navigation have generous touch targets. Mobile navigation i
 | Bundles | Published data, validity, exact currency and price, with filters derived from returned products |
 | History | Owned allowance records and their activation, usage, expiry or reversal state |
 | Account | Recovery, another-device handoff and explicit sign-out controls |
-| My WiFi | Authoritative connection status and registered hotspot sign-in controls |
+| Connect to Wi-Fi | Authoritative connection status and registered hotspot sign-in controls |
 | Vouchers | Explicit voucher redemption and private agent receipt pairing |
 | Help | Searchable reviewed answers, without sending the typed question to a model or external support service |
 | Staff | Existing separately authenticated agent, support and administrator workspaces |

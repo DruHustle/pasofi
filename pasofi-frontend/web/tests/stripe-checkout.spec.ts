@@ -285,3 +285,17 @@ test('a saved checkout shows its price before paying when the bundle list is una
  await page.getByRole('button',{name:'Continue saved checkout'}).click();
  await expect(page.getByRole('button',{name:'Pay $7.00',exact:true})).toBeVisible();expect(f.checkoutKeys).toHaveLength(1);
 });
+
+test('after paying without an account, connecting comes first and signing up for the hotspot is right under it',async({page})=>{
+ const f=await fixture(page);
+ await page.route('**/api/session',route=>route.fulfill({json:{customerId,guest:true}}));
+ await page.route('**/api/onesa/availability',route=>route.fulfill({json:{origin:new URL(route.request().url()).origin,signup:true}}));
+ await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
+ const reminder=page.locator('.customer-recovery-reminder');
+ await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(reminder).toHaveCount(0);
+ f.verify();
+ await expect(reminder.getByText('Sign up now, so this bundle also works at the hotspot when your free minutes are over.',{exact:true})).toBeVisible({timeout:15_000});
+ await expect(reminder).toHaveCount(1);
+ expect(await reminder.evaluate(element=>element.previousElementSibling?.textContent)).toBe('View my bundle');
+});

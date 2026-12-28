@@ -490,14 +490,14 @@ test('the customer account omits device transfer but keeps the explicit app sign
   await page.goto('/#account');
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Continue on another device', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create one-time handoff code', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create one-time sign-in code', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Accept handoff', exact: true })).toHaveCount(0);
   await page.goto('/handoff');
   await page.getByRole('button', { name: 'Create a code for the PasoFi app', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'App sign-in code', exact: true })).toBeVisible();
   expect(created).toBe(0);
-  await page.getByRole('button', { name: 'Create one-time handoff code', exact: true }).click();
-  await expect(page.getByLabel('One-time handoff code')).toHaveValue(code);
+  await page.getByRole('button', { name: 'Create one-time sign-in code', exact: true }).click();
+  await expect(page.getByLabel('One-time sign-in code')).toHaveValue(code);
   expect(created).toBe(1);
   expect(page.url()).not.toContain(code);
 });
@@ -505,7 +505,7 @@ test('the customer account omits device transfer but keeps the explicit app sign
 test('handoff requires explicit consent and refuses a mismatched or blocked resulting cookie', async ({ page }) => {
   const code = 'h'.repeat(43); let requests = 0;
   await mock(page, async (route, path) => { if (path === '/api/handoff/redeem') { requests++; expect(route.request().postDataJSON()).toEqual({ handoffCode: code }); await json(route, { customerId: agentId }); return true; } return false; });
-  await page.goto('/handoff'); await page.getByLabel('One-time handoff code').fill(code); await expect(page.getByRole('button', { name: 'Confirm sign-in' })).toBeDisabled(); expect(requests).toBe(0); await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check(); await page.getByRole('button', { name: 'Confirm sign-in' }).click(); await expect(page.getByRole('alert')).toContainText('did not keep the transferred session'); expect(page.url()).not.toContain(code);
+  await page.goto('/handoff'); await page.getByLabel('One-time sign-in code').fill(code); await expect(page.getByRole('button', { name: 'Confirm sign-in' })).toBeDisabled(); expect(requests).toBe(0); await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check(); await page.getByRole('button', { name: 'Confirm sign-in' }).click(); await expect(page.getByRole('alert')).toContainText('did not keep the transferred session'); expect(page.url()).not.toContain(code);
 });
 
 for (const phase of ['initial session', 'MFA confirmation'] as const) {
@@ -1044,7 +1044,7 @@ test(`registered PasoFi hotspot ${hostname} connects by HTTPS POST without expos
     await route.fulfill({ contentType: 'text/html', body: '<h1>Hotspot confirmed</h1>' });
   });
   await openCustomer(page); await page.goto('/#wifi');
-  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: /location|Hotspot site/ })).toHaveCount(0);
   // Private Relay sends the router-only sign-in name to Apple's resolver, so iPhones need this setting.
   await expect(page.getByText('iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.', { exact: true })).toBeVisible();

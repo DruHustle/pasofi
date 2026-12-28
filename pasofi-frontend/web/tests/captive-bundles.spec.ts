@@ -82,7 +82,7 @@ test.describe('narrow hotspot catalogue', () => {
       const { capabilities, mutations } = await fixture(page);
       await page.setViewportSize({ width, height: 700 });
       await page.goto(`${origin}/connect`);
-      await page.getByRole('button', { name: 'View bundles', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
       await expect(page).toHaveURL(/\/#bundles$/);
       await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeFocused();
 
@@ -191,10 +191,11 @@ test('wide hotspot screens retain the full comparison controls and existing avai
   await page.goto(`${origin}/connect`);
   await expect(page.locator('html')).toHaveCSS('scrollbar-width', 'auto');
   await expect(page.getByRole('article', { name: '2 GB 3 days', exact: true }).locator('.pf-bundle-price')).toHaveText('$0.50');
-  const voucher = page.getByRole('region', { name: 'Have a voucher?' });
-  await expect(voucher.getByText('Voucher redemption is currently paused.')).toBeVisible();
-  await expect(voucher.getByRole('button', { name: 'Redeem voucher' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'View bundles', exact: true }).click();
+  // Connecting comes first. The bundles follow right below, and help stays in the header.
+  const actions = page.getByRole('region', { name: 'Quick actions' }).getByRole('button');
+  await expect(actions).toHaveText(['Connect to Wi-Fi', 'Vouchers paused']);
+  await expect(actions.nth(0)).toBeEnabled(); await expect(actions.nth(1)).toBeDisabled();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Sort bundles', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '2 GB for 3 days purchasing is not available' })).toBeDisabled();

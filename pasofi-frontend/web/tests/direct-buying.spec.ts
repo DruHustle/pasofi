@@ -11,7 +11,7 @@ const capabilities = { demo: false, paymentMode: 'sandbox', paymentCheckout: tru
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const refusal = /no online payment method|unavailable|could not|couldn’t|cannot|not enabled|paused/i;
 
-async function shop(page: Page, { guest = false, delay = 0, dropOnce = [] as string[], status = 0, only = '', account = 'sign-in' as 'sign-up' | 'sign-in' | 'unavailable' } = {}) {
+async function shop(page: Page, { guest = false, connects = false, invoices = false, delay = 0, dropOnce = [] as string[], status = 0, only = '', account = 'sign-in' as 'sign-up' | 'sign-in' | 'unavailable' } = {}) {
   const calls: string[] = [], dropped = new Set<string>();
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
@@ -19,7 +19,7 @@ async function shop(page: Page, { guest = false, delay = 0, dropOnce = [] as str
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     if (status && path === only) return json(route, { error: 'synthetic_failure' }, status);
     if (dropOnce.includes(path) && !dropped.has(path)) { dropped.add(path); return route.abort('connectionreset'); }
-    if (path === '/api/capabilities') return json(route, capabilities);
+    if (path === '/api/capabilities') return json(route, { ...capabilities, networkAccess: connects, invoices });
     if (path === '/api/session') return guest ? json(route, { customerId, guest: true }) : json(route, { error: 'not_authenticated' }, 401);
     if (path === '/api/bundles') return json(route, { candidate: false, products: [{ id: 'flex', price_minor: 500, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
     if (path === '/api/help') return json(route, { articles: [] });
@@ -93,7 +93,7 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
   await page.goto('/#voucher');
   await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
-  await expect(page.getByText('The bundle is saved on this device.', { exact: false })).toBeVisible();
+  await expect(page.getByText('The bundle is saved on this device and starts when you first connect.', { exact: false })).toBeVisible();
   const reminder = page.locator('.customer-recovery-reminder'), asked = () => calls.filter(call => call === 'GET /api/onesa/availability').length;
   await expect(reminder).toHaveCount(0);
   const before = asked();
@@ -126,21 +126,70 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   await context.close();
 });
 
-test('in an ordinary browser the reminder is about other devices, and it follows the guest', async ({ page }) => {
+// The hotspot's own window does not know this bundle, and only a new account can take it along.
+for (const known of [false, true]) test(`on the website the reminder is about the hotspot, and it follows the customer (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
   await shop(page, { guest: true, account: 'sign-up' });
+  if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#voucher');
   await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const reminder = page.locator('.customer-recovery-reminder');
-  await expect(reminder.getByText('Keep your bundle on any device.', { exact: true })).toBeVisible();
-  // Once on each other screen, but not on Account, which has its own way in.
+  await expect(reminder.getByText(known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.'
+    : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.', { exact: true })).toBeVisible();
+  // Another person on the same phone can still open an account, without being pushed to.
+  await expect(reminder.getByRole('button', { name: 'Sign up', exact: true })).toHaveClass(known ? 'text-button' : 'secondary');
+  // Once where bundles are bought and redeemed, but not on Account or History, which have their own way in.
   await page.goto('/#voucher');
   await expect(page).toHaveURL(/\/#voucher$/);
   await expect(reminder).toHaveCount(1);
   await expect(reminder.getByRole('button')).toHaveText(['Sign up']);
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
-  await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
-  await expect(reminder).toHaveCount(0);
+  for (const screen of ['Account', 'History']) {
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: screen, exact: true }).click();
+    await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toHaveCount(1);
+    await expect(reminder).toHaveCount(0);
+  }
+});
+
+test('after redeeming, connecting comes first and the reminder is right under it', async ({ page }) => {
+  await shop(page, { guest: true, account: 'sign-up', connects: true });
+  await page.goto('/#voucher');
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page).toHaveURL(/#wifi$/);
+  const reminder = page.locator('.customer-recovery-reminder');
+  await expect(reminder).toHaveCount(1);
+  expect(await reminder.evaluate(element => element.previousElementSibling?.classList.contains('customer-detail-grid') && element.previousElementSibling.textContent?.includes('Connection'))).toBe(true);
+});
+
+for (const known of [false, true]) test(`checkout promises only what a purchase without an account gets (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
+  await shop(page, { guest: true, invoices: true });
+  if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
+  await page.goto('/#checkout?bundle=flex');
+  await payReady(page);
+  await expect(page.locator('.customer-payment-card .summary-tile span')).toHaveText(`5 GB · 7 days · Works on this device. ${known ? 'Sign in first' : 'Sign up'} to use it on all your devices.`);
+  await expect(page.getByText('Download your invoice after paying.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/History/).and(page.locator('.customer-payment-card *'))).toHaveCount(0);
+});
+
+for (const [width, height] of [[360, 640], [375, 667], [390, 844], [1280, 900]]) test(`the button for a cash code is on the first screen at ${width} × ${height}, and the bundle is described once`, async ({ page }) => {
+  await shop(page); await page.setViewportSize({ width, height });
+  await page.goto('/#bundles');
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days from an agent', exact: true }).click();
+  const code = page.getByRole('button', { name: 'Get a code for the agent', exact: true });
+  await expect(code).toBeEnabled();
+  const box = (await code.boundingBox())!;
+  const bar = page.getByRole('navigation', { name: 'Main navigation' });
+  expect(box.y + box.height).toBeLessThanOrEqual(width < 760 ? (await bar.boundingBox())!.y : height);
+  await expect(page.getByRole('combobox', { name: 'Cash bundle' })).toHaveValue('flex');
+  // On a phone the chosen entry already says it all; the wide page keeps its summary.
+  await expect(page.locator('.customer-order-summary')).toBeVisible({ visible: width > 760 });
+  await expect(page.locator('.customer-order-summary')).toContainText('$5.00');
+  await expect(page.getByText('Your bundle time starts when you first connect.', { exact: true })).toHaveCount(1);
+  expect(await code.evaluate(button => button.nextElementSibling?.textContent)).toBe('Your bundle time starts when you first connect.');
+  // The steps are written once.
+  await page.getByText('How paying with cash works', { exact: true }).click();
+  await expect(page.locator('.customer-how .customer-steps li')).toHaveCount(3);
+  await expect(page.locator('.customer-how > p')).toHaveCount(0);
 });
 
 for (const path of ['/api/capabilities', '/api/bundles', '/api/sites', '/api/payments/methods']) test(`one dropped ${path} request does not show the buyer an error`, async ({ page }) => {

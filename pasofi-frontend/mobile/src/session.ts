@@ -62,6 +62,8 @@ export function guestRenewalDue(session: CustomerSession): boolean {
     return !(age >= 0 && age < renewalInterval);
   } catch { return false; }
 }
+/** Whether this app holds a session without an account, as far as it noted that itself. Works without the service. */
+export function guestSessionHere(): boolean { try { return localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export async function renewGuestSession(session: CustomerSession): Promise<void> {
   // Record the attempt first, so a failing service is still asked only daily.
   try { localStorage.setItem(renewalKey, String(Date.now())); } catch { return; }
@@ -88,6 +90,8 @@ export function ensureCustomerSession(): Promise<CustomerSession> {
     const confirmed = await readCustomerSession();
     if (confirmed.customerId !== created.customerId) throw Error('session_changed');
     clearCreationKey();
+    // It has just started, so it is not extended today, and the app knows that it holds one.
+    if (usesNativeCustomerApi && confirmed.guest === true) try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* It is extended at the next opening instead. */ }
     return confirmed;
   })().finally(() => { creating = null; });
   return creating;

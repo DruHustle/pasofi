@@ -95,7 +95,7 @@ for (const width of [320, 390]) {
         await expectEmptyBundles(page);
       });
     }
-    for (const [entry, title] of [['History', 'Your activity'], ['Account', 'Your account']]) {
+    for (const [entry, title] of [['History', 'History'], ['Account', 'Your account']]) {
       await test.step(`${entry} can return to bundles without creating an account`, async () => {
         await navigation(page).getByRole('button', { name: entry, exact: true }).click();
         await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
@@ -123,15 +123,12 @@ for (const width of [320, 390]) {
       await expect.poll(() => state.reads).toEqual({ capabilities: before.capabilities + 1, bundles: before.bundles + 1 });
       await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
     });
-    for (const entry of ['Bundles', 'View bundles']) {
-      await test.step(`Captive ${entry} opens the standalone catalogue`, async () => {
-        await page.goto('/connect');
-        await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
-        await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
-        const button = entry === 'Bundles' ? navigation(page).getByRole('button', { name: entry, exact: true }) : page.getByRole('button', { name: entry, exact: true });
-        await button.click(); await expectEmptyBundles(page);
-      });
-    }
+    await test.step('Captive Bundles opens the standalone catalogue', async () => {
+      await page.goto('/connect');
+      await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
+      await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
+      await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click(); await expectEmptyBundles(page);
+    });
     await page.locator('#explore').getByRole('button', { name: 'Explore help', exact: true }).click();
     await expect(page).toHaveURL(/\/#help$/);
     await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
@@ -162,7 +159,7 @@ test('a pending service check keeps rapid customer navigation on the selected sc
   const reads = state.reads.capabilities;
   const nav = navigation(page);
   for (let visit = 0; visit < 10; visit++) {
-    for (const [tab, title] of [['Bundles', 'Find your fit.'], ['Account', 'Your account'], ['History', 'Your activity'], ['Bundles', 'Find your fit.']]) {
+    for (const [tab, title] of [['Bundles', 'Find your fit.'], ['Account', 'Your account'], ['History', 'History'], ['Bundles', 'Find your fit.']]) {
       const button = nav.getByRole('button', { name: tab, exact: true });
       await button.click();
       await expect(button).toHaveAttribute('aria-current', 'page');

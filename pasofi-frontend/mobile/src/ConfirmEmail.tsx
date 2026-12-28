@@ -8,7 +8,7 @@ const pauseMs = 30_000;
 /**
  * For a signed-in customer who has not opened the link in our email yet. A new
  * account works for seven days without it. Account shows the full card. Home and
- * My WiFi, where a sign-up on the router page ends, show the short line, so nobody
+ * Connect to Wi-Fi, where a sign-up on the router page ends, show the short line, so nobody
  * learns about the seven days when they are over. Never shown while buying.
  */
 export default function ConfirmEmail({ email, short = false }: { email: string; short?: boolean }) {

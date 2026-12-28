@@ -119,18 +119,22 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 
 /* Account screens: the same switch and back link as the website. */
 .mobile-app .pf-segmented{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;width:100%;margin:0 0 16px;padding:4px;background:#eaf0f6;border-radius:14px}
-.mobile-app .pf-segmented button{min-width:0;min-height:42px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:#4a5d70;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mobile-app .pf-segmented button{min-width:0;min-height:42px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:#4a5d70;font-size:13px;font-weight:600;line-height:1.25;overflow-wrap:break-word}
 .mobile-app .pf-segmented button[aria-current=page]{background:#fff;color:var(--pf-navy);box-shadow:0 1px 3px #001a3329}
 .mobile-app .pf-back{display:inline-flex;align-items:center;gap:6px;min-height:40px;margin:0 0 2px -8px;padding:6px 12px 6px 8px;border:0;border-radius:10px;background:transparent;color:#0058c0;font-size:14px;font-weight:600}
+.mobile-app .customer-browse-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:14px}
+.mobile-app .customer-browse-link svg{width:16px;height:16px}
+/* With the keyboard open little height is left, and the bar would cover the button under the field. */
+@media(max-height:520px){.mobile-app:has(:is(input:not([type=checkbox],[type=radio]),textarea):focus) .mobile-nav{position:static}}
 
 /* Vibrant, sharp hero as on the website: full-bleed photo, gradient, big white headline, pill button. */
-.mobile-hero{display:grid;grid-template-areas:"stack";height:340px;background:#0a1628;border-radius:20px}
+.mobile-hero{position:relative;display:grid;grid-template:"stack" auto / minmax(0,1fr);min-height:340px;background:#0a1628;border-radius:20px}
 .mobile-hero>*{grid-area:stack}
-.mobile-app .mobile-hero-art{position:relative;height:100%;max-height:none}
+.mobile-app .mobile-hero-art{position:absolute;inset:0;height:auto;max-height:none}
 .mobile-app .mobile-hero-art img{object-position:center 30%}
 .mobile-app .mobile-hero-art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0a162800 25%,#0a1628b3 62%,#0a1628f2 100%)}
 .mobile-hero-copy{z-index:1;align-self:end;display:flex;flex-direction:column;padding:20px 18px 18px}
-.mobile-hero .mobile-eyebrow{display:inline-block;width:max-content;padding:5px 11px;border-radius:999px;background:#0070f2;color:#fff;opacity:1;font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.2}
+.mobile-hero .mobile-eyebrow{display:inline-block;width:max-content;max-width:100%;padding:5px 11px;border-radius:999px;background:#0070f2;color:#fff;opacity:1;font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.2}
 .mobile-hero-copy h1{font-size:38px;line-height:1.02;letter-spacing:-.035em;margin:6px 0 14px}
 .mobile-hero-button{justify-content:center;min-height:50px;border-radius:999px;background:#0070f2;color:#fff;font-size:16px}
 /* Pill buttons and white shortcut tiles, as on the website. */

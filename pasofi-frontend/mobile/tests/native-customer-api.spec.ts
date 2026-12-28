@@ -85,7 +85,9 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     const runtime = window as any;
     let nextListener = 0;
     const identityListeners = new Map<string, (event: { url: string }) => void>();
-    const handoffListeners = new Map<string, (event: object) => void>();
+    const handoffListeners = new Map<string, (event: object) => void>(), browserListeners = new Map<string, (event: object) => void>();
+    runtime.__closeBrowser = () => { for (const listener of [...browserListeners.values()]) listener({}); };
+    runtime.__browserListenerCount = () => browserListeners.size;
     let pendingHandoff = handoffPending ? crypto.randomUUID() : null;
     runtime.__pendingHandoffReturn = () => pendingHandoff;
     runtime.__returnToHandoff = () => {
@@ -108,6 +110,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
           identityListeners.set(id, callback);
         }
         if (plugin === 'App' && options.eventName === 'backButton') runtime.__pressBack = callback;
+        if (plugin === 'Browser' && method === 'addListener' && options.eventName === 'browserFinished') browserListeners.set(id, callback);
         if (plugin === 'PasoFiCustomerApi' && method === 'addListener' && options.eventName === 'accountHandoffReturn') {
           handoffListeners.set(id, callback);
         }
@@ -121,6 +124,7 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
         }
         if (plugin === 'Clipboard' && method === 'write' && publicClipboard) return runtime.__syntheticCustomerApi('writeClipboard', input);
         if (plugin === 'Browser' && method === 'close') return;
+        if (plugin === 'Browser' && method === 'removeListener') { browserListeners.delete(String(input.callbackId)); return; }
         if (plugin === 'Browser' && method === 'open') {
           if (publicDirections) return runtime.__syntheticCustomerApi('openDirections', { url: input.url });
           const {callback} = await runtime.__syntheticCustomerApi('authenticate',{authorizationUrl:input.url});
@@ -144,8 +148,8 @@ async function nativeBridge(page: Page, handler: (request: NativeRequest) => Nat
     if (managed) {
       runtime.Capacitor.PluginHeaders.push(
         {name:'App',methods:[{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'},{name:'getLaunchUrl',rtype:'promise'}]},
-        {name:'Browser',methods:[{name:'open',rtype:'promise'},{name:'close',rtype:'promise'}]});
-    } else if (publicDirections) runtime.Capacitor.PluginHeaders.push({ name: 'Browser', methods: [{ name: 'open', rtype: 'promise' }, { name: 'close', rtype: 'promise' }] });
+        {name:'Browser',methods:[{name:'open',rtype:'promise'},{name:'close',rtype:'promise'},{name:'addListener',rtype:'callback'},{name:'removeListener',rtype:'promise'}]});
+    } else if (publicDirections) runtime.Capacitor.PluginHeaders.push({ name: 'Browser', methods: [{ name: 'open', rtype: 'promise' }, { name: 'close', rtype: 'promise' }, { name: 'addListener', rtype: 'callback' }, { name: 'removeListener', rtype: 'promise' }] });
     if (publicClipboard) runtime.Capacitor.PluginHeaders.push({ name: 'Clipboard', methods: [{ name: 'write', rtype: 'promise' }] });
     runtime.browserApiFetches = 0;
     const originalFetch = window.fetch;
@@ -231,7 +235,7 @@ test('failed Android return setup offers web sign-in without a code transfer', a
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await page.getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Open PasoFi on the web', exact: true })).toBeVisible();
-  await expect(page.getByLabel('One-time handoff code')).toHaveCount(0);
+  await expect(page.getByLabel('One-time sign-in code')).toHaveCount(0);
   await expect(page.getByText('Preparing sign-in…')).toHaveCount(0);
 });
 
@@ -511,7 +515,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} keeps hand
   expect(recovered).toBe(false);
   await page.evaluate(() => (window as any).__returnToHandoff());
   await expect(page.getByRole('heading', {name: 'Enter a sign-in code'})).toBeVisible();
-  await page.getByLabel('One-time handoff code').fill(handoffCode);
+  await page.getByLabel('One-time sign-in code').fill(handoffCode);
   await expect(page.getByRole('button', { name: 'Confirm sign-in' })).toBeDisabled();
   await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check();
   await page.getByRole('button', { name: 'Confirm sign-in' }).click();
@@ -1424,11 +1428,12 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     await page.addInitScript(key => localStorage.setItem(key, String(Date.now())), 'pamofi.guestSessionRenewedAt');
     await page.goto(configuredBaseURL);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-    await expect(page.getByText('Your bundles are under Usage. Sign in to see your purchases and receipts here.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your bundles are under Usage. Sign up to keep your purchases and receipts.', { exact: true })).toBeVisible();
     await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
     // Purchases asks only whether this session may see them. The balance is read under Usage.
     expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
+    const invoiceReads = () => requests.filter(request => request.path.startsWith('/api/customer/invoices')).length; expect(invoiceReads()).toBe(0);
     await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
     await expect(page.getByTestId('live-usage')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toHaveCount(0);
@@ -1436,7 +1441,8 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
     await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Receive an agent receipt', exact: true })).toHaveCount(0);
-    expect(requests.some(request => request.path.startsWith('/api/customer/invoices'))).toBe(false);
+    // Nothing is left to use, so the app looks once for a bundle an agent sold while it was closed. No invoice is shown.
+    await expect.poll(invoiceReads).toBe(1); await expect(page.getByText('Paid invoices', { exact: false })).toHaveCount(0);
     expect(requests.every(request => request.method === 'GET')).toBe(true);
     expect(await page.evaluate(() => (window as any).browserApiFetches)).toBe(0);
   });
@@ -1642,7 +1648,7 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(bundle.locator('option:checked')).toHaveText('Unlimited · 30 minutes · $1.25');
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
-    await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · Works on all your devices, one at a time');
+    await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · Works on this phone. Sign up to use it on all your devices.');
     await expect(summary.locator('p')).toHaveText('Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.');
     await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
@@ -2008,7 +2014,7 @@ for (const [code, fault] of [['native_session_storage_unavailable', 'PasoFi coul
   test(`a sign-in code that this phone could not keep asks for a fresh one (${code})`, async ({ page, configuredBaseURL }) => {
     await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ error: 'not_authenticated' }, 401), { platform: 'android', handoffPending: true });
     await page.goto(configuredBaseURL);
-    const entered = page.getByLabel('One-time handoff code', { exact: true });
+    const entered = page.getByLabel('One-time sign-in code', { exact: true });
     await entered.fill('SYNTHETIC-SIGN-IN-CODE'); await page.getByRole('checkbox', { name: /my own PasoFi account/ }).check();
     // The service accepts the code. Only this phone fails, after the answer.
     await page.evaluate(code => {
@@ -2019,7 +2025,7 @@ for (const [code, fault] of [['native_session_storage_unavailable', 'PasoFi coul
       };
     }, code);
     await page.getByRole('button', { name: 'Confirm sign-in', exact: true }).click();
-    await expect(page.getByRole('alert')).toHaveText(`${fault} Create a fresh handoff code on the original device first.`);
+    await expect(page.getByRole('alert')).toHaveText(`${fault} Create a new sign-in code on your other device first.`);
     await expect(entered).toHaveValue('');
   });
 }
@@ -2037,7 +2043,7 @@ for (const event of ['visibilitychange', 'online'] as const) {
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.locator('.customer-session-notice')).toBeVisible();
     await page.evaluate(() => (window as any).__returnToHandoff());
-    const code = page.getByLabel('One-time handoff code', { exact: true }), own = page.getByRole('checkbox', { name: /my own PasoFi account/ });
+    const code = page.getByLabel('One-time sign-in code', { exact: true }), own = page.getByRole('checkbox', { name: /my own PasoFi account/ });
     await code.fill('SYNTHETIC-SIGN-IN-CODE'); await own.check();
     const serviceReads = requests.filter(request => request.path === '/api/capabilities').length;
     returned = true;
@@ -2188,7 +2194,8 @@ test('native OS failures expose only fixed error codes and reject JS attempts to
     return { failures, nativeFailure };
   });
   expect(result.failures).toEqual(Array(5).fill('native_request_rejected'));
-  expect(result.nativeFailure).toEqual({ code: 'request_failed', message: 'request_failed' });
+  // Private native details stay out of the answer; the screens only learn that nothing came back.
+  expect(result.nativeFailure).toEqual({ code: 'no_connection', message: 'no_connection' });
   expect(requests).toHaveLength(1);
 });
 
@@ -2329,7 +2336,7 @@ for (const platform of ['ios', 'android'] as const) {
     await page.clock.runFor(20_000); await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.clock.runFor(5_000);
     expect(requests.filter(request => request.path.startsWith('/api/v2/usage'))).toHaveLength(stoppedAt);
-    await expect(page.getByRole('button', { name: 'Refresh data balance' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Refresh data balance' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Disconnect current session', exact: true }).click();
     await expect(page.getByText('Disconnect requested. Check again for confirmed final status.')).toBeVisible();
     const disconnect = requests.filter(request => request.path === '/api/network/disconnect');
@@ -2803,7 +2810,7 @@ test('a guest who goes back to the purchase lands where it can be used', async (
   const app = await guestApp(page, configuredBaseURL, { existing: true, networkAccess: true, holds: { usage: () => usageSnapshot('0', { queuedBytes: '5000000000' }) } });
   await app.entry.getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
   await app.backToPurchase.click();
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
   expect(app.session).toBe('guest');
 });
@@ -2873,7 +2880,7 @@ test('the app link for a sign-in code, a finished registration or a checkout put
   await ask();
   await page.evaluate(() => (window as any).__returnToHandoff());
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code', exact: true })).toBeVisible(); await gone();
-  await page.getByRole('button', { name: 'Close handoff', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(app.entry).toBeVisible(); await gone();
   await ask();
   await page.evaluate(() => { location.hash = '#checkout'; });
@@ -2976,11 +2983,12 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} the remind
   await page.setViewportSize({ width: 360, height: 740 });
   const app = await guestApp(page, configuredBaseURL, { platform });
   await redeemVoucher(page, app.navigation);
-  // Directly under the balance it is about.
+  // Directly under the balance it is about, as this service offers no connection to tap first.
   const reminder = page.locator('[data-testid="live-usage"] + aside');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  await expect(reminder.getByText('Keep your bundle on any device.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Keep your bundle on any device.', { exact: true })).toHaveCount(1);
+  const sentence = page.getByText('Sign up now, so this bundle also works at the hotspot when your free minutes are over.', { exact: true });
+  await expect(reminder.locator(sentence)).toBeVisible();
+  await expect(sentence).toHaveCount(1);
   expect(await reminder.getByRole('button').allTextContents()).toEqual(['Sign up']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await reminder.getByRole('button', { name: 'Sign up', exact: true }).click();
@@ -2990,7 +2998,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} the remind
   // The new account takes the bundle over, and the customer is back at their balance.
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect.poll(() => app.session).toBe('member');
-  await expect(page.getByText('Keep your bundle on any device.', { exact: true })).toHaveCount(0);
+  await expect(sentence).toHaveCount(0);
   expect(app.exchanges).toEqual([withClaim(platform)]);
   expect(app.requests).not.toContain('DELETE /api/session');
 });
@@ -3077,8 +3085,22 @@ for (const [choice, button, title, waiting] of [
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await page.getByRole('button', { name: button, exact: true }).click();
-  await expect(page.getByRole('region', { name: title, exact: true }).getByRole('status')).toHaveText(waiting);
+  const screen = page.getByRole('region', { name: title, exact: true }), status = screen.getByRole('status');
+  await expect(status).toHaveText(waiting);
   expect(opened.map(url => url.searchParams.get('screen_hint'))).toEqual([choice === 'signing up' ? 'signup' : null]);
+  // The page is closed before the customer has finished. The attempt itself stays: an email may still complete it.
+  const attempt = () => page.evaluate(key => sessionStorage.getItem(key), flowKey), before = await attempt(); expect(before).not.toBeNull();
+  await page.evaluate(() => (window as any).__closeBrowser());
+  await expect(status).toHaveText(`Not finished. Tap ${choice === 'signing up' ? 'Sign up' : 'Sign in'} to try again.`);
+  expect(await attempt()).toBe(before);
+  // Going straight to the other choice leaves no late sentence about the first one behind.
+  const panel = page.locator('section[aria-labelledby="onesa-app-heading"]'), pick = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+  await page.evaluate(() => (window as any).__closeBrowser()); await pick(choice === 'signing up' ? 'Sign in' : 'Sign up');
+  await page.waitForTimeout(2_300); await expect(panel.getByRole('status')).toHaveCount(0); await pick(choice === 'signing up' ? 'Sign up' : 'Sign in');
+  await screen.getByRole('button', { name: choice === 'signing up' ? 'Sign up' : 'Sign in', exact: true }).first().click();
+  await expect(status).toHaveText(waiting); expect(opened).toHaveLength(2);
+  await screen.getByRole('button', { name: /^Close/ }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__browserListenerCount())).toBe(0);
 });
 
 test('Forgot password? opens the sign-in page at once for a signed-out customer', async ({ page, configuredBaseURL }) => {

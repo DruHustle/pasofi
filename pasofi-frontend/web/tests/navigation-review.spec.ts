@@ -59,23 +59,34 @@ test('a selected agent bundle survives reload and uses the published price', asy
   expect(mutations).toEqual([]);
 });
 
-for (const failure of ['transient', 'persistent', 'storage unavailable'] as const) {
-  test(`checkout preserves the selected bundle after an asset failure (${failure})`, async ({ page }) => {
+// A release replaces the files that a page opened earlier still asks for. Only the page the
+// service answers with says whether that happened, because a missing signal fails the same way.
+for (const [failure, reloads] of [
+  ['a newer release', true], ['a newer release that is still missing the file', true], ['a newer release without tab storage', false],
+  ['the same release', false], ['no signal', false], ['a newer release after the customer has gone elsewhere', false],
+] as const) {
+  test(`a screen whose file is missing ${reloads ? 'reloads once' : 'never reloads by itself'} (${failure})`, async ({ page }) => {
     const mutations = await guest(page, { staffSales: true, receiptPairing: true });
-    const asset = '/assets/CustomerAccess-retired.js';
-    let documents = 0, assetRequests = 0;
-    page.on('request', request => {
-      if (request.isNavigationRequest() && new URL(request.url()).pathname === '/') documents++;
-    });
-    if (failure === 'storage unavailable') {
+    const asset = '/assets/CustomerAccess-retired.js', recovers = failure === 'a newer release';
+    let documents = 0, assetRequests = 0, checks = 0, answer = () => {};
+    const gone = failure === 'a newer release after the customer has gone elsewhere', held = new Promise<void>(resolve => { answer = resolve; });
+    if (failure === 'a newer release without tab storage') {
       await page.addInitScript(() => {
         const setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function(this: Storage, key, value) {
-          if (key === 'pasofi.checkoutChunkReloaded') throw new DOMException('Storage unavailable', 'QuotaExceededError');
+          if (key === 'pasofi-update-reload') throw new DOMException('Storage unavailable', 'QuotaExceededError');
           setItem.call(this, key, value);
         };
       });
     }
+    await page.route(url => url.pathname === '/', async route => {
+      if (route.request().isNavigationRequest()) { documents++; return route.continue(); }
+      checks++;
+      if (failure === 'no signal') return route.abort('internetdisconnected');
+      const response = await route.fetch(), body = await response.text();
+      if (gone) await held;
+      return route.fulfill({ response, body: failure === 'the same release' ? body : body.replace('/src/main.tsx', '/src/main-next.tsx') });
+    });
     await page.route(url => url.pathname === asset, route => {
       assetRequests++;
       return route.fulfill({ status: 404, body: 'Missing test asset' });
@@ -86,21 +97,28 @@ for (const failure of ['transient', 'persistent', 'storage unavailable'] as cons
       const stale = source.replace(/import\((['"])\/src\/CustomerAccess\.tsx(?:\?[^'"]*)?\1\)/, `import(${JSON.stringify(asset)})`);
       expect(stale).not.toBe(source);
       await route.fulfill({ response, body: stale });
-    }, failure === 'transient' ? { times: 1 } : undefined);
+    }, recovers ? { times: 1 } : undefined);
 
     await page.goto('/#bundles');
     await page.getByRole('button', { name: 'Buy 8 GB for 7 days from an agent', exact: true }).click();
     await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
-    if (failure === 'transient') {
+    if (recovers) {
       await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible();
       await expect(page.locator('.customer-order-summary')).toContainText(/8\s*GB\s*7 days/);
       await expect(page.locator('.customer-summary-price')).toContainText('$2.00');
-      expect(await page.evaluate(() => sessionStorage.getItem('pasofi.checkoutChunkReloaded'))).toBeNull();
+    } else if (gone) {
+      await expect.poll(() => checks).toBe(1);
+      await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
+      answer();
+      await page.waitForTimeout(500);
+      await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true, level: 1 })).toBeVisible();
     } else {
-      await expect.poll(() => assetRequests).toBe(failure === 'persistent' ? 2 : 1);
       await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
+      await expect(page.getByText('This screen could not be loaded. Check your connection, then reload the page or return to the bundles.', { exact: true })).toBeVisible();
+      await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
+      expect(assetRequests).toBe(reloads ? 2 : 1);
     }
-    expect(documents).toBe(failure === 'storage unavailable' ? 1 : 2);
+    expect(documents).toBe(reloads ? 2 : 1);
     expect(mutations).toEqual([]);
   });
 }
@@ -128,12 +146,12 @@ test('customer tools keep distinct routes through back and forward navigation', 
   await page.goto('/#wifi');
   // Connecting is not part of History, so its switch does not belong here.
   await expect(page.getByRole('navigation', { name: 'History sections' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   await expect(main.getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.goBack();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   expect(mutations).toEqual([]);
@@ -157,7 +175,7 @@ test('handoff and staff entry routes reopen correctly and close to home', async 
   const mutations = await guest(page);
   await page.goto('/handoff');
   await expect(page.getByRole('heading', { name: 'Enter a sign-in code', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Close handoff', exact: true }).click();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page).toHaveURL(/\/#home$/);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
@@ -268,7 +286,7 @@ for (const checkoutEnabled of [true, false]) {
 test('a saved checkout leaves an opened History screen in place and links back to checkout', async ({ page }) => {
   const mutations = await savedCheckout(page, true);
   await page.goto('/#history');
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   const resume = page.getByRole('button', { name: /Your checkout is saved/ });
   await expect(resume).toBeVisible();
   await expect(page).toHaveURL(/#history$/);

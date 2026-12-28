@@ -10,11 +10,13 @@ type Verify = () => Promise<unknown>;
 const invoiceFailure = (error: unknown) => error instanceof ApiError && [404, 405, 501].includes(error.status)
   ? 'Invoice PDFs are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Please try again.');
 
-export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false, showUnavailableSms = true }: {
+export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false, showUnavailableSms = true, downloadText }: {
   value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean; showUnavailableSms?: boolean;
+  /** Replaces the promise of a copy in History, which only an account has. */
+  downloadText?: string;
 }) {
   if (!emailEnabled && !smsEnabled && value.channel === 'download') {
-    return <p>Your paid invoice will be available in History.</p>;
+    return <p>{downloadText ?? 'Your paid invoice will be available in History.'}</p>;
   }
   return <div className="invoice-preference">
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
@@ -28,7 +30,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
       value={value.recipient ?? ''} placeholder={value.channel === 'email' ? 'you@example.com' : '+263…'}
       onChange={event => onChange({ ...value, recipient: event.target.value })}
     /></label>}
-    <small>{value.channel === 'download' ? 'Your paid invoice stays in History. Download or share the PDF there.' : value.channel === 'email' ? 'Email PDF requested after payment. A copy stays with your receipt.' : 'Private SMS link requested after payment; valid for 7 days.'}</small>
+    <small>{value.channel === 'download' ? downloadText ?? 'Your paid invoice stays in History. Download or share the PDF there.' : value.channel === 'email' ? 'Email PDF requested after payment. A copy stays with your receipt.' : 'Private SMS link requested after payment; valid for 7 days.'}</small>
   </div>;
 }
 

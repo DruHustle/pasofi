@@ -3,7 +3,7 @@
 // The router's own pages add `nas=<hotspot id>` to every link into the app, in
 // the fragment, so it never reaches a server. On an iPhone those links open in
 // Safari during welcome time, and Safari has its own storage, separate from the
-// Wi-Fi sign-in window. Remembering the id here lets My WiFi in Safari preselect
+// Wi-Fi sign-in window. Remembering the id here lets Connect to Wi-Fi in Safari preselect
 // the hotspot later, after the welcome time has ended.
 //
 // This is a hint, not an authority. It is used only when it names a hotspot in

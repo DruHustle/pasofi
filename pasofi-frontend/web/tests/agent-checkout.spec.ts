@@ -53,7 +53,7 @@ type Source = typeof source;
 type Order = { id: string; bundle_id: string; price_minor: number; currency: string; status: string; quote_expires_at: string; purchase_mode: string; agentCheckout?: Source | null };
 type Call = { key: string; body: Record<string, any> };
 async function fixture(page: Page, baseURL: string) {
-  const state = { owner: customerId as string | null, status: 'unclaimed', available: true, expired: false, created: false, verified: false,
+  const state = { owner: customerId as string | null, status: 'unclaimed', available: true, expired: false, minutesLeft: 10, created: false, verified: false,
     createSource: undefined as Source | null | undefined, lookupSource: undefined as Source | null | undefined, statusSource: undefined as Source | null | undefined,
     loseOrderReply: false, loseCheckoutReply: false, stripe: false, replayOrderId: null as string | null };
   const calls = { previews: [] as Record<string, any>[], orders: [] as Call[], checkouts: [] as Call[], lookups: [] as string[], signIns: [] as Record<string, any>[] };
@@ -85,7 +85,7 @@ async function fixture(page: Page, baseURL: string) {
       expect(request.method()).toBe('POST'); expect(url.search).toBe('');
       const payload = request.postDataJSON(); calls.previews.push(payload);
       return json({ checkout: { id: payload.id, status: state.created ? 'claimed' : state.status,
-        quote: { ...quote, siteName: payload.id === otherOffer ? 'Other agent offer' : quote.siteName }, expiresAt: new Date(Date.now() + (state.expired ? -1000 : 600000)).toISOString(), simulation: true }, available: !state.created && state.available && state.status === 'unclaimed' && !state.expired });
+        quote: { ...quote, siteName: payload.id === otherOffer ? 'Other agent offer' : quote.siteName }, expiresAt: new Date(Date.now() + (state.expired ? -1000 : state.minutesLeft * 60_000)).toISOString(), simulation: true }, available: !state.created && state.available && state.status === 'unclaimed' && !state.expired });
     }
     if (path === '/api/orders' && request.method() === 'POST') {
       const body = request.postDataJSON(); calls.orders.push({ key: request.headers()['idempotency-key'], body });
@@ -201,6 +201,17 @@ for (const previous of ['agent', 'direct']) test(`a new agent link cannot overwr
   expect(f.calls.orders[1]).toEqual(f.calls.orders[0]);
   expect(f.calls.previews.some(call => call.id === otherOffer)).toBe(false);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(otherCode);
+});
+
+for (const minutes of [5, -5]) test(`an agent offer can be paid on a phone whose clock is five minutes ${minutes > 0 ? 'fast' : 'slow'}, and closes after its fifteen minutes`, async ({ page, checkoutBaseURL }) => {
+  const f = await fixture(page, checkoutBaseURL); f.state.minutesLeft = 2;
+  await page.clock.install({ time: Date.now() + minutes * 60_000 });
+  await openOffer(page, checkoutBaseURL);
+  const pay = page.getByRole('button', { name: /^Continue to pay/ });
+  await expect(pay).toBeEnabled(); await expect(page.getByText('This agent checkout has expired.', { exact: false })).toHaveCount(0);
+  await page.clock.runFor(16 * 60_000);
+  await expect(page.getByText('This agent checkout has expired. Ask your agent for a new link.', { exact: true })).toBeVisible();
+  await expect(pay).toBeDisabled(); expect(f.calls.orders).toHaveLength(0);
 });
 
 for (const status of ['claimed', 'expired', 'disabled']) test(`${status} agent offers do not start payment`, async ({ page, checkoutBaseURL }) => {

@@ -133,7 +133,7 @@ async function startSignUp(page: Page) {
   await openLogin(page, 'Sign up');
   await atLogin(page, 'Sign up');
 }
-// The reminder to confirm the email: a card in Account, one line on Home and My WiFi.
+// The reminder to confirm the email: a card in Account, one line on Home and Connect to Wi-Fi.
 const reminder = (page: Page, screen: 'account' | 'home' | 'wifi') => page.getByRole(screen === 'account' ? 'region' : 'complementary', { name: 'Confirm your email', exact: true });
 const profile = async (page: Page) => (await page.request.get('/api/session')).json();
 // Every access token of the account has run out, so the next request renews it at the provider.
@@ -172,7 +172,7 @@ test('a new customer signs up from the router page without confirming the email,
   await openLogin(page, 'Sign up');
   await atLogin(page, 'Sign up');
   await submit(page, account);
-  // Signed in at once and back on My WiFi, with the address only named as still to confirm.
+  // Signed in at once and back on Connect to Wi-Fi, with the address only named as still to confirm.
   await page.waitForURL(url => !url.href.startsWith(issuer) && url.hash === '#wifi');
   await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${account.email}.`);
   expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });

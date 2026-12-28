@@ -73,7 +73,7 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   await context.close();
 });
 
-test('Home opens My WiFi at the joined hotspot, and one tap connects there', async ({ browser }) => {
+test('Home opens Connect to Wi-Fi at the joined hotspot, and one tap connects there', async ({ browser }) => {
   const { context, page } = await phone(browser, safari);
   const state = await setup(page);
   await page.goto(`/connect#voucher?nas=${lawfield.nasId}`);
@@ -88,7 +88,7 @@ test('Home opens My WiFi at the joined hotspot, and one tap connects there', asy
   await context.close();
 });
 
-test('without a hint, My WiFi asks for the hotspot and prepares nothing', async ({ browser }) => {
+test('without a hint, Connect to Wi-Fi asks for the hotspot and prepares nothing', async ({ browser }) => {
   const { context, page } = await phone(browser, safari);
   const state = await setup(page);
   await page.goto('/#wifi');
@@ -179,9 +179,31 @@ for (const [name, userAgent, signedIn] of [['Safari', safari, false], ['a signed
     const { context, page } = await phone(browser, userAgent);
     await setup(page, { signedIn });
     await page.goto('/connect#wifi');
-    await expect(page.getByRole('heading', { name: 'My WiFi' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi' })).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(500);
     await expect(page.getByRole('complementary', { name: 'Reconnect from Safari' })).toHaveCount(0);
     await context.close();
   });
 }
+
+for (const usedHere of [false, true]) test(`after a refused code the Wi-Fi window still leads back to Safari${usedHere ? ', and says so when its own bundle is used up' : ' and never says to buy again'}`, async ({ browser }) => {
+  const { context, page } = await phone(browser, wifiSheet);
+  await setup(page);
+  let session = usedHere; // A code opens a session before the service refuses it.
+  await page.route('**/api/session', route => { session ||= route.request().method() === 'POST'; return session ? json(route, { customerId, guest: true }) : json(route, { error: 'not_authenticated' }, 401); });
+  await page.route('**/api/vouchers/redeem', route => json(route, { error: 'invalid_or_used' }, 409));
+  await page.route(url => url.pathname === '/api/usage', route => json(route, usedHere ? usageSnapshot('5000000000') : usageSnapshot('0', { allowanceBytes: '0' })));
+  if (!usedHere) await page.route('**/api/access', route => json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null }));
+  const card = page.getByRole('complementary', { name: 'Reconnect from Safari' });
+  await page.goto('/connect#voucher');
+  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR', { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('This code did not work.', { exact: false })).toBeVisible();
+  await page.goto('/#wifi');
+  await expect(card.getByText('Bought or redeemed in Safari? Reconnect there.', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Copy link for Safari' })).toBeEnabled();
+  await expect(page.getByText('You have no data left.', { exact: false })).toHaveCount(usedHere ? 1 : 0);
+  await page.getByRole('button', { name: 'Browse bundles', exact: true }).click();
+  await expect(page).toHaveURL(/#bundles$/);
+  await context.close();
+});
