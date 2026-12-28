@@ -303,25 +303,34 @@ test('per-sale opt-in queues an Epson job only after payment and leaves the brow
   await expect(page.locator('body')).not.toHaveAttribute('data-printed', /./);
 });
 
-test('printer setup defaults off and a test receipt contains no voucher', async ({ page }) => {
+for (const configured of [true, false]) test(`a receipt says what to do when ${configured ? 'the printer is switched off' : 'the site has no printer'}`, async ({ page }) => {
+  await setup(page, { enabled: false }, { printer: configured });
+  await confirmPaperSale(page);
+  await expect(page.getByText(configured ? 'The printer for this site is switched off. Choose Connect under Printer.' : 'Add a printer for this site under Printer.', { exact: false })).toBeVisible();
+});
+
+test('a first printer is ready to use at once and a test receipt contains no voucher', async ({ page }) => {
   const state = await setup(page, {}, { printer: false });
   await page.goto('/admin');
   await openAgentSection(page, 'Printer');
   await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Default printer' })).toBeChecked();
   await expect(page.getByLabel('Paper width')).toHaveValue('58');
   await page.getByLabel('Printer name').fill('New desktop printer');
   await page.getByLabel('Paper width').selectOption('80');
   await page.getByLabel('Copies', { exact: true }).fill('2');
-  await page.getByRole('checkbox', { name: 'Use this printer at this site' }).check();
   await page.getByRole('button', { name: 'Add printer' }).click();
+  // A second one leaves the first as the default unless somebody chooses otherwise.
+  await expect(page.getByText('New desktop printer · Default')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Default printer' })).not.toBeChecked();
   await page.getByRole('button', { name: 'Print test receipt' }).click();
   await expect.poll(() => state.outcomes.length).toBe(1);
   const slips = JSON.parse((await page.locator('body').getAttribute('data-printed'))!);
   expect(slips).toHaveLength(2);
   expect(slips.every((slip: { width: number; codeText?: string }) => slip.width === 80 && !slip.codeText)).toBe(true);
   expect(state.actions).not.toContain('sale');
-  expect(state.printers[0]).toMatchObject({ transport: 'system', paperWidth: 80, autoPrint: false, enabled: true });
+  expect(state.printers[0]).toMatchObject({ transport: 'system', paperWidth: 80, autoPrint: false, enabled: true, isDefault: true });
 });
 
 test('QR opens a private voucher form and waits for consent before guest redemption', async ({ page }) => {

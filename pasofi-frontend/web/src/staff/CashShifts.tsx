@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { type Staff, type Site, cashListUrl, finishMutation, localDate, messageFor, mutationIntent } from '../business';
+import { type Staff, type Site, cashListUrl, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
+import { forgottenShift, shortDay } from './labels';
 import { lastSellingSite, sellingSiteId } from './selling-site';
-import { verifyStaff } from './staff-session';
+import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, verifyStaff } from './staff-session';
 
 type RefundOption = { siteId: string; siteName: string; currency: string };
 export type Shift = { id: string; refundOnly?: boolean; agentId: string; siteId: string; currency: string; openingMinor: string; openedAt: string; closedAt: string | null; countedMinor: string | null; expectedMinor: string; differenceMinor: string | null; closeNote: string | null; saleCount: string; salesMinor: string; commissionMinor: string; refundsMinor: string; commissionReversedMinor: string };
 type Draft = { path: string; body: { siteId: string; currency: string; openingMinor: number; refundOnly?: true } | { countedMinor: number; note: string } };
+type Form = { closing: Shift | null; counted: string; note: string; refund: RefundOption | null; ownSiteId: string; currency: string; opening: string; showOpening: boolean };
 const matchingNote = 'Counted cash matches the expected amount.';
 // The server answers these after its replay check, so nothing was recorded.
 const rejectedShift = ['shift_already_open', 'currency_unavailable', 'site_unavailable', 'commerce_disabled', 'shift_already_closed', 'shift_unavailable', 'refund_payout_pending', 'refund_not_approved'];
-function cash(value: string, currency: string) { const number = BigInt(value), absolute = number < 0n ? -number : number; return `${currency} ${number < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`; }
+const cash = (value: string | number | bigint, currency: string) => money(Number(value), currency || 'USD');
+/** How far a count is from the expected cash: "Short $3.00", "Over $3.00", or nothing when it matches. */
+function countGap(difference: bigint | null, currency: string) { return difference ? `${difference < 0n ? 'Short' : 'Over'} ${cash(difference < 0n ? -difference : difference, currency)}` : ''; }
 function amount(value: string) { if (!/^\d{1,11}(?:\.\d{1,2})?$/.test(value)) throw Error('Enter a cash amount with no more than two decimal places.'); const [whole, fraction = ''] = value.split('.'); const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0')); if (result > 1_000_000_000_000) throw Error('The cash amount exceeds the supported limit.'); return result; }
 function countedDifference(value: string, shift: Shift) { try { return BigInt(amount(value.trim())) - BigInt(shift.expectedMinor); } catch { return null; } }
 
@@ -22,12 +26,14 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   /** The agent's open shifts, or null when they could not be read. */
   onShifts?: (open: Shift[] | null) => void; onOpened?: (siteName: string) => void;
 }) {
+  // Verifying the sign-in leaves this page; the same count or opening comes back, without its tick.
+  const returned: Partial<Form> | null = useReturnedForm(staff.staffId, (): Form => ({ closing, counted, note, refund, ownSiteId, currency, opening, showOpening }), 'shift');
   const [shifts, setShifts] = useState<Shift[]>([]), [sites, setSites] = useState<Site[]>([]), [currencies, setCurrencies] = useState<string[]>([]);
-  const [refundOptions, setRefundOptions] = useState<RefundOption[]>([]), [refund, setRefund] = useState<RefundOption | null>(null);
-  const [ownSiteId, setOwnSiteId] = useState(''), [currency, setCurrency] = useState(''), [opening, setOpening] = useState('');
-  const [closing, setClosing] = useState<Shift | null>(null), [counted, setCounted] = useState(''), [note, setNote] = useState('');
+  const [refundOptions, setRefundOptions] = useState<RefundOption[]>([]), [refund, setRefund] = useState<RefundOption | null>(returned?.refund ?? null);
+  const [ownSiteId, setOwnSiteId] = useState(returned?.ownSiteId ?? ''), [currency, setCurrency] = useState(returned?.currency ?? ''), [opening, setOpening] = useState(returned?.opening ?? '');
+  const [closing, setClosing] = useState<Shift | null>(returned?.closing ?? null), [counted, setCounted] = useState(returned?.counted ?? ''), [note, setNote] = useState(returned?.note ?? '');
   const [draft, setDraft] = useState<Draft | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
-  const [showOpening, setShowOpening] = useState(false), [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [showOpening, setShowOpening] = useState(returned?.showOpening === true), [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [activeOnly, setActiveOnly] = useState(false), [nextCursor, setNextCursor] = useState<string | null>(null), [canFilter, setCanFilter] = useState(false);
   const live = useRef(false), readRevision = useRef(0), writing = useRef(false), formHeading = useRef<HTMLHeadingElement>(null);
   const owner = `staff:${staff.staffId}`, agentView = staff.role === 'agent';
@@ -104,13 +110,14 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed || (!draft && !closing && !refund && (!selling || !siteId || !currency))) return;
     let request: Draft;
-    if (!draft && closing && note.trim().length < 10) { setMessage('Enter a reconciliation note of at least 10 characters.'); return; }
+    if (!draft && closing && note.trim().length < 10) { setMessage('Enter a note of at least 10 characters.'); return; }
     try { request = draft ?? (closing ? { path: `/api/staff/cash-shifts/${closing.id}/close`, body: { countedMinor: amount(counted.trim()), note: note.trim() } } : { path: '/api/staff/cash-shifts', body: { siteId: refund?.siteId ?? siteId, currency: refund?.currency ?? currency, openingMinor: amount(opening.trim()), ...(refund ? { refundOnly: true as const } : {}) } }); }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Check the cash amount.'); return; }
     setBusy(true); writing.current = true; setMessage('');
+    let firstTry = false, sent = false;
     const reset = () => { setDraft(null); setClosing(null); setRefund(null); setConfirmed(false); setCounted(''); setNote(''); };
     try {
-      await verifyStaff(staff); const key = mutationIntent(owner, 'cash-shift', request); setDraft(request);
+      await verifyStaff(staff); firstTry = isFirstTry(owner, 'cash-shift'); const key = mutationIntent(owner, 'cash-shift', request); sent = true;
       const saved = await api<{ shift?: Shift } | undefined>(request.path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(request.body) });
       finishMutation(owner, 'cash-shift'); if (!live.current) return;
       const opened = 'openingMinor' in request.body ? request.body : null;
@@ -127,11 +134,16 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
         (error.status === 409 && rejectedShift.includes(error.code)) ||
         (error.status === 400 && ['invalid_shift', 'invalid_shift_close'].includes(error.code))
       );
+      const stopped = stoppedBySignInCheck(error, firstTry);
+      if (stopped) finishMutation(owner, 'cash-shift');
       if (!live.current) { if (rejected) finishMutation(owner, 'cash-shift'); return; }
       clearOnAccessLoss(error);
       if (error instanceof ApiError && error.status === 428) setConfirmed(false);
       if (rejected) { finishMutation(owner, 'cash-shift'); reset(); await refresh().catch(() => undefined); }
-      if (live.current) setMessage(messageFor(error, rejected ? 'This shift change was not saved. Review the details, then try again.' : 'The result is unconfirmed. Retry the saved shift request before making another adjustment.'));
+      // From here on only the same request may be sent again.
+      else if (sent && !stopped) setDraft(request);
+      if (live.current) setMessage(stopped ? signInCheckMessage : !sent && !draft && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then confirm again.'
+        : messageFor(error, rejected ? 'This shift change was not saved. Review the details, then try again.' : 'No answer yet. Send it again to see the result.'));
     } finally { writing.current = false; if (live.current) setBusy(false); }
   }
   const hasOpenShift = shifts.some(shift => !shift.closedAt);
@@ -140,26 +152,26 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const savedShift = draft && 'countedMinor' in draft.body ? shifts.find(shift => draft.path === `/api/staff/cash-shifts/${shift.id}/close`) : undefined;
   const difference = closing ? countedDifference(counted, closing) : null;
   return <section className="workspace-card"><div className="workspace-section-head">{agentView ? <p>Open a shift before you take cash. Count the cash and close it at the end of the day.</p>
-    : <div><h3>Cash shifts and reconciliation</h3><p>Expected cash is the opening float plus cash sales, minus refunds. Commission is recorded separately.</p></div>}<button className="secondary" disabled={busy} onClick={load}>Refresh shifts</button></div>
+    : <div><h3>Cash shifts</h3><p>Expected cash is the cash at the start plus cash sales, minus refunds.</p></div>}<button className="secondary" disabled={busy} onClick={load}>Refresh shifts</button></div>
     {agentView && (readState !== 'loading' || shifts.length > 0 || !!draft) && !showForm && <button type="button" className="secondary" disabled={busy} onClick={() => { setShowOpening(true); setConfirmed(false); }}>Open another shift</button>}
-    {agentView && (sites.length > 0 || readState === 'ready' || !!draft) && showForm && <form className="form-grid" onSubmit={submit}><h4 ref={formHeading} tabIndex={-1}>{draft ? 'Recover saved shift request' : closing ? 'Close cash shift' : refund ? 'Open refund-only shift' : 'Open cash shift'}</h4>
+    {agentView && (sites.length > 0 || readState === 'ready' || !!draft) && showForm && <form className="form-grid" onSubmit={submit}><h4 ref={formHeading} tabIndex={-1}>{draft ? 'One shift step has no answer yet' : closing ? 'Close cash shift' : refund ? 'Open refund-only shift' : 'Open cash shift'}</h4>
       {!draft && !closing && !refund && refundOptions.length > 0 && <div><p>An approved refund needs a cash shift. Count the cash available for the return.</p>{refundOptions.map(option => <button type="button" className="secondary" key={option.siteId + option.currency} disabled={busy} onClick={() => { setRefund(option); setConfirmed(false); setOpening(''); }}>Open refund shift for {option.siteName} · {option.currency}</button>)}</div>}
-      {draft ? <><p className="notice">The original request is saved. Retry it without opening a second shift or changing your counted cash.</p>
-        {'countedMinor' in draft.body
-          ? <p>Saved count{savedShift ? ` for ${siteName(savedShift.siteId)}` : ''}: <strong>{cash(String(draft.body.countedMinor), savedShift?.currency ?? '').trim()}</strong>. {draft.body.note}</p>
-          : <p>Saved opening float for {siteName(draft.body.siteId)}: <strong>{cash(String(draft.body.openingMinor), draft.body.currency)}</strong></p>}</>
+      {draft ? <div className="notice">{'countedMinor' in draft.body
+          ? <p><strong>Close the shift{savedShift ? ` at ${siteName(savedShift.siteId)}` : ''} with {cash(draft.body.countedMinor, savedShift?.currency ?? currencies[0])}</strong><br />{draft.body.note}</p>
+          : <p><strong>Open a {draft.body.refundOnly ? 'refund ' : ''}shift at {siteName(draft.body.siteId)} with {cash(draft.body.openingMinor, draft.body.currency)}</strong></p>}
+        <p>Send it again to see the result. It is counted once.</p></div>
         : <fieldset disabled={busy} onChange={() => setConfirmed(false)}>{closing ? <>
           <p>{siteName(closing.siteId)} · Expected {cash(closing.expectedMinor, closing.currency)}</p>
           <label>Counted cash<input required inputMode="decimal" value={counted} onChange={event => changeCount(event.target.value)} /></label>
-          {difference !== null && <p role="status">{difference === 0n ? 'Your count matches.' : `${cash(String(difference < 0n ? -difference : difference), closing.currency)} ${difference < 0n ? 'short' : 'over'}. Explain it in the note.`}</p>}
-          <label>Reconciliation note<textarea required minLength={10} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label></>
+          {difference !== null && <p role="status">{difference === 0n ? 'Your count matches.' : `${countGap(difference, closing.currency)}. Explain it in the note.`}</p>}
+          <label>Note<textarea required minLength={10} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label></>
           : <>{refund ? <p>{refund.siteName} · {refund.currency} · Refunds only</p> : <>
             <label>Site<select required value={siteId} onChange={event => { setOwnSiteId(event.target.value); onSite?.(event.target.value); }}><option value="">Choose a site</option>{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
             {currencies.length > 1 && <label>Currency<select required value={currency} onChange={event => setCurrency(event.target.value)}>{currencies.map(value => <option key={value}>{value}</option>)}</select></label>}</>}
             <label>Cash in your box now<input required inputMode="decimal" placeholder="0.00" value={opening} onChange={event => setOpening(event.target.value)} /><small>Type 0 if it is empty.</small></label></>}</fieldset>}
-      <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I am retrying the saved request without changing the cash count.' : 'I have counted the cash and confirm this amount.'}</label>
+      <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I have not changed the cash since then.' : 'I have counted the cash and confirm this amount.'}</label>
       {message && <p role="status" className="feedback">{message}</p>}
-      <button className="primary" disabled={busy || !confirmed || (!draft && !closing && !refund && (!selling || !siteId || !currency))}>{draft ? 'Retry saved shift request' : closing ? 'Confirm counted cash and close' : refund ? 'Confirm refund-only shift' : 'Open shift'}</button>
+      <button className="primary" disabled={busy || !confirmed || (!draft && !closing && !refund && (!selling || !siteId || !currency))}>{draft ? 'Send it again' : closing ? 'Confirm counted cash and close' : refund ? 'Confirm refund-only shift' : 'Open shift'}</button>
       {refund && !draft && !closing && <button type="button" className="secondary" disabled={busy} onClick={() => { setRefund(null); setConfirmed(false); }}>Cancel refund shift</button>}
       {closing && !draft && <button type="button" className="secondary" disabled={busy} onClick={() => { setClosing(null); setConfirmed(false); }}>Keep shift open</button>}
       {showOpening && hasOpenShift && !closing && !refund && !draft && <button type="button" className="secondary" disabled={busy} onClick={() => { setShowOpening(false); setConfirmed(false); }}>Cancel</button>}
@@ -171,13 +183,14 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
     {shifts.length === 0 ? readState === 'ready' && <p>{activeOnly ? 'No open cash shifts.' : agentView ? 'No shifts yet.' : 'No cash shifts yet. An agent opens one before taking cash.'}</p>
       : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Shift</th>{!agentView && <><th>Cash sales</th><th>Refunds</th><th>Commission</th></>}<th>Expected cash</th><th>Count and difference</th>{agentView && <th>Action</th>}</tr></thead><tbody>{shifts.map(shift => <tr key={shift.id}>
         <td data-label="Shift"><strong>{siteName(shift.siteId)}</strong><small>{shift.closedAt ? 'Closed' : 'Open'} · {localDate(shift.openedAt)}{shift.refundOnly ? ' · Refunds only' : ''}</small>
+          {forgottenShift(shift) && <span className="status-pill status-pending">Not closed since {shortDay(shift.openedAt)}</span>}
           {agentView ? <details><summary>Shift details</summary>
             <small>Sales: {cash(shift.salesMinor, shift.currency)} · {shift.saleCount} sales</small><small>Refunds: {cash(shift.refundsMinor, shift.currency)}</small>
             <small>Commission: {cash(shift.commissionMinor, shift.currency)} · Reversed: {cash(shift.commissionReversedMinor, shift.currency)}</small><small>Reference: {shift.id}</small></details>
-            : <><small>Agent: {users.find(user => user.staffId === shift.agentId)?.displayName ?? shift.agentId}</small><small>Reference: {shift.id}</small></>}</td>
+            : <><small>Agent: {users.find(user => user.staffId === shift.agentId)?.displayName ?? shift.agentId}</small><details><summary>Shift details</summary><small>Reference: {shift.id}</small></details></>}</td>
         {!agentView && <><td data-label="Cash sales">{cash(shift.salesMinor, shift.currency)}<small>{shift.saleCount} sales</small></td><td data-label="Refunds">{cash(shift.refundsMinor, shift.currency)}</td><td data-label="Commission">{cash(shift.commissionMinor, shift.currency)}<small>Reversed: {cash(shift.commissionReversedMinor, shift.currency)}</small></td></>}
         <td data-label="Expected cash">{cash(shift.expectedMinor, shift.currency)}</td>
-        <td data-label="Count and difference">{shift.countedMinor === null ? 'Awaiting count' : <>{cash(shift.countedMinor, shift.currency)}<small>Difference: {cash(shift.differenceMinor!, shift.currency)}</small><small>{shift.closeNote}</small></>}</td>
+        <td data-label="Count and difference">{shift.countedMinor === null ? 'Not counted yet' : <>{cash(shift.countedMinor, shift.currency)} {BigInt(shift.differenceMinor ?? '0') === 0n ? <small>Count matches</small> : <span className="status-pill status-pending">{countGap(BigInt(shift.differenceMinor!), shift.currency)}</span>}<small>{shift.closeNote}</small></>}</td>
         {agentView && <td data-label="Action">{shift.closedAt ? 'Closed' : <button className="secondary" disabled={busy || !!draft} onClick={() => { setClosing(shift); setRefund(null); setCounted(''); setNote(''); setConfirmed(false); setMessage(''); requestAnimationFrame(() => formHeading.current?.focus()); }}>Count and close</button>}</td>}
       </tr>)}</tbody></table></div>}
     {nextCursor && <button type="button" className="secondary" disabled={busy} onClick={() => void showPage(activeOnly, nextCursor)}>Load more shifts</button>}

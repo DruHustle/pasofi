@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { allowanceDataLabel, finishMutation, localDate, messageFor, money, mutationIntent, type Product, type Staff } from '../business';
-import { planName } from '../planName';
+import { bundleTerms, finishMutation, localDate, messageFor, money, mutationIntent, type Product, type Staff } from '../business';
+import ActionResult from './ActionResult';
+import { bundleLabel } from './labels';
+import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
 import { CARDS_PER_SHEET, clearVoucherCardPrint, printVoucherCards, type CardBatch, type SheetCard } from './VoucherCardSheet';
 
 type Draft = { bundleId: string; agentId: string | null; quantity: number; reason: string };
+type Form = { bundleId: string; agentId: string; quantity: string; reason: string; voidingId: string; voidReason: string };
 const operation = 'voucher-cards';
 // Only these answers come after the server's replay check and a rollback.
 const rejected = ['invalid_card_batch', 'card_agent_not_eligible', 'bundle_unavailable', 'time_only_unavailable'];
@@ -15,17 +18,22 @@ export default function VoucherCards({ staff, products, agents, verify }: {
   const owner = `staff:${staff.staffId}`, live = useRef(false);
   const published = products.filter(product => product.published);
   const [batches, setBatches] = useState<CardBatch[]>([]), [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [pending, setPending] = useState(false);
-  const [bundleId, setBundleId] = useState(''), [agentId, setAgentId] = useState(''), [quantity, setQuantity] = useState('20'), [reason, setReason] = useState('');
-  const [voidingId, setVoidingId] = useState(''), [voidReason, setVoidReason] = useState('');
+  // `at` is the batch an answer belongs to; the form's own answers have none.
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState({ at: '', text: '' }), [pending, setPending] = useState(false);
+  const say = (text: string, at = '') => setMessage({ at, text });
+  const answer = (at = '') => <ActionResult text={message.at === at ? message.text : ''} />;
+  // Verifying the sign-in leaves this page; the same request comes back filled in.
+  const returned: Partial<Form> | null = useReturnedForm(staff.staffId, (): Form => ({ bundleId, agentId, quantity, reason, voidingId, voidReason }), 'voucher-cards');
+  const [bundleId, setBundleId] = useState(returned?.bundleId ?? ''), [agentId, setAgentId] = useState(returned?.agentId ?? ''), [quantity, setQuantity] = useState(returned?.quantity ?? '20'), [reason, setReason] = useState(returned?.reason ?? '');
+  const [voidingId, setVoidingId] = useState(returned?.voidingId ?? ''), [voidReason, setVoidReason] = useState(returned?.voidReason ?? '');
   const agentName = (id: string | null) => id ? agents.find(agent => agent.staffId === id)?.displayName ?? 'Assigned agent' : 'Any agent';
 
   async function load() {
     setBusy(true);
     try {
       const result = await api<{ batches: CardBatch[] }>('/api/admin/voucher-cards/batches');
-      if (live.current) { setBatches(result.batches); setLoaded(true); }
-    } catch (error) { if (live.current) setMessage(messageFor(error)); }
+      if (live.current) { setBatches(result.batches); setLoaded(true); setMessage(current => current.at === 'list' ? { at: '', text: '' } : current); }
+    } catch (error) { if (live.current) say(messageFor(error), 'list'); }
     finally { if (live.current) setBusy(false); }
   }
   useEffect(() => {
@@ -35,67 +43,71 @@ export default function VoucherCards({ staff, products, agents, verify }: {
       try {
         const draft = JSON.parse(JSON.parse(saved).payload) as Draft;
         setBundleId(draft.bundleId); setAgentId(draft.agentId ?? ''); setQuantity(String(draft.quantity)); setReason(draft.reason); setPending(true);
-        setMessage('A card batch request is awaiting confirmation. Retry it safely before printing another batch; it cannot create two batches.');
       } catch { finishMutation(owner, operation); }
     }
     void load();
     return () => { live.current = false; queueMicrotask(clearVoucherCardPrint); };
   }, [staff.staffId, staff.version]);
 
-  async function print(batch: CardBatch) {
+  async function print(batch: CardBatch, at = batch.id) {
     const sheet = await api<{ batch: CardBatch; cards: SheetCard[] }>(`/api/admin/voucher-cards/batches/${batch.id}/sheet`);
     if (!live.current) return;
     const unsold = sheet.cards.filter(card => card.state === 'printed').length;
-    if (!unsold) { setMessage(`Batch ${batch.label} has no unsold cards left to print.`); return; }
+    if (!unsold) { say(`Batch ${batch.label} has no unsold cards left to print.`, at); return; }
     const printed = printVoucherCards(sheet.batch, sheet.cards, agentName(sheet.batch.agentId));
-    setMessage(printed
+    say(printed
       ? `Printing ${printed} card${printed === 1 ? '' : 's'} from batch ${batch.label} on ${Math.ceil(printed / CARDS_PER_SHEET)} A4 sheet${printed > CARDS_PER_SHEET ? 's' : ''}. Cards stay inactive until an agent scans one and records the cash. Keep sheets out of public view.`
-      : 'Printing is unavailable in this browser. Try again from a computer connected to the printer.');
+      : 'Printing is unavailable in this browser. Try again from a computer connected to the printer.', at);
   }
 
   async function create(event: React.FormEvent) {
     event.preventDefault(); if (busy) return;
     const draft: Draft = { bundleId, agentId: agentId || null, quantity: Number(quantity), reason: reason.trim() };
     if (!pending && (!bundleId || !Number.isInteger(draft.quantity) || draft.quantity < 1 || draft.quantity > 500 || draft.reason.length < 10)) {
-      setMessage('Choose a bundle, between 1 and 500 cards, and a reason of at least 10 characters.'); return;
+      say('Choose a bundle, between 1 and 500 cards, and a reason of at least 10 characters.'); return;
     }
-    setBusy(true); setMessage('');
+    setBusy(true); say('');
+    let firstTry = false, sent = false;
     try {
       await verify();
-      const key = mutationIntent(owner, operation, draft); setPending(true);
+      firstTry = isFirstTry(owner, operation); const key = mutationIntent(owner, operation, draft); sent = true;
       const result = await api<{ batch: CardBatch; replayed: boolean }>('/api/admin/voucher-cards/batches', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(draft) });
       finishMutation(owner, operation);
       if (!live.current) return;
       setPending(false); setReason(''); setBatches(previous => [result.batch, ...previous.filter(item => item.id !== result.batch.id)]);
-      setMessage(`Batch ${result.batch.label} is ready with ${result.batch.quantity} cards. Opening the print dialog…`);
+      say(`Batch ${result.batch.label} is ready with ${result.batch.quantity} cards. Opening the print dialog…`);
       // The batch exists from here on. A retry of this form would create a second one.
-      try { await print(result.batch); }
-      catch { if (live.current) setMessage(`Batch ${result.batch.label} was created, but its cards could not be opened for printing. Choose Print unsold cards next to it. Don’t create another batch.`); }
+      try { await print(result.batch, ''); }
+      catch { if (live.current) say(`Batch ${result.batch.label} was created, but its cards could not be opened for printing. Choose Print unsold cards next to it. Don’t create another batch.`); }
     } catch (error) {
       const rolledBack = error instanceof ApiError && (error.status === 400 || (error.status === 409 && rejected.includes(error.code)));
-      if (rolledBack) { finishMutation(owner, operation); if (live.current) setPending(false); }
-      if (live.current) setMessage(rolledBack ? `${messageFor(error)} No cards were created.` : messageFor(error, 'The batch could not be confirmed. Retry the saved request: it will print the same batch, never a second one.'));
+      const stopped = stoppedBySignInCheck(error, firstTry);
+      if (rolledBack || stopped) finishMutation(owner, operation);
+      if (!live.current) return;
+      if (rolledBack) setPending(false); else if (sent && !stopped) setPending(true);
+      say(stopped ? signInCheckMessage : rolledBack ? `${messageFor(error)} No cards were created.` : !sent && !pending && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then try again.'
+        : messageFor(error, 'No answer yet. Send it again: it prints the same cards, never a second batch.'));
     } finally { if (live.current) setBusy(false); }
   }
 
   async function reprint(batch: CardBatch) {
-    if (busy) return; setBusy(true); setMessage('');
+    if (busy) return; setBusy(true); say('');
     try { await verify(); await print(batch); }
-    catch (error) { if (live.current) setMessage(messageFor(error)); }
+    catch (error) { if (live.current) say(messageFor(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 
   async function cancelUnsold(event: React.FormEvent, batch: CardBatch) {
     event.preventDefault(); if (busy) return;
-    if (voidReason.trim().length < 10) { setMessage('Give a reason of at least 10 characters.'); return; }
-    setBusy(true); setMessage('');
+    if (voidReason.trim().length < 10) { say('Give a reason of at least 10 characters.', batch.id); return; }
+    setBusy(true); say('');
     try {
       await verify();
       const result = await api<{ voided: number; batch: CardBatch }>(`/api/admin/voucher-cards/batches/${batch.id}/void`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: voidReason.trim() }) });
       if (!live.current) return;
       setBatches(previous => previous.map(item => item.id === batch.id ? result.batch : item)); setVoidingId(''); setVoidReason('');
-      setMessage(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards are unaffected; refunds go through Cash and refunds.` : `Batch ${batch.label} had no unsold cards to cancel.`);
-    } catch (error) { if (live.current) setMessage(messageFor(error)); }
+      say(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards are unaffected; refunds go through Cash and refunds.` : `Batch ${batch.label} had no unsold cards to cancel.`, batch.id);
+    } catch (error) { if (live.current) say(messageFor(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 
@@ -103,13 +115,13 @@ export default function VoucherCards({ staff, products, agents, verify }: {
   return <div className="workspace-columns voucher-cards-admin">
     <section className="workspace-card">
       <h3>Print voucher cards</h3>
-      <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one unit of that agent’s stock, so allocate stock as usual.</p>
-      {message && <p className="feedback" role="status">{message}</p>}
+      <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one voucher from that agent’s stock, so give stock as usual.</p>
       <form className="form-grid" onSubmit={create}>
+        {pending && <div className="notice"><p><strong>No answer yet: {quantity} cards of {bundleLabel(products, bundleId)} for {agentId ? agentName(agentId) : 'any agent'}</strong></p><p>Send it again to see the result. It prints the same cards, never a second batch.</p></div>}
         <fieldset disabled={busy || pending}>
           <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}>
             <option value="">Choose a bundle</option>
-            {published.map(product => <option key={product.id} value={product.id}>{planName(product.id)} · {money(product.price_minor, product.currency)} · {allowanceDataLabel(product)}</option>)}
+            {published.map(product => <option key={product.id} value={product.id}>{bundleTerms(product, product.validity_seconds)} · {money(product.price_minor, product.currency)}</option>)}
           </select></label>
           <label>Agent<select value={agentId} onChange={event => setAgentId(event.target.value)}>
             <option value="">Any approved agent</option>
@@ -119,16 +131,18 @@ export default function VoucherCards({ staff, products, agents, verify }: {
             <small>{Number(quantity) > 0 ? `${Math.ceil(Number(quantity) / CARDS_PER_SHEET)} A4 sheet${Number(quantity) > CARDS_PER_SHEET ? 's' : ''}` : 'Ten cards per sheet'}{selected ? ` · face value ${money(selected.price_minor * (Number(quantity) || 0), selected.currency)}` : ''}</small></label>
           <label>Reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={event => setReason(event.target.value)} placeholder="Cards for Kuwadzana weekend sales" /></label>
         </fieldset>
-        <button className="primary" disabled={busy}>{pending ? 'Retry saved batch safely' : 'Create and print cards'}</button>
+        <button className="primary" disabled={busy}>{pending ? 'Send it again' : 'Create and print cards'}</button>
+        {answer()}
       </form>
     </section>
     <section className="workspace-card">
       <div className="workspace-section-head"><h3>Card batches</h3><button className="secondary" disabled={busy} onClick={() => void load()}>Refresh</button></div>
-      {!loaded ? <p role="status">Loading card batches…</p> : batches.length === 0 ? <p>No cards printed yet.</p> : <div className="table-scroll"><table className="stack-table">
+      {message.at === 'list' && <p className="feedback" role="status">{message.text}</p>}
+      {!loaded ? message.at !== 'list' && <p role="status">Loading card batches…</p> : batches.length === 0 ? <p>No cards printed yet.</p> : <div className="table-scroll"><table className="stack-table">
         <thead><tr><th>Batch</th><th>Bundle</th><th>Cards</th><th>Actions</th></tr></thead>
         <tbody>{batches.map(batch => <tr key={batch.id}>
           <td data-label="Batch"><strong>{batch.label}</strong><small>{localDate(batch.createdAt)}</small><small>{agentName(batch.agentId)}</small></td>
-          <td data-label="Bundle">{planName(batch.bundleId)}<small>{money(batch.priceMinor, batch.currency)}{batch.published ? '' : ' · no longer on sale'}</small></td>
+          <td data-label="Bundle"><strong>{bundleTerms(batch, batch.validitySeconds)}</strong><small>{money(batch.priceMinor, batch.currency)}{batch.published ? '' : ' · no longer on sale'}</small></td>
           <td data-label="Cards">{batch.counts.printed} unsold<small>{batch.counts.sold} sold · {batch.counts.void} cancelled</small></td>
           <td data-label="Actions">
             <button className="secondary" disabled={busy || batch.counts.printed === 0} onClick={() => void reprint(batch)}>Print unsold cards</button>
@@ -137,6 +151,7 @@ export default function VoucherCards({ staff, products, agents, verify }: {
               <label>Reason<textarea required minLength={10} maxLength={500} rows={2} value={voidReason} onChange={event => setVoidReason(event.target.value)} placeholder="Sheet lost at the site" /></label>
               <button className="primary" disabled={busy}>Cancel {batch.counts.printed} unsold card{batch.counts.printed === 1 ? '' : 's'}</button>
             </form>}
+            {answer(batch.id)}
           </td>
         </tr>)}</tbody>
       </table></div>}

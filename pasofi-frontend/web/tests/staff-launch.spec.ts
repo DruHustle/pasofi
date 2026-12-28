@@ -137,9 +137,9 @@ test('closing a shift prefills the note only for a matching count and still need
   await openAgentSection(page, 'Cash shifts');
   await expect.poll(() => reads).toBeGreaterThan(before);
   await page.getByRole('button', { name: 'Count and close' }).click();
-  const note = page.getByLabel('Reconciliation note');
+  const note = page.getByRole('textbox', { name: 'Note', exact: true });
   await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('14.00');
-  await expect(page.getByText('USD 1.00 short. Explain it in the note.')).toBeVisible(); await expect(note).toHaveValue('');
+  await expect(page.getByText('Short $1.00. Explain it in the note.')).toBeVisible(); await expect(note).toHaveValue('');
   await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('15.00');
   await expect(note).toHaveValue('Counted cash matches the expected amount.');
   await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('15.50'); await expect(note).toHaveValue('');
@@ -184,7 +184,7 @@ test('a refund starts from its sale and a refused request never blocks the next 
   await expect(page.getByText('No cash sale of yours matches that reference.', { exact: false })).toBeVisible();
   expect(bodies).toEqual([{ saleId, reason: 'Customer returned the unused voucher.' }]);
   expect(await savedOperations(page)).toEqual([]);
-  await expect(reference).toBeEnabled(); await expect(page.getByText('Recover saved refund request')).toHaveCount(0);
+  await expect(reference).toBeEnabled(); await expect(page.getByText('One refund step has no answer yet')).toHaveCount(0);
 });
 
 test('failed cash lists say so instead of claiming there are no records', async ({ page }) => {

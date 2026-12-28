@@ -38,7 +38,8 @@ function checked(value: Checkout): Checkout {
   return value;
 }
 function checkedHandoff(value: Handoff | null | undefined, checkout: Checkout): Handoff | null {
-  if (!value || checkout.status !== 'unclaimed' || Date.parse(checkout.expiresAt) <= Date.now()) return null;
+  // The service says whether a link is still open; this phone's clock may be wrong.
+  if (!value || checkout.status !== 'unclaimed') return null;
   const url = new URL(value.url);
   const knownOrigin = ['https://pasofi.mobile.onesa.eu', 'https://hotspot.pasofi.mobile.onesa.eu'].includes(url.origin);
   const localDemo = checkout.simulation && url.origin === location.origin && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
@@ -47,6 +48,8 @@ function checkedHandoff(value: Handoff | null | undefined, checkout: Checkout): 
   return value;
 }
 
+/** From the service's own two times, so a wrong clock on this phone changes nothing. */
+const linkMinutes = (checkout: Checkout) => Math.max(1, Math.round((Date.parse(checkout.expiresAt) - Date.parse(checkout.createdAt)) / 60_000));
 // The service answers these before a link exists, so the saved request can be let go.
 const refusedLink: Record<string, string> = {
   method_not_qualified: 'This bundle can’t be paid by card here. Sell it for cash or choose another one.',
@@ -176,7 +179,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       checked(result.checkout);
       if (result.checkout.quote.siteId !== payload.siteId || result.checkout.quote.bundleId !== payload.bundleId) throw Error('agent_checkout_terms_mismatch');
       const link = checkedHandoff(result.handoff, result.checkout);
-      if (result.checkout.status === 'unclaimed' && Date.parse(result.checkout.expiresAt) > Date.now() && !link) throw Error('missing_agent_checkout_link');
+      if (result.checkout.status === 'unclaimed' && !link) throw Error('missing_agent_checkout_link');
       if (!active(expected)) return;
       finishMutation(owner, 'agent-checkout'); savedDraft.current = null; setPending(false); selected.current = result.checkout.id; rememberShown(result.checkout.id);
       accept(result, expected);
@@ -224,7 +227,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     {current && <><div ref={panel} className="summary-tile" aria-label="Selected card or wallet sale">
       <small>{bundleTerms(current.quote, current.quote.validitySeconds)} · {current.quote.siteName}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
       <span role="status">{statusLabels[current.status]}</span>{current.simulation && <p className="notice">Test payment · no real money is collected.</p>}
-      {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy payment link</button><small>The customer opens it on their own phone · valid until {localDate(current.expiresAt)}</small></>}
+      {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy payment link</button><small>The customer opens it on their own phone. It works for {linkMinutes(current)} minutes after it was made.</small></>}
       {current.stockState === 'reserved' && <p>One bundle is held while this payment is checked. Ask the customer to resume their saved checkout instead of paying again.</p>}
       {current.status === 'paid' && <p>The customer’s bundle and receipt are available in their own account.</p>}
       <span>Commission: {money(current.commission.amountMinor, current.commission.currency)} · {commissionLabels[current.commission.state]}</span>

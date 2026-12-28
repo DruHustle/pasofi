@@ -42,7 +42,7 @@ export default function HotspotConnections() {
     {error && <p role="alert" className="notice">{error}</p>}
     {snapshot && (snapshot.connections.length ? <ul className="inventory-list" aria-label="Open hotspot connections">
       {snapshot.connections.map(connection => <li key={connection.id}><div>
-        <strong>{connection.siteName ?? 'Unregistered sales location'}</strong>
+        <strong>{connection.siteName ?? 'Unregistered site'}</strong>
         <span>{connection.recent ? 'Recent accounting' : 'No recent accounting'}</span>
         <small>Connected {localDate(connection.startedAt)} · Last report {localDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
         <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>

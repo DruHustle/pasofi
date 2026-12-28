@@ -89,7 +89,7 @@ const printErrors: Record<string, string> = {
   print_response_unverified: 'The print response could not be verified. Check print history. The voucher and original sale are still available.',
   print_job_result_unavailable: 'Check the printer and print history. The browser could not save the print outcome.',
   print_job_not_found: 'This print request is unavailable. Refresh print history and check the receipt.',
-  printer_not_available: 'Connect this printer in Printer settings before using it.',
+  printer_not_available: 'This printer is switched off. Choose Connect under Printer first.',
   printer_not_found: 'This printer is unavailable at the selected site.',
   print_job_not_active: 'This print attempt has ended. Check print history for its outcome.',
   print_voucher_unavailable: 'This voucher is no longer available for printing. Check its state on the private receipt.',

@@ -6,9 +6,10 @@ import {
   addPrinter, canPrintWithPasoFi, editPrinter, enrollPrinter, listPrinters, nativeReceiptLink, openSystemPrint, printJobFeedback, printMessage, queuePrint, removePrinter,
 } from './receipt-printing';
 
-type SettingsDraft = PrinterPreferences & { transport: PrinterTransport; address: string };
+// Until somebody chooses, a printer becomes the default only when it is the site's first one.
+type SettingsDraft = Omit<PrinterPreferences, 'isDefault'> & { isDefault: boolean | null; transport: PrinterTransport; address: string };
 const initialSettings: SettingsDraft = {
-  name: '', transport: 'system', address: '', paperWidth: 58, copies: 1, autoPrint: false, isDefault: false, enabled: false,
+  name: '', transport: 'system', address: '', paperWidth: 58, copies: 1, autoPrint: false, isDefault: null, enabled: true,
 };
 const deviceLabels: Record<string, string> = {
   ready: 'Ready', paper_out: 'Out of paper', cover_open: 'Cover open', offline: 'Unavailable',
@@ -33,7 +34,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
   const [editing, setEditing] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [appLink, setAppLink] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true), [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [confirmation, setConfirmation] = useState<{ printer: Printer; kind: 'remove' | 'credential' } | null>(null);
@@ -50,9 +51,9 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
     const request = new AbortController();
     setLoading(true);
     listPrinters(siteId, request.signal).then(result => {
-      if (!request.signal.aborted) setPrinters(result);
+      if (!request.signal.aborted) { setPrinters(result); setListed(true); }
     }).catch(error => {
-      if (!request.signal.aborted) { setPrinters([]); setFeedback(printMessage(error)); }
+      if (!request.signal.aborted) { setPrinters([]); setListed(false); setFeedback(printMessage(error)); }
     }).finally(() => {
       if (!request.signal.aborted) setLoading(false);
     });
@@ -63,6 +64,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
     setDraft(current => ({ ...current, [key]: value }));
   }
 
+  const isDefault = draft.enabled && (draft.isDefault ?? (listed && !printers.length));
   function reset() { setDraft(initialSettings); setEditing(null); }
 
   async function perform(action: (current: () => boolean) => Promise<string>) {
@@ -89,8 +91,9 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
 
   function save(event: React.FormEvent) {
     event.preventDefault();
-    const { transport, address, ...preferences } = draft;
-    preferences.name = preferences.name.trim();
+    const { transport, address, ...settings } = draft, preferences: PrinterPreferences = { ...settings, isDefault, name: settings.name.trim() };
+    // An add without an answer is listed on the next read. Its repeat must still say the same.
+    update('isDefault', isDefault);
     void perform(async current => {
       if (editing) await editPrinter(editing, preferences);
       else await addPrinter(owner, { ...preferences, siteId, transport, ...(transport === 'epson_epos' ? { address: address.trim() } : {}) });
@@ -150,7 +153,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
       {feedback && <p className="feedback" role="status">{feedback}</p>}
       {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
-      {!loading && !printers.length && <p>No printers set up for this site yet.</p>}
+      {!loading && listed && !printers.length && <p>No printers set up for this site yet.</p>}
       {!!printers.length && <ul className="inventory-list printer-list">
         {printers.map(printer => <li key={printer.id}>
           <div>
@@ -207,7 +210,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
           </select></label>
           <label>Copies<input type="number" required min={1} max={5} value={draft.copies || ''} onChange={event => update('copies', Number(event.target.value))} /></label>
           <label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={event => update('enabled', event.target.checked)} />Use this printer at this site</label>
-          <label className="check-label"><input type="checkbox" checked={draft.isDefault && draft.enabled} disabled={!draft.enabled} onChange={event => update('isDefault', event.target.checked)} />Default printer</label>
+          <label className="check-label"><input type="checkbox" checked={isDefault} disabled={!draft.enabled} onChange={event => update('isDefault', event.target.checked)} />Default printer</label>
           <label className="check-label"><input type="checkbox" checked={draft.autoPrint} onChange={event => update('autoPrint', event.target.checked)} />Offer automatic queuing for a paid walk-in receipt when the agent opts in during the sale</label>
           {draft.autoPrint && draft.transport === 'system' && <small>Open the system print dialog from the receipt after the sale.</small>}
         </fieldset>

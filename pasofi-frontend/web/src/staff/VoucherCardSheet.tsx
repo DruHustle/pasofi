@@ -2,9 +2,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { CamelAllowanceTerms } from '../allowance-contract';
-import { allowanceDataLabel, bundleDuration, localDate, money } from '../business';
+import { bundleTerms, localDate, money } from '../business';
 import Icon from '../Icon';
-import { planName } from '../planName';
 import { formatVoucherCode, printedVoucherUrl } from '../printed-voucher';
 import { systemPrintBusy } from './ThermalReceipt';
 import './voucher-cards.css';
@@ -25,9 +24,8 @@ function VoucherCard({ batch, card }: { batch: CardBatch; card: SheetCard & { co
     </header>
     <div className="voucher-card-body">
       <div className="voucher-card-terms">
-        <strong className="voucher-card-plan">{planName(batch.bundleId)}</strong>
+        <strong className="voucher-card-plan">{bundleTerms(batch, batch.validitySeconds)}</strong>
         <span className="voucher-card-price">{money(batch.priceMinor, batch.currency)}</span>
-        <span>{allowanceDataLabel(batch)} · {bundleDuration(batch.validitySeconds)}</span>
         <span className="voucher-card-code-label">Voucher code</span>
         <span className="voucher-card-code">{formatVoucherCode(card.code)}</span>
       </div>
@@ -45,7 +43,7 @@ function Sheets({ batch, cards, agentName }: { batch: CardBatch; cards: (SheetCa
   const sheets: (typeof cards)[] = [];
   for (let index = 0; index < cards.length; index += CARDS_PER_SHEET) sheets.push(cards.slice(index, index + CARDS_PER_SHEET));
   return <>{sheets.map((sheet, index) => <section className="voucher-sheet" key={index}>
-    <p className="voucher-sheet-head">PasoFi voucher cards · Batch {batch.label} · {planName(batch.bundleId)} · {agentName} · Printed {localDate(new Date().toISOString())} · Sheet {index + 1} of {sheets.length}</p>
+    <p className="voucher-sheet-head">PasoFi voucher cards · Batch {batch.label} · {bundleTerms(batch, batch.validitySeconds)} · {agentName} · Printed {localDate(new Date().toISOString())} · Sheet {index + 1} of {sheets.length}</p>
     <div className="voucher-sheet-grid">{sheet.map(card => <VoucherCard key={card.number} batch={batch} card={card} />)}</div>
   </section>)}</>;
 }

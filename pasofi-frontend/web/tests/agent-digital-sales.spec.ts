@@ -71,6 +71,19 @@ async function create(page: Page) {
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveValue(handoff.url);
 }
 
+for (const minutes of [20, -20]) test(`a phone clock that is ${Math.abs(minutes)} minutes ${minutes > 0 ? 'fast' : 'slow'} neither hides nor extends a payment link`, async ({ page }) => {
+  await page.clock.setSystemTime(new Date(Date.now() + minutes * 60_000));
+  const { state } = await fixture(page);
+  await create(page);
+  await expect(page.getByText('Payment link ready.', { exact: false })).toBeVisible();
+  await expect(page.getByText('The customer opens it on their own phone. It works for 10 minutes after it was made.', { exact: true })).toBeVisible();
+  // Only the service ends it.
+  state.checkout.status = 'expired';
+  await page.getByRole('button', { name: 'Check this payment' }).click();
+  await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveCount(0);
+  await expect(selected(page).getByText('Unused link expired', { exact: true })).toBeVisible();
+});
+
 test('multi-site agents choose the location for shifts, cash sales and payment links', async ({ page }) => {
   const goromonzi = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', name: 'Goromonzi', cashSalesApproved: true };
   const { calls } = await fixture(page, [{ ...defaultSite, name: 'Kuwadzana' }, goromonzi], true);
