@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import type { Capabilities, Product } from '../src/business';
 import { usageSnapshot, usageCustomerId as customerId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const disabledCapabilities: Capabilities = {
   demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false,
@@ -337,6 +338,6 @@ test('customers can redeem an issued voucher while new sales are paused', async 
   await expect(availability.getByRole('button', { name: 'Refresh availability' })).toBeEnabled();
   await availability.getByRole('button', { name: 'Redeem voucher' }).click();
   await expect(page).toHaveURL(/#voucher$/);
-  await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible();
+  await expect(await voucherField(page)).toBeVisible();
   expect(state.mutations).toEqual([]);
 });

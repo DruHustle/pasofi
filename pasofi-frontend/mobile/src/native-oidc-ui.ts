@@ -6,8 +6,9 @@ import { storageFault } from './business';
 import { clearSessionSecrets, currentSession, announceSessionChange, noteAccount } from './session';
 import { guestHoldsPurchases } from './guest-purchases';
 import { leaveGuestKey } from './purchase-notes';
-import { emailUnconfirmed, finishNativeSignIn, isNativeCallback, pendingNativeDestination, staffSignInRequired, staffSignInUrl, type NativeRegistration } from './native-oidc';
+import { emailUnconfirmed, finishNativeSignIn, isNativeCallback, knownRegistration, pendingNativeDestination, staffSignInRequired, type NativeRegistration } from './native-oidc';
 import type { CustomerTab } from './CustomerAccess';
+import { openStaffWorkspace } from './staff-here';
 
 const appleReturn = new EventTarget();
 export async function leaveGuestPurchases() {
@@ -52,7 +53,7 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
     onWorking(true);
     const waiting = !!pendingNativeDestination(sessionStorage);
     try {
-      const { native } = await api<{ native?: NativeRegistration }>('/api/onesa/availability');
+      const native = knownRegistration(platform) ?? (await api<{ native?: NativeRegistration }>('/api/onesa/availability')).native;
       if (!active || !native) throw Error();
       const destination = await finishNativeSignIn(
         native,
@@ -95,8 +96,7 @@ export async function watchNativeReturn(onSuccess: (destination: CustomerTab) =>
       if (active && staffSignInRequired(error)) {
         // Nothing was signed in. Open PasoFi Staff on the web instead.
         if (platform === 'android') await Browser.close().catch(() => {});
-        const url = staffSignInUrl(mobileApiOrigin);
-        if (url) await Browser.open({ url }).catch(() => {});
+        await openStaffWorkspace().catch(() => {});
         onFailure('staff');
       } else if (active && emailUnconfirmed(error)) {
         // The account exists now, so the account button opens sign-in next time.

@@ -80,6 +80,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Scanning a voucher. Requested only when someone taps Scan voucher; the code can always be typed. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- NETUM receipt printing over Bluetooth serial. Requested only when the agent scans for a printer. -->
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />

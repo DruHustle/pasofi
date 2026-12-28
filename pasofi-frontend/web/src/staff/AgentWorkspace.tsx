@@ -18,6 +18,7 @@ import PrinterCenter from './PrinterCenter';
 import ReceiptPrintControls from './ReceiptPrintControls';
 import VoucherShare from './VoucherShare';
 import CardScanner, { type ScannedKind } from './CardScanner';
+import SuccessMark from '../SuccessMark';
 import CodeEntry, { type VoucherCard, lookUpCard } from './CodeEntry';
 import PurchaseField, { checkNumber, searchSales } from './PurchaseField';
 import { formatVoucherCode, normalizePrintedVoucher, printedVoucherUrl, voucherCharacters } from '../printed-voucher';
@@ -67,6 +68,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
   const [delivery, setDelivery] = useState<SalePayload['delivery']>(() => capabilities?.paperCashReceipts ? 'paper' : 'receipt'), [pairingCode, setPairingCode] = useState(''), [phone, setPhone] = useState('');
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [loaded, setLoaded] = useState(false), [message, setMessage] = useState('');
+  // The sale that has just gone through, so that its message gets the tick.
+  const [saleDone, setSaleDone] = useState('');
   // What went wrong with a scanned or typed code, shown where it was scanned or typed. A card this agent sold already leads to its sale.
   const [codeAnswer, setCodeAnswer] = useState<{ text: string; saleId?: string }>({ text: '' }), codeMessage = codeAnswer.text;
   const setCodeMessage = (text: string, saleId?: string) => setCodeAnswer({ text, saleId });
@@ -306,7 +309,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       rememberSellingSite(staff.staffId, payload.siteId);
       savedPayload.current = null; setPending(false); startAgain(); setSales(previous => [result.sale, ...previous.filter(item => item.id !== result.sale.id)]);
       setSalesVersion(value => value + 1); sold.current = result.sale.delivery !== 'paper';
-      setMessage(`${result.sale.simulation ? 'Demo sale' : 'Sale'} confirmed: ${money(result.sale.priceMinor, result.sale.currency)}. ${result.replayed ? 'This is the sale you were checking. It was counted once.' : result.sale.delivery === 'card' ? `Card ${result.card?.serial ?? ''} is active. Hand it to the customer. They scan it or enter its code under Redeem voucher.` : result.sale.delivery === 'paper' ? 'Give the customer the voucher below.' : smsDelivery(result.sale.delivery) ? 'The voucher is issued. An SMS request does not mean the SMS has arrived.' : 'It appears on the customer’s phone by itself while their page is open.'}`);
+      const done = `${result.sale.simulation ? 'Demo sale' : 'Sale'} confirmed: ${money(result.sale.priceMinor, result.sale.currency)}. ${result.replayed ? 'This is the sale you were checking. It was counted once.' : result.sale.delivery === 'card' ? `Card ${result.card?.serial ?? ''} is active. Hand it to the customer. They scan it or enter its code under Redeem voucher.` : result.sale.delivery === 'paper' ? 'Give the customer the voucher below.' : smsDelivery(result.sale.delivery) ? 'The voucher is issued. An SMS request does not mean the SMS has arrived.' : 'It appears on the customer’s phone by itself while their page is open.'}`;
+      setMessage(done); if (!result.replayed) setSaleDone(done);
       if (result.sale.delivery === 'paper') {
         const request = ++receiptRequest.current;
         void loadReceipt(result.sale, request).catch(() => {
@@ -524,7 +528,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {message && !sellMessage && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading sites…</p>}
     {loaded && tab === 'sell' && <><section className="workspace-card sale-card">{capabilities?.demo && <h3>Try a demo sale</h3>}
       {!capabilities?.staffSales && <p className="notice">{capabilities ? 'Voucher sales are paused.' : 'Checking whether sales are open…'}</p>}
-      {message && (!chosen || noStock) && <p ref={saleResult} className="feedback" role="status">{message}</p>}
+      {message && (!chosen || noStock) && <p ref={saleResult} key={message === saleDone ? message : 'message'} className={message === saleDone ? 'feedback feedback-success' : 'feedback'} role="status">{message === saleDone && <SuccessMark />}{message}</p>}
       {/* 1. What is being sold: a card, a customer's code or a bundle picked here. */}
       {!!capabilities?.staffSales && !pending && !cashPaused && !checkedCode && !codeWaiting && <>
         <CodeEntry scanLabel={capabilities.voucherCards ? 'Scan voucher or customer’s code' : 'Scan customer’s code'} label={capabilities.voucherCards ? 'Or type the code from the voucher or the customer’s phone' : 'Or type the customer’s code'}

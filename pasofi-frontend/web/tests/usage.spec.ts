@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { accountActivity } from './customer-contract-fixture';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const nasId = '11111111-1111-4111-8111-111111111111';
@@ -555,7 +556,7 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who red
     return false;
   });
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();

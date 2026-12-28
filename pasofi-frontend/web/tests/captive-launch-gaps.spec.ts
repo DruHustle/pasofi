@@ -6,6 +6,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { build, preview, type PreviewServer } from 'vite';
 import { purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 // The real captive build, served from an isolated loopback preview. Every API,
 // map tile and Stripe reply is synthetic; no test reaches an outside host.
@@ -107,7 +108,7 @@ for (const [screen, title] of [['account', 'Your account'], ['history', 'History
   await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await expect(await voucherField(page)).toBeVisible();
 });
 
 test('the voucher screen drops its account prompt when hotspot sign-in is unavailable', async ({ page }) => {
@@ -115,7 +116,7 @@ test('the voucher screen drops its account prompt when hotspot sign-in is unavai
   const answered = availabilityAnswered(page);
   await page.goto(origin + '/connect#voucher');
   await answered;
-  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await expect(await voucherField(page)).toBeVisible();
   await expectNoSignInBox(page);
   await expect(page.getByText('Want it on all your devices? Use an account before you redeem.', { exact: true })).toBeHidden();
 });
@@ -191,7 +192,7 @@ test('Back from paying at the hotspot returns to the bundles, and from a voucher
   }
   await page.goto(origin + '/connect');
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await expect(await voucherField(page)).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
 });

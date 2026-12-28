@@ -89,7 +89,9 @@ export function reconnectLink(origin: string, nas: string | null, via: string | 
  * The iPhone's own Wi-Fi sign-in window (Captive Network Assistant). Its user
  * agent is Apple WebKit without the Safari token. Never used for authorization.
  */
-export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true) {
-  if (standalone || !/\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || !/AppleWebKit\//.test(userAgent)) return false;
+export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true, touchPoints = navigator.maxTouchPoints) {
+  // An iPad calls itself a Mac; only its touch screen tells them apart.
+  const apple = /\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent) && touchPoints > 1;
+  if (standalone || !apple || !/AppleWebKit\//.test(userAgent)) return false;
   return !/\bSafari\//.test(userAgent) && !/\b(?:CriOS|FxiOS|EdgiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo)\//.test(userAgent);
 }

@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { flowKey, verifiedCallback } from '../src/native-oidc';
 import { usageEntitlementId, usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const apiOrigin = 'https://api.pamofi.test';
 const staffOrigin = 'https://pasofi.mobile.onesa.eu';
@@ -165,34 +166,32 @@ test.describe('agent receipts access', () => {
   const workspace = `${staffOrigin}/admin`;
 
   for (const platform of ['ios', 'android'] as const) test(`${platform} Help opens the staff workspace without customer session data`, async ({ page, staffBaseURL }) => {
+    const opened: string[] = [];
     const calls = await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities)
       : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false })
       : reply({ products: [] }), {
-      platform, availability: { origin: staffOrigin },
-    });
-    await page.route(`${staffOrigin}/**`, async route => {
-      expect(route.request().url()).toBe(workspace);
-      expect(route.request().method()).toBe('GET');
-      expect(route.request().headers().authorization).toBeUndefined();
-      expect(route.request().headers().referer).toBeUndefined();
-      expect(route.request().postData()).toBeNull();
-      await route.fulfill({ contentType: 'text/html', body: '<h1>Staff sign-in</h1>' });
+      platform, availability: { origin: staffOrigin }, openDirections: async url => { opened.push(url); },
     });
     await page.goto(staffBaseURL);
     await afterLaunchReads(calls, callPath);
     await page.getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => calls.some(call => callPath(call) === '/api/help/chat/availability')).toBe(true);
-    await page.getByRole('link', { name: /Agent sales and receipts/ }).click();
-    await expect(page).toHaveURL(workspace);
-    await expect(page.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible();
+    const link = page.getByRole('button', { name: /Agent sales and receipts/ });
+    await link.click();
+    // The app's own browser page opens, so the staff sign-in is the one Account leads back to.
+    await expect.poll(() => opened).toEqual([workspace]);
+    await expect(link).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('pasofi.staffHere'))).toBe('1');
     // Help now checks the public AI availability before the staff handoff.
     // Permit only that bodyless GET and cancellation of an outstanding bridge
     // request. No customer session reads, authentication or mutations are allowed.
     expect(calls.filter(call => call.method === 'request').length).toBeGreaterThan(0);
     for (const call of calls) {
-      expect(call.options.requestId).toEqual(expect.stringMatching(uuid));
+      if (call.method !== 'openDirections') expect(call.options.requestId).toEqual(expect.stringMatching(uuid));
       if (call.method === 'cancel') {
         expect(call.options).toEqual({ requestId: call.options.requestId });
+      } else if (call.method === 'openDirections') {
+        expect(call.options).toEqual({ url: workspace });
       } else {
         expect(call).toEqual({ method: 'request', options: {
           requestId: call.options.requestId, method: 'GET',
@@ -207,7 +206,7 @@ test('agent receipts access does not send an alternate native build to productio
   await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ products: [] }));
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Help', exact: true }).click();
-  await expect(page.getByRole('link', { name: /Agent sales and receipts/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Agent sales and receipts/ })).toHaveCount(0);
 });
 
 test('failed Android launch inspection removes its partially initialized return listener', async ({ page, configuredBaseURL }) => {
@@ -2972,7 +2971,7 @@ test('"Sign in anyway" does not cover something bought while the sign-in page wa
 async function startRedeeming(page: Page, navigation: Locator) {
   await navigation.getByRole('button', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await page.getByLabel('Voucher code').fill('ABCDEFGH23456789');
+  await (await voucherField(page)).fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: /^Redeem/ }).last().click();
 }
 async function redeemVoucher(page: Page, navigation: Locator) {
@@ -3026,8 +3025,8 @@ test('a firm press on a button never selects its label, while codes and fields s
   expect(await selectable(app.entry.getByText('If you bought something in this app, sign up to keep it.', { exact: true }))).not.toBe('none');
   await app.navigation.getByRole('button', { name: 'Home', exact: true }).click();
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).first().click();
-  await expect(page.getByRole('textbox').first()).toBeVisible();
-  expect(await selectable(page.getByRole('textbox').first())).not.toBe('none');
+  expect(await selectable(page.getByRole('button', { name: 'Scan voucher', exact: true }))).toBe('none');
+  expect(await selectable(await voucherField(page))).not.toBe('none');
 });
 
 test('a cancelled sign-up says so, and the bundle is still there', async ({ page, configuredBaseURL }) => {

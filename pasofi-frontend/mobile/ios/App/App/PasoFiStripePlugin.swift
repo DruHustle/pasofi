@@ -140,5 +140,6 @@ final class PasoFiBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PasoFiCustomerApiPlugin())
         bridge?.registerPluginInstance(PasoFiStripePlugin())
         bridge?.registerPluginInstance(PasoFiRouterLoginPlugin())
+        bridge?.registerPluginInstance(PasoFiHotspotPlugin())
     }
 }

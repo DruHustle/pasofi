@@ -170,7 +170,7 @@ test('a card that cannot be read is never replaced by its neighbour on the sheet
   await page.goto('/admin');
   await scanButton(page).click();
   // Long enough for every part of the picture to be tried many times.
-  await expect(page.getByRole('dialog')).toContainText('Hold the phone still, about 20 cm from the code.', { timeout: 15_000 });
+  await expect(page.getByRole('dialog')).toContainText('Hold still, about 20 cm from the code.', { timeout: 15_000 });
   expect(lookups).toEqual([]);
 });
 

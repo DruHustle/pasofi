@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot, usageCustomerId as customerId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 // A customer who taps Buy goes straight to buying: no account notices first, and
 // no refusal while the page is still asking what it can offer. All replies are synthetic.
@@ -92,7 +93,7 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   });
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await expect(page.getByText('The bundle is saved on this device and starts when you first connect.', { exact: false })).toBeVisible();
   const reminder = page.locator('.customer-recovery-reminder'), asked = () => calls.filter(call => call === 'GET /api/onesa/availability').length;
   await expect(reminder).toHaveCount(0);
@@ -131,7 +132,7 @@ for (const known of [false, true]) test(`on the website the reminder is about th
   await shop(page, { guest: true, account: 'sign-up' });
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const reminder = page.locator('.customer-recovery-reminder');
   await expect(reminder.getByText(known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.'
@@ -153,7 +154,7 @@ for (const known of [false, true]) test(`on the website the reminder is about th
 test('after redeeming, connecting comes first and the reminder is right under it', async ({ page }) => {
   await shop(page, { guest: true, account: 'sign-up', connects: true });
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(/#wifi$/);
   const reminder = page.locator('.customer-recovery-reminder');

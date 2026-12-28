@@ -4,6 +4,7 @@ import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
+import { roleNames, useStaffHere } from './staff-here';
 import { accountEntryAvailability, currentCustomerScreen, screenChanged, startProductSignIn } from './registration';
 import { signInProblem } from './signin-reachability';
 import { usePageRestored } from './page-restored';
@@ -16,11 +17,13 @@ type Props = {
   current: boolean;
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
+  staffWorkspace: (button: HTMLButtonElement) => void;
   signedOut: () => void;
 };
 type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) => void; tone?: 'primary' | 'danger'; disabled?: boolean };
 
-export default function AccountMenu({ session, onSession, current, open, help, signedOut }: Props) {
+export default function AccountMenu({ session, onSession, current, open, help, staffWorkspace, signedOut }: Props) {
+  const staffHere = useStaffHere();
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'enter' | 'sign-out'>(''), [error, setError] = useState('');
@@ -140,8 +143,14 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     finally { setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
+  // Signed-in staff are not offered a customer's sign-up. Signing out stays in the
+  // workspace, which first warns about a sale or stock request still without an answer.
+  const staff = session !== 'member' && staffHere?.state === 'signed-in' ? staffHere : null;
   // Purchases are under History and vouchers on Home, so this menu does not repeat them.
-  const groups: Item[][] = session === 'member' ? [
+  const groups: Item[][] = staff ? [
+    [{ label: 'Staff workspace', icon: 'user', run: go(staffWorkspace), tone: 'primary' }],
+    [{ label: 'Help', icon: 'help', run: go(help) }],
+  ] : session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
       { label: 'Account', icon: 'user', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
@@ -152,19 +161,19 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
   // Signed-out visitors see the way in straight away, with no status line above it.
-  const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
-  const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Sign up to keep what you buy' : '';
+  const status = staff ? 'Signed in' : checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
+  const detail = staff ? `${staff.name}${staff.role ? ` · ${roleNames[staff.role]}` : ''}` : checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Sign up to keep what you buy' : '';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>
-      <Icon name="user"/>{session === 'member' && <span className="pf-avatar-status" aria-hidden="true"/>}
+      <Icon name="user"/>{(session === 'member' || staff) && <span className="pf-avatar-status" aria-hidden="true"/>}
     </button>
     {expanded && <div className="pf-account-menu" id={menuId} ref={menu} role="menu" aria-label="Your account" aria-busy={checking || !!busy}>
       {status && <div className="pf-account-menu-head" role="group" aria-label="Account status">
         <span className="pf-account-menu-avatar" aria-hidden="true"><Icon name="user"/></span>
         <span><strong role="status">{status}</strong>{detail && <small>{detail}</small>}</span>
       </div>}
-      {!checking && groups.map((group, index) => <div key={index} className="pf-account-menu-group" role="group">
+      {(staff || !checking) && groups.map((group, index) => <div key={index} className="pf-account-menu-group" role="group">
         {group.map(item => <button key={item.label} type="button" role="menuitem" className={item.tone ? `is-${item.tone}` : undefined} disabled={item.disabled} onClick={event => item.run(event.currentTarget)}>
           <Icon name={item.icon}/><span>{item.label}</span>
         </button>)}

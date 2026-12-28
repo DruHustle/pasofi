@@ -1,0 +1,18 @@
+/* Only transform, opacity and one short stroke move, so an old phone draws this smoothly. */
+.feedback.feedback-success {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 22px 18px; text-align: center; font-size: 15px; font-weight: 600; line-height: 1.55;
+  animation: success-note-in .32s ease-out both;
+}
+.success-mark { position: relative; display: block; flex: none; width: 64px; height: 64px; animation: success-pop .46s cubic-bezier(.2, 1.5, .45, 1) both; }
+.success-mark svg { position: relative; display: block; width: 100%; height: 100%; }
+.success-mark circle { fill: #0b8a5f; }
+.success-mark path { fill: none; stroke: #fff; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; animation: success-tick .34s .26s ease-out both; }
+.success-mark::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #0b8a5f; opacity: 0; animation: success-ring .9s .2s ease-out; }
+@keyframes success-note-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes success-pop { from { opacity: 0; transform: scale(.3); } to { opacity: 1; transform: none; } }
+@keyframes success-tick { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes success-ring { from { opacity: .4; transform: scale(1); } to { opacity: 0; transform: scale(1.9); } }
+@media (prefers-reduced-motion: reduce) {
+  .feedback.feedback-success, .success-mark, .success-mark path, .success-mark::before { animation: none; }
+}

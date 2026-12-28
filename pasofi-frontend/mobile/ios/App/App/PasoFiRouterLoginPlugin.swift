@@ -36,6 +36,34 @@ public final class PasoFiRouterLoginPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+/// Says whether this phone is on PasoFi Wi-Fi. It asks for a name only, so it
+/// needs no permission and sends nothing to the router.
+@objc(PasoFiHotspotPlugin)
+public final class PasoFiHotspotPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PasoFiHotspotPlugin"
+    public let jsName = "PasoFiHotspot"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "nearby", returnType: CAPPluginReturnPromise),
+    ]
+
+    @objc public func nearby(_ call: CAPPluginCall) {
+        // A name lookup can wait for the network, so it never holds up the app.
+        DispatchQueue.global(qos: .userInitiated).async {
+            call.resolve(["nearby": Self.answer(for: "login.pasofi.mobile.onesa.eu").map(CustomerApiPolicy.answeredByRouter) ?? false])
+        }
+    }
+
+    private static func answer(for host: String) -> UInt32? {
+        var wanted = addrinfo(), found: UnsafeMutablePointer<addrinfo>?
+        wanted.ai_family = AF_INET
+        wanted.ai_socktype = SOCK_STREAM
+        guard getaddrinfo(host, nil, &wanted, &found) == 0, let first = found else { return nil }
+        defer { freeaddrinfo(first) }
+        guard first.pointee.ai_family == AF_INET, let address = first.pointee.ai_addr else { return nil }
+        return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+    }
+}
+
 private final class RouterLoginViewController: UIViewController, WKNavigationDelegate, UIAdaptivePresentationControllerDelegate {
     private var request: URLRequest?
     private let signIn: URL?

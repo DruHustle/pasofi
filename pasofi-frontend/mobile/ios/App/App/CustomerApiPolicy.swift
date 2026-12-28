@@ -82,6 +82,11 @@ enum CustomerApiPolicy {
     }
 
     /// The sign-in sheet shows this router's own pages and nothing else.
+    /// Only a PasoFi router answers its sign-in name with a private address; everywhere else it is a public one.
+    static func answeredByRouter(_ address: UInt32) -> Bool {
+        address >> 24 == 10 || address >> 20 == 0xac1 || address >> 16 == 0xc0a8
+    }
+
     static func isRouterPage(_ url: URL, of signIn: URL) -> Bool {
         url.scheme == "https" && url.host == signIn.host && url.port == nil && url.user == nil && url.password == nil
     }

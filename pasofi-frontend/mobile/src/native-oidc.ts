@@ -1,6 +1,6 @@
 // The native application is a public client. Retain only a short-lived PKCE
 // transaction and destination in this tab. Never persist a provider token.
-import * as oidc from 'openid-client';
+import type * as Oidc from 'openid-client';
 import type { CustomerTab } from './CustomerAccess';
 
 export const callback = 'com.onesa.pasofi.identity://login/callback';
@@ -38,7 +38,16 @@ export function isCustomerDestination(value:unknown): value is CustomerTab {
   return typeof value==='string' && destinations.has(value as CustomerTab);
 }
 
-async function publicClient(registration: NativeRegistration, platform: Platform, transport?: oidc.CustomFetch) {
+// Only a sign-in needs the library. The sign-in screen fetches it ahead, so that a tap never waits for it.
+export const signInLibrary = () => import('openid-client');
+// What the start of a sign-in learned serves its end as well, while the app stays open: two waits less on a slow phone.
+let known: { registration: NativeRegistration; client?: Oidc.Configuration; platform: Platform; at: number } | null = null;
+export function knownRegistration(platform: Platform): NativeRegistration | null {
+  return known && known.platform === platform && Date.now() - known.at < signInLifetimeMs && Date.now() >= known.at ? known.registration : null;
+}
+async function publicClient(registration: NativeRegistration, platform: Platform, transport?: Oidc.CustomFetch) {
+  const oidc = await signInLibrary();
+  if (!transport && known?.client && knownRegistration(platform) && JSON.stringify(known.registration) === JSON.stringify(registration)) return known.client;
   const id = registration[platform],
     issuer = new URL(registration.issuer);
   if (
@@ -70,7 +79,12 @@ async function publicClient(registration: NativeRegistration, platform: Platform
     })
   )
     throw Error('Unexpected identity endpoint');
+  if (!transport) known = { registration, client, platform, at: Date.now() };
   return client;
+}
+/** Learns ahead what a tap on Sign in needs. A failure shows only when somebody taps. */
+export async function prepareNativeSignIn(registration: NativeRegistration, platform: Platform) {
+  try { await publicClient(registration, platform); } catch { /* The tap asks again. */ }
 }
 export async function startNativeSignIn(
   registration: NativeRegistration,
@@ -84,10 +98,10 @@ export async function startNativeSignIn(
   // uses the same return while this install is not verified for the site. The
   // verified HTTPS return stays for routes that leave the app (system browser,
   // verified Android App Links).
-  options: { transport?: oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean; guest?: string } = {},
+  options: { transport?: Oidc.CustomFetch; reauthenticate?: boolean; appSession?: boolean; signUp?: boolean; guest?: string } = {},
 ) {
   if (!destinations.has(destination)) throw Error('Invalid customer destination');
-  const client = await publicClient(registration, platform, options.transport);
+  const oidc = await signInLibrary(), client = await publicClient(registration, platform, options.transport);
   const flow: Flow = {
     state: oidc.randomState(),
     nonce: oidc.randomNonce(),
@@ -167,7 +181,7 @@ export async function finishNativeSignIn(
   value: string,
   storage: Storage,
   establish: (accessToken: string, platform: Platform, refreshToken?: string, guest?: string) => Promise<void>,
-  transport?: oidc.CustomFetch,
+  transport?: Oidc.CustomFetch,
 ) {
   if (!isNativeCallback(value)) throw Error('Wrong return address');
   const url = new URL(value),
@@ -184,7 +198,7 @@ export async function finishNativeSignIn(
   )
     throw Error('Sign-in transaction unavailable');
   storage.removeItem(flowKey);
-  const client = await publicClient(registration, platform, transport);
+  const oidc = await signInLibrary(), client = await publicClient(registration, platform, transport);
   const tokens = await oidc.authorizationCodeGrant(client, url, {
     expectedState: flow.state,
     expectedNonce: flow.nonce,

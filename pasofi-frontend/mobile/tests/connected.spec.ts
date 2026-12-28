@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { usageSnapshot } from './usage-fixture';
 import {readFile} from 'node:fs/promises';
+import { voucherField } from './voucher-field';
 
 const apiOrigin = 'https://api.pamofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -302,7 +303,7 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
     return false;
   });
   await page.setViewportSize({ width: 360, height: 850 }); await openVoucher(page, configuredBaseURL);
-  const voucher = page.getByLabel('Voucher code', { exact: true });
+  const voucher = await voucherField(page);
   for (const invalid of ['  ----  ', 'ABCD-EFGH 2345', 'ABCD-EFGH-2345-6780']) {
     await voucher.fill(invalid);
     await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
@@ -358,7 +359,7 @@ test('mobile shows a refused voucher as a problem', async ({ page, configuredBas
     return true;
   });
   await openVoucher(page, configuredBaseURL);
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789');
+  await (await voucherField(page)).fill('ABCDEFGH23456789');
   await page.setViewportSize({ width: 360, height: 420 });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).scrollIntoViewIfNeeded();
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
@@ -384,7 +385,7 @@ test('mobile keeps a replayed redemption confirmed while bundle history recovers
     return false;
   });
   await openVoucher(page, configuredBaseURL);
-  await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789');
+  await (await voucherField(page)).fill('ABCDEFGH23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
   const confirmed = page.getByText('This voucher was already redeemed into your account.', { exact: true });
@@ -404,7 +405,7 @@ test('a gateway that cannot retain the mobile cookie never redeems a voucher', a
     if (path === '/api/vouchers/redeem') { redemptions++; await reply({ entitlementId, replayed: false }); return true; }
     return false;
   });
-  await openVoucher(page, configuredBaseURL); await page.getByLabel('Voucher code', { exact: true }).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toHaveCount(0);
+  await openVoucher(page, configuredBaseURL); await (await voucherField(page)).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled(); await expect(page.getByText('This browser did not keep the account cookie.', { exact: false })).toBeVisible(); expect(redemptions).toBe(0); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toHaveCount(0);
 });
 
 for (const initial of ['hidden details', 'lost response'] as const) {

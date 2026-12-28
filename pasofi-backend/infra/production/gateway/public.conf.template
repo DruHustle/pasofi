@@ -17,7 +17,8 @@ server {
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header X-Content-Type-Options nosniff always;
   add_header Referrer-Policy no-referrer always;
-  add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+  # Only this site itself may ask for the camera, to scan a voucher.
+  add_header Permissions-Policy "camera=(self), microphone=(), geolocation=()" always;
   location /internal/ { default_type application/json; return 404 '{"error":"not_found"}'; }
   location /v2/ { default_type application/json; return 404 '{"error":"not_found"}'; }
   location /v1/ { default_type application/json; return 404 '{"error":"not_found"}'; }

@@ -1,6 +1,7 @@
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const pairingId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
@@ -256,7 +257,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   expect(state.sessionCreates).toBe(0); await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('captive-390.png'), fullPage: true });
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  const voucher = page.getByLabel('Voucher code', { exact: true });
+  const voucher = await voucherField(page);
   for (const invalid of ['  ----  ', 'ABCD-EFGH 2345', 'ABCD-EFGH-2345-678O']) {
     await voucher.fill(invalid);
     await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
@@ -342,7 +343,7 @@ for (const fault of ['one failed bundle read', 'a lasting fault and a read-only 
     return route.fallback();
   });
   await page.goto('/#voucher');
-  await page.getByLabel('Voucher code', { exact: true }).fill('TESTACDE23456789');
+  await (await voucherField(page)).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, preview, type PreviewServer } from 'vite';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const captive = 'https://hotspot.pasofi.example.invalid';
@@ -131,7 +132,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   await page.goto(captive + '/connect');
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher' }).click();
   await expect(page).toHaveURL(captive + '/connect#voucher');
-  await expect(page.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await expect(await voucherField(page)).toBeVisible();
   // The voucher form comes first; signing in is optional and stays beside it.
   const field = await page.getByRole('textbox', { name: 'Voucher code' }).boundingBox();
   const voucherSignIn = page.getByRole('button', { name: 'Sign in', exact: true });
@@ -391,7 +392,7 @@ test('a voucher added after the free minutes connects the phone, without offerin
     return route.fulfill({ json: usageSnapshot('0', { customerId: guestId, allowanceBytes: '1000000000', queuedBytes: '1000000000', entitlementId }) });
   });
   await page.evaluate(() => { location.hash = '#voucher'; });
-  await page.getByRole('textbox', { name: 'Voucher code' }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
@@ -521,7 +522,7 @@ type Portal = Awaited<ReturnType<typeof guestPortal>>;
 async function redeem(page: Page, portal: Portal) {
   await page.goto(captive + '/connect');
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher' }).click();
-  await page.getByRole('textbox', { name: 'Voucher code' }).fill('ABCD-EFGH-JKLM-NPQR');
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   // The welcome and voucher screens have both asked whether sign-in works here.
   await expect.poll(() => portal.checks).toBeGreaterThanOrEqual(2);
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
@@ -729,6 +730,6 @@ test('Account on the Wi-Fi portal still leads somewhere when nobody can sign in 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click();
   await main.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(captive + '/connect#voucher');
-  await expect(main.getByRole('textbox', { name: 'Voucher code' })).toBeVisible();
+  await expect(await voucherField(main)).toBeVisible();
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

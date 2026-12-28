@@ -6,6 +6,11 @@ import {
   decodeAllowanceResponse, observeAllowanceCapabilities,
 } from '../src/allowance-contract.ts';
 
+test('web and mobile share the scanner, the voucher form and the success mark', async () => {
+  for (const name of ['CodeScanner.tsx', 'code-scanner.css', 'VoucherForm.tsx', 'SuccessMark.tsx', 'success-mark.css'])
+    assert.equal(await readFile(new URL(`../src/${name}`, import.meta.url), 'utf8'), await readFile(new URL(`../../mobile/src/${name}`, import.meta.url), 'utf8'), name);
+});
+
 test('web and mobile share the same explicit allowance and route contract', async () => {
   assert.equal(await readFile(new URL('../src/allowance-contract.ts', import.meta.url), 'utf8'),
     await readFile(new URL('../../mobile/src/allowance-contract.ts', import.meta.url), 'utf8'));

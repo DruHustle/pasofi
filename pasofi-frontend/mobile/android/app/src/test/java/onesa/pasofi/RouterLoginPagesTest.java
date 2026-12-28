@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.net.InetAddress;
 import org.junit.Test;
 
 public class RouterLoginPagesTest {
@@ -27,6 +28,16 @@ public class RouterLoginPagesTest {
             assertFalse(RouterLoginPages.matches(other));
             assertNull(RouterLoginPages.helpFor(other, true, APP));
         }
+    }
+
+    @Test
+    public void onlyAPrivateAnswerMeansAPasoFiRouter() throws Exception {
+        for (String router : new String[] { "10.77.10.1", "172.16.0.1", "172.31.255.254", "192.168.88.1" })
+            assertTrue(router, RouterLoginPages.answeredByRouter(InetAddress.getByName(router)));
+        for (String other : new String[] { "92.5.170.138", "172.32.0.1", "11.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "0.0.0.0", "fd00::1", "fec0::1", "::1" })
+            assertFalse(other, RouterLoginPages.answeredByRouter(InetAddress.getByName(other)));
+        assertFalse(RouterLoginPages.answeredByRouter(null));
+        assertTrue(RouterLoginPages.matches("https://" + RouterLoginPages.SIGN_IN_HOST + "/login"));
     }
 
     @Test

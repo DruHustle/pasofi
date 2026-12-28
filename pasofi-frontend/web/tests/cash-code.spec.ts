@@ -8,6 +8,7 @@ import { cashCodeFromScan, cashCodeUrl } from '../src/cash-code';
 import { printedVoucherUrl } from '../src/printed-voucher';
 import { scanButton } from './agent-menu';
 import { usageSnapshot } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const kuwadzana = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Kuwadzana', cashSalesApproved: true };
 const lawfield = { id: 'eeeeeeee-dddd-4ddd-8ddd-dddddddddddd', name: 'Lawfield Farm', cashSalesApproved: true };
@@ -564,7 +565,7 @@ for (const moment of ['while the purchases are looked up', 'while the bundle is 
   });
   await page.goto('/#wifi'); await expect.poll(() => waiting).toBe(1);
   await page.evaluate(() => { location.hash = '#voucher'; });
-  const field = page.getByLabel('Voucher code', { exact: false }).first(); await field.fill('BCDE');
+  const field = await voucherField(page); await field.fill('BCDE');
   answer(); await page.clock.runFor(3_000);
   await expect(page).toHaveURL(/#voucher$/); await expect(field).toHaveValue(/^BCDE/);
   await expect(page.getByRole('button', { name: 'Redeem voucher', exact: true })).toBeEnabled();

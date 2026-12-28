@@ -21,3 +21,16 @@ export async function openRouterLogin(credentials: { loginUrl: string; username:
   const result = await bridge.signIn({ loginUrl, username, password });
   return { loaded: result?.loaded === true };
 }
+
+interface HotspotPlugin { nearby(): Promise<{ nearby: boolean }> }
+const hotspot = registerPlugin<HotspotPlugin>('PasoFiHotspot');
+/**
+ * Whether this phone is on PasoFi Wi-Fi now. Only a PasoFi router answers its
+ * sign-in name with a private address; everywhere else it is a public one. A
+ * slow or missing answer counts as no, and Connect to Wi-Fi stays there to tap.
+ */
+export async function onPasoFiWifi(waitMs = 3_000): Promise<boolean> {
+  if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('PasoFiHotspot')) return false;
+  const late = new Promise<boolean>(resolve => setTimeout(() => resolve(false), waitMs));
+  return Promise.race([hotspot.nearby().then(answer => answer?.nearby === true, () => false), late]);
+}

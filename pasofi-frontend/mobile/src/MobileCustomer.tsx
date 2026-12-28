@@ -57,6 +57,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       // Start the sign-in screen afresh, without its earlier "complete sign-in in your browser".
       // The account to confirm exists already, so the screen goes on to sign-in.
       if(reason==='email')setSignUp(false);
+      // Behind the staff page waits Account, with the way back to it.
+      if(reason==='staff'){setActiveTab('recovery');setScreen('account');}
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
       : reason==='email'
@@ -142,7 +144,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         <button className="secondary" onClick={() => void signInAnyway()}>Sign in anyway</button>
       </div>
     </section> : screen === 'onesa' ? nativeReturnReady
-      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
+      ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} staffOpened={() => navigate('recovery')} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing sign-in…</p>
       : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} onSignIn={usesNativeCustomerApi ? signUpOrIn : undefined} close={close} onUnconfirmedEmail={onUnconfirmedEmail} authEntry={authEntry} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
       : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}

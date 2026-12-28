@@ -51,6 +51,16 @@ export function readHotspotHint(now = Date.now()): HotspotHint | null {
   return memory && valid(memory, now) ? memory : null;
 }
 
+/**
+ * The hotspot this phone was on within the last half hour: its router's page led
+ * here, or a connection there was confirmed. Older than that, the phone may be
+ * anywhere, and only the customer's own tap on Connect may leave this page.
+ */
+export function hotspotNow(now = Date.now()): string | null {
+  const hint = readHotspotHint(now);
+  return hint && now - hint.at < linkedLifetimeMs ? hint.nas : null;
+}
+
 /** Remembers a hotspot id. Returns false (and stores nothing) for an invalid id. */
 export function rememberHotspot(nasId: string, now = Date.now()): boolean {
   const nas = nasId.toLowerCase();
@@ -101,7 +111,9 @@ export function reconnectLink(origin: string, nas: string | null, via: string | 
  * The iPhone's own Wi-Fi sign-in window (Captive Network Assistant). Its user
  * agent is Apple WebKit without the Safari token. Never used for authorization.
  */
-export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true) {
-  if (standalone || !/\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || !/AppleWebKit\//.test(userAgent)) return false;
+export function iphoneSignInWindow(userAgent = navigator.userAgent, standalone = (navigator as Navigator & { standalone?: boolean }).standalone === true, touchPoints = navigator.maxTouchPoints) {
+  // An iPad calls itself a Mac; only its touch screen tells them apart.
+  const apple = /\b(?:iPhone|iPad|iPod)\b/.test(userAgent) || /\bMacintosh\b/.test(userAgent) && touchPoints > 1;
+  if (standalone || !apple || !/AppleWebKit\//.test(userAgent)) return false;
   return !/\bSafari\//.test(userAgent) && !/\b(?:CriOS|FxiOS|EdgiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo)\//.test(userAgent);
 }

@@ -13,9 +13,9 @@ import SalesHistory from './staff/SalesHistory';
 import EcoCashChecks from './staff/EcoCashChecks';
 import { StaffCapabilities } from './staff/staff-capabilities';
 import { clearStaffReturn, saveStaffReturn, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
+import { forgetStaff, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
-const roleNames = { admin: 'Administrator', agent: 'Agent', support: 'Support' } as const;
 export default function StaffWorkspace({ close, capabilities, onCustomerSignedOut }: { close: () => void; capabilities: Capabilities | null; onCustomerSignedOut?: () => void }) {
   const [step, setStep] = useState<Step>('loading'), [staff, setStaff] = useState<Staff | null>(null);
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [displayName, setDisplayName] = useState('');
@@ -32,6 +32,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   function accept(value: Staff) {
     if (!value.staffId || !value.mfaVerified || !Array.isArray(value.siteIds)) throw Error('invalid_staff_session');
+    if (value.status === 'approved' && value.role) noteStaff(value); else forgetStaff();
     setStaff(value); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword(''); setReauthenticate(null); setStep('workspace');
   }
   async function load() {
@@ -40,6 +41,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     try { const current = await api<Staff>('/api/staff/session'); if (isCurrent(requestGeneration)) accept(current); }
     catch (error) {
       if (!isCurrent(requestGeneration)) return;
+      if (error instanceof ApiError && error.status === 401) staffSignInEnded();
       // A dropped connection says nothing about access. Closing the workspace
       // would discard an unsaved form or the receipt an agent is showing.
       if (staff && !(error instanceof ApiError && [401, 403].includes(error.status))) {
@@ -58,7 +60,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     live.current = true; heading.current?.focus(); void load();
     void api<{ enabled: boolean }>('/api/staff/password-reset/availability').then(result => { if (live.current) setResetAvailable(result.enabled === true); }).catch(() => { if (live.current) setResetAvailable(false); });
     const requireMfa = () => setReauthenticate('verify');
-    const sessionEnded = () => setReauthenticate('session');
+    const sessionEnded = () => { staffSignInEnded(); setReauthenticate('session'); };
     window.addEventListener('pasofi:staff-mfa-required', requireMfa);
     window.addEventListener(staffSessionEnded, sessionEnded);
     const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setReauthenticate(null); setUnconfirmed([]); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
@@ -192,6 +194,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
         headers: onesaLogoutHeaders(signingOut), redirect: 'error' });
       if (isCurrent(requestGeneration)) {
         generation.current++; setBusy(false); setExpiresAt(0); discardStaffDrafts(); announceStaffSession('signed_out');
+        if (signingOut) forgetStaff();
         challengeOwner.current = null; setStaff(null); setSecret(''); setEnrollmentUri(''); setCode(''); setPassword('');
         setStep('login'); setMessage(signingOut ? 'Signed out. No PasoFi account is signed in on this browser.' : 'Staff sign-in cancelled.');
         if (!followOnesaLogout(result) && customer.signedOut) followOnesaLogout(customer.logout);

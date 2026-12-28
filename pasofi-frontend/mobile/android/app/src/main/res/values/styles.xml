@@ -13,6 +13,9 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- With an Android System WebView older than version 140 the page ends below the clock and above
+             the phone's buttons. These two strips then show the header's navy, never a pale line. -->
+        <item name="android:windowBackground">@color/colorPrimaryDark</item>
     </style>
 
 
