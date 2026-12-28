@@ -14,15 +14,13 @@ type Props = {
   session: CustomerSessionStatus | null;
   onSession: (status: CustomerSessionStatus) => void;
   current: boolean;
-  // Unknown until capabilities load: only a confirmed false reads as paused.
-  vouchers: boolean | undefined;
   open: (tab: CustomerTab, button: HTMLButtonElement) => void;
   help: (button: HTMLButtonElement) => void;
   signedOut: () => void;
 };
 type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) => void; tone?: 'primary' | 'danger'; disabled?: boolean };
 
-export default function AccountMenu({ session, onSession, current, vouchers, open, help, signedOut }: Props) {
+export default function AccountMenu({ session, onSession, current, open, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
@@ -153,17 +151,16 @@ export default function AccountMenu({ session, onSession, current, vouchers, ope
     } catch (problem) { setError(signInProblem(problem, 'Sign-up is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
-  const voucher: Item = { label: vouchers === false ? 'Vouchers paused' : 'Redeem a voucher', icon: 'ticket', run: go(button => open('voucher', button)), disabled: vouchers !== true };
+  // Purchases are under History and vouchers on Home, so this menu does not repeat them.
   const groups: Item[][] = session === 'member' ? [
     [{ label: 'My bundles & usage', icon: 'clock', run: go(button => open('access', button)) },
-      { label: 'History & receipts', icon: 'history', run: go(button => open('history', button)) }, voucher,
       { label: 'Account', icon: 'user', run: go(button => open('recovery', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
     [{ label: busy === 'sign-out' ? 'Signing out…' : 'Sign out', icon: 'logout', run: () => void signOut(), tone: 'danger', disabled: !!busy }],
   ] : [
     [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(), tone: 'primary', disabled: !!busy },
       { label: busy === 'sign-up' ? 'Opening sign-up…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
-    [{ label: session === 'guest' ? 'My bundles & usage' : 'Check usage', icon: 'clock', run: go(button => open('access', button)) }, voucher],
+    [{ label: session === 'guest' ? 'My bundles & usage' : 'Check usage', icon: 'clock', run: go(button => open('access', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
   // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
