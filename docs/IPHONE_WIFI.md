@@ -32,10 +32,18 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 **The id is only a hint, never trusted on its own:**
 
 - It is used only if it names a hotspot in the current `/api/network/sites` list.
-- It is always shown by name before use.
+- It is shown by name before use, except in the one case below.
 - It cannot authorize anything. The network service checks every credential request, and the router's RADIUS sign-in binds the credential to the real hotspot.
 - It holds no customer, device address, session or credential.
 - Session secrets stay out of URLs and `localStorage`; see `session.ts`.
+
+**After a voucher is redeemed the phone connects without another tap**, on iPhone and Android:
+
+- The website does so only within 15 minutes of a router link opened in the same browser (`pasofi.hotspotLinked.v1`, shared by its tabs). The 48-hour hint never starts it.
+- `router-reachability.ts` first asks the router for a small file under `login.pasofi.mobile.onesa.eu`. Away from a hotspot that name leads to the public server, whose certificate does not cover it, and leaving the page would show a security warning. If the router is not reached, the page stays and says what to do. A router that is only slow is still tried.
+- That request needs the name in `connect-src` in `web/vercel.json`, `web/nginx.conf` and `gateway/vercel.conf.template`.
+- The app reads the hotspot's id from the router's own public `/status` page (`PasoFiHotspot.nearby`), so it needs no link and no earlier visit.
+- There is one attempt. **Connect to Wi-Fi** stays available after it.
 
 **In Safari:**
 
@@ -70,4 +78,5 @@ Or, with the PasoFi page still open in Safari: on **Home**, tap **Connect to Wi-
 - **Router release.** The bundle and voucher links carry the hotspot id only after the next router page release from `build-install.mjs`. Until then, only Reconnect links carry it, and Safari learns the site from them or from a confirmed connection.
 - **The Wi-Fi window itself.** Check that **Copy link for Safari** reaches the clipboard. Check that Cancel → Use Without Internet keeps the phone on PasoFi, and that Paste and Go then reconnects.
 - **Connecting in Safari during welcome time.** RouterOS ignores a bundle sign-in while the welcome is running. The router pages now end the welcome and sign in once more (see [Connecting a bundle during welcome time](../pasofi-backend/pasofi-routeros/portal/welcome/README.md#connecting-a-bundle-during-welcome-time)). Proven on a virtual router; check it once on a real iPhone after the next router page install.
+- **Connecting after a voucher.** Redeem one in Safari and one in the app at each site, and once with iCloud Private Relay on. The router was replaced by a stand-in in every check so far.
 - **The mobile app.** The app is not a captive window and no router page links into it, so it has no Safari step. It remembers the hotspot of its last confirmed connection and signs in on its own sheet. Check **Connect to Wi-Fi** and **Move my Wi-Fi to this phone** on a real iPhone at each site.

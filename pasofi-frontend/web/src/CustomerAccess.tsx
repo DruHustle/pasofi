@@ -554,7 +554,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (paid) {
         const result = await api<{ status: string; receipt?: Receipt }>(`/api/receipt-pairings/${paid.pairingId}`);
         if (!isCurrent(revision)) return;
-        if (result.status !== 'ready' || result.receipt?.sale.id !== paid.saleId || !receiptVoucherAvailable(result.receipt, Date.now())) {
+        // Redeemed already, perhaps by a try whose answer was lost: the service confirms that below and adds nothing twice.
+        const added = !paid.found && result.receipt?.voucher.state === 'redeemed';
+        if (result.status !== 'ready' || result.receipt?.sale.id !== paid.saleId || !added && !receiptVoucherAvailable(result.receipt, Date.now())) {
           if (!paid.found) showFailure('This paid voucher is unavailable. Refresh your invoices to check its current status.');
           return;
         }

@@ -144,21 +144,26 @@ test('a voucher scanned with the phone’s own camera opens another tab and stil
 // Under the router's name a phone on mobile data, or an iPhone with Private Relay, reaches our public server,
 // and the browser would put a certificate warning in this page's place. So the router is asked first.
 for (const [what, { cellular = false, permission = '', answers = false, connects, asked }] of Object.entries({
-  'mobile data': { cellular: true, connects: false, asked: false },
-  'a router that does not answer': { connects: false, asked: true },
+  'mobile data': { cellular: true, connects: false, asked: true },
+  // Android's own Wi-Fi sign-in window: the page is on the hotspot, the phone still says mobile data.
+  'the Wi-Fi sign-in window of a phone with mobile data': { cellular: true, answers: true, connects: true, asked: true },
+  'mobile data in a browser that would question its user': { cellular: true, permission: 'prompt', connects: false, asked: false },
+  'a router that refuses': { connects: false, asked: true },
+  'a router that is slow': { answers: 'late', connects: true, asked: true },
+  'mobile data that is slow': { cellular: true, answers: 'late', connects: false, asked: true },
   'a router that answers': { answers: true, connects: true, asked: true },
   'a browser that would question its user first': { permission: 'prompt', connects: true, asked: false },
   'a browser that may ask': { permission: 'granted', connects: false, asked: true },
-} as Record<string, { cellular?: boolean; permission?: string; answers?: boolean; connects: boolean; asked: boolean }>)) test(`a redeemed voucher and ${what}: ${connects ? 'the phone connects' : 'the page stays and says what to do'}`, async ({ page }) => {
+} as Record<string, { cellular?: boolean; permission?: string; answers?: boolean | 'late'; connects: boolean; asked: boolean }>)) test(`a redeemed voucher and ${what}: ${connects ? 'the phone connects' : 'the page stays and says what to do'}`, async ({ page }) => {
   const state = await phone(page); let requests = 0;
   await page.addInitScript(({ cellular, permission }) => {
     if (cellular) Object.defineProperty(navigator, 'connection', { configurable: true, value: { type: 'cellular' } });
     navigator.permissions.query = async ({ name }) => { if (!permission || String(name) !== 'local-network-access') throw new TypeError(name); return { state: permission } as PermissionStatus; };
   }, { cellular, permission });
-  await page.route('https://login.pasofi.mobile.onesa.eu/pasofi.css', route => { requests++; return answers ? route.fulfill({ contentType: 'text/css', body: '' }) : route.abort('failed'); });
+  await page.route('https://login.pasofi.mobile.onesa.eu/pasofi.css', route => { requests++; return answers === 'late' ? undefined : answers ? route.fulfill({ contentType: 'text/css', body: '' }) : route.abort('failed'); });
   await page.goto(fromRouterPage); await scan(page).click();
   if (connects) { await online(page); expect(requests > 0).toBe(asked); return; }
-  await expect(page.getByText('This phone isn’t reaching the hotspot. Join PasoFi Wi-Fi and turn off mobile data, then choose Connect to Wi-Fi.')).toBeVisible();
+  await expect(page.getByText('Choose Connect to Wi-Fi to finish. If that doesn’t work, join PasoFi Wi-Fi, turn off mobile data and try again.')).toBeVisible({ timeout: 12_000 });
   await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
   expect(requests > 0).toBe(asked); expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
   // The customer's own tap still goes.

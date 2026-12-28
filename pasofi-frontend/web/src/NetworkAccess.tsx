@@ -288,7 +288,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // Without a tap this page is left only for a router that answers this phone.
     if (active.kind === 'added') {
       if (active.reachable === undefined) return;
-      if (!active.reachable) return stop('This phone isn’t reaching the hotspot. Join PasoFi Wi-Fi and turn off mobile data, then choose Connect to Wi-Fi.');
+      if (!active.reachable) return stop('Choose Connect to Wi-Fi to finish. If that doesn’t work, join PasoFi Wi-Fi, turn off mobile data and try again.');
     }
     // A link that names a hotspot must never fall back to another site: its
     // credentials would be refused by the router this phone is actually on.

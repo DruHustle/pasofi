@@ -15,13 +15,18 @@ async function mayAsk(): Promise<boolean> {
   return true;
 }
 
-/** Resolves false only when this phone certainly does not reach the hotspot's router. */
+/**
+ * The phone's own default network. It decides only when the router gave no answer: Android's
+ * Wi-Fi sign-in window uses the hotspot while the phone itself still counts as on mobile data.
+ */
+const onMobileData = () => (navigator as Navigator & { connection?: { type?: string } }).connection?.type === 'cellular';
+
+/** Resolves false when this phone does not reach the hotspot's router. A router that is only slow is still tried. */
 export async function routerReachable(): Promise<boolean> {
-  if ((navigator as Navigator & { connection?: { type?: string } }).connection?.type === 'cellular') return false;
-  if (!await mayAsk()) return true;
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), checkTimeoutMs);
-  let policyBlocked = false;
-  const blocked = (event: SecurityPolicyViolationEvent) => { if (event.blockedURI.startsWith(routerOrigin)) policyBlocked = true; };
+  if (!await mayAsk()) return !onMobileData();
+  let undecided = false;
+  const controller = new AbortController(), timer = setTimeout(() => { undecided = true; controller.abort(); }, checkTimeoutMs);
+  const blocked = (event: SecurityPolicyViolationEvent) => { if (event.blockedURI.startsWith(routerOrigin)) undecided = true; };
   document.addEventListener('securitypolicyviolation', blocked);
   try {
     await fetch(routerOrigin + '/pasofi.css', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
@@ -29,7 +34,7 @@ export async function routerReachable(): Promise<boolean> {
   } catch {
     // The violation event is queued separately and can arrive just after the failure.
     await new Promise(resolve => setTimeout(resolve, 100));
-    return policyBlocked;
+    return undecided && !onMobileData();
   } finally {
     clearTimeout(timer);
     document.removeEventListener('securitypolicyviolation', blocked);
