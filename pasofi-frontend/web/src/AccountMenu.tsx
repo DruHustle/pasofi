@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ApiError } from './api';
+import { ApiError, hotspotPortal } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn } from './staff-sign-out';
-import { accountEntryAvailability, currentCustomerScreen, registrationUrl, rememberRegistration, signInAvailable, screenChanged, startProductSignIn } from './registration';
+import { accountEntryAvailability, currentCustomerScreen, screenChanged, startProductSignIn } from './registration';
 import { signInProblem } from './signin-reachability';
 import { usePageRestored } from './page-restored';
-import { onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
+import { accountKnown, onCustomerProfileCleared, onSessionChange, peekCustomerSession, signOutCustomer, type CustomerSessionStatus } from './session';
 import { stopStorefrontReplay } from './storefront-replay';
 
 type Props = {
@@ -23,7 +23,7 @@ type Item = { label: string; icon: IconName; run: (button: HTMLButtonElement) =>
 export default function AccountMenu({ session, onSession, current, open, help, signedOut }: Props) {
   const [expanded, setExpanded] = useState(false), [checking, setChecking] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'' | 'sign-in' | 'sign-up' | 'sign-out'>(''), [error, setError] = useState('');
+  const [busy, setBusy] = useState<'' | 'enter' | 'sign-out'>(''), [error, setError] = useState('');
   usePageRestored(() => { setBusy(''); setError(''); });
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const check = useRef(0), profileRevision = useRef(0), background = useRef(0);
@@ -115,14 +115,18 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     else if (event.key === 'Home') move(0);
     else if (event.key === 'End') move(list.length - 1);
   }
-  async function signIn() {
+  // One entry for new and returning customers, as on the Account screen.
+  async function enter() {
     if (busy) return;
-    setBusy('sign-in'); setError('');
+    setBusy('enter'); setError('');
     const left = screenChanged();
     try {
-      if (!await signInAvailable(false)) throw Error('sign_in_unavailable');
-      if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', false, left)) setBusy('');
-    } catch (problem) { setError(signInProblem(problem, 'Sign-in is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
+      const entry = await accountEntryAvailability(false);
+      if (!entry.signIn) throw Error('sign_in_unavailable');
+      // Without its own sign-up, the service registers new customers elsewhere; the Account screen links there.
+      if (!entry.signup && !accountKnown() && !hotspotPortal) { setBusy(''); close(false); open('recovery', trigger.current!); return; }
+      if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', entry.signup && !accountKnown(), left)) setBusy('');
+    } catch (problem) { setError(signInProblem(problem, 'Sign-up and sign-in are unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
   }
   async function signOut() {
     if (busy) return;
@@ -135,21 +139,6 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     } catch { setError('Sign-out could not be confirmed. Check your connection and try again.'); }
     finally { setBusy(''); }
   }
-  async function signUp() {
-    if (busy) return;
-    setBusy('sign-up'); setError('');
-    const left = screenChanged();
-    try {
-      const entry = await accountEntryAvailability(false);
-      if (!entry.signIn) throw Error('sign_up_unavailable');
-      // PasoFi's own sign-up makes the account that Sign in accepts. The central
-      // registration is only for a service without it.
-      if (entry.signup) { if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', true, left)) setBusy(''); return; }
-      if (left()) { setBusy(''); return; }
-      rememberRegistration();
-      location.assign(registrationUrl('user'));
-    } catch (problem) { setError(signInProblem(problem, 'Sign-up is unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
-  }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
   // Purchases are under History and vouchers on Home, so this menu does not repeat them.
   const groups: Item[][] = session === 'member' ? [
@@ -158,12 +147,11 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     [{ label: 'Help', icon: 'help', run: go(help) }],
     [{ label: busy === 'sign-out' ? 'Signing out…' : 'Sign out', icon: 'logout', run: () => void signOut(), tone: 'danger', disabled: !!busy }],
   ] : [
-    [{ label: busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in', icon: 'login', run: () => void signIn(), tone: 'primary', disabled: !!busy },
-      { label: busy === 'sign-up' ? 'Opening sign-up…' : 'Sign up', icon: 'user', run: () => void signUp(), disabled: !!busy }],
+    [{ label: busy === 'enter' ? 'Opening…' : 'Sign up or sign in', icon: 'login', run: () => void enter(), tone: 'primary', disabled: !!busy }],
     [{ label: session === 'guest' ? 'My bundles & usage' : 'Check usage', icon: 'clock', run: go(button => open('access', button)) }],
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
-  // Signed-out visitors see Sign in and Sign up straight away, with no status line above them.
+  // Signed-out visitors see the way in straight away, with no status line above it.
   const status = checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
   const detail = checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Sign up to keep what you buy' : '';
 

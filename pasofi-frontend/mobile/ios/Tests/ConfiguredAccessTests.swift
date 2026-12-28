@@ -115,8 +115,9 @@ final class ConfiguredAccessTests: XCTestCase {
         for label in ["← Back to PasoFi", "Back to PasoFi", "My WiFi", "My account", "Recover"] {
             XCTAssertFalse(button(app, label).exists, "The installed " + screen + " screen must not retain the removed account-tool pill: " + label)
         }
-        let authEntries = [button(app, "Sign in"), app.links.matching(NSPredicate(format: "label ==[c] %@", "Sign up")).firstMatch]
-        for entry in authEntries where entry.exists {
+        // One button serves new and returning customers.
+        let entry = button(app, "Sign up or sign in")
+        if entry.exists {
             XCTAssertGreaterThanOrEqual(entry.frame.minY, heading.frame.maxY - 1,
                 "Signed-out authentication belongs below the destination heading, not in a top tools row")
         }
@@ -398,14 +399,14 @@ final class ConfiguredAccessTests: XCTestCase {
         // explicit unavailable state. Neither is allowed to remain on a spinner.
         let expectedGate = app.descendants(matching: .any).matching(NSPredicate(
             format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@ OR label CONTAINS[c] %@ OR value CONTAINS[c] %@",
-            "Sign in", "Sign in",
+            "Sign up or sign in", "Sign up or sign in",
             "Continue to PasoFi account on the web", "Continue to PasoFi account on the web",
             "Your account cannot be opened in this app yet", "Your account cannot be opened in this app yet",
             "did not respond in time", "did not respond in time",
             "PasoFi could not be reached", "PasoFi could not be reached"
         )).firstMatch
         let matched = expectedGate.waitForExistence(timeout: 22)
-        let signIn = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "Sign in")).firstMatch
+        let signIn = button(app, "Sign up or sign in")
         if matched {
             let status = expectedGate.label.lowercased() + " " + String(describing: expectedGate.value).lowercased()
             if signIn.exists {
@@ -433,7 +434,7 @@ final class ConfiguredAccessTests: XCTestCase {
         guard header(app, screen: "my-pasofi", baseline: baseline) != nil else { return }
         #if PASOFI_REQUIRE_NATIVE_CONNECTION
         guard signIn.exists else {
-            XCTFail("Strict native connection check requires the real in-app Sign in control; a disabled, unavailable or web fallback gate cannot qualify the connection")
+            XCTFail("Strict native connection check requires the real in-app Sign up or sign in control; a disabled, unavailable or web fallback gate cannot qualify the connection")
             return
         }
         print("PASOFI_NATIVE_GUEST_CONNECTION_CONFIRMED; authentication, session persistence and wallet acceptance were not exercised.")
@@ -454,19 +455,21 @@ final class ConfiguredAccessTests: XCTestCase {
             return
         }
         account.tap()
-        let signIn = button(app, "Sign in")
+        let signIn = button(app, "Sign up or sign in")
         guard signIn.waitForExistence(timeout: 25) else {
             #if PASOFI_REQUIRE_NATIVE_CONNECTION
-            XCTFail("The published native account did not offer Sign in")
+            XCTFail("The published native account did not offer Sign up or sign in")
             return
             #else
             throw XCTSkip("The public native sign-in entry is unavailable on this simulator")
             #endif
         }
-        guard show(signIn, in: app) else { XCTFail("The account Sign in control could not be tapped"); return }
-        // One tap opens the system sign-in sheet; the app's own screen waits behind it.
+        guard show(signIn, in: app) else { XCTFail("The account control could not be tapped"); return }
+        // One tap opens the system sheet; the app's own screen waits behind it.
+        // A fresh install knows no account yet, so that is the sign-up screen.
         signIn.tap()
-        let modalReady = text(app, "PasoFi will reopen this screen when you sign in.", exact: true)
+        let modalReady = text(app, "PasoFi will reopen this screen when you finish.")
+        let retry = button(app, "Sign up")
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let authSheet = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
@@ -478,12 +481,12 @@ final class ConfiguredAccessTests: XCTestCase {
             #"^[“"]?(?:PasoFi|App)[”"]?\s+Wants\s+to\s+Use\s+[“"]?auth[.]onesa[.]eu[”"]?\s+to\s+Sign\s+In$"#)
         let issuerAddress = NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", issuer, issuer)
         let fallback = app.links.matching(NSPredicate(format: "label ==[c] %@", "Open PasoFi on the web")).firstMatch
-        let failure = text(app, "The sign-in page could not be opened.", exact: true)
-        let cancelled = text(app, "Sign-in cancelled.", exact: true)
+        let failure = text(app, "The sign-up page could not be opened.", exact: true)
+        let cancelled = text(app, "Sign-up cancelled.", exact: true)
 
         func observeCancellation() {
-            guard cancelled.waitForExistence(timeout: 12), modalReady.exists, visible(signIn, in: app),
-                  signIn.isEnabled, !fallback.exists, !failure.exists else {
+            guard cancelled.waitForExistence(timeout: 12), modalReady.exists, visible(retry, in: app),
+                  retry.isEnabled, !fallback.exists, !failure.exists else {
                 capture(app, "PasoFi sign-in cancellation did not return to a retryable screen")
                 XCTFail("Cancelling the iOS auth sheet did not restore the enabled PasoFi sign-in control")
                 return
@@ -547,7 +550,7 @@ final class ConfiguredAccessTests: XCTestCase {
         } while Date() < deadline
 
         capture(app, "PasoFi sign-in launch remained unqualified")
-        XCTFail("Tapping enabled Sign in did not show the exact issuer consent, its hosted form, or the labelled web fallback")
+        XCTFail("Tapping the enabled account control did not show the exact issuer consent, its hosted form, or the labelled web fallback")
     }
 
     @MainActor func testHomeAndAccountNavigationLayout() throws {

@@ -21,6 +21,8 @@ test('a customer waiting for verification can ask for a new email, without learn
   await refused(page, 'PasoFi email verification is required.');
   await expect(page.getByRole('heading', { name: 'Verify your email first' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Return to PasoFi', exact: true })).toHaveAttribute('href', '/#account');
+  // The account exists now, so "Sign up or sign in" opens sign-in next time.
+  expect(await page.evaluate(() => localStorage.getItem('pasofi.accountKnown'))).toBe('1');
   await expect(page.getByRole('heading', { name: 'Didn’t get the email?' })).toBeVisible();
   const email = page.getByLabel('Email address'), send = page.getByRole('button', { name: 'Send a new email' });
 

@@ -96,7 +96,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
   const allocation=await adminPage.request.post(new URL('/api/admin/inventory/allocations',baseURL).href,{headers:{origin:baseURL!,'Idempotency-Key':randomUUID()},data:{agentId:agent.staffId,siteId:site,bundleId:'flex',quantity:3,reason:'Owned isolated digital payment browser fixture'}});
   expect(allocation.status()).toBe(201);
   await login(agentPage,agent,baseURL!);await expect(agentPage.locator('.admin-page-head h3')).toHaveText('Sell');await openAgentSection(agentPage,'Payment links');
-  await expect(agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true})).toBeVisible();
+  const links=agentPage.getByRole('region',{name:'Payment links',exact:true});await expect(links).toBeVisible();
   // A syntactically valid but unowned reference must still be refused.
   const refused=await provider('/event',{reference:'pi_'+randomUUID().replaceAll('-',''),outcome:'succeed'},[400]);
   expect(refused.status).toBe(400);
@@ -108,10 +108,10 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     await syntheticStripe(page);
     let checkoutId:string|undefined;
     if(seller==='agent'){
-     const another=agentPage.getByRole('button',{name:'Start another payment link'});if(await another.isVisible())await another.click();
-     await agentPage.getByLabel('Digital sale site').selectOption(site);await agentPage.getByLabel('Digital bundle').selectOption('flex');
+     const another=agentPage.getByRole('button',{name:'New payment link'});if(await another.isVisible())await another.click();
+     await links.getByLabel('Selling at').selectOption(site);await links.getByLabel('Bundle').selectOption('flex');
      const created=agentPage.waitForResponse(r=>new URL(r.url()).pathname==='/api/staff/agent-checkouts'&&r.request().method()==='POST');
-     await agentPage.getByRole('button',{name:'Create customer payment link',exact:true}).click();
+     await agentPage.getByRole('button',{name:'Create payment link',exact:true}).click();
      const response=await created;expect(response.status()).toBe(201);const body=await response.json();checkoutId=body.checkout.id;
      const link=await agentPage.getByLabel('Customer payment link',{exact:true}).inputValue();expect(link).toBe(body.handoff.url);
      // The link survives an agent-page reload without issuing a second sale.
@@ -170,7 +170,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     if(seller==='agent'&&choice==='card'){
      await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
      await page.screenshot({path:testInfo.outputPath('agent-customer-payment-390.png'),fullPage:true});
-     await agentPage.setViewportSize({width:1280,height:1000});await agentPage.getByRole('heading',{name:'Card and wallet sales',exact:true}).scrollIntoViewIfNeeded();
+     await agentPage.setViewportSize({width:1280,height:1000});await links.scrollIntoViewIfNeeded();
      await agentPage.locator('.agent-digital-sales').screenshot({path:testInfo.outputPath('agent-sales-1280.png')});
     }
    }finally{await context.close();}

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
 
 const caps = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -51,8 +51,9 @@ async function redeemFromHome(page: Page) {
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Redeem voucher', exact: true }).click();
 }
 
-for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the account menu and signs in directly at ${width}px`, async ({ page }, info) => {
+for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the account menu and reaches sign-up directly at ${width}px`, async ({ page }, info) => {
   const state = await fixture(page, 'signed-out');
+  state.signup = true;
   await page.setViewportSize({ width, height: 800 });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
@@ -69,16 +70,16 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   const menu = page.getByRole('menu', { name: 'Your account' });
   await expect(menu.getByRole('status')).toHaveCount(0);
   await expect(menu.getByText(/Not signed in|keep your bundles everywhere/)).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign up or sign in', 'Check usage', 'Help']);
   await expect(menu).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   for (const item of await menu.getByRole('menuitem').all()) expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
   expect(rejected).toEqual([]);
   await page.screenshot({ path: info.outputPath(`account-menu-signed-out-${width}.png`) });
 
-  await expect(menu.getByRole('menuitem', { name: 'Sign in', exact: true })).toBeFocused();
+  await expect(menu.getByRole('menuitem', { name: 'Sign up or sign in', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(menu.getByRole('menuitem', { name: 'Sign up', exact: true })).toBeFocused();
+  await expect(menu.getByRole('menuitem', { name: 'Check usage', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await expect(menu.getByRole('menuitem', { name: 'Help' })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -90,9 +91,9 @@ for (const width of [320, 390, 1280]) test(`a signed-out visitor opens the accou
   await expect(menu).toHaveCount(0);
 
   await button.click();
-  await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#home', leaveGuest: false }]);
+  expect(state.starts).toEqual([{ returnTo: '/#home', leaveGuest: false, signup: true }]);
 });
 
 test('after a page load the account menu opens straight to the signed-in account', async ({ page }) => {
@@ -144,7 +145,7 @@ test('after a sign-in runs out the account menu opens straight to signed out', a
   await button.click();
   await expect.poll(() => !!held).toBe(true);
   await expect(menu.getByRole('status')).toHaveCount(0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'Check usage', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign up or sign in', 'Check usage', 'Help']);
   await expect(page.getByText('Checking your account…')).toHaveCount(0);
   await held!.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'onesa_sign_in_required' }) });
   await expect(menu.getByRole('status')).toHaveCount(0);
@@ -161,28 +162,100 @@ test('a voucher opened from Home says so when vouchers are paused', async ({ pag
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0);
 });
 
-test('account menu Sign up opens PasoFi\'s own sign-up when the service offers it', async ({ page }) => {
+const enter = (scope: Page | Locator) => scope.getByRole('button', { name: 'Sign up or sign in', exact: true });
+test('one button opens sign-up for a newcomer, and sign-in where an account has been used before', async ({ page }) => {
   const state = await fixture(page, 'signed-out');
   state.signup = true;
   await page.goto('/#bundles');
   await accountButton(page).click();
-  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false, signup: true }]);
+
+  // The Account screen has the same single button. Only a new password sits beside it.
+  await page.goto('/#account');
+  const account = page.getByRole('main').locator('.customer-workspace');
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(account.getByRole('link')).toHaveCount(0);
+  await enter(account).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts.at(-1)).toEqual({ returnTo: '/#account', leaveGuest: false, signup: true });
+  // A new password is for somebody who already has an account.
+  await page.goto('/#account');
+  await account.getByRole('button', { name: 'Forgot password?', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts.at(-1)).toEqual({ returnTo: '/#account', leaveGuest: false });
+
+  // Once an account has been open here, the same button goes to sign-in, also after signing out.
+  state.session = 'member';
+  await page.goto('/#bundles');
+  await expect(accountButton(page)).toHaveAttribute('data-session', 'member');
+  expect(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('accountKnown')))).toEqual([['pasofi.accountKnown', '1']]);
+  state.session = 'signed-out';
+  await page.goto('about:blank'); await page.goto('/#account');
+  await enter(account).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts.at(-1)).toEqual({ returnTo: '/#account', leaveGuest: false });
+  await page.goto('/#bundles');
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts.at(-1)).toEqual({ returnTo: '/#bundles', leaveGuest: false });
 });
 
-test('without its own sign-up the account menu keeps the central registration', async ({ page }) => {
+for (const width of [320, 360, 414]) test(`the one account button fits a ${width}px phone and a firm press never selects its label`, async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  state.signup = true;
+  await page.setViewportSize({ width, height: 780 });
+  await page.goto('/#account');
+  const button = page.locator('main').getByRole('button', { name: 'Sign up or sign in', exact: true });
+  await expect(button).toBeVisible();
+  const box = (await button.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  // On an iPhone a press of half a second selects the label and the click is lost, unless the label cannot be selected.
+  const selectable = (locator: Locator) => locator.evaluate(node => getComputedStyle(node).getPropertyValue('-webkit-user-select') || getComputedStyle(node).userSelect);
+  for (const each of await page.getByRole('button').all()) expect(await selectable(each), await each.innerText()).toBe('none');
+  expect(await selectable(page.locator('main p').first())).not.toBe('none');
+  await page.goto('/#voucher');
+  await expect(page.getByRole('textbox').first()).toBeVisible();
+  expect(await selectable(page.getByRole('textbox').first())).not.toBe('none');
+});
+
+test('without its own sign-up Account keeps the central registration beside Sign in', async ({ page }) => {
   const state = await fixture(page, 'signed-out');
   await page.route('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web',
     route => route.fulfill({ body: 'Synthetic verified enrollment entry' }));
-  await page.goto('/#bundles');
-  await accountButton(page).click();
-  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await page.goto('/#account');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true }).click();
   await expect(page).toHaveURL('https://account.onesa.eu/register?audience=user&product=pasofi&platform=web');
   expect(state.starts).toEqual([]);
   await page.goto('/?registration=complete');
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false }]);
+  expect(state.starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
+});
+
+test('without its own sign-up the menu leads a newcomer to Account, where both ways are', async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  await page.goto('/#bundles');
+  await accountButton(page).click();
+  await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
+  await expect(page).toHaveURL(/#account$/);
+  await expect(page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true })).toBeVisible();
+  expect(state.starts).toEqual([]);
+});
+
+test('a customer whose sign-in has run out is led to sign-in, not to a new account', async ({ page }) => {
+  const state = await fixture(page, 'signed-out');
+  state.signup = true;
+  await page.route(url => url.pathname === '/api/session', route => json(route, { error: 'onesa_sign_in_required' }, 401));
+  await page.goto('/#account');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('pasofi.accountKnown'))).toBe('1');
+  await enter(page.getByRole('main')).click();
+  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
+  expect(state.starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
 });
 
 test('a signed-in customer reaches account tools from the menu and signs out', async ({ page }) => {
@@ -270,8 +343,9 @@ test('Sign out leaves Account and ends the provider session, even while a sessio
   await expect(page).toHaveURL(/^https:\/\/auth\.onesa\.eu\/v2\/logout/);
   expect(providerLogouts).toBe(1); expect(state.deletes).toBe(1);
 });
-test('a guest finds only Sign in and Sign up on Account, and signing in keeps the purchases', async ({ page }) => {
+test('a guest finds only one way in on Account, and it keeps the purchases', async ({ page }) => {
   const state = await fixture(page, 'guest');
+  state.signup = true;
   const checkoutKey = `pamofi.operation:customer:${customerId}:purchase-details`;
   await page.addInitScript(key => sessionStorage.setItem(key, 'synthetic-saved-checkout'), checkoutKey);
   await page.goto('/');
@@ -281,20 +355,18 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep what you buy');
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   // The same entries as for a new visitor: nothing about keys, or about removing purchases.
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in', 'Sign up', 'My bundles & usage', 'Help']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Sign up or sign in', 'My bundles & usage', 'Help']);
   await page.keyboard.press('Escape');
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
-  const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true });
-  await expect(signIn).toHaveCount(1);
-  await expect(signIn).toBeVisible();
+  await expect(enter(page.getByRole('main'))).toBeVisible();
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
   // Nothing else: the shortcuts, like the profile, are for a signed-in customer.
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
-  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign in', 'Forgot password?']);
-  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('link')).toHaveText(['Sign up']);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('link')).toHaveCount(0);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
   // Signing out and deleting an account belong to a signed-in customer.
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
@@ -305,21 +377,10 @@ test('a guest finds only Sign in and Sign up on Account, and signing in keeps th
   expect(await page.evaluate(key => sessionStorage.getItem(key), checkoutKey)).toBe('synthetic-saved-checkout');
 
   await button.click();
-  await menu.getByRole('menuitem', { name: 'Sign in', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#account', claimGuest: true }]);
+  expect(state.starts).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   // Starting to sign in ends nothing: the guest session is still there to be kept.
-  expect(state.deletes).toBe(0);
-});
-
-test('Sign up from the account menu keeps what a guest bought', async ({ page }) => {
-  const state = await fixture(page, 'guest');
-  state.signup = true;
-  await page.goto('/#bundles');
-  await accountButton(page).click();
-  await page.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
-  await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
-  expect(state.starts).toEqual([{ returnTo: '/#bundles', claimGuest: true, signup: true }]);
   expect(state.deletes).toBe(0);
 });
 
@@ -442,6 +503,8 @@ test('a member with a PasoFi login deletes their account in the app after confir
   expect(state.closeRequests).toEqual([{ confirm: 'delete-account' }, { confirm: 'delete-account' }]);
   expect(state.deletes).toBe(1);
   expect(await page.evaluate(() => sessionStorage.getItem('pasofi.accountDeleted'))).toBeNull();
+  // With the account gone, the account button opens sign-up again.
+  expect(await page.evaluate(() => localStorage.getItem('pasofi.accountKnown'))).toBeNull();
 });
 
 test('an account made with the earlier shared sign-in still closes on its account page', async ({ page }) => {

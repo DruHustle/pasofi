@@ -1,5 +1,5 @@
 <hierarchy rotation="0">
   <!--Public guest nodes retained from main 1827b806, with the wording used since build 12, Actions run 46217113351 attempt 2, artifact 15292972514. No account or payment input was used.-->
-  <node index="3" text="Sign in" resource-id="" class="android.widget.Button" package="onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[16,134][88,179]" />
+  <node index="3" text="Sign up or sign in" resource-id="" class="android.widget.Button" package="onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[16,134][88,179]" />
   <node index="0" text="You are not signed in." resource-id="" class="android.widget.TextView" package="onesa.pasofi" content-desc="" checkable="false" checked="false" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" long-clickable="false" password="false" selected="false" bounds="[35,314][182,329]" />
 </hierarchy>

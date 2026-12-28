@@ -15,6 +15,8 @@ test('the installed Android observer waits for sentences the app still shows on 
   const observer = read('scripts/installed-checkout-status.py'), account = read('src/CustomerAccess.tsx'), signIn = read('src/OnesaSignIn.tsx');
   assert.match(observer, /locate\("You are not signed in\.", exact=True/); assert.match(observer, /visible\("You are not signed in\.", exact=True\)/);
   assert.match(account, /<p>You are not signed in\.<\/p>/);
-  assert.match(observer, /locate\("The sign-in page could not be opened\.", exact=True/);
+  assert.match(observer, /locate\("The sign-up page could not be opened\.", exact=True/);
+  const [, button] = observer.match(/ACCOUNT_BUTTON = "([^"]+)"/) ?? [];
+  assert.ok(button && read('src/MobileCustomer.tsx').includes('>' + button + '</button>'), 'the account button the observer taps');
   assert.match(signIn, /setMessage\(`The \$\{create \? 'sign-up' : 'sign-in'\} page could not be opened\.`\)/);
 });

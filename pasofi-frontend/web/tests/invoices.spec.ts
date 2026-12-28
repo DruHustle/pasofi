@@ -1,8 +1,8 @@
 import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { defaultInvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload, invoiceFilename, invoiceStatusText, parseInvoicePage } from '../src/invoice-delivery';
+import { invoiceDeliveryError, invoiceDeliveryPayload, invoiceFilename, invoiceStatusText, parseInvoicePage } from '../src/invoice-delivery';
 import { usageSnapshot } from './usage-fixture';
-import { openAgentSection } from './agent-menu';
+import { enterCode, openAgentSection } from './agent-menu';
 
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', staffId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', saleId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
@@ -49,10 +49,6 @@ async function customer(page: Page, tab: 'History' | 'Online payment') {
 }
 
 test('invoice delivery values normalize only new requests and reject invalid invoice evidence', () => {
-  expect(defaultInvoiceDelivery(capabilities)).toEqual({ channel: 'email' });
-  expect(defaultInvoiceDelivery({ invoices: true, invoiceEmail: false, invoiceSms: true })).toEqual({ channel: 'sms' });
-  expect(defaultInvoiceDelivery({ invoices: true, invoiceEmail: false, invoiceSms: false })).toEqual({ channel: 'download' });
-  expect(defaultInvoiceDelivery(null)).toEqual({ channel: 'download' });
   const input = { channel: 'email' as const, recipient: ' Customer@EXAMPLE.COM ' };
   expect(invoiceDeliveryPayload(input)).toEqual({ channel: 'email', recipient: 'Customer@example.com' });
   expect(input.recipient).toBe(' Customer@EXAMPLE.COM ');
@@ -126,6 +122,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   const writes: { key: string; body: unknown }[] = [];
   await mock(page, capabilities, async (route, path, method) => {
     if (path === '/api/capabilities') { await json(route, { ...capabilities, staffSales: writes.length === 0, invoiceEmail: writes.length === 0 }); return true; }
+    if (path === `/api/staff/sales/${saleId}/receipt`) { await json(route, { receipt: { sale: sale(), voucher: { id: saleId, code: 'PRIVATEVOUCHER234567', state: 'valid' } } }); return true; }
     if (path === '/api/staff/sales') {
       if (method === 'POST') {
         writes.push({ key: route.request().headers()['idempotency-key'], body: route.request().postDataJSON() });
@@ -137,11 +134,13 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   });
   await page.setViewportSize({ width: 320, height: 844 }); await page.goto('/');
   await page.getByRole('button', { name: 'Staff', exact: true }).click();
-  await page.getByLabel('Customer pairing code').fill('ABCD234567');
-  await page.getByRole('button', { name: 'Look up cash reference' }).click();
-  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveValue('email');
+  await enterCode(page, 'ABCD234567');
+  // Nobody has to deal with an invoice; it opens for the customer who wants one.
+  await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toBeHidden();
+  await page.getByText('Send an invoice (optional)', { exact: true }).click();
+  await page.getByRole('combobox', { name: 'Invoice copy', exact: true }).selectOption('email');
   await page.getByLabel('Invoice email', { exact: true }).fill('buyer@EXAMPLE.COM');
-  await expect(page.getByText('in cash, then tick the box and confirm.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Take exactly', { exact: true })).toBeVisible();
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.locator('.invoice-preference').screenshot({ path: testInfo.outputPath(`invoice-preference-${width}.png`) });
@@ -152,19 +151,20 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   await page.setViewportSize({ width: 320, height: 844 });
   await page.getByRole('checkbox', { name: /simulated sale/ }).check();
   await page.getByRole('button', { name: 'Confirm demo sale' }).click();
-  await expect(page.getByRole('button', { name: 'Retry saved sale safely' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   await expect(page.getByLabel('Invoice email', { exact: true })).toBeDisabled();
   await page.reload(); await page.getByRole('button', { name: 'Staff', exact: true }).click();
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveValue('buyer@example.com');
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toBeDisabled();
-  await page.getByRole('checkbox', { name: /saved sale|simulated sale/ }).check();
-  await page.getByRole('button', { name: 'Retry saved sale safely' }).click();
-  await expect(page.getByText('The original receipt was recovered', { exact: false })).toBeVisible();
+  await page.getByRole('checkbox', { name: /not take cash again/ }).check();
+  await page.getByRole('button', { name: 'Check this sale' }).click();
+  await expect(page.getByText('It was counted once', { exact: false })).toBeVisible();
   expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].body).toMatchObject({ invoiceDelivery: { channel: 'email', recipient: 'buyer@example.com' } });
   await openAgentSection(page, 'Recent sales');
   const file = page.waitForEvent('download');
-  await page.getByRole('row').filter({ hasText: saleId }).getByRole('button', { name: 'Invoice PDF', exact: true }).click();
+  await page.locator('.sale-list').getByRole('button', { name: 'View receipt', exact: true }).click();
+  await page.getByRole('button', { name: 'Invoice PDF', exact: true }).click();
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
 });
 

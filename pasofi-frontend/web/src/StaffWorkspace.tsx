@@ -198,6 +198,8 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     } catch (error) { if (isCurrent(requestGeneration)) setMessage(messageFor(error, 'Sign out could not be completed. Please try again.')); }
     finally { if (isCurrent(requestGeneration)) setBusy(false); }
   }
+  // An approved agent only needs their name and a way out; each page has its own Refresh.
+  const sellingNow = staff?.status === 'approved' && staff.role === 'agent';
   return <section className="workspace" aria-labelledby="staff-heading" aria-busy={busy}>
     <div className="purchase-head"><div><div className="eyebrow">PASOFI TEAM</div><h2 id="staff-heading" ref={heading} tabIndex={-1}>Staff workspace</h2></div><button className="close-button" aria-label="Close staff workspace" onClick={close}>×</button></div>
     {capabilities?.demo && <p className="notice">Demo environment. Transactions here are simulations and do not send real payments or connect customers.</p>}
@@ -245,7 +247,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       {unconfirmed.length > 0 && <div className="reauth-bar" role="alert"><p>PasoFi hasn’t confirmed {unconfirmed.join(' and ')} yet. Retry it before you sign out: signing out removes the saved request from this device.</p><div className="button-row">
         <button autoFocus className="primary" onClick={() => setUnconfirmed([])}>Stay signed in</button>
         <button className="secondary" disabled={busy} onClick={() => void logout(true)}>Sign out anyway</button></div></div>}
-      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'} · <span>{staff.email}</span></p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions"><button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button><button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></div>
+      <div className="workspace-account"><p><strong>{staff.displayName}</strong> · {staff.role ? roleNames[staff.role] : 'No role yet'}{!sellingNow && <> · <span>{staff.email}</span></>}</p>{staff.status !== 'approved' && <span className={`status-pill status-${staff.status}`}>{staff.status}</span>}<div className="workspace-account-actions">{!sellingNow && <button className="text-button" disabled={busy} onClick={load}>Refresh staff access</button>}<button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></div>
       {staff.status === 'pending' && <div className="empty"><h3>{staff.role==='admin'?'Administrator account signed in':'Waiting for administrator approval'}</h3><p>Your authenticator is ready. An administrator must review your application and assign a role and sites before you can work with customer sales.</p></div>}
       {(staff.status === 'disabled' || staff.status === 'rejected') && <div className="empty"><h3>Staff access is {staff.status}</h3><p>This account cannot perform staff actions. Contact your PasoFi administrator to resolve access.</p></div>}
       {staff.status === 'approved' && staff.role === 'agent' && <AgentWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}

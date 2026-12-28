@@ -94,6 +94,12 @@ async function atLogin(page: Page, screen: 'Log in' | 'Sign up') {
   await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
   await expect(page.getByLabel('Password')).toBeVisible();
 }
+const accountButton = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true });
+// One button leads to both. A browser where an account has been used opens 'Log in', any other 'Sign up'.
+async function openLogin(page: Page, screen: 'Log in' | 'Sign up' = 'Log in') {
+  await page.evaluate(known => known ? localStorage.setItem('pasofi.accountKnown', '1') : localStorage.removeItem('pasofi.accountKnown'), screen === 'Log in');
+  await accountButton(page).click();
+}
 async function submit(page: Page, account: Account) {
   await page.getByLabel('Email address').fill(account.email);
   await page.getByLabel('Password').fill(account.password);
@@ -105,7 +111,7 @@ async function signedInToAccount(page: Page) {
 }
 async function signIn(page: Page, account: Account) {
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, account);
   await signedInToAccount(page);
@@ -124,7 +130,7 @@ async function refusedForVerification(page: Page) {
 }
 async function startSignUp(page: Page) {
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign up', exact: true }).click();
+  await openLogin(page, 'Sign up');
   await atLogin(page, 'Sign up');
 }
 // The reminder to confirm the email: a card in Account, one line on Home and My WiFi.
@@ -317,7 +323,7 @@ test('a password reset ends the other browser\'s session and the old recovery ke
   for (const earlier of [page, byKey]) {
     expect((await session(earlier)).status).toBe(401);
     await earlier.goto('about:blank'); await earlier.goto('/#account');
-    await expect(earlier.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(accountButton(earlier)).toBeVisible();
     await expect(earlier.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
   }
   await openWithKey(byKey);
@@ -378,7 +384,7 @@ test('a wrong password is refused', async ({ page }) => {
   await services(page);
   const account = await labAccount(page);
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, { email: account.email, password: account.password + 'x' });
   await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
@@ -389,7 +395,7 @@ test('a refused sign-in leaves a provider session, yet the next Sign in still as
   await services(page);
   const account = await labAccount(page, { verified: false, ageDays: 8 });
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, account);
   await refusedForVerification(page);
@@ -397,7 +403,7 @@ test('a refused sign-in leaves a provider session, yet the next Sign in still as
   expect((await context.cookies(issuer)).some(cookie => cookie.name === 'onesa_lab_sso')).toBe(true);
 
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   expect((await labEvents(page)).filter(e => e.type === 'authorize').at(-1)).toMatchObject({ client: 'customer', sso: true, prompt: 'login' });
   // Control: without prompt=login the same request would reuse that session
@@ -407,6 +413,23 @@ test('a refused sign-in leaves a provider session, yet the next Sign in still as
   await page.goto(silent.href);
   await refusedForVerification(page);
   expect((await labEvents(page)).some(e => e.type === 'silent' && e.email === account.email)).toBe(true);
+});
+
+test('the one account button opens sign-up in a new browser and sign-in once an account was used there', async ({ page }) => {
+  // Nothing is set up in the browser here: PasoFi itself remembers that an account was used.
+  await services(page);
+  const account = dummyAccount();
+  await page.goto('/#account');
+  await accountButton(page).click();
+  await atLogin(page, 'Sign up');
+  await submit(page, account);
+  await signedInToAccount(page);
+  await signOut(page);
+  await page.goto('/#account');
+  await accountButton(page).click();
+  await atLogin(page, 'Log in');
+  await submit(page, account);
+  await signedInToAccount(page);
 });
 
 test('signing out ends the session and the next sign-in asks again for the same account', async ({ page }) => {
@@ -457,7 +480,6 @@ async function startAsGuest(page: Page) {
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   return guest;
 }
-const openLogin = (page: Page, name: 'Sign in' | 'Sign up' = 'Sign in') => page.getByRole('main').getByRole('button', { name, exact: true }).click();
 const unusedBundle = () => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
   activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400_000).toISOString() });
 
@@ -681,7 +703,7 @@ test('an agent without a PasoFi staff record does not get staff access', async (
 test('a staff email at the customer sign-in is refused there, and the footer Staff entry leads to PasoFi Staff', async ({ page }) => {
   await services(page);
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, { email: 'admin@lab.pasofi.test', password: 'Lab-staff-password-1' });
   await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
@@ -707,7 +729,7 @@ for (const mode of ['deny', 'token'] as const) test(`a staff account returned by
   const accounts = () => database(async query => Number((await query('SELECT count(*) FROM customer_onesa_identities')).rows[0].count));
   const before = await accounts();
   await page.goto('/#account');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openLogin(page);
   await atLogin(page, 'Log in');
   await submit(page, { email: 'agent@lab.pasofi.test', password: 'Lab-staff-password-1' });
   await page.waitForURL(url => !url.href.startsWith(issuer) && url.pathname === '/admin');

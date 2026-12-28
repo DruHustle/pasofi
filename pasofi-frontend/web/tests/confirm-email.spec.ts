@@ -134,7 +134,7 @@ for (const [who, session] of [
   }
   await page.goto('about:blank');
   await page.goto('/#account');
-  await expect(page.getByRole('main').getByRole('button', { name: 'guest' in session && session.guest ? 'Sign up' : 'Sign out', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'guest' in session && session.guest ? /^Sign (?:in|up)/ : 'Sign out', exact: true })).toBeVisible();
   await expect(reminder(page)).toHaveCount(0);
   await expect(page.getByText('not an address')).toHaveCount(0);
 });

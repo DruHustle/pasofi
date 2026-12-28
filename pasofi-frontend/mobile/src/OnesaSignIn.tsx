@@ -5,6 +5,7 @@ import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
 import { readCustomerSession } from './session';
+import RegistrationLink from './RegistrationLink';
 import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './native-api';
 
 export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false, openNow = false, signingIn = false, opened }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean; openNow?: boolean; signingIn?: boolean; opened: () => void }) {
@@ -42,8 +43,9 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
     if((!resumeRegistration && !openNow) || !available || !direct || loading || signingIn || resuming.current)return;
     resuming.current=true;
     opened();
-    if(resumeRegistration)usedRegistration();
-    void openBrowser(!resumeRegistration);
+    // A finished registration has its account already, so it goes on to sign-in.
+    if(resumeRegistration){usedRegistration();setCreating(false);}
+    void openBrowser(!resumeRegistration,undefined,resumeRegistration ? false : undefined);
   },[resumeRegistration,openNow,available,direct,loading]);
   // PasoFi's own login creates accounts on its own sign-in page.
   const ownLogin = Boolean(native?.connection);
@@ -90,9 +92,10 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
           <p>Already have an account? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(false); setMessage(''); }}>Sign in</button></p></>
         : <><p>PasoFi will reopen this screen when you sign in.{keepsPurchases && ' If you bought something in this app, sign up to keep it.'}</p>
           <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
-          {ownLogin && <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Sign up</button></p>}
-          {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}
-          {staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}</>}
+          {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p>New to PasoFi? <button type="button" className="text-button" disabled={busy} onClick={() => { setCreating(true); setMessage(''); }}>Sign up</button></p>}
+          </>}
+    {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. */}
+    {!loading && available && direct && staffUrl && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { void Browser.open({ url: staffUrl }).catch(() => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
     {signingIn ? <p role="status">Signing you in…</p> : message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Try in your browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

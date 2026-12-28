@@ -210,7 +210,7 @@ async function agentSale(page: Page, refusal: () => { status: number; error: str
   return keys;
 }
 const savedSale = (page: Page) => page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:sale`), agent.staffId);
-const notRecorded = 'This request did not record a sale or debit inventory. Review the details before trying again.';
+const notRecorded = 'No sale was recorded.';
 
 test('a site that is not accepted for cash releases the refused sale', async ({ page }) => {
   const keys = await agentSale(page, () => ({ status: 409, error: 'cash_site_not_accepted' }));
@@ -218,13 +218,13 @@ test('a site that is not accepted for cash releases the refused sale', async ({ 
   await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
   await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
   await expect(page.getByText(`This site has not passed live customer-access acceptance. Do not collect cash here until it is approved. ${notRecorded}`, { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry saved sale safely' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Check this sale' })).toHaveCount(0);
   expect(await savedSale(page)).toBeNull();
   expect(keys).toHaveLength(1);
 });
 
-for (const refusal of [{ status: 409, error: 'sms_delivery_disabled', text: 'SMS vouchers are switched off. Use a walk-in paper voucher or a private receipt instead.' },
-  { status: 503, error: 'sms_delivery_unavailable', text: 'SMS delivery isn’t working right now. Use a walk-in paper voucher or a private receipt instead.' }])
+for (const refusal of [{ status: 409, error: 'sms_delivery_disabled', text: 'SMS vouchers are switched off. Sell a new voucher or use the customer’s code instead.' },
+  { status: 503, error: 'sms_delivery_unavailable', text: 'SMS delivery isn’t working right now. Sell a new voucher or use the customer’s code instead.' }])
   test(`a first SMS sale refused with ${refusal.error} is released and moves off SMS`, async ({ page }) => {
     await agentSale(page, () => refusal);
     await page.getByLabel('Customer delivery').selectOption('sms');
@@ -232,7 +232,7 @@ for (const refusal of [{ status: 409, error: 'sms_delivery_disabled', text: 'SMS
     await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
     await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
     await expect(page.getByText(`${refusal.text} ${notRecorded}`, { exact: true })).toBeVisible();
-    // The customer has no paired account, so the walk-in voucher is the choice that still works.
+    // The voucher shown on this phone is the choice that still works.
     await expect(page.getByLabel('Customer delivery')).toHaveValue('paper');
     await expect(page.getByRole('checkbox', { name: /received .*1\.00 in cash/i })).not.toBeChecked();
     await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
@@ -246,12 +246,12 @@ test('an SMS outage on a retried sale keeps it saved, since the first try may st
   await page.getByLabel('Customer mobile number').fill('+263771234567');
   await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
   await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
-  await expect(page.getByRole('button', { name: 'Retry saved sale safely' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   reply = { status: 503, error: 'sms_delivery_unavailable' };
-  await page.getByRole('checkbox', { name: 'I will retry this saved sale without collecting payment again.' }).check();
-  await page.getByRole('button', { name: 'Retry saved sale safely' }).click();
-  await expect(page.getByText('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing, so it stays saved. Retry it in a minute to check; don’t take cash again.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry saved sale safely' })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'I will not take cash again for this sale.' }).check();
+  await page.getByRole('button', { name: 'Check this sale' }).click();
+  await expect(page.getByText('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing. Check it again in a minute; don’t take cash again.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   expect(await savedSale(page)).not.toBeNull();
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);
 });

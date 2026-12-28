@@ -7,7 +7,7 @@ import UseRecoveryKey from './UseRecoveryKey';
 import RegistrationLink from './RegistrationLink';
 import OnesaSignIn from './OnesaSignIn';
 import { keepGuestPurchases, leaveGuestPurchases, watchNativeReturn } from './native-oidc-ui';
-import { onSessionChange } from './session';
+import { accountKnown, onSessionChange } from './session';
 import Icon from './Icon';
 import './customer.css';
 
@@ -39,7 +39,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const [signUp, setSignUp] = useState(false), [openNow, setOpenNow] = useState(false);
   // The customer is back from the sign-in page and the app is opening the account.
   const [signingIn, setSigningIn] = useState(false);
-  // Choosing Sign in or Sign up opens the sign-in page at once, without a second button.
+  // Every way in opens its page at once, without a second button.
   const openSignIn = (create = false) => { setSignUp(create); setOpenNow(true); setScreen('onesa'); };
   const [activeTab, setActiveTab] = useState<CustomerTab>(initialTab);
   // The last bundle the customer chose, here or in the catalogue. A sign-in screen in between keeps it.
@@ -55,8 +55,12 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       if(mounted){setSignInMessage('');setAccountExists(false);setActiveTab(destination);setScreen('account');setAttempt(n=>n+1);service.refresh();}
     },(reason,fault)=>{if(!mounted)return;
       // Start the sign-in screen afresh, without its earlier "complete sign-in in your browser".
+      // The account to confirm exists already, so the screen goes on to sign-in.
+      if(reason==='email')setSignUp(false);
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
       ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
+      : reason==='email'
+        ? 'Your account is ready. Confirm your email first: open the link in the email we sent you, then sign in here. Look in your spam folder too.'
       : reason==='existing'
         ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
         : fault ? `Sign-in could not finish. ${fault}` : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
@@ -64,7 +68,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
   },[service.refresh]);
-  useEffect(()=>{if(registrationTab){dropExistingNotice();setActiveTab(registrationTab);setScreen('onesa');}},[registrationTab]);
+  // Back from registering: the sign-in screen starts afresh, also when it is the one showing.
+  useEffect(()=>{if(registrationTab){dropExistingNotice();setActiveTab(registrationTab);setSignUp(false);setFailedReturns(n=>n+1);setScreen('onesa');}},[registrationTab]);
   useEffect(() => { if (handoffReturn) { dropExistingNotice(); setScreen('handoff'); } }, [handoffReturn]);
   useEffect(() => {
     service.ensureFresh();
@@ -84,7 +89,11 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   const navigate = (destination: CustomerTab) => { dropExistingNotice(); service.ensureFresh(); setActiveTab(destination); setScreen('account'); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const webAccountEntry = <div className="purchase-actions"><a className="primary" href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Continue to PasoFi account on the web</a><p>New to PasoFi? <RegistrationLink tab={activeTab} />.</p></div>;
   const authEntry = usesNativeCustomerApi
-    ? <div className="mobile-sign-in"><button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Sign in</button><p>New to PasoFi? <RegistrationLink tab={activeTab} onOwnSignUp={() => { keepGuestPurchases(); openSignIn(true); }} />.</p><button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button></div>
+    ? <div className="mobile-sign-in">
+      {/* One button for new and returning customers: sign-up, or sign-in on a phone that knows an account. Each page links to the other. */}
+      <button className="primary" onClick={() => { keepGuestPurchases(); openSignIn(!accountKnown()); }}>Sign up or sign in</button>
+      <button type="button" className="text-button" onClick={() => { keepGuestPurchases(); openSignIn(); }}>Forgot password?</button>
+    </div>
     : webAccountEntry;
   // Android Back: a sign-in form, then earlier account screens. A
   // screen reached again drops everything after it, so Back always gets out.

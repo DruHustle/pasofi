@@ -69,7 +69,7 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
         completed = true;
         return route.fulfill({ json: { authenticated: true, customerId, returnTo: returns.at(-1) } });
       case '/portal-api/session':
-        return completed ? route.fulfill({ json: { customerId } }) : route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
+        return completed ? route.fulfill({ json: { customerId, guest: false } }) : route.fulfill({ status: 401, json: { error: 'not_authenticated' } });
       case '/portal-api/capabilities': return route.fulfill({ json: capabilities });
       case '/portal-api/bundles': return route.fulfill({ json: { candidate: false, products: [
         { id: 'day', label: 'Day pass', price_minor: 100, currency: 'USD', byte_limit: '1000000000', validity_seconds: 86400 },
@@ -159,11 +159,20 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
   expect(signupRequests.every(value => !value)).toBe(true);
   completed = false;
   signupEnabled = true;
+  const enter = page.getByRole('button', { name: 'Sign up or sign in', exact: true });
   await page.goto('about:blank'); await page.goto(captive + '/connect#bundles');
   await expect(page.getByRole('heading', { name: 'Find your fit.' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
-  await expect(page.getByText('New to PasoFi? Sign up.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await expect(page.getByText(/New to PasoFi/)).toHaveCount(0);
+  // An account was open in this browser, so the one button goes to sign-in.
+  await enter.click();
+  await expect(page).toHaveURL(authorize);
+  expect(signupRequests.at(-1)).toBe(false);
+  // For a new customer it opens sign-up.
+  await page.goto(captive + '/connect');
+  await page.evaluate(() => localStorage.clear());
+  await page.goto('about:blank'); await page.goto(captive + '/connect#bundles');
+  await enter.click();
   await expect(page).toHaveURL(authorize);
   expect(signupRequests.at(-1)).toBe(true);
   expect(returns.at(-1)).toBe('/connect#bundles');
@@ -182,7 +191,8 @@ test('dedicated Connect signs in directly from every entry and returns to the sa
 const guestId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', entitlementId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
   // `left` is the data the server says this guest can still use. `account` is who a sign-in opens.
-  const portal = { left, signedIn: false, account: customerId, startBy: Date.now() + 86400_000, starts: [] as Record<string, unknown>[], completions: [] as Record<string, unknown>[], redeemed: 0, checks: 0 };
+  // `existing` is a login that has an account already, whichever page the button opened.
+  const portal = { left, signedIn: false, existing: false, account: customerId, startBy: Date.now() + 86400_000, starts: [] as Record<string, unknown>[], completions: [] as Record<string, unknown>[], redeemed: 0, checks: 0 };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route(captive + '/**', async route => {
     const url = new URL(route.request().url());
@@ -197,8 +207,9 @@ async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
         // As the identity service decides: a sign-in that keeps the guest either turns the
         // guest into the new account, or is refused when the login has an account already.
         const start = portal.starts.at(-1)!, keeps = start.leaveGuest !== true && (start.claimGuest === true || start.leaveGuest === false);
-        if (keeps && !start.signup && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
-        portal.account = keeps && start.signup ? guestId : customerId;
+        const existing = portal.existing || !start.signup;
+        if (keeps && existing && body.openExisting !== true) return route.fulfill({ status: 409, json: { error: 'guest_transfer_requires_review' } });
+        portal.account = keeps && !existing ? guestId : customerId;
         portal.signedIn = true;
         return route.fulfill({ json: { authenticated: true, customerId: portal.account, returnTo: start.returnTo } });
       }
@@ -265,21 +276,21 @@ async function afterFreeTime(page: Page, { guest = false, left = '0', viewport =
   await page.route(signInCheck, route => route.fulfill({ json: {} }));
   return calls;
 }
-const entries = (page: Page) => (['Sign in', 'Sign up'] as const).map(name => page.getByRole('main').getByRole('button', { name, exact: true }));
+const entry = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true });
 
-for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }]) test(`the router page’s button shows Sign in and Sign up together, and signing in connects the phone (${viewport.width}x${viewport.height})`, async ({ page }) => {
+for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }]) test(`the router page’s button shows one way in, and signing in connects the phone (${viewport.width}x${viewport.height})`, async ({ page }) => {
   const calls = await afterFreeTime(page, { left: '5000000000', viewport });
   await page.goto(routerLink);
   await expect(page).toHaveURL(captive + '/connect#wifi');
-  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Have a bundle? Sign in to use it on this phone.', { exact: true })).toBeVisible();
+  await expect(entry(page)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
   expect(await fits(page)).toBe(true);
-  await entries(page)[0].click();
+  await entry(page).click();
   // Only the hotspot is remembered in this tab for the way back.
   await expect(page).toHaveURL(authorize);
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
-  expect(calls.starts).toEqual([{ returnTo: '/#wifi', leaveGuest: false }]);
+  expect(calls.starts).toEqual([{ returnTo: '/#wifi', leaveGuest: false, signup: true }]);
   expect(calls.credentials).toEqual([{ siteId, nasId, requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
   expect(calls.router).toEqual(['POST']);
 
@@ -294,26 +305,26 @@ for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }
 test('a new customer who signs up from the router page comes back to choose a bundle', async ({ page }) => {
   const calls = await afterFreeTime(page);
   await page.goto(routerLink);
-  await entries(page)[1].click();
+  await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/#wifi');
   await expect(page.getByRole('main').getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
-  for (const entry of entries(page)) await expect(entry).toHaveCount(0);
+  await expect(entry(page)).toHaveCount(0);
   expect(calls.starts).toEqual([{ returnTo: '/#wifi', leaveGuest: false, signup: true }]);
   expect([calls.credentials, calls.router]).toEqual([[], []]);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-test('a guest with nothing left finds Sign in and Sign up behind the router page’s button, and signing in connects the phone', async ({ page }) => {
+test('a guest with nothing left finds one way in behind the router page’s button, and signing in connects the phone', async ({ page }) => {
   const calls = await afterFreeTime(page, { guest: true, left: '5000000000' });
   await page.goto(routerLink);
-  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Have a bundle on your account? Sign in to use it on this phone.', { exact: true })).toBeVisible();
+  await expect(entry(page)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
   await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toBeVisible();
   // The guest has nothing to connect with, so nothing is tried and the hotspot keeps waiting.
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(calls).toEqual({ starts: [], credentials: [], router: [] });
-  await entries(page)[0].click();
+  await entry(page).click();
   await expect(page).toHaveURL(authorize);
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
@@ -330,7 +341,7 @@ test('a guest with nothing left finds Sign in and Sign up behind the router page
 test('a sign-in that is refused after the router page’s button leads back to My WiFi, and the next one connects the phone', async ({ page }) => {
   const calls = await afterFreeTime(page, { left: '5000000000' });
   await page.goto(routerLink);
-  await entries(page)[0].click();
+  await entry(page).click();
   await expect(page).toHaveURL(authorize);
   // The seven days for confirming the email are over, or the sign-in was interrupted.
   for (const refusal of ['error=access_denied&error_description=' + encodeURIComponent('PasoFi email verification is required.'), 'error=login_required']) {
@@ -338,9 +349,9 @@ test('a sign-in that is refused after the router page’s button leads back to M
     await page.getByRole('link', { name: 'Return to PasoFi Wi-Fi', exact: true }).click();
     await expect(page).toHaveURL(captive + '/#wifi');
     await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
-    for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
+    await expect(entry(page)).toBeInViewport({ ratio: 1 });
   }
-  await entries(page)[0].click();
+  await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(calls.credentials).toHaveLength(1);
@@ -351,16 +362,16 @@ test('a sign-in that is refused after the router page’s button leads back to M
 });
 
 const pending = (page: Page) => page.evaluate(() => sessionStorage.getItem('pasofi.pendingReconnect.v1'));
-test('a slow check of the balance leaves Sign in, Sign up and the saved hotspot as they are', async ({ page }) => {
+test('a slow check of the balance leaves the button and the saved hotspot as they are', async ({ page }) => {
   const calls = await afterFreeTime(page, { guest: true });
   await page.goto(routerLink);
-  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
+  await expect(entry(page)).toBeInViewport({ ratio: 1 });
   let asked = 0;
   await page.route(captive + '/portal-api/usage*', () => { asked++; /* The answer does not come. */ });
   await page.evaluate(() => dispatchEvent(new Event('focus')));
   await expect.poll(() => asked).toBeGreaterThan(0);
   await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
-  for (const entry of entries(page)) await expect(entry).toBeInViewport({ ratio: 1 });
+  await expect(entry(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(await pending(page)).toContain(nasId);
   expect([calls.starts, calls.credentials]).toEqual([[], []]);
@@ -370,7 +381,7 @@ test('a slow check of the balance leaves Sign in, Sign up and the saved hotspot 
 test('a voucher added after the free minutes connects the phone, without offering Sign in while it is being added', async ({ page }) => {
   const calls = await afterFreeTime(page, { guest: true });
   await page.goto(routerLink);
-  await expect(entries(page)[0]).toBeVisible();
+  await expect(entry(page)).toBeVisible();
   let release = () => {}, redeemed = false;
   const answer = new Promise<void>(resolve => { release = resolve; });
   await page.route(captive + '/portal-api/vouchers/redeem', route => { redeemed = true; return route.fulfill({ json: { entitlementId, replayed: false } }); });
@@ -384,8 +395,8 @@ test('a voucher added after the free minutes connects the phone, without offerin
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'My WiFi', exact: true })).toBeVisible();
-  await expect(page.getByText('Have a bundle on your account?', { exact: false })).toHaveCount(0);
-  await expect(entries(page)[0]).toHaveCount(0);
+  await expect(page.getByText('Sign up if you are new', { exact: false })).toHaveCount(0);
+  await expect(entry(page)).toHaveCount(0);
   release();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(calls.credentials).toHaveLength(1);
@@ -397,7 +408,7 @@ test('the saved hotspot waits while the list of hotspots cannot be loaded, and c
   let down = true, asked = 0;
   await page.route(captive + '/portal-api/network/sites', route => { asked++; return down ? route.fulfill({ status: 503, json: { error: 'network_unavailable' } }) : route.fallback(); });
   await page.goto(routerLink);
-  await entries(page)[0].click();
+  await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded. Try again to choose where to connect.');
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
@@ -420,7 +431,7 @@ test('the saved hotspot waits while the list of hotspots cannot be loaded, and c
 for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 740 }]) test(`right after signing up the seven days for the email are on the first screen (${viewport.width}x${viewport.height})`, async ({ page }, testInfo) => {
   await afterFreeTime(page, { viewport, unconfirmedEmail: 'new.customer@example.com' });
   await page.goto(routerLink);
-  await entries(page)[1].click();
+  await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/#wifi');
   const line = page.getByRole('complementary', { name: 'Confirm your email', exact: true });
@@ -434,7 +445,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 360, height: 740 }
 test('with a bundle to connect, connecting comes before the line about the email', async ({ page }) => {
   await afterFreeTime(page, { left: '5000000000', unconfirmedEmail: 'new.customer@example.com' });
   await page.goto(captive + '/#wifi');
-  await entries(page)[0].click();
+  await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(connect).toBeEnabled();
@@ -449,7 +460,7 @@ for (const [name, saved] of [
 ] as const) test(`${name} saved hotspot never connects by itself`, async ({ page }) => {
   const calls = await afterFreeTime(page, { left: '5000000000' });
   await page.goto(captive + '/#wifi');
-  await entries(page)[0].click();
+  await entry(page).click();
   await expect(page).toHaveURL(authorize);
   await page.goto(captive + '/connect');
   await page.evaluate(value => sessionStorage.setItem('pasofi.pendingReconnect.v1', value), JSON.stringify(saved));
@@ -463,9 +474,10 @@ for (const [name, saved] of [
 
 test('a guest on the Wi-Fi portal opens an existing account only when no bundle is left behind', async ({ page }) => {
   const portal = await guestPortal(page, { left: '1000000000' });
+  portal.existing = true;
   const signIn = async () => {
     await page.goto(captive + '/connect');
-    await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await entry(page).click();
     await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   };
 
@@ -488,7 +500,8 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   await signIn();
   await page.getByRole('link', { name: 'Sign in anyway', exact: true }).click();
   await expect(page).toHaveURL(authorize);
-  expect(portal.starts).toEqual([{ returnTo: '/connect', claimGuest: true }, { returnTo: '/connect', claimGuest: true }, { returnTo: '/connect', leaveGuest: true }]);
+  // The first sign-in showed that there is an account, so the second opens sign-in.
+  expect(portal.starts).toEqual([{ returnTo: '/connect', claimGuest: true, signup: true }, { returnTo: '/connect', claimGuest: true }, { returnTo: '/connect', leaveGuest: true }]);
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/connect');
   expect(portal.signedIn).toBe(true);
@@ -556,14 +569,14 @@ test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up,
   const account = page.getByRole('main');
   await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
-  for (const name of ['Sign in', 'Sign up', 'Forgot password?']) {
+  for (const name of ['Sign up or sign in', 'Forgot password?']) {
     await account.getByRole('button', { name, exact: true }).click();
     await expect(account.getByRole('alert')).toHaveText(guestNeedsInternet);
     await expect(account.getByRole('button', { name, exact: true })).toBeEnabled();
   }
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Your account' });
-  await menu.getByRole('menuitem', { name: 'Sign up', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
   await expect(page.getByRole('banner').getByRole('alert')).toHaveText(guestNeedsInternet);
   expect(portal.starts).toHaveLength(1);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -595,7 +608,7 @@ test('signing up from Account on the Wi-Fi portal returns to Account', async ({ 
   const portal = await guestPortal(page);
   await page.goto(captive + '/#account');
   const main = page.getByRole('main');
-  await main.getByRole('button', { name: 'Sign up', exact: true }).click();
+  await main.getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
   await expect(page).toHaveURL(captive + '/#account');
   await expect(main.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
@@ -610,7 +623,7 @@ test('the reminder stays away on the Wi-Fi portal when nobody can sign in there'
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   await expect(page.getByText('Keep your bundle', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Sign-in unavailable', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('main').getByRole('button', { name: /^Sign (?:in|up)$/ })).toHaveCount(0);
+  await expect(page.getByRole('main').getByRole('button', { name: /^Sign (?:in|up)/ })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
@@ -640,23 +653,21 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {},
 // For somebody who bought nothing here. A guest reads the other message: the purchase is in this window.
 const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.';
 
-test('Sign in and Sign up stay on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
+test('the account button stays on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const calls = await signedOutPortal(page);
   let blocked = true;
   await page.route(signInCheck, route => blocked ? route.abort('connectionrefused') : route.fulfill({ json: {} }));
   await page.goto(captive + '/connect#wifi');
-  for (const name of ['Sign in', 'Sign up']) {
-    await page.getByRole('main').getByRole('button', { name, exact: true }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Sign-in needs internet' })).toHaveText(needsInternet);
-    await expect(page.getByRole('main').getByRole('button', { name, exact: true })).toBeEnabled();
-    await expect(page).toHaveURL(captive + '/connect#wifi');
-  }
+  await entry(page).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Sign-in needs internet' })).toHaveText(needsInternet);
+  await expect(entry(page)).toBeEnabled();
+  await expect(page).toHaveURL(captive + '/connect#wifi');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(calls).toEqual({ starts: 0, visits: 0 });
   // The same button works as soon as the phone is online.
   blocked = false;
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await entry(page).click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
   expect(calls).toEqual({ starts: 1, visits: 1 });
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -666,13 +677,13 @@ test('a slow sign-in host or an older security policy never stops sign-in', asyn
   const slow = await signedOutPortal(page);
   await page.route(signInCheck, () => { /* A slow link: no answer within the check. */ });
   await page.goto(captive + '/connect#wifi');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await entry(page).click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible({ timeout: 10_000 });
   expect(slow.starts).toBe(1);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
   const older = await signedOutPortal(page, { 'content-security-policy': "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'" });
   await page.goto(captive + '/connect#wifi');
-  await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
+  await entry(page).click();
   await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible({ timeout: 10_000 });
   expect(older.starts).toBe(1);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
@@ -686,7 +697,7 @@ test('Account on the Wi-Fi portal shows a signed-out visitor only how to sign in
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(captive + '/#account');
   const account = page.getByRole('main').locator('.customer-workspace');
-  await expect(account.getByRole('button')).toHaveText(['Sign in', 'Sign up', 'Forgot password?']);
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
   await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
@@ -706,7 +717,7 @@ test('Account on the Wi-Fi portal still leads somewhere when nobody can sign in 
   const main = page.getByRole('main'), links = main.getByRole('navigation', { name: 'More from your account' });
   await expect(links.getByRole('listitem')).toHaveText(['Help', 'Service terms', 'Privacy']);
   // Nothing on it belongs to an account.
-  await expect(main.getByRole('button', { name: /^(?:Sign in|Sign up|Forgot password\?|Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: /^(?:Sign in|Sign up|Sign up or sign in|Forgot password\?|Sign out|Delete account…|Purchases and receipts)$/ })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
   for (const [name, heading] of [['Help', 'Here to help.'], ['Service terms', 'Service terms'], ['Privacy', 'Privacy information']]) {
     await links.getByRole('link', { name, exact: true }).click();
