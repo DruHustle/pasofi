@@ -12,19 +12,21 @@ type Form = { closing: Shift | null; counted: string; note: string; refund: Refu
 const matchingNote = 'Counted cash matches the expected amount.';
 // The server answers these after its replay check, so nothing was recorded.
 const rejectedShift = ['shift_already_open', 'currency_unavailable', 'site_unavailable', 'commerce_disabled', 'shift_already_closed', 'shift_unavailable', 'refund_payout_pending', 'refund_not_approved'];
-const cash = (value: string | number | bigint, currency: string) => money(Number(value), currency || 'USD');
+export const cash = (value: string | number | bigint, currency: string) => money(Number(value), currency || 'USD');
 /** How far a count is from the expected cash: "Short $3.00", "Over $3.00", or nothing when it matches. */
-function countGap(difference: bigint | null, currency: string) { return difference ? `${difference < 0n ? 'Short' : 'Over'} ${cash(difference < 0n ? -difference : difference, currency)}` : ''; }
+export function countGap(difference: bigint | null, currency: string) { return difference ? `${difference < 0n ? 'Short' : 'Over'} ${cash(difference < 0n ? -difference : difference, currency)}` : ''; }
 function amount(value: string) { if (!/^\d{1,11}(?:\.\d{1,2})?$/.test(value)) throw Error('Enter a cash amount with no more than two decimal places.'); const [whole, fraction = ''] = value.split('.'); const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0')); if (result > 1_000_000_000_000) throw Error('The cash amount exceeds the supported limit.'); return result; }
 function countedDifference(value: string, shift: Shift) { try { return BigInt(amount(value.trim())) - BigInt(shift.expectedMinor); } catch { return null; } }
 
-export default function CashShifts({ staff, selling, users = [], active = true, salesVersion = 0, openRequest = 0, selectedSiteId: sharedSiteId, onSite, onShifts, onOpened }: {
+export default function CashShifts({ staff, selling, users = [], active = true, salesVersion = 0, openRequest = 0, selectedSiteId: sharedSiteId, onSite, onShifts, onOpened, onRefresh }: {
   staff: Staff; selling: boolean; users?: Staff[];
   /** False while another section is showing. Coming back reloads the expected cash. */
   active?: boolean; salesVersion?: number; openRequest?: number;
   selectedSiteId?: string; onSite?: (siteId: string) => void;
   /** The agent's open shifts, or null when they could not be read. */
   onShifts?: (open: Shift[] | null) => void; onOpened?: (siteName: string) => void;
+  /** Refresh shifts was chosen, so other totals on the same page are read again too. */
+  onRefresh?: () => void;
 }) {
   // Verifying the sign-in leaves this page; the same count or opening comes back, without its tick.
   const returned: Partial<Form> | null = useReturnedForm(staff.staffId, (): Form => ({ closing, counted, note, refund, ownSiteId, currency, opening, showOpening }), 'shift');
@@ -152,7 +154,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const savedShift = draft && 'countedMinor' in draft.body ? shifts.find(shift => draft.path === `/api/staff/cash-shifts/${shift.id}/close`) : undefined;
   const difference = closing ? countedDifference(counted, closing) : null;
   return <section className="workspace-card"><div className="workspace-section-head">{agentView ? <p>Open a shift before you take cash. Count the cash and close it at the end of the day.</p>
-    : <div><h3>Cash shifts</h3><p>Expected cash is the cash at the start plus cash sales, minus refunds.</p></div>}<button className="secondary" disabled={busy} onClick={load}>Refresh shifts</button></div>
+    : <div><h3>Cash shifts</h3><p>Expected cash is the cash at the start plus cash sales, minus refunds.</p></div>}<button className="secondary" disabled={busy} onClick={() => { onRefresh?.(); void load(); }}>Refresh shifts</button></div>
     {agentView && (readState !== 'loading' || shifts.length > 0 || !!draft) && !showForm && <button type="button" className="secondary" disabled={busy} onClick={() => { setShowOpening(true); setConfirmed(false); }}>Open another shift</button>}
     {agentView && (sites.length > 0 || readState === 'ready' || !!draft) && showForm && <form className="form-grid" onSubmit={submit}><h4 ref={formHeading} tabIndex={-1}>{draft ? 'One shift step has no answer yet' : closing ? 'Close cash shift' : refund ? 'Open refund-only shift' : 'Open cash shift'}</h4>
       {!draft && !closing && !refund && refundOptions.length > 0 && <div><p>An approved refund needs a cash shift. Count the cash available for the return.</p>{refundOptions.map(option => <button type="button" className="secondary" key={option.siteId + option.currency} disabled={busy} onClick={() => { setRefund(option); setConfirmed(false); setOpening(''); }}>Open refund shift for {option.siteName} · {option.currency}</button>)}</div>}

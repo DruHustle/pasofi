@@ -1,4 +1,5 @@
 import ActionResult from './ActionResult';
+import CashDay from './CashDay';
 import CashRefunds from './CashRefunds';
 import CashShifts, { type Shift } from './CashShifts';
 import EcoCashChecks from './EcoCashChecks';
@@ -13,6 +14,7 @@ import HotspotConnections from './HotspotConnections';
 import SalesHistory from './SalesHistory';
 import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
+import StockForm, { type Stock, stockRequestWaits } from './StockForm';
 import VoucherCards from './VoucherCards';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
@@ -20,8 +22,6 @@ import { type Capabilities, type Product, type Site, type Staff, bundleTerms, ca
 const RouterFleet = lazy(() => import('./RouterFleet'));
 
 type Audit = { id: string; actorStaffId: string | null; targetStaffId: string; action: string; reason: string; createdAt: string; newVersion: number };
-// Stock is one pool per agent: an agent sells it at whichever site they work.
-type Stock = { agentId: string; bundleId: string; quantity: number };
 type SetupSection = 'people' | 'sites' | 'catalogue' | 'inventory';
 const sectionNames: Record<SetupSection, string> = { people: 'Team', sites: 'Sites', catalogue: 'Bundles', inventory: 'Agent stock' };
 const tabLabels = {
@@ -165,7 +165,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const [newAllowanceType, setNewAllowanceType] = useState<'metered' | 'time_only'>('metered');
   const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
   const [siteName, setSiteName] = useState(''), [siteRequestId, setSiteRequestId] = useState(() => crypto.randomUUID());
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false), [listWaits, setListWaits] = useState(false), [cashReads, setCashReads] = useState(0);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<SetupSection, string>>>({});
   const live = useRef(false), owner = `staff:${staff.staffId}`;
   // The answer to a button stands beside it: `at` names the form or the row.
@@ -202,6 +202,8 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   const physicalSites = sites.filter(site => site.kind !== 'online');
   const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
+  // An older service has neither the stock list nor the day total.
+  const stockList = capabilities?.stockReturns === true, cashDay = capabilities?.cashDay === true;
   // The overview reports its own failures inside Needs attention.
   const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
   const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting) && (value !== 'ecocash' || !!capabilities?.ecocashManualReview);
@@ -231,7 +233,9 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       const saved = sessionStorage.getItem(`pamofi.operation:${owner}:allocation`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as { agentId: string; bundleId: string; quantity: number; reason: string };
-        setAgentId(draft.agentId); setBundleId(draft.bundleId); setQuantity(String(draft.quantity)); setAllocationReason(draft.reason); setPendingAllocation(true);
+        // Only the stock list can repeat a request for several bundles. A service set back to an older version has no such list.
+        if (draft.bundleId) { setAgentId(draft.agentId); setBundleId(draft.bundleId); setQuantity(String(draft.quantity)); setAllocationReason(draft.reason); setPendingAllocation(true); }
+        else setListWaits(true);
       }
     } catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
@@ -362,27 +366,30 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       })}
     </nav>
     <div className="admin-panel">
-    <header className="admin-page-head"><div><h3>{tabLabels[tab]}</h3><p>{tab === 'sales' && !capabilities?.invoices ? 'Agents’ cash sales with their receipts.' : tabPurpose[tab]}</p></div>
+    <header className="admin-page-head"><div><h3>{tabLabels[tab]}</h3><p>{tab === 'sales' && !capabilities?.invoices ? 'Agents’ cash sales with their receipts.' : tab === 'cash' && cashDay ? 'The cash of each day, refunds to decide, and the agents’ cash shifts.' : tab === 'inventory' && stockList ? 'Give agents voucher stock to sell, or take it back.' : tabPurpose[tab]}</p></div>
       {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
-    {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} waiting={waiting} savedStock={pendingAllocation}
+    {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} waiting={waiting} savedStock={stockList ? stockRequestWaits(owner) : pendingAllocation || listWaits}
       capabilities={capabilities} busy={busy} open={openTab} review={reviewPerson} retry={load} />}
     {tab === 'sales' && <>{capabilities?.invoices && <div className="button-row ecocash-views" role="group" aria-label="Show sales">
       <button type="button" className="secondary" aria-pressed={!invoicesShown} onClick={() => setInvoicesShown(false)}>Agents’ cash sales</button>
       <button type="button" className="secondary" aria-pressed={invoicesShown} onClick={() => setInvoicesShown(true)}>Paid invoices</button></div>}
       {invoicesShown && capabilities?.invoices ? <PaidInvoices staff={staff} /> : <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}</>}
-    {tab === 'cash' && <><CashRefunds staff={staff} users={users} bundleName={bundleName} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} /></>}
+    {tab === 'cash' && <>{cashDay && <CashDay staff={staff} users={users} reads={cashReads} />}<CashRefunds staff={staff} users={users} bundleName={bundleName} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} onRefresh={() => setCashReads(count => count + 1)} /></>}
     {tab === 'ecocash' && capabilities?.ecocashManualReview && <EcoCashChecks staff={staff} users={users} bundleName={bundleName} />}
     {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
       agents={users.filter(user => user.role === 'agent' && user.status === 'approved')} />}
-    {loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Give stock</h3><p>{capabilities?.demo ? 'Demo stock is for trying things out only.' : 'Stock is how many vouchers an agent may sell. Giving it records no payment.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can already give stock to approved agents.' : 'Stock can’t be given right now; sites, team access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}>
+    {stockList && <StockForm staff={staff} active={loaded && tab === 'inventory' && unavailableSections.length === 0} users={users} products={products} stock={stock} capabilities={capabilities!} busy={busy}
+      answer={answer('stock')} moreAgents={cursor ? moreUsers : null} verify={verify} say={text => say('stock', text)} onBusy={setBusy} onStock={setStock} />}
+    {!stockList && loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Give stock</h3><p>{capabilities?.demo ? 'Demo stock is for trying things out only.' : 'Stock is how many vouchers an agent may sell. Giving it records no payment.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can already give stock to approved agents.' : 'Stock can’t be given right now; sites, team access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}>
       {pendingAllocation && <div className="notice"><p><strong>No answer yet: {quantity} of {bundleName(bundleId)} for {staffName(agentId)}</strong></p><p>Send it again to see the result. It is counted once.</p></div>}
-      <fieldset disabled={busy || pendingAllocation || !canAllocate}>
+      {listWaits && <div className="notice"><p><strong>A request for several bundles has no answer yet.</strong></p><p>Stock by agent shows whether it arrived. No other stock can be given here until it is answered.</p></div>}
+      <fieldset disabled={busy || pendingAllocation || listWaits || !canAllocate}>
       <label>Agent<select required value={agentId} onChange={event => setAgentId(event.target.value)}><option value="">Choose an approved agent</option>{agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName && agent.displayName !== agent.email ? `${agent.displayName} · ${agent.email}` : agent.email}</option>)}</select></label>
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{pricedBundle(products, product.id)}</option>)}</select></label>
       <label>Quantity<input type="number" required min={1} max={10000} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} /></label><label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={allocationReason} onChange={event => setAllocationReason(event.target.value)} /></label>
-    </fieldset><button className="primary" disabled={busy || !canAllocate || (!pendingAllocation && (!agentId || !bundleId))}>{pendingAllocation ? 'Send it again' : 'Give stock'}</button>{answer('stock')}</form>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more agents</button>}</section><section className="workspace-card"><h3>Stock by agent</h3><p>Agents sell their stock at any active site and record the site with each sale.</p>{stock.length === 0 ? <p>No stock given yet.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.agentId}:${item.bundleId}`}><div><strong>{pricedBundle(products, item.bundleId)}</strong><span>{staffName(item.agentId)}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
+    </fieldset><button className="primary" disabled={busy || !canAllocate || listWaits || (!pendingAllocation && (!agentId || !bundleId))}>{pendingAllocation ? 'Send it again' : 'Give stock'}</button>{answer('stock')}</form>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more agents</button>}</section><section className="workspace-card"><h3>Stock by agent</h3><p>Agents sell their stock at any active site and record the site with each sale.</p>{stock.length === 0 ? <p>No stock given yet.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.agentId}:${item.bundleId}`}><div><strong>{pricedBundle(products, item.bundleId)}</strong><span>{staffName(item.agentId)}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
     {loaded && tab === 'catalogue' && !sectionErrors.catalogue && <><section className="workspace-card"><h3>Bundle versions</h3><p>Currencies are configured by the operator. Purchased terms are immutable; create a new version ID to change price, data, or validity.</p><div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Price</th><th>Publication</th></tr></thead><tbody>{products.map(product => <Fragment key={product.id}><tr><td data-label="Bundle"><strong>{bundleTerms(product, product.validity_seconds)}</strong><small>{product.id}</small><span className={`status-pill ${product.published ? 'status-approved' : 'status-pending'}`}>{product.published ? 'Published' : 'Draft'}</span></td><td data-label="Price">{money(product.price_minor, product.currency)}</td><td data-label="Publication"><button className="secondary" disabled={busy || publishingId === product.id} aria-expanded={publishingId === product.id} aria-label={`${product.published ? 'Unpublish' : 'Publish'} ${product.id}`} onClick={() => { setPublishingId(product.id); setPublicationReason(''); setMessage(''); say(''); }}>{product.published ? 'Unpublish' : 'Publish'}</button></td></tr>
       {publishingProduct?.id === product.id && <tr className="publication-row"><td colSpan={3}><form className="form-grid publication-confirm" aria-labelledby="publication-heading" onSubmit={event => { event.preventDefault(); void publish(publishingProduct); }}>
         <h4 id="publication-heading">{publishingProduct.published ? 'Unpublish' : 'Publish'} {bundleTerms(publishingProduct, publishingProduct.validity_seconds)} · {money(publishingProduct.price_minor, publishingProduct.currency)}</h4>
@@ -408,7 +415,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
         {historyShown && auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older entries</button>}</section>
     </>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
-    {tab === 'network' && <><NetworkReviews staff={staff} sites={sites} /><HotspotConnections key={`${staff.staffId}:${staff.version}`} /></>}
+    {tab === 'network' && <><NetworkReviews staff={staff} sites={sites} bundleName={bundleName} /><HotspotConnections key={`${staff.staffId}:${staff.version}`} /></>}
     </div>
   </div></div>;
 }

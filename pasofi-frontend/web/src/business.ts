@@ -10,7 +10,7 @@ export type Capabilities = {
   paymentCheckout: boolean; ecocashCheckout?: boolean; ecocashManual?: boolean; ecocashManualReview?: boolean; vouchers: boolean; receiptPairing: boolean; agentCashPairing?: boolean; cashReceiptRecovery?: boolean;
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean; receiptPrinting?: boolean; nativeReceiptPrinting?: boolean; nativeReceiptPrintingAndroid?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; voucherCards?: boolean; voucherCardPrinting?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; inventoryAllocation?: boolean; salesLocationStatus?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean;
-  routerFleet?: boolean; routerFleetWrite?: boolean;
+  routerFleet?: boolean; routerFleetWrite?: boolean; stockReturns?: boolean; cashDay?: boolean;
   /** One purchase can be found by its card number, invoice number or the buyer's email. */
   salesSearch?: boolean;
 };
