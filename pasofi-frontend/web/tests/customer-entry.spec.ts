@@ -419,10 +419,13 @@ test('cancelling a code does not hide the open code of a duplicated tab', async 
   }
 });
 
+/** PasoFi's own sign-up is on, as it is live. Without it the menu leads new customers to Account instead of the sign-in page. */
+const withSignUp = (page: Page) => page.route('**/api/onesa/availability', route => route.fulfill({ json: { origin: new URL(route.request().url()).origin, signup: true } }));
+
 test('a bundle chosen while the sign-in page opens is the one the customer returns to', async ({ page }) => {
   const other = { ...bundle, id: 'other', price_minor: 200 };
   const calls = await guestService(page, {}, (route, path, method) => path === '/api/bundles' ? route.fulfill({ json: { candidate: false, products: [bundle, other] } }) : selling(route, path, method));
-  const start = await holdBack(page, '/api/onesa/start');
+  await withSignUp(page); const start = await holdBack(page, '/api/onesa/start');
   await page.goto('/#receipt?bundle=flex');
   await expect(page.getByRole('button', { name: 'Get a code for the agent', exact: true })).toBeEnabled();
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
@@ -430,14 +433,15 @@ test('a bundle chosen while the sign-in page opens is the one the customer retur
   await start.arrived;
   await page.getByRole('combobox', { name: 'Cash bundle' }).selectOption('other');
   start.release(); await page.waitForURL('https://auth.example.invalid/**');
-  expect(calls.starts.at(-1)).toEqual({ returnTo: '/#receipt?bundle=other', claimGuest: true });
+  expect(calls.starts.at(-1)).toEqual({ returnTo: '/#receipt?bundle=other', claimGuest: true, signup: true });
 });
 
 /** Back can show a page exactly as it was left. Chromium switches that off under test, so only its event is sent here. */
 const comeBack = (page: Page, persisted: boolean) => page.evaluate(persisted => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted })); }, persisted);
 for (const from of ['Account', 'the account menu'] as const) test(`the sign-in buttons on ${from} work again after Back from the sign-in page`, async ({ page }) => {
   await guestService(page, {}, selling); await holdBack(page, '/api/onesa/start');
-  const inMenu = from === 'the account menu', name = inMenu ? 'Sign up or sign in' : 'Sign in', role = inMenu ? 'menuitem' : 'button', area = inMenu ? page.getByRole('menu') : page.getByRole('main');
+  const inMenu = from === 'the account menu'; if (inMenu) await withSignUp(page);
+  const name = inMenu ? 'Sign up or sign in' : 'Sign in', role = inMenu ? 'menuitem' : 'button', area = inMenu ? page.getByRole('menu') : page.getByRole('main');
   await page.goto('/#account');
   if (inMenu) await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
   await area.getByRole(role, { name, exact: true }).click();
@@ -519,10 +523,11 @@ function existingAccount(completions: unknown[]): Reply {
 }
 
 for (const from of ['Account', 'the account menu'] as const) test(`a sign-in started from ${from} does not open after the customer has gone to another screen`, async ({ page }) => {
-  const calls = await guestService(page, {}, selling), start = await holdBack(page, '/api/onesa/start');
-  const main = page.getByRole('main'), go = (name: string) => page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name, exact: true }).click();
+  const calls = await guestService(page, {}, selling), start = await holdBack(page, '/api/onesa/start'), inMenu = from === 'the account menu';
+  if (inMenu) await withSignUp(page);
+  const main = page.getByRole('main'), onAccount = main.getByRole('button', { name: inMenu ? 'Sign up or sign in' : 'Sign in', exact: true }), go = (name: string) => page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }).getByRole('button', { name, exact: true }).click();
   await page.goto('/#account');
-  if (from === 'Account') await main.getByRole('button', { name: 'Sign in', exact: true }).click();
+  if (!inMenu) await onAccount.click();
   else {
     await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
@@ -536,7 +541,7 @@ for (const from of ['Account', 'the account menu'] as const) test(`a sign-in sta
   expect(await sharedNote(page)).toBeNull();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pasofi-onesa-flow:')))).toEqual([]);
   // Asking again on Account works as usual.
-  await go('Account'); await main.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await go('Account'); await onAccount.click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize?state=' + guestState);
   expect(calls.starts).toHaveLength(2);
 });
