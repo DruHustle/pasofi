@@ -20,7 +20,9 @@ The 32-byte random proxy credential is encoded as exactly 64 lowercase hexadecim
 
 The Oracle gateway never trusts a public caller's ordinary `X-Forwarded-For`, `X-Real-IP` or `Forwarded` headers. After authenticating the proxy, it replaces the downstream forwarding headers and strips both Pasofi trust headers and `X-Vercel-Forwarded-For`. The services continue trusting only the explicit private service-network CIDR. Do not expose `web` or an application listener through another public route.
 
-Only `/health/live` is anonymously available on the Oracle HTTPS host. `/api/*` requires the proxy credential, and other paths return JSON `404`. The frontend origin serves the actual browser app and `/handoff`. Secure, HttpOnly, SameSite=Lax `__Host-` cookies therefore belong to that frontend host. The proxy preserves multiple setting/clearing cookies and disables browser/CDN storage of API responses. Backend origin/CSRF checks remain enabled against the exact frontend origin; no broad CORS allowlist or insecure cookie mode is introduced.
+Only `/health/live` is anonymously available under the Oracle API hostname. `/api/*` requires the proxy credential, and other paths return JSON `404`. The frontend origin serves the actual browser app and `/handoff`. Secure, HttpOnly, SameSite=Lax `__Host-` cookies therefore belong to that frontend host. The proxy preserves multiple setting/clearing cookies and disables browser/CDN storage of API responses. Backend origin/CSRF checks remain enabled against the exact frontend origin; no broad CORS allowlist or insecure cookie mode is introduced.
+
+A gateway with the hotspot portal can also answer the frontend's own hostname for phones without a bundle (`PASOFI_HOTSPOT_ONESA_SITES`). Its `/api/*` then reaches the private `web` service without Vercel and without the proxy credential. That block repeats the relay's rules for Origin, client address and private answers; when you change one of them in `web/server/oracle-proxy.mjs`, check `gateway/onesa-app.conf.template` as well. See [Onesa sites without a bundle](HOTSPOT_PORTAL.md#onesa-sites-without-a-bundle).
 
 ## Prepare Oracle's existing production installation
 

@@ -5,6 +5,12 @@ import { signInPageReachable, SignInNeedsInternetError } from './signin-reachabi
 
 const storageKey = 'pasofi.registration';
 export const staffEntry = '/admin';
+/** Agents type or are told the address in many ways. A phone keyboard starts it with a capital, and adds a slash at the end. */
+const staffAddress = /^\/(?:admin|staff|agents?)\/?$/i;
+export function correctStaffAddress() {
+  if (hotspotPortal || location.pathname === staffEntry || !staffAddress.test(location.pathname)) return;
+  history.replaceState(history.state, '', staffEntry + location.search + location.hash);
+}
 const hotspotScreens = ['/connect', '/connect#bundles', '/connect#voucher'];
 export const registrationUrl = (audience:'user'|'admin') =>
   'https://account.onesa.eu/register?audience='+audience+'&product=pasofi&platform=web'+

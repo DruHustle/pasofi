@@ -108,6 +108,10 @@ struct CustomerApiPolicyTests {
         for query in ["view=account", "view=guest", "view=", "view=Activity", "view=activity%00", "view=activity&view=activity", "view=activity&%76iew=activity", "limit=25", "offset=0", "limit=25&offset=0", "entitlementIds=" + id + "&limit=1", "entitlementIds=" + id + "&offset=0", "view=activity&entitlementIds=" + id, "entitlementIds=" + id + "&view=activity", "view=activity&limit=0", "view=activity&limit=101", "view=activity&limit=01", "view=activity&limit=-1", "view=activity&offset=-1", "view=activity&offset=1000001", "view=activity&offset=01", "view=activity&customerId=" + id, "view=activity&scope=account", "view=activity&guest=true"] {
             rejects("Activity query cannot widen ownership, mix views or escape pagination bounds") { _ = try request("/api/usage?" + query) }
         }
+        let bundleEnd = try request("/api/ended-bundle")
+        check(!bundleEnd.isPublicRead && !bundleEnd.changesIdentity, "The used-up bundle remains a private read")
+        rejects("The used-up bundle is read only") { _ = try request("/api/ended-bundle", "POST", data: "{}") }
+        rejects("The used-up bundle takes no query") { _ = try request("/api/ended-bundle?customerId=" + id) }
         _ = try request("/api/usage"); checks += 1
         _ = try request("/api/usage?entitlementIds=" + id); checks += 1
         rejects("Activity is a read-only view") { _ = try request("/api/usage?view=activity", "POST") }

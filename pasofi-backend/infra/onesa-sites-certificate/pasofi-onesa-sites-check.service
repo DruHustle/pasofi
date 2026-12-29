@@ -1,0 +1,11 @@
+[Unit]
+Description=PasoFi check of the Onesa sites through the hotspot gateway
+After=docker.service network-online.target pasofi-onesa-sites-cert.service
+Wants=network-online.target
+OnFailure=pamofi-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pasofi-onesa-sites-check
+TimeoutStartSec=30m
+NoNewPrivileges=yes

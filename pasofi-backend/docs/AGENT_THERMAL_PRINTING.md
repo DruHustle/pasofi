@@ -46,7 +46,7 @@ With that preference enabled, each new walk-in sale shows **Queue receipt print 
 | Star Micronics mC-Print3 | Check the generation, exact model, interface and supported driver or print service before installing its queue. [Star model checks](https://www.star-m.jp/products/s_print/mcprint3/manual/en/description/confirmedModels.htm) |
 | Generic ESC/POS | Use a compatible local driver or approved print service. Physically check the printable width, character rendering, QR and cut behavior for the exact device. |
 
-On production-configured Android and iOS builds, **Help → Agent sales and receipts** opens the staff workspace in the device browser. Complete the staff sign-in there. An agent can use an enrolled outlet worker even if the device has no direct route to the printer. [Native build and device checks](../../pasofi-frontend/mobile/NATIVE_BUILDS.md#agent-sales-and-receipt-printing)
+On production-configured Android and iOS builds, **Staff sign-in** under **Account** or **Help** opens the staff workspace in the device browser. Complete the staff sign-in there. An agent can use an enrolled outlet worker even if the device has no direct route to the printer. [Native build and device checks](../../pasofi-frontend/mobile/NATIVE_BUILDS.md#agent-sales-and-receipt-printing)
 
 ## Set up the optional Epson outlet worker
 

@@ -22,7 +22,7 @@ async function identityFixture<T>(args:string[]):Promise<T>{
  return JSON.parse(stdout.trim());
 }
 async function login(page:Page,user:{staffId:string;email:string;password:string},baseURL:string){
- await page.goto(baseURL);await page.getByRole('button',{name:'Staff',exact:true}).click();
+ await page.goto(baseURL);await page.getByRole('button',{name:'Staff sign-in',exact:true}).click();
  await page.getByLabel('Email',{exact:true}).fill(user.email);await page.getByLabel('Password',{exact:true}).fill(user.password);
  await page.getByRole('button',{name:'Continue to verification'}).click();
  const {code}=await identityFixture<{code:string}>(['code',user.staffId]);

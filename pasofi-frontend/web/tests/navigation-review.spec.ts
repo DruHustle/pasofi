@@ -203,11 +203,14 @@ test('handoff and staff entry routes reopen correctly and close to home', async 
   await expect(page).toHaveURL(/\/#home$/);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
-  await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
   await page.reload();
   const staff = page.getByRole('region', { name: 'Staff workspace' });
-  await expect(staff.getByText('Staff sign-in is temporarily unavailable.')).toBeVisible();
+  // Sign in is always there. Where the service does not answer, pressing it says so and sends nothing.
+  const signIn = staff.getByRole('button', { name: 'Sign in', exact: true });
+  await signIn.click();
+  await expect(staff.getByRole('status')).toBeVisible(); await expect(signIn).toBeEnabled();
   await expect(staff.getByRole('link', { name: 'Sign in to Company Portal' })).toHaveCount(0);
   await expect(staff.locator('input[type="password"]')).toHaveCount(0);
   expect(mutations).toEqual([]);

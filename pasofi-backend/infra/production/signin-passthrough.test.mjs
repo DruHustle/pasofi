@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { signinPassthroughNames as names } from './vercel-config.mjs';
+import { onesaAppSite, onesaOtherSites, signinPassthroughNames as names } from './vercel-config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const available = spawnSync('docker', ['compose', 'version', '--short']).status === 0;
@@ -23,8 +23,9 @@ const skip = !available && process.env.CI !== 'true';
 const image = 'nginx:1.30.6-alpine3.24';
 const project = `pasofi-signin-test-${randomBytes(4).toString('hex')}`;
 const apiHost = 'api.pasofi.test', hotspotHost = 'hotspot.pasofi.test';
-// The PasoFi website is among them: Vercel would answer there for every site it hosts.
-const refusedNames = ['example.com', 'cloudflare-ech.com', 'pasofi.mobile.onesa.eu', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'onesa.eu', 'www.onesa.eu', 'auth0.com'];
+// The Onesa sites are among them, because many are on Vercel, which would answer there for every
+// site it hosts. They must never be handed on raw, whatever onesa-sites.test.mjs switches on.
+const refusedNames = [onesaAppSite, ...onesaOtherSites, 'example.com', 'cloudflare-ech.com', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'auth0.com'];
 const token = randomBytes(32).toString('hex');
 const apk = Buffer.concat([Buffer.from('PK\x03\x04'), randomBytes(5000)]);
 let directory, composeFile, ca, clientAddress;
@@ -184,7 +185,7 @@ after(async () => {
 test('switched off, the rendered configuration is the one from before the switch existed', { skip }, async () => {
   const read = (service, file) => shell(service, `cat /tmp/pamofi-gateway/${file}`).then(result => result.stdout);
   const [offMain, onMain, offSite, onSite] = await Promise.all([read('off', 'nginx.conf'), read('on', 'nginx.conf'), read('off', 'public.conf'), read('on', 'public.conf')]);
-  const template = await readFile(join(here, 'gateway/vercel.conf.template'), 'utf8');
+  const template = (await readFile(join(here, 'gateway/vercel.conf.template'), 'utf8')).replace(/^__PASOFI_ONESA_SITES_ONLY__.*\n/gm, '');
   const fill = text => text
     .replaceAll('__PAMOFI_PUBLIC_HOST__', apiHost).replaceAll('__PASOFI_HOTSPOT_PUBLIC_HOST__', hotspotHost)
     .replace('__PASOFI_HOTSPOT_REDIRECT_MAP__', `  ${hotspotHost} ${hotspotHost};`).replace('__PASOFI_HOTSPOT_REQUEST_MAP__', `  ${hotspotHost} 1;`)

@@ -5,14 +5,14 @@ import { capturePrintedVoucher } from './printed-voucher';
 import { captureReconnectRequest, forgetReconnectRequest, pendingReconnectRequest, type ReconnectRequest } from './reconnect';
 import { captureHotspotHint } from './hotspot-hint';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { resumeRegistration, staffEntry } from './registration';
+import { correctStaffAddress, resumeRegistration, staffEntry } from './registration';
 import { clearLoginRouteIssuer } from './login-route';
 import { createRoot } from 'react-dom/client';
 import { InvoiceLink } from './InvoiceActions';
 import type { Capabilities, Product } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import { api, apiRead, hotspotPortal } from './api';
-import { onSessionChange, type CustomerSessionStatus } from './session';
+import { customerHere, onSessionChange, type CustomerSessionStatus } from './session';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import Icon, { type IconName } from './Icon';
 import BundleCatalogue from './BundleCatalogue';
@@ -26,11 +26,14 @@ import './premium.css';
 import AppDownloads from './AppDownloads';
 import { loadScreen } from './update-reload';
 import AccountMenu from './AccountMenu';
+import StaffEntry, { StaffFooterEntry } from './StaffEntry';
 import StaffHereBar from './StaffHereBar';
 import WhatsAppLink from './WhatsAppLink';
 import HelpChat from './HelpChat';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
 import { protectStorefrontReplayNavigation, startStorefrontReplay, stopStorefrontReplay } from './storefront-replay';
+import BundleEnded from './BundleEnded';
+import { useBundleEnd } from './bundle-end';
 import './home.css';
 import './customer-journey.css';
 import './refinements.css';
@@ -254,6 +257,10 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       openCustomer(capabilities.staffSales && capabilities.receiptPairing ? 'receipt' : 'purchase', button, bundle);
     }
   }
+  // Not while they already buy, pay or redeem, and not in the staff workspace.
+  const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)), workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere);
+  // The Connect screen itself offers the bundle that is ready.
+  const usedUp = bundleEnd.ended && !(bundleEnd.ended.nextReady && workspace === 'customer' && customerTab === 'wifi') ? bundleEnd.ended : null;
   const customerNavigate = (tab: CustomerTab, bundleId?: string) => {
     setCustomerTab(tab); if (bundleId !== undefined) setCheckoutBundle(null);
     setLocation(customerView[tab], bundleId ?? checkoutBundle?.id ?? requestedBundleId, customerTab === tab);
@@ -276,10 +283,13 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : 'Purchases and connection status cannot be confirmed. Retry to check availability.';
   const serviceDetail = capabilities === null ? capabilitiesError ? unavailableServiceDetail : 'Checking purchases and connection options…' : capabilities.demo ? 'Candidate bundles · purchases and connections are not yet available' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'Your account shows confirmed purchases and connection status' : 'Purchases and connections are not yet available';
 
+  // Staff find their way in also while the service check takes long or fails.
+  const accountStaffEntry = view === 'account' && !capabilities && <StaffEntry late={!capabilitiesError} open={button => openUtility('staff', button)}/>;
   const tabHeading = view === 'account' ? 'Your account' : view === 'history' ? 'History' : null;
   const pendingWorkspace = tabHeading ? <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
     <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{tabHeading}</h2></div></div>
     <p role="status">Loading…</p>
+    {accountStaffEntry}
   </section> : <div className="pf-workspace-loading" role="status"><span/><span/><span/>Loading your workspace…</div>;
   // Keep the capability placeholder outside Suspense so only one loading panel is mounted.
   const workspaceContent = workspace === 'staff'
@@ -287,7 +297,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -311,19 +321,21 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       </>}
       {purchase && <Suspense fallback={<div className="pf-empty" role="status">Loading your account tools…</div>}>{<DemoPurchase key={purchase === 'access' ? 'access' : purchase.id} bundle={purchase === 'access' ? null : purchase} close={closeWorkspace} signedOut={() => { closeWorkspace(); setNotice('Signed out of this device.'); }}/>}</Suspense>}
       {workspaceContent ? <Suspense fallback={pendingWorkspace}>{workspaceContent}</Suspense>
-        : workspace && (tabHeading && !capabilitiesError ? pendingWorkspace : <div className="pf-empty" role="status"><h2 tabIndex={-1}>Let’s check your service.</h2><p>{capabilitiesError ? 'Account tools are temporarily unavailable. Please retry the service status.' : 'Checking which account features are available…'}</p>{capabilitiesError && <><button className="pf-button pf-button-secondary" onClick={refreshCapabilities}>Retry account connection</button>{accountOwnsSignIn && <OnesaCustomerSignIn/>}</>}</div>)}
+        : workspace && (tabHeading && !capabilitiesError ? pendingWorkspace : <div className="pf-empty" role="status"><h2 tabIndex={-1}>Let’s check your service.</h2><p>{capabilitiesError ? 'Account tools are temporarily unavailable. Please retry the service status.' : 'Checking which account features are available…'}</p>{capabilitiesError && <><button className="pf-button pf-button-secondary" onClick={refreshCapabilities}>Retry account connection</button>{accountOwnsSignIn && <OnesaCustomerSignIn/>}</>}{accountStaffEntry}</div>)}
       {showCatalogue && (view === 'home' ? <Home capabilities={capabilities} browse={button => navigate('bundles', button)} account={openCustomer}><BundleCatalogue compact seeAll={button => navigate('bundles', button)} bundles={bundles} demo={demoEnabled} capabilities={capabilities} checkingAvailability={checkingAvailability} error={catalogueError} retry={refreshCatalogue} refreshAvailability={refreshAvailability} choose={chooseBundle} redeemVoucher={button => openCustomer('voucher', button)} help={() => navigate('help')}/></Home>
         : <BundleCatalogue compact={view !== 'bundles'} headingLevel={view === 'bundles' ? 1 : 2} bundles={bundles} demo={demoEnabled} capabilities={capabilities} checkingAvailability={checkingAvailability} error={catalogueError} retry={refreshCatalogue} refreshAvailability={refreshAvailability} choose={chooseBundle} redeemVoucher={button => openCustomer('voucher', button)} help={() => navigate('help')} accountEntry={showBundleSignIn && <OnesaCustomerSignIn prominent/>}/>)}
       {!workspace && !purchase && view === 'help' && <section className="pf-help" aria-labelledby="help-heading"><div className="pf-page-intro"><div><span className="pf-eyebrow">A LITTLE GUIDANCE</span><h1 id="help-heading" tabIndex={-1}>Here to help.</h1><p>Quick answers. More time for your day.</p></div><span className="pf-help-illustration"><Icon name="help"/></span></div><div className="pf-help-layout"><div className="pf-help-main"><HelpChat contact={<WhatsAppLink label="Chat on WhatsApp" className="pf-button pf-button-secondary"/>}/><label className="pf-search" htmlFor="help-query"><Icon name="search"/><span className="pf-sr-only">Find a quick answer</span><input id="help-query" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)}/></label><p className="pf-private-note">Search reviewed answers. Never enter a voucher code or password here.</p><div className="pf-faq">{helpError && <div className="pf-empty"><p role="status">Help is temporarily unavailable.</p><p>Policy and iPhone Wi-Fi answers are available below.</p><button className="pf-button pf-button-secondary" onClick={() => setHelpAttempt(value => value + 1)}>Retry help</button></div>}{!helpError && articles === null && <p role="status">Loading more help…</p>}{visibleArticles.length === 0 ? <p className="pf-empty" role="status">No reviewed answer matches that search. Try a shorter phrase or clear the search to see all answers.</p> : visibleArticles.map(a => <details key={a.question}><summary>{a.question}<Icon name="plus"/></summary><p>{a.answer}</p>{a.id === 'recovery-key' && <button className="pf-button pf-button-secondary" onClick={() => navigate('recover')}>Use a recovery key</button>}</details>)}</div></div><aside className="pf-support-card"><span className="pf-empty-icon"><Icon name="shield"/></span><h2>Your account, in your hands.</h2><p>Call customer support on <a href="tel:+263715092221">+263 715 092 221</a>. Keep your password and voucher codes private.</p><p>Forgot your password? Open Account and choose Forgot password.</p><button className="pf-button pf-button-secondary" onClick={() => navigate('account')}>Open Account <Icon name="arrow"/></button><p className="pf-private-note">For a cash-sale query, ask the agent at your PasoFi location to review your receipt.</p><PolicyNotice/></aside></div></section>}
       {!workspace && !purchase && view === 'recover' && <Suspense fallback={<div className="pf-empty" role="status">Loading…</div>}><div className="customer-workspace"><UseRecoveryKey opened={() => openCustomer('recovery')} close={() => navigate('help')}/></div></Suspense>}
       {!workspace && !purchase && (view === 'terms' || view === 'privacy') && <Policies kind={view}/>}
       </ScreenBoundary>
-      <footer className="pf-footer"><div><strong>PasoFi</strong><p>An Onesa Mobile product</p></div><AppDownloads /><div className="pf-footer-tools"><button onClick={event => openUtility('staff', event.currentTarget)}>Staff</button>{demoEnabled && <button onClick={event => openDemo('access', event.currentTarget)}>My demo access</button>}<a href="#terms" onClick={event => { event.preventDefault(); navigate('terms'); }}>Service terms</a><a href="#privacy" onClick={event => { event.preventDefault(); navigate('privacy'); }}>Privacy</a></div></footer>
+      <footer className="pf-footer"><div><strong>PasoFi</strong><p>An Onesa Mobile product</p></div><AppDownloads /><div className="pf-footer-tools">{workspace !== 'staff' && <StaffFooterEntry open={button => openUtility('staff', button)}/>}{demoEnabled && <button onClick={event => openDemo('access', event.currentTarget)}>My demo access</button>}<a href="#terms" onClick={event => { event.preventDefault(); navigate('terms'); }}>Service terms</a><a href="#privacy" onClick={event => { event.preventDefault(); navigate('privacy'); }}>Privacy</a></div></footer>
     </main>
+    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => navigate('bundles')} redeem={capabilities?.vouchers ? () => openCustomer('voucher') : undefined} connect={capabilities ? () => openCustomer('wifi') : undefined}/>}
   </div>;
 }
 document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);
 clearLoginRouteIssuer();
+correctStaffAddress();
 // Before the other captures: a router link's hotspot id is read, then removed.
 captureHotspotHint();
 captureCashCode();

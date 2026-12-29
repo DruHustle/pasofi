@@ -29,6 +29,38 @@ case "$signin_passthrough" in
   true) test "${PASOFI_HOTSPOT_PORTAL:-false}" = true || fail ;;
   *) fail ;;
 esac
+onesa_sites="${PASOFI_HOTSPOT_ONESA_SITES:-false}"
+# Names this gateway answers itself, each with the certificate of its group: "app" is the
+# PasoFi website and app alone, "others" are the remaining Onesa sites. The second list of
+# others is served by Cloudflare under its own name; Vercel serves the first through one
+# fixed name. Every name is written out: never a wildcard, a staging name or an internal page.
+onesa_app=pasofi.mobile.onesa.eu
+onesa_vercel='mobile.onesa.eu farmer.onesa.eu factory.onesa.eu drone.onesa.eu robot.onesa.eu
+  logistics.onesa.eu platform.onesa.eu security.onesa.eu'
+onesa_cloudflare='onesa.eu www.onesa.eu portal.onesa.eu account.onesa.eu docs.onesa.eu
+  mobile-api.onesa.eu farmer-api.onesa.eu factory-api.onesa.eu drone-api.onesa.eu robot-api.onesa.eu
+  logistics-api.onesa.eu platform-api.onesa.eu portal-api.onesa.eu security-api.onesa.eu'
+onesa_map=
+case "$onesa_sites" in
+  false) ;;
+  true)
+    test "${PASOFI_HOTSPOT_PORTAL:-false}" = true || fail
+    test -f /opt/pasofi/onesa-app.conf.template || fail
+    test -f /opt/pasofi/onesa-site.conf.template || fail
+    for name in $onesa_app $onesa_vercel $onesa_cloudflare; do
+      group=others
+      if [ "$name" = "$onesa_app" ]; then group=app; fi
+      # Refuse a name that is listed twice, that this gateway already serves, or that is
+      # handed on below: the sign-in pages must keep their own certificates.
+      case " $onesa_map" in *" $name "*) fail ;; esac
+      case "$name" in
+        *[!a-z0-9.-]*|"$PAMOFI_PUBLIC_HOST"|"${PASOFI_HOTSPOT_PUBLIC_HOST:-}"|auth.onesa.eu|cdn.auth0.com) fail ;;
+      esac
+      onesa_map="$onesa_map  $name $group;"
+    done
+    ;;
+  *) fail ;;
+esac
 app_downloads=false
 if [ -d /opt/pasofi/app/downloads ]; then app_downloads=true; fi
 private=/tmp/pamofi-gateway
@@ -43,7 +75,7 @@ done
 
 # Read the credential inside awk: never place it in an environment variable or
 # process argument. Refuse additional lines, carriage returns and non-hex data.
-awk -v signin="$signin_passthrough" -v downloads="$app_downloads" '
+awk -v signin="$signin_passthrough" -v downloads="$app_downloads" -v sites="$onesa_sites" -v sitesMap="$onesa_map" '
 BEGIN {
   # With the sign-in pass-through, the stream block below owns port 443 and
   # hands connections to this loopback port. Keep that port out of redirects.
@@ -84,8 +116,11 @@ BEGIN {
 # Lines for app downloads exist only while a downloads folder is mounted. nginx
 # leaves a header out when its value is empty.
 /^__PASOFI_APP_DOWNLOADS_ONLY__/ && downloads != "true" { next }
+/^__PASOFI_ONESA_SITES_ONLY__/ && sites != "true" { next }
 {
   sub(/^__PASOFI_APP_DOWNLOADS_ONLY__/, "")
+  sub(/^__PASOFI_ONESA_SITES_ONLY__/, "")
+  gsub(/__PASOFI_ONESA_SITES_MAP__/, sitesMap)
   gsub(/__PASOFI_HTTPS_LISTEN__/, listen)
   gsub(/__PAMOFI_PUBLIC_HOST__/, host)
   gsub(/__PASOFI_HOTSPOT_PUBLIC_HOST__/, portalAlias)
@@ -98,12 +133,23 @@ BEGIN {
 }
 ' /etc/nginx/templates/default.conf.template > "$private/public.conf" || fail
 
-cat > "$private/nginx.conf" <<'NGINX'
+# The Onesa sites need room for two connections per visitor: to the phone and to the site.
+connections=1024
+open_files=
+onesa_include=
+if [ "$onesa_sites" = true ]; then
+  connections=4096
+  open_files='
+worker_rlimit_nofile 8192;'
+  onesa_include='
+  include /tmp/pamofi-gateway/onesa-*.conf;'
+fi
+cat > "$private/nginx.conf" <<NGINX
 user nginx;
-worker_processes auto;
+worker_processes auto;$open_files
 pid /tmp/pamofi-gateway/nginx.pid;
 error_log /dev/stderr warn;
-events { worker_connections 1024; }
+events { worker_connections $connections; }
 http {
   include /etc/nginx/mime.types;
   default_type application/octet-stream;
@@ -120,7 +166,7 @@ http {
     location = /health/live { return 200 '{"status":"ok","service":"gateway"}'; }
     location / { return 404; }
   }
-  include /tmp/pamofi-gateway/public.conf;
+  include /tmp/pamofi-gateway/public.conf;$onesa_include
 }
 NGINX
 if [ "$signin_passthrough" = true ]; then
@@ -192,6 +238,28 @@ if ! nginx -t -q -c "$private/nginx.conf" >"$private/validation.err" 2>&1; then
     NR <= 8 { gsub(token, "[redacted]"); print substr($0, 1, 512) }
   ' "$private/validation.err" >&2
   fail
+fi
+# Everything above works without the Onesa sites, and stays that way: each group is added
+# only if nginx accepts it. A missing, damaged or mismatched certificate leaves out its own
+# group, never the hotspot page, the API, payments or sign-in.
+if [ "$onesa_sites" = true ]; then
+  if [ "$signin_passthrough" = true ]; then listen='listen 127.0.0.1:8443 ssl;'; else listen='listen 443 ssl;'; fi
+  render() { # name, upstream name
+    awk -v listen="$listen" -v site="$1" -v upstream="$2" -v key="$(printf %s "$1" | tr .- __)" '
+      { gsub(/__PASOFI_HTTPS_LISTEN__/, listen); gsub(/__SITE__/, site); gsub(/__UPSTREAM__/, upstream); gsub(/__KEY__/, key); print }'
+  }
+  render "$onesa_app" '' < /opt/pasofi/onesa-app.conf.template > "$private/onesa-app.new"
+  {
+    for name in $onesa_vercel; do render "$name" cname.vercel-dns.com < /opt/pasofi/onesa-site.conf.template; done
+    for name in $onesa_cloudflare; do render "$name" "$name" < /opt/pasofi/onesa-site.conf.template; done
+  } > "$private/onesa-others.new"
+  for group in app others; do
+    mv "$private/onesa-$group.new" "$private/onesa-$group.conf"
+    if ! nginx -t -q -c "$private/nginx.conf" >"$private/validation.err" 2>&1; then
+      rm "$private/onesa-$group.conf"
+      echo "WARNING: Onesa sites group '$group' is OFF: its certificate, key or configuration was refused." >&2
+    fi
+  done
 fi
 rm "$private/validation.err"
 exec nginx -c "$private/nginx.conf" -g 'daemon off;'

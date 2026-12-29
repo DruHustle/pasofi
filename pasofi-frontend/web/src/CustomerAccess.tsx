@@ -28,6 +28,7 @@ import { pendingEcoCashOrder, pendingEcoCashText, validEcoCashManual, withEcoCas
 import WhatsAppLink from './WhatsAppLink';
 import { cardFormUnavailableMessage, prepareStripeForm, stripeFormReachable } from './stripe-reachability';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
+import StaffEntry from './StaffEntry';
 import { captiveBrowser, type ReconnectRequest } from './reconnect';
 import { hotspotNow, iphoneSignInWindow, readHotspotHint, reconnectLink } from './hotspot-hint';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
@@ -127,7 +128,7 @@ const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
 const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales_not_ready', 'cash_site_not_accepted'].includes(error.code);
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, reconnect = null, onReconnectHandled }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, onStaff, reconnect = null, onReconnectHandled }: { onStaff?: (button: HTMLButtonElement) => void; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   // A hotspot the phone has just joined, shown by name before a one-tap connection uses it.
   const [safariLink, setSafariLink] = useState<'idle' | 'copied' | 'manual'>('idle');
@@ -1103,6 +1104,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     <div className="purchase-head customer-page-heading"><div><h2 id="customer-heading" tabIndex={-1} ref={heading}>{titles[tab]}</h2>{subtitles[tab] && <p>{subtitles[tab]}</p>}</div></div>
     {sectionNavigation}
     {!loading && ((tab === 'recovery' && guestSession) || guestNothingLeft || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} lead={tab === 'wifi' ? 'Sign up if you are new, or sign in to use your bundle on this phone.' : undefined} otherwise={tab === 'recovery' && accountLinks} />}
+    {/* Agents look for their sign-in where everyone signs in. */}
+    {!loading && tab === 'recovery' && (!owner || guestSession) && onStaff && <StaffEntry open={onStaff} />}
     {iphoneSheet && <aside className="notice customer-captive-notice customer-safari-reconnect" aria-label="Reconnect from Safari">
       <strong>Bought or redeemed in Safari? Reconnect there.</strong>
       <p>Your bundle is saved in Safari. This Wi-Fi window can’t see it.</p>

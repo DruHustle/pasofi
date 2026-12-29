@@ -32,7 +32,7 @@ async function setup(page:Page,{capable=true,version='1',role='admin',patch}:{ca
  return state;
 }
 async function openAdminPage(page:Page,name:string){await expect(page.locator('#admin-nav')).toBeAttached();const menu=page.getByRole('button',{name:/^Menu · /});if(await menu.isVisible())await menu.click();await page.getByRole('button',{name,exact:true}).click();}
-async function openSites(page:Page){await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await openAdminPage(page,'Sites');await expect(page.getByRole('heading',{name:'Sales at each site',exact:true})).toBeVisible();}
+async function openSites(page:Page){await page.goto('/');await page.getByRole('button',{name:'Staff sign-in',exact:true}).click();await openAdminPage(page,'Sites');await expect(page.getByRole('heading',{name:'Sales at each site',exact:true})).toBeVisible();}
 
 test('PasoFi Admin opens on Overview with purchase status, and Sites holds the sales-location controls',async({page})=>{
  const state=await setup(page);
@@ -90,7 +90,7 @@ test('lost status response restores its exact key and refreshes a later decision
  await page.getByRole('button',{name:'Pause new sales',exact:true}).click();
  await expect(page.getByText('Send the same decision again before making another change.',{exact:false})).toBeVisible();
  state.site={...state.site,enabled:true,version:'3'};
- await page.reload();await page.getByRole('button',{name:'Staff',exact:true}).click();await openAdminPage(page,'Sites');
+ await page.reload();await openAdminPage(page,'Sites');
  await expect(page.getByText(`Pause new sales at ${longLocationName}`,{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:`Review sales status for ${longLocationName}`})).toBeDisabled();
  await page.getByRole('button',{name:'Send it again'}).click();await expect(page.getByText('Your earlier decision was saved.',{exact:false})).toBeVisible();await expect(page.locator('.inventory-list').getByText('Selling',{exact:true})).toBeVisible();
  expect(state.patches).toHaveLength(2);expect(state.patches[0]).toEqual(state.patches[1]);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
@@ -134,5 +134,5 @@ test('a review stopped by the sign-in check comes back and is not taken for a sa
 });
 
 test('an approved agent does not receive sales location administration controls',async({page})=>{
- const state=await setup(page,{role:'agent'});await page.goto('/');await page.getByRole('button',{name:'Staff',exact:true}).click();await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Sites',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Sales at each site',exact:true})).toHaveCount(0);expect(state.patches).toHaveLength(0);
+ const state=await setup(page,{role:'agent'});await page.goto('/');await page.getByRole('button',{name:'Staff sign-in',exact:true}).click();await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Sites',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Sales at each site',exact:true})).toHaveCount(0);expect(state.patches).toHaveLength(0);
 });

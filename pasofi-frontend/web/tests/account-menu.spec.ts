@@ -173,10 +173,10 @@ test('one button opens sign-up for a newcomer, and sign-in where an account has 
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false, signup: true }]);
 
-  // The Account screen has the same single button. Only a new password sits beside it.
+  // The Account screen has the same single button. A new password sits beside it, and the way in for staff below.
   await page.goto('/#account');
   const account = page.getByRole('main').locator('.customer-workspace');
-  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await enter(account).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
@@ -364,9 +364,9 @@ test('a guest finds only one way in on Account, and it keeps the purchases', asy
   await expect(enter(page.getByRole('main'))).toBeVisible();
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
-  // Nothing else: the shortcuts, like the profile, are for a signed-in customer.
+  // Besides these only the way in for staff: the shortcuts, like the profile, are for a signed-in customer.
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
-  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(page.getByRole('main').locator('.customer-workspace').getByRole('link')).toHaveCount(0);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
   // Signing out and deleting an account belong to a signed-in customer.

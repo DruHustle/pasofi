@@ -674,6 +674,20 @@ test('the account button stays on PasoFi with a way forward while the router blo
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('Sign in for staff can be pressed again when the staff page cannot be opened from the Wi-Fi page', async ({ page }) => {
+  await signedOutPortal(page);
+  await page.route(captive + '/portal-api/staff/onesa/availability', route => route.fulfill({ json: { origin: canonical } }));
+  let tries = 0;
+  // The browser gives up and stays where it is, like a sign-in window that refuses the address.
+  await page.route(canonical + '/admin', route => { tries++; return route.abort('aborted'); });
+  await page.goto(captive + '/connect');
+  await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
+  const staff = page.getByRole('region', { name: 'Staff workspace' }), signIn = staff.getByRole('button', { name: 'Sign in', exact: true });
+  await signIn.click(); await expect.poll(() => tries).toBe(1);
+  await expect(signIn).toBeEnabled({ timeout: 8_000 });
+  await signIn.click(); await expect.poll(() => tries).toBe(2);
+});
+
 test('a slow sign-in host or an older security policy never stops sign-in', async ({ page }) => {
   const slow = await signedOutPortal(page);
   await page.route(signInCheck, () => { /* A slow link: no answer within the check. */ });
@@ -690,7 +704,7 @@ test('a slow sign-in host or an older security policy never stops sign-in', asyn
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
-test('Account on the Wi-Fi portal shows a signed-out visitor only how to sign in', async ({ page }) => {
+test('Account on the Wi-Fi portal shows a signed-out visitor only how customers and staff sign in', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signedOutPortal(page);
   await page.route(signInCheck, route => route.fulfill({ json: {} }));
@@ -698,7 +712,7 @@ test('Account on the Wi-Fi portal shows a signed-out visitor only how to sign in
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(captive + '/#account');
   const account = page.getByRole('main').locator('.customer-workspace');
-  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
   await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);

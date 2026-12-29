@@ -90,28 +90,21 @@ on, still encrypted, to the real host of the same name:
 | `cdn.auth0.com` | Their stylesheet and script |
 
 The browser still checks the real host's own certificate, and the gateway cannot
-read or change anything. Every other name, or none, gets the ordinary PasoFi
-pages. The names are written in `gateway/vercel-entrypoint.sh`, not in a setting.
+read or change anything. This gateway answers every other name, or none, itself.
+The names are written in `gateway/vercel-entrypoint.sh`, not in a setting.
 Never add a wildcard or `cloudflare-ech.com`, which would open every site behind
 Cloudflare. A browser with its own encrypted DNS does not see the router's entries
 at all, so neither name reaches this gateway from it.
 
-**`onesa.eu` is left out on purpose.** The pages take only their tab icon from it
-and open equally well without. Passing it on would open the whole website without a
-bundle and send every customer's visits to it through this server. Browsers can also
-hide that name behind `cloudflare-ech.com`, and such a connection cannot be passed on.
-
-**`pasofi.mobile.onesa.eu` is left out on purpose.** Vercel serves it, and Vercel
-answers for every site it hosts on a connection opened for one of them. Checked on
-27 December 2026: a connection for `pasofi.mobile.onesa.eu` that asked for
-`nextjs.org` got that site. Passing the name on would give everyone at a hotspot
-free internet. After the free time, customers therefore sign up and sign in on the
-PasoFi page of the hotspot, which does everything through this gateway. The PasoFi
-website and the installed app work again once the phone is online. The two hosts
-in the table refuse a request for another site; the last test checks this against
-the real hosts. Repeat it when one of them moves to another provider. To let the
-app sign in as well, this gateway would have to answer that name itself, with its
-own certificate and only for the app's own requests.
+**No other name may ever be handed on like this.** Vercel serves many of the Onesa sites,
+and Vercel answers for every site it hosts on a connection opened for one of them.
+Checked on 27 December 2026: a connection for `pasofi.mobile.onesa.eu` that asked for
+`nextjs.org` got that site. Handing the name on would give everyone at a hotspot free
+internet. Browsers can also hide the names that Cloudflare serves behind
+`cloudflare-ech.com`, and such a connection cannot be handed on. The two hosts in the
+table refuse a request for another site; the last test checks this against the real
+hosts. Repeat it when one of them moves to another provider. The gateway answers the
+Onesa sites itself instead: see [Onesa sites without a bundle](#onesa-sites-without-a-bundle).
 
 Everything else stays as it was: client addresses, request limits, certificates,
 HTTP/2, the port 80 redirect and the health check. One public address can hold
@@ -119,7 +112,7 @@ HTTP/2, the port 80 redirect and the health check. One public address can hold
 together can hold 400. A passed connection closes after 60 idle seconds. The memory
 and socket limits in `hotspot-portal.compose.yaml` belong to these numbers: with the
 earlier 96 MB, 200 phones that stopped reading ended the whole gateway; with these,
-450 use about 200 of 512 MB. The send buffer also decides how fast one phone can
+450 use up to 240 of 512 MB. The send buffer also decides how fast one phone can
 download: measured at 220 ms delay, 512 KB gives about 11 Mbit/s and 128 KB only 4.
 Change them together and run `signin-passthrough.test.mjs` again. If DNS fails, only the two
 names stop working. If one of them ever resolves to this gateway, the connection
@@ -188,6 +181,146 @@ every router and wait until phones have dropped the old answer, then set
 `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=false` and recreate `gateway`. In the wrong
 order, both names show certificate errors at every site.
 
+## Onesa sites without a bundle
+
+`PASOFI_HOTSPOT_ONESA_SITES=true` lets a phone without a bundle use PasoFi (website,
+installed app and staff page) and the other Onesa sites. Every other site stays blocked.
+It is off by default, needs the hotspot portal, and any other value stops the gateway
+from starting. Switched off, the rendered configuration is exactly the one from before.
+
+The router answers these names with this gateway's address, and the gateway opens the
+connection itself with its own certificate. It then fetches the page from the real site:
+
+| Group | Names | Fetched from |
+|---|---|---|
+| `app` | `pasofi.mobile.onesa.eu` | Pages from Vercel, `/api/` from the private `web` service |
+| `others` | `mobile`, `farmer`, `factory`, `drone`, `robot`, `logistics`, `platform` and `security.onesa.eu` | Vercel |
+| `others` | `onesa.eu`, `www`, `portal`, `account` and `docs.onesa.eu`, and `mobile-api`, `farmer-api`, `factory-api`, `drone-api`, `robot-api`, `logistics-api`, `platform-api`, `portal-api` and `security-api.onesa.eu` | Cloudflare |
+
+**This is not free internet.** The site that is fetched, its Host and its TLS name are
+written out for each name and never come from the request. A request that asks for
+another site gets 421, a redirect to another site is left to the phone, and its router
+blocks it. The names are written in `gateway/vercel-entrypoint.sh` and in
+`vercel-config.mjs`; a test keeps both equal. Never add a wildcard, a staging name or an
+internal page such as `portainer` or `it-infrastructure`. Before adding a name, check that
+its site fetches nothing for visitors, for example through an open image service:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' 'https://<name>/_next/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75'
+curl -sS -o /dev/null -w '%{http_code} %{content_type}\n' 'https://<name>/_vercel/image?url=https%3A%2F%2Fexample.com%2Fa.png&w=64&q=75'
+```
+
+Neither may return a picture. Checked for all website names on 29 December 2026.
+
+**PasoFi's own API** does not go through Vercel on this way. Vercel would report this
+server's address for everyone, and all sites would then share the limits meant for one
+customer. The gateway therefore keeps the rules of the Vercel relay itself:
+
+- Only the site's own pages and the app may change anything. The app always names its
+  origin. The two printing protocols name none, and the service checks them itself.
+- The services see the customer's original address; a caller cannot nominate one.
+- The gateway completes one word of `/api/capabilities` for the installed app, which
+  otherwise refuses to work. `preflight-vercel.mjs` checks that the service still answers
+  with exactly the text that is replaced.
+- Every answer is private and never stored.
+
+`PAMOFI_NATIVE_CUSTOMER_ENABLED` in the Vercel project does not reach this way. The switch
+here is the off switch for it.
+
+**Certificates.** `PASOFI_ONESA_SITES_TLS_DIR` is the absolute path of a private folder
+(mode 0700) with `app.crt` and `app.key`, for `pasofi.mobile.onesa.eu` alone, and
+`others.crt` and `others.key` for the 22 other names. Neither may contain a wildcard, a
+name of the other group or one of the two sign-in names: a browser may reuse a connection
+for every name its certificate covers. If the files of a group are missing, damaged or do
+not match, the gateway leaves out that group and starts without it. Its log then
+contains `Onesa sites group`. The hotspot page, the API, payments and sign-in never
+depend on these files. nginx reads them only at the start, so recreate `gateway` after a
+renewal.
+
+An expired or missing certificate shows an error on every phone at the sites, also with a
+bundle, for as long as the router entries exist. Watch the expiry dates and that log line.
+
+**What still does not work without a bundle:** card payment, because Stripe and the
+customer's bank use addresses that cannot be listed; the app stores; map pictures;
+and pages that lead to other companies. `security.onesa.eu` asks for a Vercel sign-in and
+opens only with internet access. Cash codes, vouchers, account pages and usage work.
+
+**Limits.** One public address can hold 80 requests for PasoFi pages at once and all
+addresses together 120. The other sites have 64 and 100 of their own, so they cannot take
+the places of PasoFi. A further request gets 429. PasoFi's API has no such limit here; the
+services keep theirs. One phone has at most 8 requests open at once and asks for the rest
+of a page afterwards. Uploads to the other sites may have 25 MB, to PasoFi 32 KB. An answer
+may pause for 60 seconds, for example in a chat. Uploads and answers flow through and are
+not stored. WebSocket is not passed on. The numbers belong to the memory and socket limits in `hotspot-portal.compose.yaml`.
+Measured with every limit of this gateway reached at once (220 waiting requests here, 400
+passed sign-in connections and 60 app downloads): up to 390 of 512 MB. Change them together and
+run `onesa-sites.test.mjs` again.
+
+Keep these effects in mind:
+
+- The answer from the router applies to every customer at the site, also with a bundle.
+  Their visits to these names then run through this server, and the sites see this
+  server's address for everyone.
+- If Vercel or Cloudflare fails or slows this address down, only the pages of these names
+  fail. The hotspot page and PasoFi's API keep working. The gateway finds the sites again
+  by itself within about half a minute.
+- If one of these names ever resolves to this gateway, the request ends with 508 instead of
+  looping. A private machine in between has no trusted certificate and receives nothing.
+- A browser with its own encrypted DNS does not see the router's entries, so these names
+  stay blocked for it without a bundle.
+- Visited names and customer addresses are not logged. For the same reason the log shows a
+  failure of one site only if its name cannot be found; use the check below.
+- As long as the router entries exist, every release and rollback of this gateway must keep
+  the switch, the two templates and the certificate folder.
+
+**Switch on**, in this order:
+
+1. Issue both certificates and set up their renewal, as described in
+   [onesa-sites-certificate](../onesa-sites-certificate/README.md).
+2. Run `preflight-vercel.mjs` with `PASOFI_HOTSPOT_ONESA_SITES=true` and
+   `PASOFI_ONESA_SITES_TLS_DIR`, set the same values for Compose and recreate only
+   `gateway`. Leave `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=true` as it is. The log must not
+   contain `Onesa sites group`. If the server's own Compose files do not take the gateway from
+   `hotspot-portal.compose.yaml`, first add its three read-only mounts there: the two
+   `onesa-*.conf.template` files and the certificate folder. Without the two templates and
+   with the switch on, the whole gateway does not start.
+3. From another network, check every name through the gateway. Each must answer without a
+   certificate error, and no line may show 000, 421, 502 or 504. The API names may answer
+   404 or 401 on this address:
+
+   ```sh
+   node --input-type=module -e "import { onesaAppSite, onesaOtherSites } from './pasofi-backend/infra/production/vercel-config.mjs'; console.log([onesaAppSite, ...onesaOtherSites].join('\n'))" |
+   while read -r name; do
+     curl -sS -o /dev/null -w "$name %{http_code}\n" --connect-to "::hotspot.pasofi.mobile.onesa.eu:443" "https://$name/"
+   done
+   ```
+
+   Then check the API as a browser and as the app, and that another site is refused.
+   Expected: `"mobileCookies":false`, then `"mobileCookies":true,"nativeCustomerApiVersion":1`,
+   then 421:
+
+   ```sh
+   gateway() { curl -sS --connect-to ::hotspot.pasofi.mobile.onesa.eu:443 "$@"; }
+   gateway https://pasofi.mobile.onesa.eu/api/capabilities
+   gateway -H 'X-PasoFi-Native-Customer: 1' -H 'Origin: https://pasofi.mobile.onesa.eu' https://pasofi.mobile.onesa.eu/api/capabilities
+   gateway -o /dev/null -w '%{http_code}\n' -H 'Host: example.com' https://farmer.onesa.eu/
+   ```
+
+   On the server, `sudo pasofi-onesa-sites-check` checks all names as well. Once it passes,
+   switch on its daily run: `sudo systemctl enable --now pasofi-onesa-sites-check.timer`.
+
+4. Only then add the names to the routers with the
+   [router scripts](../../pasofi-routeros/portal/onesa-access/README.md), one router at a
+   time and PasoFi first. The entries are aliases of `hotspot.pasofi.mobile.onesa.eu`, like
+   those for sign-in. Wait five minutes, then test an iPhone and an Android phone without a
+   bundle and with mobile data off: website, installed app and staff page. Confirm that
+   unrelated sites stay blocked. Then add the other names.
+
+**Switch off**, in the opposite order: first remove the entries of these names from every
+router and wait at least five minutes, then set `PASOFI_HOTSPOT_ONESA_SITES=false` and
+recreate `gateway`. In the wrong order, all these names show certificate errors at every
+site. The sign-in entries and their switch stay as they are.
+
 ## App download after the free time
 
 Set `PASOFI_APP_DOWNLOADS_DIR` to the absolute path of a folder that holds only
@@ -219,4 +352,7 @@ then runs `signin-passthrough.test.mjs`, which starts the real gateway container
 with generated secrets and local stand-ins for the two hosts. Run that file on
 its own with `node --test signin-passthrough.test.mjs`: it then also opens one
 connection to each real host to check its certificate. `PASOFI_TEST_OFFLINE=1`
-leaves that last check out. None of this proves that a router is set up correctly.
+leaves that last check out. `onesa-sites.test.mjs` does the same for the Onesa sites: fixed
+names, attempts to reach another site, the direct API, certificates, loops, uploads and
+memory. Its last test makes one request to each of three real sites. None of this proves
+that a router is set up correctly.

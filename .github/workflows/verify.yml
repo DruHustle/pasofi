@@ -118,7 +118,8 @@ jobs:
             pasofi-backend/pasofi-routeros/site-02/*.test.mjs \
             pasofi-backend/pasofi-routeros/commissioning/*.test.mjs \
             pasofi-backend/pasofi-routeros/portal/welcome/*.test.mjs \
-            pasofi-backend/pasofi-routeros/portal/sign-in-access/*.test.mjs
+            pasofi-backend/pasofi-routeros/portal/sign-in-access/*.test.mjs \
+            pasofi-backend/pasofi-routeros/portal/onesa-access/*.test.mjs
           sh -n pasofi-backend/infra/backup-production/render-config.sh
           sh -n pasofi-backend/infra/backup-production/entrypoint.sh
           bash -n pasofi-backend/infra/backup-production/backup.sh
@@ -132,6 +133,10 @@ jobs:
           python3 -m unittest discover -s 'pasofi-backend/local-tools/manual deployment' -p 'test_*.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_invoice_egress.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_notification_startup.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_acme_dns.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/onesa-sites-certificate -p 'test_*.py' -v
+          for script in names.sh issue.sh check.sh install.sh; do bash -n "pasofi-backend/infra/onesa-sites-certificate/$script"; done
+          sh -n pasofi-backend/infra/onesa-sites-certificate/dns-hook.sh
           python3 -m unittest discover -s pasofi-backend/infra/operations -p 'test_health_alert_name.py' -v
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh'
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/service-health-check.sh'

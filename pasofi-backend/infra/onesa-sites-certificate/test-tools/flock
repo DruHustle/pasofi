@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Stand-in for flock on a computer without it: flock -n <fd> or flock -w <seconds> <fd>."""
+import fcntl
+import sys
+import time
+
+end = time.monotonic() + (0 if sys.argv[1] == '-n' else float(sys.argv[2]))
+while True:
+    try:
+        fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= end:
+            sys.exit(1)
+        time.sleep(0.1)

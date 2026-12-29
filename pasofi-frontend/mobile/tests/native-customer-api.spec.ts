@@ -176,7 +176,7 @@ test.describe('agent receipts access', () => {
     await afterLaunchReads(calls, callPath);
     await page.getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => calls.some(call => callPath(call) === '/api/help/chat/availability')).toBe(true);
-    const link = page.getByRole('button', { name: /Agent sales and receipts/ });
+    const link = page.getByRole('button', { name: /Staff sign-in/ });
     await link.click();
     // The app's own browser page opens, so the staff sign-in is the one Account leads back to.
     await expect.poll(() => opened).toEqual([workspace]);
@@ -206,7 +206,7 @@ test('agent receipts access does not send an alternate native build to productio
   await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ products: [] }));
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Help', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Agent sales and receipts/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Staff sign-in/ })).toHaveCount(0);
 });
 
 test('failed Android launch inspection removes its partially initialized return listener', async ({ page, configuredBaseURL }) => {
@@ -2904,7 +2904,8 @@ test('a finished registration takes over an open sign-up screen and goes on to s
     (window as any).__deliverIdentityReturn('com.onesa.pasofi.identity://login/registered');
   });
   await expect(page.getByRole('region', { name: 'Sign in', exact: true }).getByRole('button', { name: 'Opening sign-in…', exact: true })).toBeVisible();
-  expect(app.opened).toHaveLength(2); expect(app.opened[1].get('screen_hint')).toBeNull();
+  // The button changes just before the sign-in page is asked for.
+  await expect.poll(() => app.opened.length).toBe(2); expect(app.opened[1].get('screen_hint')).toBeNull();
 });
 
 for (const platform of ['ios', 'android'] as const) {
@@ -3142,3 +3143,86 @@ for (const [platform, wallet] of [['ios', 'Apple Pay'], ['android', 'Google Pay'
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }
+
+test.describe('a used-up bundle', () => {
+  const ended = (over: Record<string, unknown> = {}) => ({ id: usageEntitlementId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: false, ...over });
+  type End = { running: boolean; ended: ReturnType<typeof ended> | null };
+  /** What the service answers can change during a test; `asked` counts how often it was asked. */
+  async function customer(page: Page, baseURL: string, end: End | number, { platform = 'ios' as 'ios' | 'android', known = true } = {}) {
+    const state = { end, asked: 0 };
+    if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
+    await nativeBridge(page, request => {
+      const path = request.path.split('?')[0].replace('/api/v2/', '/api/');
+      if (path === '/api/ended-bundle') { state.asked++; return typeof state.end === 'number' ? reply({ error: 'refused' }, state.end) : reply({ customerId, ...state.end }); }
+      if (path === '/api/capabilities') return reply({ ...capabilities, networkAccess: true });
+      if (path === '/api/bundles') return reply({ products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
+      if (path === '/api/session') return reply({ customerId, guest: false });
+      if (path === '/api/sites') return reply({ sites: [], purchaseContext: purchaseContext([]) });
+      if (path === '/api/usage') return reply(request.path.includes('view=activity') ? accountActivity(customerId) : usageSnapshot('0'));
+      if (path === '/api/access') return reply({ customerId, entitlements: [], hasMore: false, nextOffset: null });
+      if (path === '/api/orders') return reply({ customerId, orders: [] });
+      if (path === '/api/network/sites') return reply({ accessPoints: [] });
+      if (path === '/api/network/session') return reply({ customerId, session: null, purchaseContext: purchaseContext([]) });
+      return reply({ error: 'unexpected_request' }, 404);
+    }, { platform, authenticate: async () => ({ opened: true }) });
+    await page.goto(baseURL);
+    return state;
+  }
+  const popUp = (page: Page) => page.getByRole('dialog', { name: 'Your bundle is used up' });
+  const settled = async (page: Page, state: { asked: number }, times = 1) => { await expect.poll(() => state.asked).toBeGreaterThanOrEqual(times); await page.waitForTimeout(150); };
+
+  for (const platform of ['ios', 'android'] as const) test(`${platform} is told once, with the way back online`, async ({ page, configuredBaseURL }, info) => {
+    const state = await customer(page, configuredBaseURL, { running: false, ended: ended() }, { platform });
+    await expect(popUp(page)).toContainText('You have used all the data of 5 GB · 7 days.');
+    await expect(popUp(page).getByRole('heading')).toBeFocused();
+    for (const [width, height] of [[320, 568], [390, 844], [768, 1024]]) {
+      await page.setViewportSize({ width, height });
+      const box = (await popUp(page).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width); expect(box.y).toBeGreaterThanOrEqual(0); expect(box.y + box.height).toBeLessThanOrEqual(height);
+      await page.screenshot({ path: info.outputPath(`used-up-${platform}-${width}x${height}.png`) });
+    }
+    await popUp(page).getByRole('button', { name: 'Buy another bundle' }).click();
+    await expect(popUp(page)).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' })).toHaveAttribute('aria-current', 'page');
+    await page.reload(); await settled(page, state, 2); await expect(popUp(page)).toBeHidden();
+  });
+
+  test('Android Back closes only the pop-up', async ({ page, configuredBaseURL }) => {
+    await page.clock.install();
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform: 'android' });
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' }).click(); await settled(page, state);
+    state.end = { running: false, ended: ended() };
+    await page.clock.runFor(31_000); await expect(popUp(page)).toBeVisible();
+    await page.evaluate(() => (window as any).__pressBack());
+    await expect(popUp(page)).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('its voucher and Connect buttons open those screens, which it never covers', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: false, ended: ended({ reason: 'time', allowance_type: 'time_only', byte_limit: null, validity_seconds: 86400 }) });
+    await expect(popUp(page)).toContainText('The time is over for Unlimited data · 1 day.');
+    await popUp(page).getByRole('button', { name: 'Redeem voucher' }).click();
+    await expect(page.getByRole('heading', { name: 'Redeem a voucher' })).toBeVisible(); await expect(popUp(page)).toBeHidden();
+    state.end = { running: false, ended: ended({ id: orderId, nextReady: true }) };
+    await page.reload(); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+    await expect(page.getByRole('heading', { name: /Connect to Wi-Fi|Hotspot connection/ }).first()).toBeVisible(); await expect(popUp(page)).toBeHidden();
+  });
+
+  test('a guest who redeems the next voucher is not told about the last one', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
+    await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByRole('heading', { name: 'Redeem a voucher' })).toBeVisible();
+    const before = state.asked; state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.getByRole('button', { name: 'PasoFi home' }).click(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden();
+    await page.reload(); await settled(page, state, before + 2); await expect(popUp(page)).toBeHidden();
+  });
+
+  test('a phone without a customer is never asked about, and a refusal stays silent', async ({ page, browser, configuredBaseURL }) => {
+    const visitor = await customer(page, configuredBaseURL, { running: false, ended: ended() }, { known: false });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); await page.waitForTimeout(400); expect(visitor.asked).toBe(0);
+    for (const status of [401, 404, 503]) {
+      const other = await browser.newPage(), state = await customer(other, configuredBaseURL, status);
+      await settled(other, state); await expect(popUp(other)).toBeHidden(); await expect(other.getByRole('heading', { level: 1 })).toBeVisible(); await other.close();
+    }
+  });
+});

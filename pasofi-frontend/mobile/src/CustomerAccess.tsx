@@ -29,6 +29,7 @@ import './customer-premium.css';
 import './customer-voucher.css';
 import VoucherForm from './VoucherForm';
 import SuccessMark, { FailureMark } from './SuccessMark';
+import StaffEntry from './StaffEntry';
 import { pasoFiHotspot } from './router-login';
 import { rememberHotspot } from './hotspot-hint';
 import { normalizePrintedVoucher as normalizeVoucherCode, voucherCharacters } from './printed-voucher';
@@ -1209,6 +1210,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {unconfirmedEmail && <ConfirmEmail key={unconfirmedEmail} email={unconfirmedEmail} />}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
       {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign up or sign in">{authEntry}<p>If you bought something in this {usesNativeCustomerApi ? 'app' : 'browser'}, sign up to keep it.</p></section>}
+      {/* Agents look for their sign-in where everyone signs in. */}
+      {!loading && (!owner || guest) && !leaving && <StaffEntry />}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>

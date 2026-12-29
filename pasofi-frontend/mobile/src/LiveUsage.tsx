@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { noteBundleInUse } from './bundle-end';
 import { api, ApiError } from './api';
 import { localDate } from './business';
 import { dataAmount, validityLabel } from './usage-format';
@@ -44,6 +45,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         if (record(result) && typeof result.customerId === 'string' && result.customerId !== owner) throw new ApiError(401, 'session_changed');
         if (!validUsageSnapshot(result, contractVersion)) throw Error('invalid_usage_snapshot');
         receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); latest.current.onSnapshot(result);
+        noteBundleInUse(BigInt(result.active.remainingBytes) > 0n || !!result.timeOnly?.active.length);
       } catch (error) {
         if (!accepts()) return;
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) {

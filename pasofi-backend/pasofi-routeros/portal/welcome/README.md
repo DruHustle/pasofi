@@ -35,6 +35,16 @@ expiry message and actions on the page. The login and logout pages offer the sam
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
 
+**When a bundle ends.** A session can end while its bundle still runs (every session
+ends after a day), and data can run out without a countdown. Only PasoFi knows which it
+was, so no router page says it. Instead a paid status page leaves a note (`paid`) in the
+browser. Without a connection, the next visit to `login.html` uses that note once: it
+opens PasoFi's own connect page, which says that the bundle is used up, or connects
+again if it is not. It does this before the free minutes start, because they would hide
+the end of the bundle. The status page asks the router's `/api` when the customer comes
+back to it, and leads the same way 35 seconds after a countdown ends. There is no note
+in a fresh sign-in window or after a refused sign-in; then the page shows its own links.
+
 ### Connecting a bundle during welcome time
 
 RouterOS ignores a sign-in from a device that is already online. It keeps the

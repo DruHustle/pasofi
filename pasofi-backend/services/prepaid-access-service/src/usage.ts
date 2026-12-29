@@ -1,6 +1,7 @@
 import {AllowanceError,allowanceFailure,type AllowanceContractVersion} from './allowances.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
+import {readBundleEnd} from './ended-bundle.js';
 import {readUsageActivity,type UsageIdentity} from './usage-activity.js';
 import {cardSerialSql} from './voucher-cards.js';
 
@@ -170,5 +171,18 @@ export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Custom
    return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[],version);
   }
   catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'usage_unavailable'});}
+ });
+ // Asked by every screen that is open while a bundle runs, so it stays one small read.
+ app.get('/v1/ended-bundle',{config:{rateLimit:{max:30,timeWindow:'1 minute',keyGenerator:async(request:FastifyRequest)=>{
+  let resolution:Resolution;
+  try{resolution={id:await customer(request),unavailable:false};}catch{resolution={id:null,unavailable:true};}
+  resolved.set(request,resolution);
+  return resolution.id?`ended-bundle:customer:${resolution.id}`:`ended-bundle:ip:${request.ip}`;
+ }}}},async(request,reply)=>{
+  const owner=resolved.get(request);
+  if(!owner||owner.unavailable)return reply.code(503).send({error:'identity_unavailable'});
+  if(!owner.id)return reply.code(401).send({error:'not_authenticated'});
+  if(!pool)return reply.code(503).send({error:'usage_unavailable'});
+  try{return await readBundleEnd(pool,owner.id);}catch{return reply.code(503).send({error:'usage_unavailable'});}
  });
 }

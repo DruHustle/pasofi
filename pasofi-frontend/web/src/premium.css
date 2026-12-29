@@ -118,7 +118,8 @@ button,summary,[role=tab],[role=menuitem],a.primary,a.secondary,a.button-link,a.
 .pf-private-note { font-size: 12px; }
 .pf-faq details p, .pf-support-card p { font-size: 14px; }
 .pf-support-card .pf-private-note { font-size: 12px; }
-.pf-footer p, .pf-footer-tools button, .pf-footer-tools a { font-size: 12px; }
+.pf-footer p { font-size: 12px; }
+.pf-footer-tools button, .pf-footer-tools a { font-size: 14px; }
 .pf-footer > div > strong > span { font-size: 12px; }
 .pf-navigation > button { font-size: 12px; }
 .pf-navigation > button[aria-current=page] { color: var(--pf-forest); }

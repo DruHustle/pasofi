@@ -9,7 +9,7 @@ services:
     # Phones on a weak link read slowly. Without these limits each waiting connection
     # may hold several megabytes, and a few hundred of them stop the whole gateway.
     # A smaller send buffer would make the app download slow for a phone far away.
-    # signin-passthrough.test.mjs runs that case with exactly these values.
+    # signin-passthrough.test.mjs and onesa-sites.test.mjs run that case with exactly these values.
     mem_limit: 512m
     sysctls:
       net.ipv4.tcp_wmem: 4096 16384 524288
@@ -20,8 +20,12 @@ services:
       PASOFI_ONESA_HOTSPOT_REDIRECT_URI: ${PASOFI_ONESA_HOTSPOT_REDIRECT_URI:-}
       # Read "Sign-in after the free time" in HOTSPOT_PORTAL.md before changing this.
       PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: ${PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH:-false}
+      # Read "Onesa sites without a bundle" in HOTSPOT_PORTAL.md before changing this.
+      PASOFI_HOTSPOT_ONESA_SITES: ${PASOFI_HOTSPOT_ONESA_SITES:-false}
     volumes:
       - ./gateway/hotspot-portal.conf:/opt/pasofi/hotspot-portal.conf:ro
+      - ./gateway/onesa-app.conf.template:/opt/pasofi/onesa-app.conf.template:ro
+      - ./gateway/onesa-site.conf.template:/opt/pasofi/onesa-site.conf.template:ro
       - ${PASOFI_HOTSPOT_WEB_DIR:?Set the absolute qualified hotspot build directory}:/opt/pasofi/hotspot-web:ro
       # Optional folder with the Android app. Without it, every download is a 404.
       - type: bind
@@ -29,3 +33,11 @@ services:
         target: /opt/pasofi/app/downloads
         read_only: true
         bind: {create_host_path: false}
+      # Optional folder with app.crt, app.key, others.crt and others.key for the Onesa sites.
+      # A group whose files are missing stays off. Docker creates a missing folder, because
+      # a certificate problem must never keep the gateway itself from starting.
+      - type: bind
+        source: ${PASOFI_ONESA_SITES_TLS_DIR:-/dev/null}
+        target: /run/secrets/onesa-sites
+        read_only: true
+        bind: {create_host_path: true}

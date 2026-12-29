@@ -50,6 +50,8 @@ CONFIG_BINDS = {
     "/etc/nginx/pamofi/internal-common.conf": "gateway/internal-common.conf",
     "/opt/pamofi/vercel-entrypoint.sh": "gateway/vercel-entrypoint.sh",
     "/opt/pasofi/hotspot-portal.conf": "gateway/hotspot-portal.conf",
+    "/opt/pasofi/onesa-app.conf.template": "gateway/onesa-app.conf.template",
+    "/opt/pasofi/onesa-site.conf.template": "gateway/onesa-site.conf.template",
 }
 
 

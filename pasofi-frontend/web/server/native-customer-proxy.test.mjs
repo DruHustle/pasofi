@@ -198,8 +198,9 @@ test('native queries are bounded per customer route after the real Vercel rewrit
       const result = await call(`/api/gateway?__pamofi_path=${name}&path=${name}&${query}`);
       assert.equal(result.status, 200, path); assert.equal(events.at(-1).path, path);
     }
+    assert.equal((await call('/api/ended-bundle')).status, 200); assert.equal(events.at(-1).path, '/api/ended-bundle');
     const count = events.length;
-    for (const path of ['/api/session?customerId=other', '/api/access?limit=0', '/api/access?limit=101', '/api/access?offset=-1',
+    for (const path of ['/api/session?customerId=other', `/api/ended-bundle?customerId=${id}`, '/api/access?limit=0', '/api/access?limit=101', '/api/access?offset=-1',
       '/api/access?offset=1000001', '/api/access?limit=2&limit=3', '/api/access?limit=2&%6cimit=3',
       '/api/access?unknown=1', '/api/usage?entitlementIds=not-a-uuid', `/api/usage?entitlementIds=${Array(101).fill(id).join(',')}`,
       '/api/orders?requestKey=short', '/api/payments/methods?siteId=wrong', `/api/customer/invoices/${id}?limit=2`,

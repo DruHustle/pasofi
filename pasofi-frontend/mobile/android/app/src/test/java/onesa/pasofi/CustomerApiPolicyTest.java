@@ -121,7 +121,7 @@ public class CustomerApiPolicyTest {
     }
 
     @Test public void acceptsOnlyTheCustomerWorkflowMethodsIncludingInvoices() {
-        String[][] routes = {{"GET", "/api/capabilities"}, {"GET", "/api/bundles"}, {"GET", "/api/sites"}, {"GET", "/api/session"},
+        String[][] routes = {{"GET", "/api/capabilities"}, {"GET", "/api/bundles"}, {"GET", "/api/sites"}, {"GET", "/api/ended-bundle"}, {"GET", "/api/session"},
             {"POST", "/api/session"}, {"DELETE", "/api/session"}, {"GET", "/api/recovery/status"}, {"POST", "/api/recovery"},
             {"POST", "/api/recovery/setup"}, {"POST", "/api/recovery/rotate"}, {"POST", "/api/handoff"}, {"POST", "/api/handoff/redeem"},
             {"GET", "/api/orders"}, {"POST", "/api/orders"}, {"GET", "/api/orders/" + ID + "/status"}, {"POST", "/api/orders/" + ID + "/checkout"},
@@ -131,7 +131,7 @@ public class CustomerApiPolicyTest {
             {"GET", "/api/customer/invoices"}, {"GET", "/api/customer/invoices/" + ID}, {"GET", "/api/customer/invoices/" + ID + "/pdf"},
             {"POST", "/api/invoice-downloads"}};
         for (String[] route : routes) assertNotNull(route[0] + " " + route[1], request(route[0], route[1]));
-        for (String[] route : new String[][]{{"HEAD", "/api/session"}, {"PUT", "/api/session"}, {"POST", "/api/bundles"},
+        for (String[] route : new String[][]{{"HEAD", "/api/session"}, {"PUT", "/api/session"}, {"POST", "/api/bundles"}, {"POST", "/api/ended-bundle"}, {"GET", "/api/ended-bundle?customerId=" + ID},
             {"DELETE", "/api/orders"}, {"GET", "/api/recovery"}, {"GET", "/api/invoice-downloads"}}) assertNull(request(route[0], route[1]));
     }
 

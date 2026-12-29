@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => {
     '^/api/v2/(admin/(inventory/(allocations|returns)|bundles(/[a-z][a-z0-9-]{0,39})?))(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/(?:v2/)?(?:admin/voucher-cards/batches(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(?:sheet|void))?|staff/voucher-cards/lookup)(?:\\?|$)': { target: prepaid, rewrite },
 
-    '^/api/(?:bundles|capabilities|sites|access|usage)(?:\\?|$)': { target: prepaid, rewrite },
+    '^/api/(?:bundles|capabilities|sites|access|usage|ended-bundle)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/help(?:\\?|$)': { target: assistant, rewrite },
     '^/api/help/chat(?:/availability)?(?:\\?|$)': { target: assistant, rewrite },
     '^/api/session(?:\\?|$)': { target: identity, rewrite },

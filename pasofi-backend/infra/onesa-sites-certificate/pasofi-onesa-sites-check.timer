@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily check of the Onesa sites through the hotspot gateway
+
+[Timer]
+OnCalendar=*-*-* 06:30:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+Unit=pasofi-onesa-sites-check.service
+
+[Install]
+WantedBy=timers.target

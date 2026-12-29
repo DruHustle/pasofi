@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stand-in for timeout on a computer without it.
+shift
+exec "$@"

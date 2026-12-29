@@ -9,6 +9,7 @@ import OnesaSignIn from './OnesaSignIn';
 import { keepGuestPurchases, leaveGuestPurchases, watchNativeReturn } from './native-oidc-ui';
 import { accountKnown, onSessionChange } from './session';
 import Icon from './Icon';
+import StaffEntry from './StaffEntry';
 import './customer.css';
 
 const webShortcuts = {
@@ -18,7 +19,7 @@ const webShortcuts = {
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
-export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, recovering = false, goHome = close, goBundles = close, onUnconfirmedEmail, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; recovering?: boolean; goHome?: () => void; goBundles?: () => void; onUnconfirmedEmail?: (email: string) => void; accountBack?: RefObject<() => boolean> }) {
+export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, recovering = false, goHome = close, goBundles = close, onUnconfirmedEmail, onScreen, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; recovering?: boolean; goHome?: () => void; goBundles?: () => void; onUnconfirmedEmail?: (email: string) => void; onScreen?: (screen: CustomerTab | null) => void; accountBack?: RefObject<() => boolean> }) {
   const [localMessage, setMessage] = useState('');
   // A failed sign-in return can arrive while the app is still starting. It stays
   // until the customer acts, not until the service check that is under way ends.
@@ -48,6 +49,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   // remounting the account or discarding its selected/saved checkout state.
   useEffect(() => { dropExistingNotice(); setActiveTab(initialTab); setBundle(requestedBundleId); setScreen(recovering ? 'recover' : 'account'); window.scrollTo({ top: 0, behavior: 'auto' }); }, [initialTab, navigationVersion]);
   useEffect(() => { if (checkoutEntryVersion) { dropExistingNotice(); setActiveTab('purchase'); setScreen('account'); } }, [checkoutEntryVersion]);
+  useEffect(() => { onScreen?.(screen === 'account' && !accountExists ? activeTab : null); }, [screen, accountExists, activeTab, onScreen]);
   const [nativeReturnReady,setNativeReturnReady]=useState(!usesNativeCustomerApi),[nativeReturnFailed,setNativeReturnFailed]=useState(false);
   useEffect(()=>{
     let mounted=true;
@@ -134,6 +136,8 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         : <button className="primary" onClick={retryService}>Try again</button>}</div>
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet. You can open it on the PasoFi website.</p>{webAccountEntry}</div></div>
       : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}</div></div>}
+    {/* Without the service check there is no account to show, but staff still find their way in. */}
+    {!capabilities && !loading && screen === 'account' && activeTab === 'recovery' && <StaffEntry />}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
     {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{accountExists ? <section className="workspace" aria-labelledby="existing-account-heading">
       {/* The only screen: a second sign-in button below it would just lead back here. */}

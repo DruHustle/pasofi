@@ -49,37 +49,54 @@ test('explicit Staff entry refreshes a prior service failure once without starti
   const { state } = await fixture(page);
   const previousReads = state.capabilityReads;
   state.mode = 'available';
-  await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expectStaffSignIn(page);
   await expect(page.locator('.pf-service-status')).toHaveCount(0);
   expect(state.capabilityReads).toBe(previousReads + 1);
   expect(state.mutations).toEqual([]);
 });
 
-test('staff can recover a failed sign-in check without starting authentication or leaving the page', async ({ page }) => {
+test('Sign in stays on the staff page when the sign-in check fails, and works once it answers', async ({ page }) => {
   const { state } = await fixture(page);
   state.mode = 'available';
   let recovered = false;
   await page.route('**/api/staff/onesa/availability', route => recovered
     ? route.fallback()
     : route.fulfill({ status: 503, json: { error: 'unavailable' } }));
-  await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
-  const staff = page.getByRole('region', { name: 'Staff workspace' });
-  const retry = staff.getByRole('button', { name: 'Retry staff sign-in check' });
-  await expect(retry).toBeEnabled();
-  await expect(staff.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+  await page.route('https://pasofi-staff.example.invalid/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Staff site</h1>' }));
+  await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
+  const staff = page.getByRole('region', { name: 'Staff workspace' }), signIn = staff.getByRole('button', { name: 'Sign in', exact: true });
+  await expect(signIn).toBeEnabled();
   await expect(staff.locator('input[type="password"]')).toHaveCount(0);
+  await signIn.click();
+  await expect(staff.getByRole('status')).toHaveText('Staff sign-in is unavailable right now. Please try again in a moment.');
+  await expect(signIn).toBeEnabled();
+  expect(state.mutations).toEqual([]);
   recovered = true;
-  await retry.click();
-  await expectStaffSignIn(page);
-  await expect(retry).toHaveCount(0);
+  await signIn.click();
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  expect(state.mutations).toEqual([]);
+});
+
+test('Sign in does not wait for a slow check, and the first press counts', async ({ page }) => {
+  const { state } = await fixture(page);
+  state.mode = 'available';
+  let release!: () => void; const slow = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/staff/onesa/availability', async route => { await slow; await route.fallback(); });
+  await page.route('https://pasofi-staff.example.invalid/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Staff site</h1>' }));
+  await page.goto('/admin');
+  const staff = page.getByRole('region', { name: 'Staff workspace' });
+  await staff.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
+  release();
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
   expect(state.mutations).toEqual([]);
 });
 
 test('continued service failure remains visible while Staff sign-in is checked separately', async ({ page }) => {
   const { state } = await fixture(page);
   const previousReads = state.capabilityReads;
-  await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expectStaffSignIn(page);
   // One check: a first read and two quiet repeats before the failure is shown.
   await expect.poll(() => state.capabilityReads).toBe(previousReads + 3);
@@ -102,7 +119,7 @@ test('Staff entry does not duplicate a service check already in flight or start 
   try {
     await page.getByRole('button', { name: 'Retry service status', exact: true }).click();
     await expect.poll(() => state.capabilityReads).toBe(previousReads + 1);
-    await page.locator('footer').getByRole('button', { name: 'Staff', exact: true }).click();
+    await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
     await expectStaffSignIn(page);
     await expect(page.locator('.pf-service-status')).toHaveAttribute('data-status', 'checking');
     expect(state.capabilityReads).toBe(previousReads + 1);
@@ -113,4 +130,39 @@ test('Staff entry does not duplicate a service check already in flight or start 
   await expect(page.locator('.pf-service-status')).toHaveCount(0);
   expect(state.capabilityReads).toBe(previousReads + 1);
   expect(state.mutations).toEqual([]);
+});
+
+test('Sign in is offered while the check of an earlier sign-in hangs, and its late answer changes nothing', async ({ page }) => {
+  const { state } = await fixture(page);
+  state.mode = 'available';
+  let answer!: () => void; const hanging = new Promise<void>(resolve => { answer = resolve; });
+  let open!: () => void; const opening = new Promise<void>(resolve => { open = resolve; });
+  await page.route('**/api/staff/session', async route => { await hanging; await route.fulfill({ status: 503, json: { error: 'unavailable' } }).catch(() => undefined); });
+  await page.route('**/api/staff/onesa/availability', async route => { await opening; await route.fallback(); });
+  await page.route('https://pasofi-staff.example.invalid/**', route => route.fulfill({ contentType: 'text/html', body: '<h1>Staff site</h1>' }));
+  await page.goto('/admin');
+  const staff = page.getByRole('region', { name: 'Staff workspace' });
+  await staff.getByRole('button', { name: 'Sign in', exact: true }).click({ timeout: 5_000 });
+  await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
+  answer();
+  await page.waitForTimeout(300);
+  await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
+  await expect(staff.getByRole('button', { name: 'Retry staff connection' })).toHaveCount(0);
+  open();
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+});
+
+test('after a failed check Sign in comes first, and the two buttons do not touch', async ({ page }) => {
+  const { state } = await fixture(page);
+  state.mode = 'available';
+  await page.route('**/api/staff/session', route => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
+  await page.goto('/admin');
+  const staff = page.getByRole('region', { name: 'Staff workspace' });
+  for (const width of [320, 375, 412]) {
+    await page.setViewportSize({ width, height: 700 });
+    const first = (await staff.getByRole('button', { name: 'Sign in', exact: true }).boundingBox())!;
+    const second = (await staff.getByRole('button', { name: 'Retry staff connection', exact: true }).boundingBox())!;
+    expect(second.y > first.y || second.x > first.x, String(width)).toBe(true);
+    expect(Math.max(second.y - first.y - first.height, second.x - first.x - first.width), String(width)).toBeGreaterThanOrEqual(8);
+  }
 });

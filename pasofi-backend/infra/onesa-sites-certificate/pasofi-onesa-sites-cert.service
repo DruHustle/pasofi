@@ -1,0 +1,14 @@
+[Unit]
+Description=PasoFi certificates for the Onesa sites
+# Certbot allows one run at a time, and the PasoFi certificate goes first.
+After=docker.service network-online.target pamofi-cert-renew.service pasofi-cert-renew.service
+Wants=network-online.target
+OnFailure=pamofi-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pasofi-onesa-sites-cert
+# Closes port 53 again even if the run was killed.
+ExecStopPost=/usr/local/sbin/pasofi-onesa-sites-cert cleanup
+TimeoutStartSec=45m
+NoNewPrivileges=yes

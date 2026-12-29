@@ -172,7 +172,7 @@ async function staffPage(page: Page, role: 'admin' | 'support' | 'agent', option
     }
     return json(route, { error: 'unexpected_request' }, 500);
   });
-  await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.goto('/admin');
   return { decisions, failNext: (value: string) => { fail = value; }, set: (next: ReturnType<typeof payment>[]) => { rows = next; }, reads: () => reads };
 }
 

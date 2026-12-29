@@ -72,7 +72,7 @@ async function mock(page: Page, handler?: Handler) {
   return state;
 }
 async function open(page: Page) {
-  await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.goto('/admin');
   await expect(page.locator('#admin-nav')).toBeAttached();
   const menu = page.getByRole('button', { name: /^Menu · / });
   if (await menu.isVisible()) await menu.click();
@@ -288,7 +288,7 @@ test('a stale revision requires a fresh inspection before a new preview', async 
 
 test('agents and support do not receive a router administration surface', async ({ page }) => {
   const state = await mock(page); state.session.role = 'support';
-  await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Administration', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Routers', exact: true })).toHaveCount(0);
   expect(state.posts).toHaveLength(0);

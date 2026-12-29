@@ -1,6 +1,7 @@
 import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError, usesNativeCustomerApi } from './api';
 import { forgetCashReference } from './cash-reference';
+import { forgetBundleEnd } from './bundle-end';
 import { clearNetworkRequest } from './network-request';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
@@ -101,7 +102,7 @@ export async function ensureSession(): Promise<string> { return (await ensureCus
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {
-  clearAgentCheckout();
+  clearAgentCheckout(); forgetBundleEnd();
   clearNetworkRequest();
   forgetCashReference();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
@@ -111,6 +112,8 @@ export function clearSessionSecrets() {
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
+/** Whether this phone may hold a customer: an account it knows, or a session it renews. */
+export function customerHere(): boolean { try { return accountKnown() || localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export function announceSessionChange(change: SessionChange) { channel?.postMessage(change); }
 export function onSessionChange(listener: (change: SessionChange) => void): () => void {
   const receive = (event: MessageEvent) => {

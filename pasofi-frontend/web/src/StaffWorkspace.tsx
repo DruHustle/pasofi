@@ -2,7 +2,7 @@ import { requestAccessUrl, staffEntry, startProductSignIn } from './registration
 import { usePageRestored } from './page-restored';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, ApiError } from './api';
+import { api, ApiError, hotspotPortal } from './api';
 import { waitingCashCode } from './cash-code';
 import { followOnesaLogout, onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 import { type Capabilities, type Staff, discardStaffDrafts, announceStaffSession, onStaffSessionChange, messageFor } from './business';
@@ -19,6 +19,12 @@ import { clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, s
 import { forgetStaff, staffUnsure, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
+async function staffSignInOrigin(signal?: AbortSignal) {
+  const { origin } = await api<{ origin: string | null }>('/api/staff/onesa/availability', { signal });
+  const target = origin && new URL(origin);
+  return target && target.protocol === 'https:' && target.origin === origin ? origin : null;
+}
+const staffSignInDown = 'Staff sign-in is unavailable right now. Please try again in a moment.';
 export default function StaffWorkspace({ close, capabilities, onCustomerSignedOut }: { close: () => void; capabilities: Capabilities | null; onCustomerSignedOut?: () => void }) {
   const [step, setStep] = useState<Step>('loading'), [staff, setStaff] = useState<Staff | null>(null);
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [displayName, setDisplayName] = useState('');
@@ -29,7 +35,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const [reauthenticate, setReauthenticate] = useState<'device' | 'verify' | 'session' | null>(null), [note, setNote] = useState('');
   const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const [resetAvailable, setResetAvailable] = useState(false), [resetCode, setResetCode] = useState(''), [passwordConfirmation, setPasswordConfirmation] = useState('');
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState(false), [opening, setOpening] = useState(false), [slow, setSlow] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
   const challengeOwner = useRef<string | null>(null), generation = useRef(0);
   const isCurrent = (requestGeneration: number) => live.current && generation.current === requestGeneration;
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null);
@@ -56,7 +62,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       if (staff && error instanceof ApiError && error.status === 401) { setReauthenticate('session'); return; }
       setStaff(null);
       if (error instanceof ApiError && error.status === 401) setStep(capabilities?.demo && new URLSearchParams(location.hash.split('?')[1] ?? '').get('apply') === '1' ? 'register' : 'login');
-      else { setStep('unavailable'); setMessage(messageFor(error)); }
+      else { setStep('unavailable'); setMessage(error instanceof ApiError && error.status < 500 ? messageFor(error) : 'PasoFi can’t be reached right now. Please try again in a moment.'); }
     } finally { if (isCurrent(requestGeneration)) setBusy(false); }
   }
   useEffect(() => {
@@ -75,11 +81,8 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void api<{ origin: string | null }>('/api/staff/onesa/availability', { signal }).then(({ origin }) => {
-      if (signal.aborted) return;
-      const target = origin && new URL(origin);
-      setOnesaOrigin(target && target.protocol === 'https:' && target.origin === origin ? origin : null);
-    }).catch(() => { if (!signal.aborted) setOnesaOrigin(null); });
+    void staffSignInOrigin(signal).then(origin => { if (!signal.aborted) setOnesaOrigin(origin); })
+      .catch(() => { if (!signal.aborted) setOnesaOrigin(null); });
     return () => controller.abort();
   }, [signInCheck]);
   useEffect(() => {
@@ -105,7 +108,9 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     }, 250);
     return () => { active = false; clearTimeout(timer); };
   }, [password, email, displayName, step]);
-  usePageRestored(() => setBusy(false));
+  usePageRestored(() => { setBusy(false); setOpening(false); });
+  // On a very slow line nobody waits for the check of an earlier sign-in to begin a new one.
+  useEffect(() => { if (step !== 'loading') return; const timer = setTimeout(() => setSlow(true), 2_500); return () => { clearTimeout(timer); setSlow(false); }; }, [step]);
   // A short answer stays until the next press, which goes on with the work.
   useEffect(() => {
     if (!note) return;
@@ -137,13 +142,26 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     if (onesaOrigin) void startOnesa(reauthenticate !== 'session');
     else { setReauthenticate(null); setStep('login'); }
   }
+  /** Sign in is there from the start, on a slow connection too: where it leads is asked again if it is not known yet. */
   async function startOnesa(fresh = false) {
-    if (busy || !onesaOrigin) return;
-    if (location.origin !== onesaOrigin) { location.assign(onesaOrigin + staffEntry); return; }
-    setBusy(true); setMessage(''); offerDeviceCheckAgain();
+    if (busy && step !== 'loading') return;
+    // A check that still runs must not take the button away again.
+    if (step === 'loading') { generation.current++; setStep('login'); }
+    setBusy(true); setOpening(true); setMessage('');
+    const release = () => { if (live.current) { setBusy(false); setOpening(false); } };
     try {
-      await startProductSignIn(true,staffEntry,fresh);
-    } catch (error) { setBusy(false); setMessage(messageFor(error)); }
+      const origin = onesaOrigin ?? await staffSignInOrigin();
+      if (!live.current) return;
+      setOnesaOrigin(origin);
+      if (!origin) { release(); setMessage(staffSignInDown); return; }
+      if (location.origin !== origin) {
+        location.assign(origin + staffEntry);
+        // Some browsers stay on this page without a word when the staff page cannot be reached.
+        setTimeout(release, 4_000); return;
+      }
+      offerDeviceCheckAgain();
+      await startProductSignIn(true, staffEntry, fresh, false, false, () => !live.current);
+    } catch (error) { if (live.current) { release(); setMessage(error instanceof ApiError && error.status === 429 ? messageFor(error) : staffSignInDown); } }
   }
   async function authenticate(event: React.FormEvent) {
     event.preventDefault(); if (busy) return;
@@ -246,6 +264,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   }
   // An approved agent only needs their name and a way out; each page has its own Refresh.
   const sellingNow = staff?.status === 'approved' && staff.role === 'agent';
+  const signInHere = (step === 'login' || step === 'unavailable' || (step === 'loading' && slow)) && (!!onesaOrigin || !capabilities?.demo);
   return <section className="workspace" aria-labelledby="staff-heading" aria-busy={busy}>
     <div className="purchase-head"><div><div className="eyebrow">PASOFI TEAM</div><h2 id="staff-heading" ref={heading} tabIndex={-1}>Staff workspace</h2></div><button className="close-button" aria-label="Close staff workspace" onClick={close}>×</button></div>
     {capabilities?.demo && <p className="notice">Demo environment. Transactions here are simulations and do not send real payments or connect customers.</p>}
@@ -253,18 +272,14 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     {step === 'login' && waitingCashCode() && <p className="notice">This is a customer’s code for paying with cash. PasoFi agents: sign in within five minutes to complete the sale. Customers: let your agent scan it.</p>}
     {step === 'workspace' && staff?.status === 'approved' && staff.role !== 'agent' && waitingCashCode() && <p className="notice">You scanned a customer’s code for paying with cash. Only an agent account can complete the sale.</p>}
     {step === 'loading' && <p role="status">Checking your staff session…</p>}
-    {step === 'unavailable' && <button className="secondary" onClick={load} disabled={busy}>Retry staff connection</button>}
-    {(step === 'login' || step === 'unavailable') && onesaOrigin && <button className="secondary" disabled={busy} onClick={() => startOnesa()}>Sign in</button>}
-    {!capabilities?.demo && (step === 'login' || step === 'register' || step === 'unavailable') && <div className="workspace-auth">
+    {(signInHere || step === 'unavailable') && <div className="button-row staff-sign-in">
+      {signInHere && <button className="primary" disabled={busy && step !== 'loading'} onClick={() => startOnesa()}>{opening ? 'Opening…' : 'Sign in'}</button>}
+      {step === 'unavailable' && <button className="secondary" onClick={load} disabled={busy}>Retry staff connection</button>}
+    </div>}
+    {/* The Wi-Fi page opens without internet; the staff page may not. */}
+    {signInHere && hotspotPortal && <p>If the page doesn’t open, turn off Wi-Fi, use mobile data and open <strong>pasofi.mobile.onesa.eu/admin</strong>.</p>}
+    {!capabilities?.demo && (step === 'login' || step === 'register' || step === 'unavailable') && <div className="workspace-auth staff-access">
       <p>Request access to work with PasoFi sales or manage PasoFi.</p>
-      {onesaOrigin === undefined && <p role="status">Checking staff sign-in…</p>}
-      {onesaOrigin === null && <>
-        <p role="status">Staff sign-in is temporarily unavailable.</p>
-        <button type="button" className="secondary" disabled={busy} onClick={() => {
-          setOnesaOrigin(undefined);
-          setSignInCheck(attempt => attempt + 1);
-        }}>Retry staff sign-in check</button>
-      </>}
       <div className="purchase-actions">
         <a href={requestAccessUrl('agent')}>Request staff access</a>
         <a href={requestAccessUrl('administrator')}>Request administrator access</a>

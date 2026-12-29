@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Stand-in for docker in the tests: Certbot, one gateway and its Compose project."""
+import json
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+
+LAB = pathlib.Path(os.environ['LAB'])
+args = sys.argv[1:]
+state = json.loads((LAB / 'state.json').read_text())
+with (LAB / 'docker.log').open('a') as log:
+    log.write(' '.join(args) + '\n')
+
+
+def option(name):
+    return [args[at + 1] for at, one in enumerate(args) if one == name]
+
+
+def save():
+    (LAB / 'state.json').write_text(json.dumps(state))
+
+
+def certbot():
+    import urllib.parse
+    import urllib.request
+    # Like a container: everything started from here ends together.
+    os.setpgrp()
+    (LAB / 'container').write_text(str(os.getpid()))
+    mounts = {part['target']: part['source'] for part in (dict(pair.split('=', 1) for pair in one.split(',') if '=' in pair) for one in option('--mount'))}
+    command = args[args.index('certonly'):]
+    if os.environ.get('LAB_CERTBOT'):
+        # The laboratory runs the real Certbot in place of this one.
+        command = [part.replace('/hooks', mounts['/hooks']).replace('/exchange', mounts['/exchange']) for part in command]
+        os.execvp('certbot', ['certbot', *command, '--config-dir', mounts['/etc/letsencrypt'], '--logs-dir', mounts['/var/log/letsencrypt'],
+                              '--work-dir', mounts['/var/lib/letsencrypt'], *os.environ['LAB_CERTBOT'].split()])
+    lineage, names = option('--cert-name')[0], option('-d')
+    live = pathlib.Path(mounts['/etc/letsencrypt'], 'live', lineage)
+    if live.exists() and '--force-renewal' not in command and not state['due']:
+        return 0
+    def hook(name, left, value):
+        line = option('--manual-auth-hook' if left is not None else '--manual-cleanup-hook')[0].replace('/hooks', mounts['/hooks']).replace('/exchange', mounts['/exchange'])
+        subprocess.run(['sh', *line.split()], env=dict(os.environ, CERTBOT_DOMAIN=name, CERTBOT_VALIDATION=value, CERTBOT_REMAINING_CHALLENGES=str(left)))
+    values = {name: os.urandom(21).hex() + 'Z' for name in names}
+    for left, name in zip(range(len(names) - 1, -1, -1), names):
+        hook(name, left, values[name])
+    with (LAB / 'authority.log').open('a') as log:
+        log.write(lineage + '\n')
+    for name in names:
+        with urllib.request.urlopen(os.environ['LAB_RESOLVER'] + '?' + urllib.parse.urlencode({'name': '_acme-challenge.' + name, 'type': 16})) as answer:
+            if values[name] not in answer.read().decode():
+                print('The authority did not find', name, file=sys.stderr)
+                return 1
+    for name in names:
+        hook(name, None, values[name])
+    if '--dry-run' not in command:
+        subprocess.run([LAB / 'bin' / 'make-certificate', live, state['days'], *(state['names'] or names)], check=True)
+    return 0
+
+
+if args[:2] == ['image', 'inspect']:
+    print(state['image'])
+elif args[0] == 'run':
+    sys.exit(certbot())
+elif args[:2] == ['rm', '-f']:
+    try:
+        os.killpg(int((LAB / 'container').read_text()), signal.SIGKILL)
+        (LAB / 'container').unlink()
+    except (OSError, ValueError):
+        sys.exit(1)
+elif args[0] == 'ps':
+    print('\n'.join(state['gateways']))
+elif args[0] == 'inspect':
+    form = args[args.index('--format') + 1]
+    if '.Config.Env' in form:
+        print('PATH=/bin\nPASOFI_HOTSPOT_ONESA_SITES=' + state['switch'])
+    elif 'StartedAt' in form:
+        print('2026-01-01T00:00:00Z')
+    else:
+        print(state['labels'][form.split('com.docker.compose.')[1].split('"')[0]])
+elif args[0] == 'logs':
+    print(state['log'], file=sys.stderr)
+elif args[0] == 'compose' and '--hash' in args:
+    print('gateway', state['hash'])
+elif args[0] == 'compose' and 'up' in args:
+    state['ups'] += 1
+    save()
+    if state['up_fails']:
+        sys.exit(1)
+    state['gateways'] = ['%012x' % state['ups']]
+    save()
+else:
+    sys.exit('Unexpected docker call: ' + ' '.join(args))

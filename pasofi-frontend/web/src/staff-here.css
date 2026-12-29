@@ -3,3 +3,11 @@
 .staff-here p{flex:1 1 180px;margin:0;color:#23405f;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .staff-here .staff-here-hide{display:block;text-align:left;min-height:0;margin:0;padding:4px 0;border:0;background:none;color:#4a6078;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer}
 .staff-here .secondary{min-height:44px;margin:0;padding:10px 18px;border-radius:999px;font-size:14px;font-weight:700}
+/* The staff entry under the customer's sign-in: easy to read, never louder than what customers came for. */
+.staff-entry{margin:18px 0;color:#405d69;font-size:14px;line-height:1.5}
+.staff-entry-late{animation:staff-entry-late 0s 2.5s both}
+@keyframes staff-entry-late{from{visibility:hidden}to{visibility:visible}}
+.staff-entry button{min-height:44px;margin:0;padding:10px 4px;border:0;background:none;color:#003a99;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* The signed-out staff page: everything starts at the same edge. */
+.staff-sign-in{margin:18px 0}
+.workspace-auth.staff-access{margin-left:0}

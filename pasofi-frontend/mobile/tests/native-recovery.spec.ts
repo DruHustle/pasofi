@@ -1763,6 +1763,42 @@ test('closing the staff page keeps the way back to it on every screen, for staff
   await expect(bar.getByRole('alert')).toHaveText('The staff workspace could not be opened. Please try again.');
 });
 
+for (const session of ['nobody', 'guest'] as const) test(`staff find their sign-in under Account on a phone that never saw staff (${session})`, async ({ page, appURL }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await nativeApp(page, ({ path }) => path === '/api/session' ? session === 'guest' ? reply({ customerId, guest: true }) : reply({ error: 'not_authenticated' }, 401) : null);
+  await page.goto(appURL);
+  const entry = page.getByRole('button', { name: 'Staff sign-in', exact: true }), bar = page.getByRole('region', { name: 'PasoFi staff', exact: true });
+  const account = () => page.getByRole('navigation').getByRole('button', { name: 'Account', exact: true }).click();
+  const opened = (count: number) => expect.poll(() => page.evaluate(() => (window as any).browserPages?.length ?? 0)).toBe(count);
+  await account(); await expect(entry).toBeInViewport({ ratio: 1 });
+  expect((await entry.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await entry.click(); await opened(1);
+  // Closed again at once, as a customer would by mistake: the bar goes, the entry stays.
+  await page.evaluate(() => (window as any).closeBrowser()); await expect(bar).toHaveCount(0); await expect(entry).toBeInViewport({ ratio: 1 });
+  await entry.click(); await opened(2); await expect(bar).toBeVisible(); await expect(entry).toHaveCount(0);
+  // Put away, or on another day: Account still leads there.
+  await bar.getByRole('button', { name: 'Not staff? Hide' }).click(); await expect(entry).toBeInViewport({ ratio: 1 });
+  await page.reload(); await account(); await expect(entry).toBeInViewport({ ratio: 1 });
+});
+
+test('staff find their sign-in when the service does not answer, and hear when the page cannot open', async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/capabilities' ? reply({ error: 'unavailable' }, 503) : null);
+  await page.goto(appURL);
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
+  const entry = page.getByRole('button', { name: 'Staff sign-in', exact: true });
+  await expect(entry).toBeVisible({ timeout: 15_000 });
+  await page.evaluate(() => { (window as any).browserFails = true; }); await entry.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Please try again.' })).toBeVisible();
+});
+
+test('a signed-in customer has no staff entry among the account things', async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: false, email: 'customer@example.invalid' }) : null);
+  await page.goto(appURL);
+  await page.getByRole('navigation').getByRole('button', { name: 'Account', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Staff sign-in' })).toHaveCount(0);
+});
+
 test('a customer who opened the staff page by mistake is not taken for staff, and anyone can put the button away', async ({ page, appURL }) => {
   await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ error: 'not_authenticated' }, 401) : null);
   await page.goto(appURL);

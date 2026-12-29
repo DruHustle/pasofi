@@ -34,7 +34,6 @@ export async function openStaffWorkspace() {
   const url = staffSignInUrl(mobileApiOrigin);
   if (!url) throw Error('staff_unavailable');
   const first = !opened, openedAt = Date.now();
-  noteStaff();
   if (first) {
     const closed = Browser.addListener('browserFinished', () => {
       if (Date.now() - openedAt < mistakeWithinMs) forgetMistake();
@@ -43,4 +42,6 @@ export async function openStaffWorkspace() {
     closed.catch(() => { /* The way back stays, which does no harm. */ });
   }
   await Browser.open({ url });
+  // Only a page that opened is remembered: after a failed try the same entry stays, with its message.
+  noteStaff();
 }

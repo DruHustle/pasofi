@@ -85,7 +85,7 @@ CI runs Java policy/state tests and a pure Foundation Swift policy/state executa
 
 ## Agent sales and receipt printing
 
-On an iOS or Android build configured for `https://pasofi.mobile.onesa.eu`, open **Help → Agent sales and receipts**. The link opens `/admin` on that origin in the device browser. Complete the staff sign-in and MFA there. The link carries only the workspace address and the browser maintains the separate staff session.
+On an iOS or Android build configured for `https://pasofi.mobile.onesa.eu`, open **Staff sign-in** under **Account** or **Help**. It opens `/admin` on that origin in the device browser. Complete the staff sign-in and MFA there. The link carries only the workspace address and the browser maintains the separate staff session.
 
 Use the outlet printer queue from the staff workspace when an Ethernet printer is configured. For manual printing, open the authorized receipt PDF in a viewer with a print action. iPhone and iPad use an available AirPrint-compatible printer. Android requires a print service compatible with the selected printer. [Apple print instructions](https://support.apple.com/en-gb/109349) · [Android Chrome print instructions](https://support.google.com/chrome/answer/1069693?co=GENIE.Platform%3DAndroid)
 

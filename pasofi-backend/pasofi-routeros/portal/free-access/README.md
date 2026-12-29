@@ -7,13 +7,18 @@ inspected configuration and guest-device result before deployment.
 
 ## What a phone reaches after the free ten minutes
 
-| Destination | State on 27 December 2026 |
+| Destination | State on 29 December 2026 |
 | --- | --- |
 | The router's own pages and the PasoFi portal `hotspot.pasofi.mobile.onesa.eu` | Reachable at both sites: the walled garden lets guests open TCP 443 to the gateway address. |
-| Sign-in and sign-up on the PasoFi portal | Prepared, not installed: the gateway passes two names on, and [two small scripts](../sign-in-access/README.md) lead those names to it. Tested on a virtual router only. |
+| Sign-in and sign-up on the PasoFi portal | Installed at both sites since 28 December 2026: the gateway hands two names on, and [two small scripts](../sign-in-access/README.md) lead those names to it. |
+| The PasoFi website `pasofi.mobile.onesa.eu`, the installed app and the staff page | Prepared, not installed: the gateway answers the name itself with its own certificate, and [step 1 of the Onesa access](../onesa-access/README.md) leads it there. Blocked until then. |
+| The other Onesa sites and the addresses their apps use, 22 names | Prepared, not installed: the same way, [step 2](../onesa-access/README.md). Blocked until then. |
 | The Android app as a file | Prepared, not published: the portal can serve it. See [app downloads](#app-downloads-are-a-separate-policy-decision). |
-| The PasoFi website `pasofi.mobile.onesa.eu` and the installed app | Blocked until the phone is online. [Passing this name on](../../../infra/production/HOTSPOT_PORTAL.md#sign-in-after-the-free-time) would open every site that Vercel hosts. |
-| The other Onesa websites, card payment, the app stores | Blocked. |
+| Card payment, the app stores and every other website | Blocked. |
+
+None of these sites is opened by its own address, because Vercel and Cloudflare share
+those addresses with unrelated sites. The gateway fetches each page only from the real
+site of the same name, so no entry leads to another website.
 
 General Internet access must still end at expiry. Keep the
 existing ten-minute/24-hour trial policy, trial rate limits, customer isolation,
@@ -30,20 +35,21 @@ pairing, voucher redemption and actual hotspot admission remain separate
 application/operational steps; this inventory does not change their rules.
 
 The installed mobile client uses its compiled canonical customer origin,
-`pasofi.mobile.onesa.eu`. That name is not part of the prepared sign-in access, so
-the app cannot sign in or load anything without a bundle. Its customers use the
-portal first, as described above.
+`pasofi.mobile.onesa.eu`. Until step 1 of the [Onesa access](../onesa-access/README.md)
+is installed, the app cannot sign in or load anything without a bundle, and its
+customers use the portal first. After that it works before a purchase too.
 
 ## Inventory boundaries
 
 - The company product page publicly links eight of the `publicWebsiteHosts`.
   The canonical Smart Factory and Smart Logistics repositories document the two
-  additional website origins. These sources identify the websites; they do not
+  additional website origins. The others come from the reviewed list in
+  `infra/production/vercel-config.mjs`. These sources identify the websites; they do not
   establish destination availability or all of their dependencies.
 - Customer registration/identity and the dedicated portal are separately listed
   because the existing PasoFi flow uses them. The sign-in and sign-up pages load
-  only from `auth.onesa.eu` and `cdn.auth0.com`, and their tab icon from `onesa.eu`,
-  which stays blocked (observed 27 December 2026). Observe a changed flow again before proposing additional exact hosts.
+  only from `auth.onesa.eu` and `cdn.auth0.com`, and their tab icon from `onesa.eu`
+  (observed 27 December 2026). Observe a changed flow again before proposing additional exact hosts.
 - The two historical website aliases need their canonical redirects tested.
   Router-local names must match the site's actual DNS and trusted certificate;
   they must not be treated as public management access.
@@ -51,12 +57,16 @@ portal first, as described above.
   anonymous API destination. Existing application authorization stays enforced on
   every approved website, including its private/account pages.
 - Analytics, arbitrary external links and broad Vercel/Cloudflare address ranges
-  are not automatically required. This exact first-party inventory is the current
-  baseline. The owner's requested access to all Onesa websites can also be
-  assessed as an `*.onesa.eu` hostname policy against the actual RouterOS HTTPS
-  behavior. Do not substitute shared-provider/vendor wildcards, unreviewed names,
-  or entire CDN address ranges for an unidentified dependency; a first-party
-  hostname policy does not authorize those shared IP ranges.
+  are not automatically required. The owner's requested access to PasoFi and the
+  Onesa websites is a list of 23 exact names (`sitesWithoutBundle`), never an
+  `*.onesa.eu` policy: that would also open internal and staging pages. Do not
+  substitute shared-provider/vendor wildcards, unreviewed names, or entire CDN
+  address ranges for an unidentified dependency.
+- The public pages of these sites work without any other host; only the sign-in of
+  `account.onesa.eu` also needs `cdn.auth0.com` (observed 29 December 2026 without
+  signing in). `security.onesa.eu` is private and sends visitors to `vercel.com`.
+  Visitor statistics, map tiles, card payment and links to other websites stay
+  blocked without a bundle.
 
 ## Site validation before a plan is generated
 
@@ -99,7 +109,8 @@ hashes; do not retain credentials or customer MAC addresses in public artifacts.
 | Customer account | After the [sign-in access](../sign-in-access/README.md) is installed, registration/sign-in/recovery works with the free time over, retaining normal identity/session controls. No synthetic account result stands in for the real browser path. |
 | Cash recovery | In a separately authorized supervised sale, the customer without an installed app can receive and redeem the issued voucher through the available portal. Purchase, redemption and actual network admission are recorded separately. |
 | Isolation | Unrelated sites, private/management addresses and ports, and any IPv6 bypass remain denied. Check the exact rule counters, not only a successful portal page. |
-| Native app | With a bundle, an already installed supported build reaches its compiled customer origin; without one it stays offline. App-store installation is a separate result below. |
+| Onesa sites | After each step of the [Onesa access](../onesa-access/README.md), its names open without a certificate warning on an iPhone and an Android phone without a bundle, and unchanged with one. `example.com` stays blocked. |
+| Native app | With a bundle, an already installed supported build reaches its compiled customer origin; without one it does so only after step 1 of the Onesa access. App-store installation is a separate result below. |
 
 ## App downloads are a separate policy decision
 
