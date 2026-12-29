@@ -109,6 +109,8 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
   await openUsage(page);
   await expect(page.getByRole('heading', { name: 'Update PasoFi to continue' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh data balance' })).toHaveCount(0);
+  // The live balance and the list of past usage each ask once. The list opens a moment after the notice.
+  await expect.poll(() => usageReads).toBe(2);
   const stoppedAt = usageReads; await page.clock.runFor(20_000);
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
   await page.clock.runFor(5_000); expect(usageReads).toBe(stoppedAt);
