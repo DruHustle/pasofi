@@ -5,6 +5,7 @@ export default class ScreenBoundary extends Component<{
   children: ReactNode;
   screen: string;
   onBrowse: () => void;
+  staffEntry?: ReactNode;
 }, { failed: boolean }> {
   state = { failed: false };
   private heading = createRef<HTMLHeadingElement>();
@@ -27,6 +28,7 @@ export default class ScreenBoundary extends Component<{
         <button className="pf-button pf-button-primary" onClick={() => window.location.reload()}>Reload this page</button>
         <button className="pf-button pf-button-secondary" onClick={this.props.onBrowse}>Return to bundles</button>
       </div>
+      {this.props.staffEntry}
     </section>;
   }
 }

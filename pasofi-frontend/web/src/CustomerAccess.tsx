@@ -32,7 +32,7 @@ import StaffEntry from './StaffEntry';
 import { captiveBrowser, type ReconnectRequest } from './reconnect';
 import { hotspotNow, iphoneSignInWindow, readHotspotHint, reconnectLink } from './hotspot-hint';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
-import { signOutStaffIfSignedIn } from './staff-sign-out';
+import { signOutStaffIfSignedIn, StaffRequestOpenError } from './staff-sign-out';
 import './customer-premium.css';
 import './customer-voucher.css';
 import VoucherForm from './VoucherForm';
@@ -128,7 +128,10 @@ const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
 const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales_not_ready', 'cash_site_not_accepted'].includes(error.code);
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, onStaff, reconnect = null, onReconnectHandled }: { onStaff?: (button: HTMLButtonElement) => void; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
+// Opening a page only reads, so there is no earlier request to check. Usage and Connect read again by themselves.
+const openingUnanswered = (repeats: boolean) => `PasoFi could not be reached. ${repeats ? 'Trying again…' : 'Check your connection and try again.'}`;
+
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, onStaff, staffEntryDue, reconnect = null, onReconnectHandled }: { onStaff?: (button: HTMLButtonElement) => void; staffEntryDue?: boolean; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   // A hotspot the phone has just joined, shown by name before a one-tap connection uses it.
   const [safariLink, setSafariLink] = useState<'idle' | 'copied' | 'manual'>('idle');
@@ -203,7 +206,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const confirmedAt = useRef(-Infinity), readingList = useRef(0);
   // A bundle was added, and the balance on this page is still the one from before it.
   const [adding, setAdding] = useState(false);
-  const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), missedCheck = useRef(''), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null), missing = useRef('');
+  const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), missedCheck = useRef(''), missedOpening = useRef(''), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null), missing = useRef('');
   const profileRequest = useRef(0);
   useEffect(() => onCustomerProfileCleared(() => { ++profileRequest.current; if (live.current) { setMemberEmail(null); setUnconfirmedEmail(null); } }), []);
   const previousInitialTab = useRef(initialTab), previousBundle = useRef(selectedBundle?.id ?? requestedBundleId ?? null);
@@ -314,6 +317,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
     const revision = generation.current, before = missing.current; lastUsage.current = snapshot; confirmedAt.current = performance.now(); setAdding(false);
+    // A good balance is here, so what went wrong while the page opened is over.
+    if (missedOpening.current) { const shown = missedOpening.current; missedOpening.current = ''; setMessage(current => current === shown ? '' : current); }
     setAccess(previous => previous.map(item => withUsage(item, snapshot)));
     // A list read under way brings the new bundle itself; the next balance looks again.
     if (loading || readingList.current) return;
@@ -374,7 +379,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }
   useEffect(() => {
     live.current = true; const revision = generation.current, picked = selectedBundle?.id ?? requestedBundleId; heading.current?.focus({ preventScroll: true });
-    const profile = ++profileRequest.current;
+    const profile = ++profileRequest.current; let codeAsked = false;
     (async () => {
       try {
         const session = await inspectBrowserSession(); if (!isCurrent(revision)) return;
@@ -400,7 +405,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           if (draft.bundleId && (draft.siteId === undefined || draft.siteId)) {
             setReferencePending(true); setCodeBundleId(draft.bundleId);
             if (!picked) setBundleId(draft.bundleId);
-            if (draft.siteId || agentCashPairingAvailable) await createReference(id, draft, revision).catch(error => { if (!picked || picked === draft.bundleId || !codeNeverIssued(error)) throw error; });
+            if (draft.siteId || agentCashPairingAvailable) { codeAsked = true; await createReference(id, draft, revision).catch(error => { if (!picked || picked === draft.bundleId || !codeNeverIssued(error)) throw error; }); codeAsked = false; }
             else setMessage('Your cash reference is saved. Try again when private cash pairing is available.');
           } else {
             finishReference(id);
@@ -424,7 +429,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           else onSessionStatus('signed-out');
         }
         if (error instanceof ApiError && error.code === 'onesa_sign_in_required') setMemberSignInRequired(true);
-        else if (!(error instanceof ApiError && error.status === 401)) showProblem(cashRefusal(error) ?? customerMessage(error));
+        else if (!(error instanceof ApiError && error.status === 401)) {
+          if (codeAsked) showProblem(cashRefusal(error) ?? customerMessage(error));
+          else showProblem(missedOpening.current = error instanceof ApiError && error.status < 500 ? customerMessage(error) : openingUnanswered(!!ownerRef.current && ['access', 'wifi'].includes(messageTab.current)));
+        }
       }
       finally { if (isCurrent(revision)) setLoading(false); }
     })();
@@ -934,14 +942,19 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function logout() {
-    if (busy) return; const revision = generation.current; ++profileRequest.current; setMemberEmail(null); setUnconfirmedEmail(null); setBusy(true); setLeaving(true); signingOut.current = true;
+    if (busy) return; const revision = generation.current, profile = ++profileRequest.current; setMemberEmail(null); setUnconfirmedEmail(null); setBusy(true); setLeaving(true); signingOut.current = true;
     try {
       // Ending this browser's customer session also ends a staff sign-in here.
       const staff = await signOutStaffIfSignedIn();
       const result = await signOutCustomer();
       signingOut.current = false;
       if (isCurrent(revision)) { invalidateAccount(); close(); if (!followOnesaLogout(result)) followOnesaLogout(staff); }
-    } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error)); }
+    } catch (error) {
+      if (isCurrent(revision) && error instanceof StaffRequestOpenError) {
+        showProblem(error.message);
+        if (profileRequest.current === profile) { setMemberEmail(memberEmail); setUnconfirmedEmail(unconfirmedEmail); }
+      } else if (isCurrent(revision)) showProblem(customerMessage(error));
+    }
     finally { signingOut.current = false; if (isCurrent(revision)) { setBusy(false); setLeaving(false); } }
   }
   async function reloadBundles(more = false) {
@@ -1103,9 +1116,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {flow && <button className="pf-back" onClick={back} aria-label={toBundles ? 'Back to bundles' : 'Back'}><CustomerGlyph name="back" /><span>{toBundles ? 'Bundles' : 'Back'}</span></button>}
     <div className="purchase-head customer-page-heading"><div><h2 id="customer-heading" tabIndex={-1} ref={heading}>{titles[tab]}</h2>{subtitles[tab] && <p>{subtitles[tab]}</p>}</div></div>
     {sectionNavigation}
+    {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {!loading && ((tab === 'recovery' && guestSession) || guestNothingLeft || (!owner && (memberSignInRequired || tab === 'recovery' || tab === 'access' || tab === 'wifi' || tab === 'history'))) && <OnesaCustomerSignIn prominent reserve account guest={guestSession} lead={tab === 'wifi' ? 'Sign up if you are new, or sign in to use your bundle on this phone.' : undefined} otherwise={tab === 'recovery' && accountLinks} />}
     {/* Agents look for their sign-in where everyone signs in. */}
-    {!loading && tab === 'recovery' && (!owner || guestSession) && onStaff && <StaffEntry open={onStaff} />}
+    {(!loading || staffEntryDue) && tab === 'recovery' && (!owner || guestSession) && onStaff && <StaffEntry open={onStaff} />}
     {iphoneSheet && <aside className="notice customer-captive-notice customer-safari-reconnect" aria-label="Reconnect from Safari">
       <strong>Bought or redeemed in Safari? Reconnect there.</strong>
       <p>Your bundle is saved in Safari. This Wi-Fi window can’t see it.</p>
@@ -1120,7 +1134,6 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       <p className="customer-safari-alt">Or open PasoFi in Safari, go to Home and tap Connect to Wi-Fi.</p>
     </aside>}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
-    {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {paidWaiting && <p className="feedback feedback-problem" role="status">{paidBundleWaiting}</p>}
     {message && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>}
     {!loading && !owner && memberSignInRequired && <p className="notice customer-session-notice">

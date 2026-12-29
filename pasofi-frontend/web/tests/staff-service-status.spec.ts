@@ -132,6 +132,46 @@ test('Staff entry does not duplicate a service check already in flight or start 
   expect(state.mutations).toEqual([]);
 });
 
+test('a failed service check repeats by itself, quietly, and one at a time', async ({ page }) => {
+  await page.clock.install();
+  const { state, releaseCapability } = await fixture(page);
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1_000));
+  const status = page.locator('.pf-service-status'), visible = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value }); document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  let reads = state.capabilityReads;
+  // While nobody looks, nothing is asked.
+  await visible(true); await page.clock.runFor(95_000); expect(state.capabilityReads).toBe(reads);
+  // Back on the page: at once, three reads as always, and the page keeps saying what is wrong meanwhile.
+  await visible(false); await expect.poll(() => state.capabilityReads).toBe(reads + 1);
+  await expect(status).toHaveAttribute('data-status', 'unavailable');
+  await page.clock.runFor(600); await expect.poll(() => state.capabilityReads).toBe(reads + 2);
+  await page.clock.runFor(1_500); await expect.poll(() => state.capabilityReads).toBe(reads + 3);
+  await expect(status).toHaveAttribute('data-status', 'unavailable');
+  // The connection is back while an answer is still on its way: no second question.
+  state.mode = 'held'; reads = state.capabilityReads;
+  await page.evaluate(() => window.dispatchEvent(new Event('online'))); await expect.poll(() => state.capabilityReads).toBe(reads + 1);
+  await page.evaluate(() => window.dispatchEvent(new Event('online'))); await visible(false);
+  await expect(status.getByRole('button', { name: 'Retry service status', exact: true })).toBeVisible();
+  releaseCapability();
+  await expect(status).toHaveCount(0); expect(state.capabilityReads).toBe(reads + 1);
+  // All is well, so nothing repeats any more.
+  await page.clock.runFor(95_000); expect(state.capabilityReads).toBe(reads + 1); expect(state.mutations).toEqual([]);
+});
+
+test('Account and the bundles open by themselves once the service answers again', async ({ page }) => {
+  await page.clock.install();
+  const { state } = await fixture(page);
+  let bundles = 0; page.on('request', request => { if (new URL(request.url()).pathname === '/api/bundles') bundles++; });
+  await page.goto('/#account');
+  await expect(page.getByRole('button', { name: 'Retry account connection', exact: true })).toBeVisible();
+  state.mode = 'available';
+  await page.clock.runFor(31_000);
+  await expect(page.getByRole('region', { name: 'Your account', exact: true }).getByRole('button', { name: /^Sign/ }).first()).toBeVisible();
+  await expect(page.locator('.pf-service-status')).toHaveCount(0);
+  await expect.poll(() => bundles).toBeGreaterThan(0);
+});
+
 test('Sign in is offered while the check of an earlier sign-in hangs, and its late answer changes nothing', async ({ page }) => {
   const { state } = await fixture(page);
   state.mode = 'available';

@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import jsQR from 'jsqr';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -805,7 +805,7 @@ test('a purchase screen that loads on the second try no longer shows the earlier
   await page.getByRole('tab', { name: 'Unlimited Bundles' }).click();
   const buy = page.getByRole('button', { name: 'Buy 1 day unlimited bundle', exact: true }); await expect(buy).toBeEnabled();
   down = true; await buy.click();
-  const retry = page.getByRole('button', { name: 'Retry purchase options', exact: true }), problem = page.getByText('The service is temporarily unavailable.', { exact: false });
+  const retry = page.getByRole('button', { name: 'Retry purchase options', exact: true }), problem = page.getByText('PasoFi could not be reached. Check your connection and try again.', { exact: true });
   await expect(retry).toBeEnabled({ timeout: 15_000 }); await expect(problem).toBeVisible();
   down = false; await retry.click();
   await expect(chosen(page)).toHaveValue(unlimited.id); await expect(getCode(page)).toBeEnabled(); await expect(problem).toHaveCount(0);
@@ -1779,6 +1779,62 @@ for (const session of ['nobody', 'guest'] as const) test(`staff find their sign-
   // Put away, or on another day: Account still leads there.
   await bar.getByRole('button', { name: 'Not staff? Hide' }).click(); await expect(entry).toBeInViewport({ ratio: 1 });
   await page.reload(); await account(); await expect(entry).toBeInViewport({ ratio: 1 });
+});
+
+test('on a slow connection the staff entry comes once and stays while Account goes on loading', async ({ page, appURL }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  // The page's own clock moves only when the test says so: a busy computer changes nothing.
+  await page.clock.install({ time: new Date('2026-01-05T08:00:00Z') }); await page.clock.pauseAt(new Date('2026-01-05T08:00:01Z'));
+  const gate = () => { let open!: () => void; const held = new Promise<void>(resolve => { open = resolve; }); return { open, held }; };
+  const service = gate(), session = gate();
+  await nativeApp(page, async ({ path }) => {
+    if (path === '/api/capabilities') await service.held;
+    if (path !== '/api/session') return null;
+    await session.held; return reply({ error: 'not_authenticated' }, 401);
+  });
+  const entry = page.locator('.staff-entry').getByRole('button', { name: 'Staff sign-in', exact: true });
+  const shown = (what: Locator) => expect(async () => { await page.clock.runFor(100); expect(await what.isVisible()).toBe(true); }).toPass();
+  const account = page.getByRole('navigation').getByRole('button', { name: 'Account', exact: true });
+  await page.goto(appURL); await shown(account); await account.click();
+  await expect(page.getByText('Loading…', { exact: true })).toBeVisible();
+  await page.clock.runFor(1_200); await expect(entry).toHaveCount(0);
+  // Another press is not another visit.
+  await account.click(); await page.clock.runFor(1_200); await expect(entry).toHaveCount(0);
+  await account.click(); await page.clock.runFor(200); await expect(entry).toBeInViewport({ ratio: 1 });
+  service.open(); await shown(page.getByText('Checking your account…', { exact: true }));
+  await expect(entry).toBeInViewport({ ratio: 1 });
+  session.open(); await shown(page.getByRole('button', { name: 'Sign up or sign in', exact: true }));
+  await expect(entry).toBeInViewport({ ratio: 1 });
+});
+
+test('trying again does not take the staff entry away from a page that has failed', async ({ page, appURL }) => {
+  let failing = true, open!: () => void; const held = new Promise<void>(resolve => { open = resolve; });
+  await nativeApp(page, async ({ path }) => {
+    if (path === '/api/session') return reply({ error: 'not_authenticated' }, 401);
+    if (path !== '/api/capabilities') return null;
+    if (failing) return reply({ error: 'unavailable' }, 503);
+    await held; return null;
+  });
+  await page.goto(appURL); await openAccount(page);
+  const entry = page.locator('.staff-entry').getByRole('button', { name: 'Staff sign-in', exact: true });
+  await expect(entry).toBeVisible({ timeout: 15_000 });
+  failing = false; await page.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(page.getByText('Loading…', { exact: true })).toBeVisible();
+  expect(await entry.isVisible()).toBe(true);
+  open(); await expect(page.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
+  await expect(entry).toBeVisible();
+});
+
+for (const button of ['Connect to Wi-Fi', 'Check usage']) test(`the notice about a failed opening goes with the first good balance (${button})`, async ({ page, appURL }) => {
+  await page.clock.install(); let down = true;
+  await nativeApp(page, ({ path }) => down && ['/api/access', '/api/usage', '/api/network', '/api/orders'].some(name => path.startsWith(name)) ? reply({ error: 'unavailable' }, 502) : null);
+  await page.goto(appURL);
+  await page.getByRole('button', { name: button, exact: true }).first().click();
+  const notice = page.getByText('PasoFi could not be reached. Trying again…', { exact: true });
+  await expect(notice).toBeVisible();
+  await expect(page.getByText(/A request may still have completed/)).toHaveCount(0);
+  down = false; await page.clock.runFor(11_000);
+  await expect(notice).toHaveCount(0);
 });
 
 test('staff find their sign-in when the service does not answer, and hear when the page cannot open', async ({ page, appURL }) => {

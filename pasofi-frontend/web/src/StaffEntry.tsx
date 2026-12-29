@@ -1,3 +1,4 @@
+import Icon from './Icon';
 import { useStaffHere } from './staff-here';
 import './staff-here.css';
 
@@ -7,8 +8,13 @@ export function StaffFooterEntry({ open }: { open: (button: HTMLButtonElement) =
   return <button type="button" onClick={event => open(event.currentTarget)}>Staff sign-in</button>;
 }
 
-/** The way to the staff page for someone this browser does not know as staff. For known staff, the bar above every page takes over. `late` waits a moment, so that it does not flash up while Account loads. */
-export default function StaffEntry({ open, late = false }: { open: (button: HTMLButtonElement) => void; late?: boolean }) {
+/** The row in Help, as in the app. */
+export function StaffHelpEntry({ open }: { open: (button: HTMLButtonElement) => void }) {
+  return <button type="button" className="staff-help-entry" onClick={event => open(event.currentTarget)}><Icon name="user"/><span><strong>Staff sign-in</strong><small>For PasoFi agents and administrators</small></span><Icon name="arrow"/></button>;
+}
+
+/** The way to the staff page for someone this browser does not know as staff. For known staff, the bar above every page takes over. */
+export default function StaffEntry({ open }: { open: (button: HTMLButtonElement) => void }) {
   if (useStaffHere()) return null;
-  return <p className={late ? 'staff-entry staff-entry-late' : 'staff-entry'}>Work for PasoFi? <button type="button" onClick={event => open(event.currentTarget)}>Staff sign-in</button></p>;
+  return <p className="staff-entry">Work for PasoFi? <button type="button" onClick={event => open(event.currentTarget)}>Staff sign-in</button></p>;
 }

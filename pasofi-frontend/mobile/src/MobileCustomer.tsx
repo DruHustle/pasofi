@@ -120,6 +120,15 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     };
     return () => { accountBack.current = () => false; };
   });
+  // Staff find their way in also while Account loads slowly or has failed. One clock for the whole visit:
+  // neither another press nor a new check takes the entry away again.
+  const onAccount = screen === 'account' && activeTab === 'recovery', openingFailed = !capabilities && !loading;
+  const [accountSlow, setAccountSlow] = useState(false);
+  useEffect(() => {
+    if (!onAccount || openingFailed) { setAccountSlow(onAccount); return; }
+    const timer = setTimeout(() => setAccountSlow(true), 2_500);
+    return () => clearTimeout(timer);
+  }, [onAccount, openingFailed]);
   // The heading the opened screen will show, so it does not change once loaded.
   const pendingHeading = ({ access: 'Your usage', history: 'Your activity', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'Connect to Wi-Fi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
   return <div className="mobile-customer">
@@ -137,7 +146,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet. You can open it on the PasoFi website.</p>{webAccountEntry}</div></div>
       : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}</div></div>}
     {/* Without the service check there is no account to show, but staff still find their way in. */}
-    {!capabilities && !loading && screen === 'account' && activeTab === 'recovery' && <StaffEntry />}
+    {onAccount && !capabilities && (openingFailed || accountSlow) && <StaffEntry />}
     {/* Purchases and connections need a current service check; until it returns, the last screen can only be read. */}
     {capabilities && <div className="mobile-account-view" inert={!!service.rechecking} aria-busy={!!service.rechecking}>{accountExists ? <section className="workspace" aria-labelledby="existing-account-heading">
       {/* The only screen: a second sign-in button below it would just lead back here. */}
@@ -150,7 +159,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} staffOpened={() => navigate('recovery')} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing sign-in…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} onSignIn={usesNativeCustomerApi ? signUpOrIn : undefined} close={close} onUnconfirmedEmail={onUnconfirmedEmail} authEntry={authEntry} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} onSignIn={usesNativeCustomerApi ? signUpOrIn : undefined} close={close} onUnconfirmedEmail={onUnconfirmedEmail} authEntry={authEntry} staffEntryDue={accountSlow} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
       : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}
