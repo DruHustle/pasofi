@@ -8,15 +8,15 @@ import { voucherField } from './voucher-field';
 const ended = (over: Record<string, unknown> = {}) => ({ id: entitlementId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: false, ...over });
 type End = { running: boolean; ended: ReturnType<typeof ended> | null };
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-/** What the service answers can change during a test; `asked` counts how often it was asked. */
+/** What the service answers can change during a test, also to a refusal; `asked` counts how often it was asked. */
 async function service(page: Page, end: End | number, { known = true, vouchers = true } = {}) {
-  const state = { end, asked: 0 };
+  const state = { end: typeof end === 'number' ? { running: true, ended: null } as End : end, refused: typeof end === 'number' ? end : 0, asked: 0 };
   // The balance and the pop-up come from one ledger, so they agree.
-  const balance = () => typeof state.end === 'number' || state.end.running ? usageSnapshot('0') : state.end.ended?.nextReady ? usageSnapshot('0', { queuedBytes: '5000000000' }) : usageSnapshot('5000000000');
+  const balance = () => state.end.running ? usageSnapshot('0') : state.end.ended?.nextReady ? usageSnapshot('0', { queuedBytes: '5000000000' }) : usageSnapshot('5000000000');
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v2/', '/api/');
-    if (path === '/api/ended-bundle') { state.asked++; return typeof state.end === 'number' ? json(route, { error: 'refused' }, state.end) : json(route, { customerId, ...state.end }); }
+    if (path === '/api/ended-bundle') { state.asked++; return state.refused ? json(route, { error: 'refused' }, state.refused) : json(route, { customerId, ...state.end }); }
     if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'live', paymentCheckout: true, vouchers, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false });
     if (path === '/api/bundles') return json(route, { products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }], candidate: false });
     if (path === '/api/sites') return json(route, { sites: [] });
@@ -133,15 +133,24 @@ test('it never interrupts buying or redeeming; only a redeemed voucher makes it 
   state.end = { running: false, ended: ended({ nextReady: true }) };
   for (const screen of ['voucher', 'checkout?bundle=flex', 'receipt?bundle=flex']) { await page.goto(`/#${screen}`); await expect(popUp(page)).toBeHidden(); await page.goto('/#home'); await expect(popUp(page)).toContainText('Your next bundle is ready.'); }
   // Redeemed: the customer knows, on this and every later visit, also when the service gave no answer at first.
-  await page.goto('/#voucher'); await expect(popUp(page)).toBeHidden(); let before = state.asked; state.end = 503;
+  await page.goto('/#voucher'); await expect(popUp(page)).toBeHidden(); let before = state.asked; state.refused = 503;
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await settled(page, state, before + 1);
-  state.end = { running: false, ended: ended({ nextReady: true }) };
-  await page.goto('/#home');
+  state.refused = 0; await page.goto('/#home');
   for (const _ of [1, 2]) { before = state.asked; await page.reload(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden(); }
   // The end of the redeemed bundle is news again.
   state.end = { running: false, ended: ended({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', nextReady: true }) };
   await page.reload(); await expect(popUp(page)).toBeVisible();
+});
+
+test('a voucher redeemed while a bundle runs is for later: the end of the running one is still told', async ({ page }) => {
+  const state = await service(page, { running: true, ended: null });
+  // The balance shows the running bundle, and the page is closed before the check has an answer.
+  await page.goto('/#voucher'); state.refused = 503;
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Not connected');
+  await page.goto('about:blank'); state.refused = 0; state.end = { running: false, ended: ended({ nextReady: true }) };
+  await page.goto('/'); await expect(popUp(page)).toContainText('Your next bundle is ready.');
 });
 
 /** Enlarges every text, as a phone set to large text does, and names what is then cut or lies over its neighbour. */

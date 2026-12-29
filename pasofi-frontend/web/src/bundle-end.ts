@@ -25,9 +25,12 @@ function write(key: string, value: string | null) {
   if (value === null) memory.delete(key); else memory.set(key, value);
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* This page only. */ }
 }
-/** The moment a balance shows that no bundle runs any more, the service is asked why. While one runs, the end of an earlier one is no news. */
+/**
+ * The moment a balance shows that no bundle runs any more, the service is asked why. While one runs,
+ * the end of an earlier one is no news, and a voucher redeemed meanwhile was for later.
+ */
 export function noteBundleInUse(running: boolean) {
-  if (running) { if (read(inUseKey) !== '1') write(inUseKey, '1'); dispatchEvent(new Event(outdated)); }
+  if (running) { if (read(inUseKey) !== '1') write(inUseKey, '1'); write(redeemedKey, null); dispatchEvent(new Event(outdated)); }
   else if (read(inUseKey) === '1') dispatchEvent(new Event(changed));
 }
 /**

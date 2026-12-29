@@ -3147,16 +3147,16 @@ for (const [platform, wallet] of [['ios', 'Apple Pay'], ['android', 'Google Pay'
 test.describe('a used-up bundle', () => {
   const ended = (over: Record<string, unknown> = {}) => ({ id: usageEntitlementId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: false, ...over });
   type End = { running: boolean; ended: ReturnType<typeof ended> | null };
-  /** What the service answers can change during a test; `asked` counts how often it was asked. */
+  /** What the service answers can change during a test, also to a refusal; `asked` counts how often it was asked. */
   async function customer(page: Page, baseURL: string, end: End | number, { platform = 'ios' as 'ios' | 'android', known = true } = {}) {
-    const state = { end, asked: 0 }, now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString();
+    const state = { end: typeof end === 'number' ? { running: true, ended: null } as End : end, refused: typeof end === 'number' ? end : 0, asked: 0 }, now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString();
     // The balance and the pop-up come from one ledger, so they agree.
-    const balance = () => typeof state.end === 'number' ? usageSnapshot('0') : state.end.running ? { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId: usageEntitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }
+    const balance = () => state.end.running ? { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId: usageEntitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }
       : state.end.ended?.nextReady ? usageSnapshot('0', { queuedBytes: '5000000000' }) : usageSnapshot('5000000000');
     if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
     await nativeBridge(page, request => {
       const path = request.path.split('?')[0].replace('/api/v2/', '/api/');
-      if (path === '/api/ended-bundle') { state.asked++; return typeof state.end === 'number' ? reply({ error: 'refused' }, state.end) : reply({ customerId, ...state.end }); }
+      if (path === '/api/ended-bundle') { state.asked++; return state.refused ? reply({ error: 'refused' }, state.refused) : reply({ customerId, ...state.end }); }
       if (path === '/api/capabilities') return reply({ ...capabilities, networkAccess: true });
       if (path === '/api/bundles') return reply({ products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
       if (path === '/api/session') return reply({ customerId, guest: false });
@@ -3229,14 +3229,24 @@ test.describe('a used-up bundle', () => {
     state.end = { running: false, ended: ended({ nextReady: true }) }; await home.click(); await expect(popUp(page)).toContainText('Your next bundle is ready.');
     await page.reload(); await expect(popUp(page)).toBeVisible();
     // Redeemed: the customer knows, on this and every later visit, also when the service gave no answer at first.
-    state.end = 503; await page.reload(); await redeem.click();
+    state.refused = 503; await page.reload(); await redeem.click();
     let before = state.asked; await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await redeem.click();
     await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await settled(page, state, before + 1);
-    state.end = { running: false, ended: ended({ nextReady: true }) };
+    state.refused = 0;
     for (const _ of [1, 2]) { before = state.asked; await page.reload(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden(); }
     // The end of the redeemed bundle is news again.
     state.end = { running: false, ended: ended({ id: orderId, nextReady: true }) };
     await page.reload(); await expect(popUp(page)).toBeVisible();
+  });
+
+  test('a voucher redeemed while a bundle runs is for later: the end of the running one is still told', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
+    // The balance shows the running bundle, and the app is closed before the check has an answer.
+    const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
+    await redeem.click(); state.refused = 503; await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await redeem.click();
+    await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+    await page.goto('about:blank'); state.refused = 0; state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.goto(configuredBaseURL); await expect(popUp(page)).toContainText('Your next bundle is ready.');
   });
 
   /** Enlarges every text, as a phone set to large text does, and names what is then cut or lies over its neighbour. */
