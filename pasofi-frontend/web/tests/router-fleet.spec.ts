@@ -243,6 +243,17 @@ test('a lost apply response survives refresh and only checks the same recorded o
   expect(state.posts.find(post => post.path.endsWith('/reconcile'))?.body).toEqual({});
 });
 
+test('the warning about a lost answer goes away once the change is verified', async ({ page }) => {
+  const state: Awaited<ReturnType<typeof mock>> = await mock(page, async (route, path) => {
+    if (!path.endsWith('/apply')) return false;
+    // The router made the change, only the answer was lost.
+    Object.assign(state.changes[0], { status: 'applied', appliedAt: date(), updatedAt: date() }); await route.abort('failed'); return true;
+  });
+  await open(page); await selectMarket(page); await preview(page); await apply(page);
+  await expect(page.getByTestId('router-change-review')).toContainText('Applied and verified');
+  await expect(page.getByText('The apply response was interrupted.', { exact: false })).toHaveCount(0);
+});
+
 test('rollback prepares a new inverse change and still requires explicit review and apply', async ({ page }) => {
   const state = await mock(page); await open(page); await selectMarket(page); await preview(page); await apply(page);
   await page.getByRole('button', { name: 'Prepare rollback' }).click();

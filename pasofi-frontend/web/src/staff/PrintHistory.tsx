@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { localDate } from '../business';
+import { type Staff, staffDate } from '../business';
 import { type Printer, type PrintJob, listPrintJobs, printMessage, printStatus } from './receipt-printing';
 
 const errorLabels: Record<string, string> = {
@@ -15,8 +15,8 @@ const errorLabels: Record<string, string> = {
   voucher_unavailable: 'Voucher unavailable for printing',
 };
 
-export default function PrintHistory({ siteId, printers, refreshVersion, requestingStaffId, onResume, busy }: {
-  siteId: string; printers: Printer[]; refreshVersion: number; requestingStaffId: string;
+export default function PrintHistory({ siteId, printers, refreshVersion, requestingStaffId, users = [], onResume, busy }: {
+  siteId: string; printers: Printer[]; refreshVersion: number; requestingStaffId: string; users?: Staff[];
   onResume: (job: PrintJob) => void; busy: boolean;
 }) {
   const [jobs, setJobs] = useState<PrintJob[]>([]);
@@ -59,8 +59,8 @@ export default function PrintHistory({ siteId, printers, refreshVersion, request
         <td data-label="Status">{printStatus[job.status]}{job.errorCode && <small>{errorLabels[job.errorCode] ?? job.errorCode}</small>}
           {job.kind === 'test' && job.status === 'queued' && job.transport === 'system' && job.requestedBy === requestingStaffId
             && <button type="button" className="secondary" disabled={busy} onClick={() => onResume(job)}>Open print dialog</button>}</td>
-        <td data-label="Requested by">{job.requestedBy}</td>
-        <td data-label="Times">{localDate(job.createdAt)}{job.startedAt && <small>Started {localDate(job.startedAt)}</small>}{job.completedAt && <small>Updated {localDate(job.completedAt)}</small>}</td>
+        <td data-label="Requested by">{users.find(user => user.staffId === job.requestedBy)?.displayName ?? (job.requestedBy === requestingStaffId ? 'You' : job.requestedBy)}</td>
+        <td data-label="Times">{staffDate(job.createdAt)}{job.startedAt && <small>Started {staffDate(job.startedAt)}</small>}{job.completedAt && <small>Updated {staffDate(job.completedAt)}</small>}</td>
       </tr>)}</tbody>
     </table></div>}
     {nextOffset !== null && <button type="button" className="secondary" disabled={loading} onClick={() => setOffset(nextOffset)}>Load more print jobs</button>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { type Capabilities, type Staff, localDate } from '../business';
+import { type Capabilities, type Staff, staffDate } from '../business';
 import {
   type RouterChange, type RouterPreview, type RouterSnapshot, type RouterSummary, type RouterValues,
   parseRouterChange, parseRouterHistory, parseRouterList, parseRouterSnapshot, rememberRouterChange, rememberedRouterChange,
@@ -14,7 +14,7 @@ type PendingPreview = { routerId: string; key: string; payload: RouterPreview };
 type PendingRollback = { routerId: string; changeId: string; key: string; reason: string };
 const jsonHeaders = { 'Content-Type': 'application/json' };
 const knownRejection = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && error.code !== 'idempotency_conflict';
-const at = (value: string | null) => value ? localDate(value) : 'Not recorded';
+const at = (value: string | null) => value ? staffDate(value) : 'Not recorded';
 
 function DeviceWhitelist({ current, proposed, onChoose }: { current: string; proposed: string; onChoose: (devices: string) => void }) {
   const [address, setAddress] = useState('');
@@ -118,6 +118,8 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
     if (routerChangeSettled(next)) {
       if (rememberedRouterChange(staff.staffId, next.nasId, true) === next.id) rememberRouterChange(staff.staffId, next.nasId, null, true);
       setPendingChangeId(previous => previous === next.id ? null : previous);
+      // The recorded outcome is shown now, so a doubt about it from before is over.
+      setFeedback('');
     }
   }
   async function refreshReadback(routerId: string, generation: number) {
@@ -362,7 +364,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
           <div className="router-status-strip"><span className={`router-state ${observations[selected.id]?.state ?? 'unchecked'}`}>{snapshotLoading ? 'Checking router…' : reachability(selected)}</span><span>{capabilities?.networkAccess && selected.customerNetworkEnabled ? 'Customer access permitted' : 'Customer access paused'}</span></div>
           {!selected.configured && <p className="router-service-note">Private management is not configured for this router. An operator must register its connection before it can be inspected.</p>}
           {snapshotError && <p className="feedback" role="alert">{snapshotError}</p>}
-          {snapshot && <><dl className="router-device-summary"><div><dt>Model</dt><dd>{snapshot.device.model || 'Not reported'}</dd></div><div><dt>RouterOS</dt><dd>{snapshot.device.version || 'Not reported'}</dd></div><div><dt>Last verified check</dt><dd><time dateTime={snapshot.observedAt}>{localDate(snapshot.observedAt)}</time></dd></div></dl>
+          {snapshot && <><dl className="router-device-summary"><div><dt>Model</dt><dd>{snapshot.device.model || 'Not reported'}</dd></div><div><dt>RouterOS</dt><dd>{snapshot.device.version || 'Not reported'}</dd></div><div><dt>Last verified check</dt><dd><time dateTime={snapshot.observedAt}>{staffDate(snapshot.observedAt)}</time></dd></div></dl>
             <details className="router-device-more"><summary>Device details</summary><dl><div><dt>Identity</dt><dd>{snapshot.device.identity || 'Not reported'}</dd></div><div><dt>Serial</dt><dd>{snapshot.device.serial || 'Not reported'}</dd></div><div><dt>Router record</dt><dd>{selected.id}</dd></div></dl></details>
             {!writable && <p className="router-service-note">Configuration changes are disabled for this router. Its verified status and recorded history remain available.</p>}</>}
           {feedback && <p className="feedback" role="status">{feedback}</p>}
@@ -387,11 +389,11 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
             <p className="router-change-target">{routerKindLabel[change.targetKind]}{change.targetName ? ` · ${change.targetName}` : ''}</p>
             <dl className="router-diff">{delta.map(key => <div key={key}><dt>{selectedTarget?.fields.find(field => field.key === key)?.label ?? key}</dt><dd><span>Before<strong>{routerValueText(key, change.before[key])}</strong></span><span>After<strong>{routerValueText(key, change.after[key])}</strong></span></dd></div>)}</dl>
             <p className="router-change-reason"><strong>Reason:</strong> {change.reason}</p>
-            {change.status === 'prepared' && !expired && <p className="router-change-note">Review expires <time dateTime={change.expiresAt}>{localDate(change.expiresAt)}</time>.</p>}
+            {change.status === 'prepared' && !expired && <p className="router-change-note">Review expires <time dateTime={change.expiresAt}>{staffDate(change.expiresAt)}</time>.</p>}
             {expired && <p className="router-service-note">This preview’s review period has ended. Refresh its recorded status and prepare a new change.</p>}
             {change.status === 'prepared' && !ownChange && <p className="router-service-note">Only the administrator who prepared this change can apply it.</p>}
             {(pendingChangeId === change.id || routerChangePending(change)) && <div className="router-service-note" role="status"><p>The recorded outcome must be verified before another change is applied.</p>
-              {change.reconcileAfter && now < Date.parse(change.reconcileAfter) && <p>A fresh router verification is available after <time dateTime={change.reconcileAfter}>{localDate(change.reconcileAfter)}</time>. You can refresh the recorded status meanwhile.</p>}</div>}
+              {change.reconcileAfter && now < Date.parse(change.reconcileAfter) && <p>A fresh router verification is available after <time dateTime={change.reconcileAfter}>{staffDate(change.reconcileAfter)}</time>. You can refresh the recorded status meanwhile.</p>}</div>}
             {change.status === 'diverged' && <p className="router-service-note">The router differs from both reviewed versions. Refresh and inspect its current settings before preparing another change.</p>}
             {change.errorCode && <p className="router-change-note">{routerMessage(new ApiError(409, change.errorCode), 'The service could not verify this change. Inspect the router and its recorded history.')}</p>}
             {canApply && <label className="router-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><span>I reviewed these changes for {selected.clientName}.</span></label>}
@@ -409,7 +411,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
             {historyLoading && <p role="status">Loading change history…</p>}{historyError && <p className="feedback" role="alert">{historyError}</p>}
             {!historyLoading && !historyError && history.length === 0 && <p>No recorded changes for this router.</p>}
             <ol>{history.map(item => <li key={item.id}><button disabled={busy} onClick={() => openChange(item.id)} aria-label={`Review change ${item.id}`}>
-              <span><strong>{item.targetName || routerKindLabel[item.targetKind]}</strong><small>{localDate(item.createdAt)}</small></span><span>{routerChangeLabel[item.status]}</span></button></li>)}</ol>
+              <span><strong>{item.targetName || routerKindLabel[item.targetKind]}</strong><small>{staffDate(item.createdAt)}</small></span><span>{routerChangeLabel[item.status]}</span></button></li>)}</ol>
             {history.length === 50 && <p className="router-change-note">Showing the 50 most recent changes.</p>}
           </details>
         </>}</div></div>}

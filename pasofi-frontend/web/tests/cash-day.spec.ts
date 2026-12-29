@@ -4,7 +4,7 @@ import { answer, chipo, expectPhoneLayout, goromonzi, kuwadzana, openAdmin, open
 // The administrator's day total, as GET /api/admin/cash-day answers it: decimal strings in minor units, days in Harare.
 const none = { currency: 'USD', saleCount: 0, salesMinor: '0', refundCount: 0, refundsMinor: '0', netMinor: '0', uncountedMinor: '0', shortMinor: '0', overMinor: '0', closedShifts: 0, openShifts: 0, openSince: null as string | null };
 type Amounts = typeof none; type Entry = Amounts & { siteId: string; siteName: string; agentId: string };
-const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString(), shortDay = (value: string) => new Date(value).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString(), shortDay = (value: string) => new Date(value).toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone: 'Africa/Harare' });
 const total = (changes: Partial<Amounts>): Amounts => ({ ...none, ...changes });
 const entry = (agent: { staffId: string }, site: { id: string; name: string }, changes: Partial<Amounts>): Entry => ({ ...none, siteId: site.id, siteName: site.name, agentId: agent.staffId, ...changes });
 const today = '2026-12-28';

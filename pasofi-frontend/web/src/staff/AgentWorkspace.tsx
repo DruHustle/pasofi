@@ -10,7 +10,7 @@ import ActionResult from './ActionResult';
 import DeliveryStatus from './DeliveryStatus';
 import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
-import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, keepMutation, localDate, messageFor, money, mutationIntent, refused } from '../business';
+import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, keepMutation, messageFor, money, mutationIntent, refused, staffDate } from '../business';
 import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherState } from './labels';
 import { lastSellingSite, rememberSellingSite, sellingSiteId } from './selling-site';
 import { isFirstTry, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
@@ -372,7 +372,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     else if (voucherCharacters.test(normalizePrintedVoucher(cardCode))) void lookupCard();
   }
   function requestRefund(sale: Sale) {
-    setRefundSale(previous => ({ request: (previous?.request ?? 0) + 1, saleId: sale.id, summary: `${bundleTerms(sale, sale.validitySeconds)} · ${money(sale.priceMinor, sale.currency)} · ${sale.siteName} · ${localDate(sale.soldAt)}${sale.cardSerial ? ` · Card ${sale.cardSerial}` : ''}` }));
+    setRefundSale(previous => ({ request: (previous?.request ?? 0) + 1, saleId: sale.id, summary: `${bundleTerms(sale, sale.validitySeconds)} · ${money(sale.priceMinor, sale.currency)} · ${sale.siteName} · ${staffDate(sale.soldAt)}${sale.cardSerial ? ` · Card ${sale.cardSerial}` : ''}` }));
     openTab('refunds');
   }
   function scan() { setMessage(''); setCodeMessage(''); scanOpener.current = document.activeElement as HTMLElement | null; setScanning(true); }
@@ -506,7 +506,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={receipt.sale.id} disabled={busy} />}
       </div>
       {receipt.sale.cardSerial && <small>Card {receipt.sale.cardSerial}</small>}
-      <small>{receipt.sale.siteName} · {localDate(receipt.sale.soldAt)} · Start by {localDate(receipt.sale.startBy)}</small>
+      <small>{receipt.sale.siteName} · {staffDate(receipt.sale.soldAt)} · Start by {staffDate(receipt.sale.startBy)}</small>
       <small className="cash-evidence">{cashDescription(receipt.sale.payment, receipt.sale.simulation)}</small>
       <small>Sale reference: {receipt.sale.id}</small>
       {shareableVoucher && <VoucherShare key={`${receipt.sale.id}:${receipt.voucher.id}`} receipt={receipt} />}
@@ -551,7 +551,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
           <small>{recovering ? 'Not confirmed yet' : noStock ? 'Not in your stock' : 'Take exactly'}</small><strong>{money(product.price_minor, product.currency)}</strong>
           <span>{bundleTerms(product, product.validity_seconds)}</span>
           {delivery === 'card' ? <span>{card ? `Card ${card.serial}` : `Voucher code ${cardCode}`}</span>
-            : pairedDelivery(delivery) ? <span>Customer’s code {pairingCode}{cashReference && ` · valid until ${localDate(cashReference.expiresAt)}`}</span>
+            : pairedDelivery(delivery) ? <span>Customer’s code {pairingCode}{cashReference && ` · valid until ${staffDate(cashReference.expiresAt)}`}</span>
               : <span>{available} in stock</span>}
         </div>}</div>
         {noStock && <div className="notice shift-state"><p>You have none of this bundle left. Don’t take cash. Ask an administrator for stock.</p><button type="button" className="secondary" disabled={busy} onClick={() => { setMessage(''); void readStock().catch(error => { if (live.current) setMessage(messageFor(error)); }); }}>Check again</button></div>}
@@ -601,7 +601,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     {loaded && tab === 'sales' && <section className="workspace-card">{capabilities?.salesSearch === true && sales.length > 0 && <PurchaseField key={refreshVersion} hint="Card number or invoice number" find={findSale} onClear={allSales} />}
       {sales.length === 0 ? <p>No sales recorded for your account yet.</p> : <ul className="sale-list">{(foundSales ?? sales).map(sale => <li key={sale.id}>
       <div><strong>{bundleTerms(sale, sale.validitySeconds)} · {money(sale.priceMinor, sale.currency)}</strong>
-        <small>{localDate(sale.soldAt)} · {sale.siteName} · {saleKind(sale)}{sale.simulation ? ' · Demo' : ''}</small>
+        <small>{staffDate(sale.soldAt)} · {sale.siteName} · {saleKind(sale)}{sale.simulation ? ' · Demo' : ''}</small>
         {!sale.payment && <small>{cashDescription(sale.payment, sale.simulation)}</small>}
         {sale.commissionMinor > 0 && <small>Commission: {money(sale.commissionMinor, sale.currency)}</small>}</div>
       <div className="purchase-actions"><button type="button" className="secondary" disabled={busy} onClick={event => { saleOpener.current = event.currentTarget; void reveal(sale); }}>View receipt</button>

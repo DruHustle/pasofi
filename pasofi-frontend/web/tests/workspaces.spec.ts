@@ -307,7 +307,7 @@ test('support sees scoped delivery evidence but cannot expose vouchers or resend
   await expect(page.getByRole('button', { name: 'View receipt' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Request SMS resend' })).toHaveCount(0);
 });
 
-test('administrators can reconcile recorded commission with the agent and sale reference', async ({ page }) => {
+test('administrators can reconcile recorded commission with the agent and the site', async ({ page }) => {
   await mock(page, async (route, path) => {
     if (path === '/api/staff/session') { await json(route, staff('admin')); return true; }
     if (path === '/api/staff/users') { await json(route, { users: [staff('admin'), staff('agent', 'approved', agentId)], nextCursor: null }); return true; }
@@ -318,9 +318,10 @@ test('administrators can reconcile recorded commission with the agent and sale r
   });
   await openStaff(page);
   await page.getByRole('button', { name: 'Sales', exact: true }).click();
-  const row = page.getByRole('row').filter({ hasText: saleId });
-  await expect(row).toContainText(agentId);
-  await expect(row).toContainText('agent member');
+  const row = page.getByRole('row').filter({ hasText: 'agent member' });
+  await expect(row).toContainText(site.name);
+  // The name is enough here. The long ids made the table wider than a tablet.
+  await expect(row).not.toContainText(agentId); await expect(row).not.toContainText(saleId);
   await expect(row).toContainText('0.50');
   await expect(row).toContainText('0.02');
   await expect(row.getByRole('button', { name: 'View receipt' })).toBeVisible();

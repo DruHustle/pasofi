@@ -335,3 +335,27 @@ test('a customer who scans a card before paying is told to ask the agent to acti
   // A refusal must not look like a success.
   await expect(refused).toHaveClass(/feedback-failed/);
 });
+
+test('older card batches are loaded page by page, and an older service shows no button', async ({ page }) => {
+  const batch = (label: string, id: string) => ({ id, label, bundleId: 'flex', agentId: 'bbbbbbbb-9999-4bbb-8bbb-bbbbbbbbbbbb', quantity: 10, reason: 'Cards for the weekend', createdAt: now, createdBy: admin.staffId, priceMinor: 100, currency: 'USD',
+    validitySeconds: 604800, byteLimit: '5000000000', allowanceType: 'metered', published: true, counts: { printed: 10, sold: 0, void: 0 } });
+  const newest = batch('7K3Q', batchId), older = batch('4M2P', batchId.replace(/^./, '9')); let cursors = true; const reads: string[] = [];
+  await page.route('**/api/**', route => {
+    const url = new URL(route.request().url()), path = url.pathname;
+    if (path === '/api/capabilities') return json(route, capabilities);
+    if (path === '/api/staff/session') return json(route, admin);
+    if (path === '/api/staff/users') return json(route, { users: [admin, agent], nextCursor: null });
+    if (path === '/api/staff/sites' || path === '/api/sites') return json(route, { sites: [site] });
+    if (path === '/api/admin/bundles') return json(route, { products: [{ ...product, published: true }], currencies: ['USD'] });
+    if (path === '/api/staff/inventory') return json(route, { inventory: [] });
+    if (path !== '/api/admin/voucher-cards/batches') return json(route, { error: 'not_found' }, 404);
+    reads.push(url.search);
+    return json(route, !cursors ? { batches: [newest] } : url.searchParams.get('before') === newest.id ? { batches: [older], nextCursor: null } : { batches: [newest], nextCursor: newest.id });
+  });
+  await page.goto('/admin'); await page.locator('#admin-nav').getByRole('button', { name: 'Voucher cards', exact: true }).click();
+  const rows = page.locator('.table-scroll tbody tr td:first-child > strong'), more = page.getByRole('button', { name: 'Load more batches' });
+  await expect(rows).toHaveText(['7K3Q']); await more.click(); await expect(rows).toHaveText(['7K3Q', '4M2P']); await expect(more).toHaveCount(0);
+  expect(reads.at(-1)).toBe(`?before=${newest.id}`);
+  cursors = false; await page.getByRole('region', { name: 'Card batches' }).or(page.locator('.workspace-card')).filter({ has: page.getByRole('heading', { name: 'Card batches' }) }).getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(rows).toHaveText(['7K3Q']); await expect(more).toHaveCount(0);
+});

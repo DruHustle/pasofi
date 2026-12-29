@@ -401,7 +401,7 @@ test('an administrator can end their own lost phone, and nothing else on their o
   await turnOn(page); state.recent = false; await openAdminPage(page, 'Team');
   await page.getByRole('row').filter({ hasText: 'Tendai' }).getByRole('button', { name: 'Review access' }).click();
   const decision = page.getByRole('combobox', { name: 'Decision' });
-  await expect(decision.getByRole('option')).toHaveText(['Approve or update access', 'Reject application', 'Disable access', 'Sign out on all devices (lost phone)', 'Recover a lost authenticator']);
+  await expect(decision.getByRole('option')).toHaveText(['Approve or update access', 'Reject application', 'Disable access', 'Sign out on all devices (lost phone)']);
   await page.getByRole('row').filter({ hasText: 'Owner' }).getByRole('button', { name: 'Your account' }).click();
   await expect(decision.getByRole('option')).toHaveText(['Sign out on all devices']); await expect(decision).toHaveValue('revoke_sessions');
   await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Phone lost on the bus'); await page.getByRole('button', { name: 'Save staff decision' }).click();
@@ -433,4 +433,17 @@ for (const width of [320, 390, 820, 1280]) test(`the hint for access requests an
   const hint = page.getByText(`${listNeedsCode}.`, { exact: true }); await hint.scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`requests-${width}.png`));
   await page.getByRole('row').filter({ hasText: 'Owner' }).getByRole('button', { name: 'Your account' }).click();
   await page.getByRole('button', { name: 'Save staff decision' }).scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`own-row-${width}.png`));
+});
+
+test('after confirming, the form no longer sends anybody to a button that is gone', async ({ page }) => {
+  const phone = await device(page), state = await open(page);
+  await turnOn(page); state.recent = false; await phone.may(false);
+  await fillShift(page); await openShift(page).click();
+  const answered = page.getByText('Nothing was sent yet.', { exact: false });
+  await expect(answered).toHaveText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.');
+  await phone.may(true); await page.getByRole('button', { name: 'Confirm', exact: true }).click(); await expect(page.getByText(confirmed, { exact: true })).toBeVisible();
+  await expect(answered).toHaveText('Nothing was sent yet. Press the button again.');
+  // A later stop asks for the whole way again.
+  state.recent = false; await phone.may(false); await openShift(page).click();
+  await expect(answered).toHaveText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.');
 });

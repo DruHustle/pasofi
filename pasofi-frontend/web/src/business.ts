@@ -41,6 +41,9 @@ export type Staff = {
 };
 export const money = (minor: number, currency = 'USD') => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(minor / 100);
 export const localDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+/** Staff pages and receipts keep Zimbabwe’s time on every device, as the day totals do. Customers see their own clock. */
+export const staffTimeZone = 'Africa/Harare';
+export const staffDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: staffTimeZone });
 /** The PasoFi service itself said no, so nothing was done. Without its answer the request may still have worked. */
 export const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 426, 428].includes(error.status) && error.code !== 'request_failed';
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.') {
@@ -135,6 +138,8 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     order_not_expirable: 'This order can no longer be cancelled. Check its verified payment status.',
     checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
+    bundle_version_immutable: 'This version ID is already used. Choose another one.',
+    site_name_taken: 'There is already a site with this name. Choose another name.',
     idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
     session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, choose Sign up or sign in under Account to keep it.',
     invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',

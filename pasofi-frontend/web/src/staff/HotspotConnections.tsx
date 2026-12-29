@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
-import { localDate, messageFor } from '../business';
+import { messageFor, staffDate } from '../business';
 
 type Connection = {
   id: string;
@@ -44,7 +44,7 @@ export default function HotspotConnections() {
       {snapshot.connections.map(connection => <li key={connection.id}><div>
         <strong>{connection.siteName ?? 'Unregistered site'}</strong>
         <span>{connection.recent ? 'Recent accounting' : 'No recent accounting'}</span>
-        <small>Connected {localDate(connection.startedAt)} · Last report {localDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
+        <small>Connected {staffDate(connection.startedAt)} · Last report {staffDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
         <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>
       </div></li>)}
     </ul> : <p>No open hotspot connections have been reported.</p>)}

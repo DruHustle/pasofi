@@ -202,6 +202,8 @@ test('an administrator compares the amount, confirms, sees the daily total and c
 test('support can reject a code but cannot reverse, and agents never see the page', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 760 });
   const f = await staffPage(page, 'support', { rows: [payment({ sameCodeWaiting: 1 }), payment({ id: '99999999-9999-4999-8999-999999999999', code: 'PP261226.1327.P50099', codeUsed: true })] });
+  // Support does not get the bundle list, so the payment says what was bought.
+  await expect(page.getByText('5 GB · 7 days', { exact: false })).toHaveCount(2); await expect(page.getByText('FLEX', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Another order was sent with the same code.', { exact: false })).toBeVisible(); await expect(page.getByText('This code has already paid for another bundle.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Found it' })).toHaveCount(1); expect(await noOverflow(page)).toBe(true);
   await page.getByRole('button', { name: 'Not found' }).first().click(); await expect(page.getByRole('button', { name: 'Tell the customer' })).toBeDisabled();

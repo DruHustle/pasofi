@@ -19,10 +19,29 @@ import StockForm, { type Stock, stockRequestWaits } from './StockForm';
 import VoucherCards from './VoucherCards';
 import { isFirstTry, signInCheckMessage, staffSessionEnded, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
-import { type Capabilities, type Product, type Site, type Staff, bundleTerms, cashListUrl, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
+import { type Capabilities, type Product, type Site, type Staff, bundleTerms, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
 
-type Audit = { id: string; actorStaffId: string | null; targetStaffId: string; action: string; reason: string; createdAt: string; newVersion: number };
+type Access = Pick<Staff, 'status' | 'role' | 'siteIds'>;
+type Audit = { id: string; actorStaffId: string | null; targetStaffId: string; action: string; reason: string; createdAt: string; newVersion: number; before?: Access | null; after?: Access | null };
+const roleNames = { admin: 'Administrator', agent: 'Agent', support: 'Support' } as const;
+/** One entry of the access history in words, such as "Farai Admin disabled Rudo Agent". */
+function accessEntry({ actorStaffId, targetStaffId, action, before, after }: Audit, name: (id: string) => string) {
+  const target = name(targetStaffId);
+  // Setting the first administrator up and choosing a new password are done without another person.
+  if (!actorStaffId) return action === 'bootstrap' ? `${target} was set up as the first administrator` : action === 'password_reset' ? `${target} set a new password` : `${capitalized(action.replace(/_/g, ' '))}: ${target}`;
+  const what = action === 'revoke_sessions' ? actorStaffId === targetStaffId ? 'signed out on all devices' : `signed out ${target} on all devices`
+    : action === 'mfa_recovery' ? `started authenticator recovery for ${target}`
+    : action === 'decision' && after ? `${after.status === 'approved' && before?.status === 'approved' ? 'updated the access of' : after.status} ${target}` : `${action.replace(/_/g, ' ')}: ${target}`;
+  return `${name(actorStaffId)} ${what}`;
+}
+/** The role and the sites an approval changed. Only support works at chosen sites. */
+function accessChanges({ action, before, after }: Audit, siteName: (id: string) => string) {
+  if (action !== 'decision' || after?.status !== 'approved' || !after.role) return '';
+  const newSites = after.role === 'support' && (before?.role !== 'support' || [...before.siteIds].sort().join() !== [...after.siteIds].sort().join());
+  return [before?.role !== after.role && `Role: ${roleNames[after.role]}${before?.role ? `, before: ${roleNames[before.role]}` : ''}`,
+    newSites && `Sites: ${after.siteIds.map(siteName).join(', ') || 'none'}`].filter(Boolean).join(' · ');
+}
 type SetupSection = 'people' | 'sites' | 'catalogue' | 'inventory';
 const sectionNames: Record<SetupSection, string> = { people: 'Team', sites: 'Sites', catalogue: 'Bundles', inventory: 'Agent stock' };
 const tabLabels = {
@@ -64,6 +83,15 @@ const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
 ];
 // These pages show data from this workspace's own load(); their Refresh reloads it.
 const loadedPages = new Set<AdminTab>(['overview', 'inventory', 'catalogue', 'sites', 'printers', 'people']);
+// Fifty people a page. Beyond this many pages the team list offers the rest itself.
+const teamPages = 20;
+type TeamPage = { users: Staff[]; nextCursor: string | null };
+/** A decision saved in the meantime is newer than a page that was asked for before it. */
+function withPage(team: Staff[], page: Staff[]) {
+  const all = new Map(team.map(user => [user.staffId, user]));
+  for (const user of page) if ((all.get(user.staffId)?.version ?? 0) <= user.version) all.set(user.staffId, user);
+  return [...all.values()];
+}
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // What waits for the administrator outside the setup lists. A list may hold more than its first page.
@@ -173,7 +201,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   const [siteName, setSiteName] = useState(''), [siteRequestId, setSiteRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false), [listWaits, setListWaits] = useState(false), [cashReads, setCashReads] = useState(0);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<SetupSection, string>>>({});
-  const live = useRef(false), owner = `staff:${staff.staffId}`;
+  const live = useRef(false), teamRead = useRef(0), owner = `staff:${staff.staffId}`;
   // The answer to a button stands beside it: `at` names the form or the row.
   const [result, setResult] = useState({ at: '', text: '' });
   function say(at: string, text = '') { setResult({ at, text }); }
@@ -214,20 +242,38 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
   const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting) && (value !== 'ecocash' || !!capabilities?.ecocashManualReview);
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
-  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { setLoaded(false); setUsers([]); setStock([]); setEvents([]); setSelectedId(''); setMessage(messageFor(error)); } throw error; } }
+  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { teamRead.current++; setLoaded(false); setUsers([]); setCursor(null); setStock([]); setEvents([]); setSelectedId(''); setMessage(messageFor(error)); } throw error; } }
+  /** Every page names people and lists agents from this team, so all of it is read. The first page is on the screen by then. */
+  async function readTeam(from: string) {
+    const read = teamRead.current; let next: string | null = from;
+    try {
+      for (let page = 1; next && page < teamPages; page++) {
+        const result: TeamPage = await api<TeamPage>(`/api/staff/users?after=${encodeURIComponent(next)}`);
+        if (!live.current || read !== teamRead.current) return;
+        setUsers(previous => withPage(previous, result.users)); next = result.nextCursor;
+      }
+    } catch { /* Who was read stays, and Load more staff asks for the rest again. */ }
+    if (live.current && read === teamRead.current) setCursor(next);
+  }
   async function load() {
     setBusy(true); setMessage(''); say('');
     try {
       await verify();
       const [people, locations, catalogue, inventory] = await Promise.allSettled([
-        api<{ users: Staff[]; nextCursor: string | null }>('/api/staff/users'), api<{ sites: Site[] }>('/api/staff/sites'),
+        api<TeamPage>('/api/staff/users'), api<{ sites: Site[] }>('/api/staff/sites'),
         api<{ products: (Product & { published: boolean })[]; currencies?: string[] }>('/api/admin/bundles'), api<{ inventory: Stock[] }>('/api/staff/inventory'),
       ]);
       if (!live.current) return;
       // Setup sections have independent availability. A paused or failed
       // commerce endpoint must not hide staff approvals or successful reads.
       const failures: Partial<Record<SetupSection, string>> = {};
-      if (people.status === 'fulfilled') { setUsers(people.value.users); setCursor(people.value.nextCursor); }
+      teamRead.current++;
+      if (people.status === 'fulfilled') {
+        const { users: first, nextCursor } = people.value; setCursor(null);
+        // Whoever was on the screen stays there until the page with their latest record is read.
+        setUsers(previous => nextCursor ? [...first, ...previous.filter(user => !first.some(item => item.staffId === user.staffId))] : first);
+        if (nextCursor) void readTeam(nextCursor);
+      }
       else { setUsers([]); setCursor(null); setSelectedId(''); failures.people = messageFor(people.reason); }
       if (locations.status === 'fulfilled') setSites(locations.value.sites);
       else { setSites([]); failures.sites = messageFor(locations.reason); }
@@ -250,7 +296,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   useEffect(() => { if (selectedId) reviewHeading.current?.focus(); }, [selectedId, tab, loaded]);
   async function moreUsers() {
     if (busy || !cursor) return; setBusy(true);
-    try { await verify(); const result = await api<{ users: Staff[]; nextCursor: string | null }>(`/api/staff/users?after=${encodeURIComponent(cursor)}`); if (live.current) { setUsers(previous => [...new Map([...previous, ...result.users].map(user => [user.staffId, user])).values()]); setCursor(result.nextCursor); } }
+    try { await verify(); const result = await api<TeamPage>(`/api/staff/users?after=${encodeURIComponent(cursor)}`); if (live.current) { setUsers(previous => withPage(previous, result.users)); setCursor(result.nextCursor); } }
     catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
@@ -263,7 +309,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     try {
       await verify();
       const result = await api<Staff>(`/api/staff/users/${selected.staffId}/${decision === 'revoke_sessions' ? 'revoke-sessions' : decision === 'recover_mfa' ? 'recover-mfa' : 'decision'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedVersion: selected.version, ...(['approved', 'rejected', 'disabled'].includes(decision) ? { status: decision } : {}), ...(decision === 'approved' ? { role, siteIds: role === 'admin' ? [] : role === 'agent' ? physicalSites.map(site => site.id).slice(0, 100) : assigned } : {}), reason: reason.trim() }) });
-      if (live.current) { setUsers(previous => previous.map(user => user.staffId === result.staffId ? result : user)); setSelectedId('');
+      if (live.current) { setUsers(previous => previous.map(user => user.staffId === result.staffId ? { ...user, ...result } : user)); setSelectedId('');
         say('team', decision === 'recover_mfa' ? `Recovery started. ${name} signs in with their password, sets up a new authenticator, and is then approved again.`
           : decision === 'approved' ? `Saved. ${name} can work as ${role === 'admin' ? 'an administrator' : role === 'agent' ? 'an agent' : 'support'} after signing in again.`
           : ownRow ? 'Saved. You are signed out on all devices, this one too.' : decision === 'revoke_sessions' ? `Saved. ${name} must sign in again.` : `Saved. ${name} cannot use PasoFi Staff.`);
@@ -356,7 +402,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   }
   const groups = tabGroups.map(group => ({ ...group, tabs: group.tabs.filter(tabAvailable) })).filter(group => group.tabs.length > 0);
   const publishingProduct = products.find(product => product.id === publishingId);
-  const staffName = (id: string) => users.find(user => user.staffId === id)?.displayName ?? id;
+  const staffName = (id: string) => users.find(user => user.staffId === id)?.displayName ?? id, nameOfSite = (id: string) => sites.find(site => site.id === id)?.name ?? id;
   return <div className="admin-workspace"><div className="admin-layout">
     <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="admin-nav" onClick={() => setMenuOpen(open => !open)}>
       <span aria-hidden="true">☰</span> Menu · {tabLabels[tab]}
@@ -386,8 +432,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       {invoicesShown && capabilities?.invoices ? <PaidInvoices staff={staff} /> : <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}</FindPurchase>}
     {tab === 'cash' && <>{cashDay && <CashDay staff={staff} users={users} reads={cashReads} />}<CashRefunds staff={staff} users={users} bundleName={bundleName} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} onRefresh={() => setCashReads(count => count + 1)} /></>}
     {tab === 'ecocash' && capabilities?.ecocashManualReview && <EcoCashChecks staff={staff} users={users} bundleName={bundleName} />}
-    {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} verify={verify}
-      agents={users.filter(user => user.role === 'agent' && user.status === 'approved')} />}
+    {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} users={users} verify={verify} />}
     {stockList && <StockForm staff={staff} active={loaded && tab === 'inventory' && unavailableSections.length === 0} users={users} products={products} stock={stock} capabilities={capabilities!} busy={busy}
       answer={answer('stock')} moreAgents={cursor ? moreUsers : null} verify={verify} say={text => say('stock', text)} onBusy={setBusy} onStock={setStock} />}
     {!stockList && loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Give stock</h3><p>{capabilities?.demo ? 'Demo stock is for trying things out only.' : 'Stock is how many vouchers an agent may sell. Giving it records no payment.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can already give stock to approved agents.' : 'Stock can’t be given right now; sites, team access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}>
@@ -410,9 +455,9 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       {publishingId !== product.id && result.at === `publish:${product.id}` && result.text && <tr className="publication-row"><td colSpan={3}>{answer(result.at)}</td></tr>}</Fragment>)}</tbody></table></div></section><section className="workspace-card"><h3>Create a draft bundle version</h3><form className="form-grid bundle-draft-form" onSubmit={createBundle}><fieldset disabled={busy}><label>Unique version ID<input required pattern="[a-z][a-z0-9-]{0,39}" maxLength={40} value={newBundleId} onChange={event => setNewBundleId(event.target.value.toLowerCase())} placeholder="week-v2" /></label><label>Currency<select required value={newCurrency} onChange={event => setNewCurrency(event.target.value)}><option value="">No configured currency</option>{cashCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}</select></label><label>Price<input required inputMode="decimal" value={newPrice} onChange={event => setNewPrice(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Allowance type<select value={newAllowanceType} onChange={event => setNewAllowanceType(event.target.value as 'metered' | 'time_only')}><option value="metered">Fixed data</option><option value="time_only">Unlimited data for a fixed time</option></select></label>}{newAllowanceType === 'metered' && <label>Data allowance in GB<input required inputMode="decimal" value={newData} onChange={event => setNewData(event.target.value)} /></label>}<label>Validity in {validityUnit}<input required type="number" min={1} step={1} value={newDays} onChange={event => setNewDays(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Validity unit<select value={validityUnit} onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>}<label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={catalogueReason} onChange={event => setCatalogueReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || !newCurrency}>Save draft bundle</button>{answer('bundle')}</form></section></>}
     {tab === 'sites' && loaded && !sectionErrors.sites && <div className="workspace-columns"><SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} /><section className="workspace-card"><h3>Add a site</h3><p>This adds the site to PasoFi. Its router and network are set up separately.</p><form className="form-grid" onSubmit={createSite}><label>Site name<input required minLength={2} maxLength={100} value={siteName} onChange={event => setSiteName(event.target.value)} /></label><button className="primary" disabled={busy}>Create site</button>{answer('site')}</form></section></div>}
     {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
-      && <PrinterCenter staff={staff} sites={sites} verify={verify} nativeEnabled={nativeReceiptRoute(capabilities)} />}
+      && <PrinterCenter staff={staff} users={users} sites={sites} verify={verify} nativeEnabled={nativeReceiptRoute(capabilities)} />}
     {loaded && tab === 'people' && !sectionErrors.people && <>{capabilities?.demo ? <AgentOnboarding demo /> : <StaffAccessRequests staff={staff} users={users} askForCode={askForCode} />}
-      {selected && <section className="workspace-card" aria-labelledby="staff-review-heading"><h3 id="staff-review-heading" ref={reviewHeading} tabIndex={-1}>{ownRow ? 'Your account' : `Review ${selected.displayName}`}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}>{!ownRow && <><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option></>}<option value="revoke_sessions">Sign out on all devices{!ownRow && ' (lost phone)'}</option>{!ownRow && <option value="recover_mfa">Recover a lost authenticator</option>}</select></label>
+      {selected && <section className="workspace-card" aria-labelledby="staff-review-heading"><h3 id="staff-review-heading" ref={reviewHeading} tabIndex={-1}>{ownRow ? 'Your account' : `Review ${selected.displayName}`}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}>{!ownRow && <><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option></>}<option value="revoke_sessions">Sign out on all devices{!ownRow && ' (lost phone)'}</option>{!ownRow && selected.mfaEnrolled && <option value="recover_mfa">Recover a lost authenticator</option>}</select></label>
         {ownRow && <p className="notice">This device is signed out too. Sign in again with your password and code.</p>}
         {decision === 'approved' && <><label>Role<select value={role} onChange={event => { setRole(event.target.value as typeof role); setAdminConfirmed(false); }}><option value="agent">Agent · sells at any site</option><option value="support">Support · assigned-site help</option><option value="admin">Administrator · all sites</option></select></label>{role !== 'admin' && (sectionErrors.sites || physicalSites.length === 0) && <p className="notice">{sectionErrors.sites ? 'Sites could not be loaded. Choose Refresh before you approve this role.' : 'Add a site before you approve this role.'}</p>}{role === 'support' && physicalSites.length > 0 && <div className="site-checkboxes"><strong>Assigned sites</strong>{physicalSites.map(site => <label className="check-label" key={site.id}><input type="checkbox" checked={assigned.includes(site.id)} onChange={event => setAssigned(previous => event.target.checked ? [...previous, site.id] : previous.filter(id => id !== site.id))} />{site.name}{site.enabled === false ? ' · sales paused' : ''}</label>)}</div>}{role === 'admin' && <label className="check-label"><input type="checkbox" required checked={adminConfirmed} onChange={event => setAdminConfirmed(event.target.checked)} />I intend to grant administrator access to all sites and staff controls.</label>}{!selected.mfaEnrolled && !selected.managedSignIn && <p className="notice">This person must complete authenticator setup before approval.</p>}</>}
         {decision === 'recover_mfa' && <div className="notice"><p>Verify this person’s identity through your approved independent process first. This revokes their sessions and site access. They must sign in with their existing password, enroll a new authenticator, and receive administrator approval again. An administrator cannot recover their own authenticator.</p><label className="check-label"><input type="checkbox" checked={recoveryConfirmed} onChange={event => setRecoveryConfirmed(event.target.checked)} />I verified this person’s identity and intend to revoke access for authenticator recovery.</label></div>}
@@ -420,7 +465,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       {!selected && answer('team')}
       <section className="workspace-card" aria-labelledby="team-members-heading"><h3 id="team-members-heading">Team members</h3><div className="table-scroll"><table className="stack-table"><thead><tr><th>Team member</th><th>Access</th><th>Authenticator</th><th>Review</th></tr></thead><tbody>{users.map(user => <tr key={user.staffId}><td data-label="Team member"><strong>{user.displayName}</strong><small>{user.email}</small></td><td data-label="Access"><span className={`status-pill status-${user.status}`}>{user.status}</span> {user.role ? capitalized(user.role) : 'No role'}<small>{user.role === 'admin' || user.role === 'agent' ? 'All sites' : plural(user.siteIds.length, 'assigned site')}</small></td><td data-label="Authenticator">{user.managedSignIn ? 'Verified sign-in' : user.mfaEnrolled ? 'Configured' : 'Setup needed'}</td><td data-label="Review"><button className="secondary" disabled={busy} onClick={() => selectUser(user)}>{user.staffId === staff.staffId ? 'Your account' : 'Review access'}</button></td></tr>)}</tbody></table></div>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff</button>}</section>
       <section className="workspace-card" aria-labelledby="access-history-heading"><div className="workspace-section-head"><h3 id="access-history-heading">Access history</h3><button className="secondary" disabled={busy} onClick={() => { setHistoryShown(true); void audit(); }}>{historyShown ? 'Refresh access history' : 'Show access history'}</button></div>
-        {!historyShown ? <p>Approvals, role changes and revocations, newest first.</p> : events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{capitalized(event.action.replace(/_/g, ' '))} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}
+        {!historyShown ? <p>Approvals, role changes and revocations, newest first.</p> : events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{accessEntry(event, staffName)} · {staffDate(event.createdAt)}</strong>{accessChanges(event, nameOfSite) && <p>{accessChanges(event, nameOfSite)}</p>}<p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}
         {historyShown && auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older entries</button>}</section>
     </>}
     {tab === 'routers' && <Suspense fallback={<p role="status">Loading router management…</p>}><RouterFleet staff={staff} capabilities={capabilities} /></Suspense>}
