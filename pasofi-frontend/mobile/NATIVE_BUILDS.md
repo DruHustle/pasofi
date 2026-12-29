@@ -299,8 +299,12 @@ service exposes direct customer registration with
 for the exact callback. Set `PASOFI_ONESA_SESSION_DAYS` only with managed
 session renewal and provider rotation enabled. The value is the absolute
 PasoFi session lifetime in whole days, at most 30.
-`PASOFI_ONESA_CUSTOMER_SESSION_DAYS` sets it for customers only, so staff keep
-eight hours.
+`PASOFI_ONESA_CUSTOMER_SESSION_DAYS` sets it for customers only. Both concern
+customers. With managed session renewal, staff stay signed in as long as they
+keep working: each renewal moves the end 90 days ahead. No new app build is
+needed for that, because the staff page opens in the in-app browser page
+(iPhone and iPad) or in the default browser (Android). Face ID, the fingerprint
+or the screen lock then confirms staff changes on that page, not in the app.
 
 ### Deployed native connection and purchase entry checks
 

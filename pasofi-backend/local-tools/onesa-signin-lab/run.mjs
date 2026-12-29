@@ -15,10 +15,12 @@
 //     login, 30-day renewed customer sessions, direct sign-up and in-app
 //     account deletion (lab-dns.mjs resolves the lab tenant name to loopback),
 //   - the web app on Vite over HTTPS,
-// then runs pasofi-frontend/web/tests/onesa-signin.lab.ts.
+// then runs staff-device.mjs and pasofi-frontend/web/tests/onesa-signin.lab.ts.
 //
-// Usage: node pasofi-backend/local-tools/onesa-signin-lab/run.mjs [--open]
-//   --open  keep everything running for manual testing (Ctrl-C stops it).
+// Usage: node pasofi-backend/local-tools/onesa-signin-lab/run.mjs [--open | --staff-device]
+//   --open          keep everything running for manual testing (Ctrl-C stops it).
+//   --staff-device  run only the staff journey with the device check.
+// Anything else goes to Playwright, for example -g "signs out", and leaves the staff journey out.
 // Requires Docker (unless a database URL is given), OpenSSL, Node 22+, and the
 // identity-service and web dependencies (npm ci in each).
 import { spawn, execFileSync } from 'node:child_process';
@@ -30,11 +32,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { startFakeOnesa, personas } from './fake-onesa.mjs';
+import { staffDeviceJourney } from './staff-device.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const backend = resolve(here, '../..'), identityDir = join(backend, 'services/identity-service');
 const web = resolve(backend, '../pasofi-frontend/web');
-const keepOpen = process.argv.includes('--open');
+const keepOpen = process.argv.includes('--open'), deviceOnly = process.argv.includes('--staff-device');
 const work = mkdtempSync(join(tmpdir(), 'pasofi-onesa-lab-'));
 const children = [];
 let container = null;
@@ -138,12 +141,14 @@ try {
   }
   await pool.end();
 
+  const internalSecret = randomBytes(32).toString('hex');
   // Identity service, managed Onesa mode as production runs it, trusting only
   // this run's CA for the issuer and the Management API.
   const base = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_EXTRA_CA_CERTS: tls.ca, PASOFI_ONESA_LAB_LOOPBACK_HOST: managementHost };
   start('identity', process.execPath, ['--import', pathToFileURL(join(here, 'lab-dns.mjs')).href, 'dist/server.js'], { cwd: identityDir, env: { ...base,
     APP_ENV: 'demo', NODE_ENV: 'development', HOST: '127.0.0.1', PORT: String(identityPort), DATABASE_URL: databaseUrl,
     PUBLIC_ORIGIN: webOrigin, STAFF_MFA_ENCRYPTION_KEY: randomBytes(32).toString('hex'), SESSION_CREATION_SECRET: randomBytes(32).toString('hex'),
+    INTERNAL_IDENTITY_SECRET: internalSecret,
     PASOFI_ONESA_MODE: 'managed', PASOFI_ONESA_ISSUER: fake.issuer, PASOFI_ONESA_CLIENT_ID: clientId, PASOFI_ONESA_CLIENT_SECRET: clientSecret,
     PASOFI_ONESA_REDIRECT_URI: webOrigin + '/onesa-callback.html', PASOFI_ONESA_AUDIENCE: audience, PASOFI_ONESA_RECORD_ISSUER: recordIssuer,
     PASOFI_ONESA_PUBLIC_JWKS: JSON.stringify(fake.jwks),
@@ -165,6 +170,11 @@ try {
   if (keepOpen) {
     log(`ready. Open the web app (accept the lab certificate) and sign in; verification mail is at ${fake.issuer}lab/mailbox?to=<email>. Ctrl-C stops everything.`);
     await new Promise(() => {});
+  }
+  if (deviceOnly || process.argv.length === 2) {
+    await staffDeviceJourney({ web, identityDir, webOrigin, identityUrl: `http://127.0.0.1:${identityPort}`, databaseUrl, internalSecret, siteId });
+    log('an agent opened a shift with the device check only');
+    if (deviceOnly) await stop(0);
   }
   const result = spawn('npx', ['--no-install', 'playwright', 'test', '-c', 'playwright.onesa-lab.config.ts', ...process.argv.slice(2).filter(a => a !== '--open')],
     { cwd: web, stdio: 'inherit', env: { ...process.env, PAMOFI_BASE_URL: webOrigin, PAMOFI_ONESA_LAB_ISSUER: fake.issuer,

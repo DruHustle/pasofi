@@ -86,10 +86,12 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
       const refused = error instanceof ApiError && [400, 404, 409].includes(error.status) && error.code in refusals;
       if (refused) finishMutation(owner, `network-review:${selected.id}`);
       if (!live.current) return;
-      setConfirmed(false);
+      // The sign-in check stops a step before anything is written, so the entry and its tick stay.
+      const stopped = error instanceof ApiError && error.status === 428;
+      if (!stopped) setConfirmed(false);
       if (error instanceof ApiError && error.code === 'idempotency_conflict') { restore(selected); return; }
       if (refused && ['stale_review', 'review_not_required', 'not_found'].includes((error as ApiError).code)) await reload().catch(() => undefined);
-      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
+      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : stopped ? 'Confirm it’s you at the top of this page, then press the button again.' : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
     }
     finally { if (live.current) setBusy(false); }
   }

@@ -1,4 +1,5 @@
-import { configuredOnesaStaff, OnesaError, RejectedStaffSession, staffFlowLifetime } from './onesa-staff.js';
+import { configuredOnesaStaff, endStaffSession, OnesaError, RejectedStaffSession, staffCookieAge, staffFlowLifetime } from './onesa-staff.js';
+import { acceptPasskey, forgetPasskey, passkeyOptions, type PasskeyResponse } from './staff-passkey.js';
 import { managedBrowserLogoutUrl } from './onesa-browser-logout.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type pg from 'pg';
@@ -24,6 +25,11 @@ class StaffError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
 }
 const fail = (status: number, code: string): never => { throw new StaffError(status, code); };
+// Password and code, or the device check, within the last five minutes.
+const freshProof = (row: Record<string, any>) => {
+  const age = Date.now() - Number(row.mfa_verified_at);
+  return Number.isFinite(age) && age >= -5000 && age < 300000;
+};
 const state = (row: Record<string, any>) => ({ status: row.status, role: row.role, siteIds: row.site_ids });
 export const publicStaff = (row: Record<string, any>) => ({
   staffId: row.id, email: row.email, displayName: row.display_name, ...state(row),
@@ -58,7 +64,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     try { return await run(); }
     catch (error) {
       if (error instanceof RejectedStaffSession) {
-        try { await pool!.query('DELETE FROM staff_onesa_sessions WHERE token_hash=$1', [error.hash]); }
+        try { await endStaffSession(pool!, error.hash); }
         catch { return reply.code(503).send({error:'identity_unavailable'}); }
       }
       if (error instanceof StaffError || error instanceof OnesaError) return reply.code(error.status).send({ error: error.code });
@@ -87,13 +93,10 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
     if (!found.rowCount) return fail(401, 'not_authenticated');
     return found.rows[0];
   }
-  async function administrator(request: FastifyRequest, client: pg.Pool | pg.PoolClient = pool!, lock = false) {
+  async function administrator(request: FastifyRequest, client: pg.Pool | pg.PoolClient = pool!, lock = false, proof = lock) {
     const actor = await current(request, client, lock);
     if (actor.status !== 'approved' || actor.role !== 'admin') return fail(403, 'admin_required');
-    if (lock) {
-      const age = Date.now() - Number(actor.mfa_verified_at);
-      if (!Number.isFinite(age) || age < -5000 || age >= 300000) return fail(428, 'staff_mfa_required');
-    }
+    if (proof && !freshProof(actor)) return fail(428, 'staff_mfa_required');
     return actor;
   }
   // An expired access token is renewed, and its rotated refresh token saved, in
@@ -297,14 +300,60 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
   }, (request, reply) => execute(reply, async () => {
     if (!onesa) return fail(503, 'onesa_unavailable');
     if (request.headers.origin !== onesa.config.callback.origin) return fail(403, 'origin_rejected');
-    const { session, maxAge } = await onesa.finish(pool!, request.cookies[flowCookie], request.body);
+    const { session, maxAge } = await onesa.finish(pool!, request.cookies[flowCookie], request.body, request.cookies[sessionCookie]);
     reply.clearCookie(flowCookie, attributes);
     reply.clearCookie(challengeCookie, attributes);
     reply.setCookie(sessionCookie, session, { ...attributes, maxAge });
     return { authenticated: true };
   }));
 
-  app.get('/v1/staff/session', { preHandler: publicGuard }, async (request, reply) => execute(reply, async () => ({ ...publicStaff(await current(request)), mfaVerified: true })));
+  app.get('/v1/staff/session', { preHandler: publicGuard }, async (request, reply) => execute(reply, async () => {
+    const actor = await current(request);
+    // Only a request that renewed the sign-in sends the cookie again. A late answer
+    // to any other could put it back over a newer sign-in from another tab.
+    if (actor.renewed) reply.setCookie(sessionCookie, request.cookies[sessionCookie]!, { ...attributes, maxAge: staffCookieAge });
+    return { ...publicStaff(actor), mfaVerified: true, ...(actor.passkey_id === null && freshProof(actor) ? { offerPasskey: true } : {}) };
+  }));
+
+  // Staff confirm a protected step with the lock of their device (staff-passkey.ts). It needs a
+  // sign-in that is renewed: the key is kept with the renewal, for as long as the sign-in lasts.
+  if (onesa?.config.managed?.renewal) {
+    const callback = onesa.config.callback;
+    const passkeyActor = async (request: FastifyRequest) => {
+      if (request.headers.origin !== callback.origin) return fail(403, 'origin_rejected');
+      const actor = await current(request);
+      if (actor.status !== 'approved') return fail(403, 'staff_not_approved');
+      if (actor.passkey_id === undefined) return fail(404, 'not_found');
+      return actor;
+    };
+    const setUp = { const: true };
+    app.post<{ Body: { setUp?: true } }>('/v1/staff/passkey/options', {
+      onRequest: staffLimit(12), preHandler: publicGuard,
+      schema: { body: { type: 'object', additionalProperties: false, properties: { setUp } } },
+    }, (request, reply) => execute(reply, async () => {
+      const actor = await passkeyActor(request);
+      if (request.body?.setUp) {
+        if (actor.passkey_id) return fail(409, 'passkey_already_set_up');
+        // Without a key this time can only come from password and code, so nobody
+        // holding a signed-in phone can add their own finger.
+        if (!freshProof(actor)) return fail(428, 'staff_code_required');
+      } else if (!actor.passkey_id) return fail(409, 'passkey_not_set_up');
+      return passkeyOptions(pool!, callback, opaqueHash(request.cookies[sessionCookie]!), actor, request.body?.setUp === true);
+    }));
+    app.post<{ Body: { setUp?: true; response: PasskeyResponse } | { remove: true } }>('/v1/staff/passkey', {
+      onRequest: staffLimit(12), preHandler: publicGuard,
+      schema: { body: { oneOf: [
+        { type: 'object', additionalProperties: false, required: ['response'], properties: { setUp, response: { type: 'object' } } },
+        { type: 'object', additionalProperties: false, required: ['remove'], properties: { remove: { const: true } } },
+      ] } },
+    }, (request, reply) => execute(reply, async () => {
+      await passkeyActor(request);
+      const session = opaqueHash(request.cookies[sessionCookie]!);
+      if ('remove' in request.body) await forgetPasskey(pool!, session);
+      else await acceptPasskey(pool!, callback, session, request.body.response, request.body.setUp === true);
+      return reply.code(204).send();
+    }));
+  }
   app.delete('/v1/staff/session', { onRequest: staffLimit(20), preHandler: publicGuard }, async (request, reply) => execute(reply, async () => {
     const revokedManagedSession = await transaction(async client => {
       const session = request.cookies[sessionCookie], pending = request.cookies[challengeCookie];
@@ -312,9 +361,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
       if (isOpaque(session)) {
         const hash = opaqueHash(session);
         await client.query('UPDATE staff_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE token_hash=$1', [hash]);
-        const revoked = await client.query(`DELETE FROM staff_onesa_sessions WHERE token_hash=$1
-          RETURNING left(access_ciphertext,8)='managed.' AS managed`, [hash]);
-        managed = revoked.rows[0]?.managed === true;
+        managed = await endStaffSession(client, hash);
       }
       const flow = request.cookies[flowCookie];
       if (isOpaque(flow)) await client.query('DELETE FROM staff_onesa_flows WHERE browser_hash=$1', [opaqueHash(flow)]);
@@ -350,7 +397,7 @@ export function registerStaffRoutes(app: FastifyInstance, options: { pool: pg.Po
           revision: expectedVersion, status: { enum: ['active', 'rejected', 'revoked'] } } },
     ] } },
   }, async (request, reply) => execute(reply, () => administratorWrite(request, async client => {
-    await administrator(request, client, true);
+    await administrator(request, client, true, false);
     if (!onesa) return fail(503, 'staff_administration_unavailable');
     return onesa.administerStaff(client, request.cookies[sessionCookie], request.body);
   })));

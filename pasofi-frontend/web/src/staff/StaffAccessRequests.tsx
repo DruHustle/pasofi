@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 're
 import { api, ApiError } from '../api';
 import { type Staff, messageFor } from '../business';
 import ActionResult from './ActionResult';
+import { useReturnedForm } from './staff-session';
 
 const endpoint = '/api/staff/administration';
 type AccessRequest = {
@@ -13,9 +14,13 @@ type AccessRequest = {
   status: 'pending' | 'active' | 'revoked';
 };
 
-export default function StaffAccessRequests({ users }: { users: Staff[] }) {
+export default function StaffAccessRequests({ staff, users, askForCode }: { staff: Staff; users: Staff[]; askForCode: () => void }) {
   const [requests, setRequests] = useState<AccessRequest[] | null>(null);
+  const [codeNeeded, setCodeNeeded] = useState(false);
   const [email, setEmail] = useState('');
+  // An invitation needs a fresh code, which leaves this page. The address comes back with it.
+  const returned = useReturnedForm(staff.staffId, () => ({ email }), 'invitation');
+  useEffect(() => { if (returned?.email) setEmail(returned.email); }, []);
   const [invitation, setInvitation] = useState('');
   const [notice, setNotice] = useState(''), [unread, setUnread] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,9 +38,11 @@ export default function StaffAccessRequests({ users }: { users: Staff[] }) {
   async function load(signal?: AbortSignal) {
     try {
       const result = await api<{ requests: AccessRequest[] }>(endpoint, { signal });
-      if (!signal?.aborted) { setRequests(result.requests); setUnread(''); }
+      if (!signal?.aborted) { setRequests(result.requests); setUnread(''); setCodeNeeded(false); }
     } catch (error) {
-      if (!signal?.aborted) setUnread(messageFor(error, 'Access requests could not be loaded.'));
+      if (signal?.aborted) return;
+      const code = error instanceof ApiError && error.code === 'staff_code_required';
+      setCodeNeeded(code); setUnread(code ? '' : messageFor(error, 'Access requests could not be loaded.'));
     }
   }
 
@@ -99,8 +106,9 @@ export default function StaffAccessRequests({ users }: { users: Staff[] }) {
     </div>}
     <ActionResult text={notice} />
     {unread && <p className="feedback" role="status">{unread}</p>}
-    {requests?.length === 0 && <p>No access requests.</p>}
-    {requests && requests.length > 0 && <ul className="inventory-list request-list">
+    {codeNeeded && <div className="quiet-bar"><p>Confirm with your password and code to see access requests.</p><button type="button" className="secondary" onClick={askForCode}>Use password and code</button></div>}
+    {!codeNeeded && requests?.length === 0 && <p>No access requests.</p>}
+    {!codeNeeded && requests && requests.length > 0 && <ul className="inventory-list request-list">
       {requests.map(request => <li key={rowId(request)}>
         <div><strong>{request.email}</strong><small>{request.kind === 'administrator' ? 'Administrator request' : request.status === 'active' ? 'Staff access approved' : request.status === 'revoked' ? 'Staff access removed' : 'Staff request'}</small></div>
         {asked?.id === rowId(request) ? <div className="access-question">
@@ -115,6 +123,6 @@ export default function StaffAccessRequests({ users }: { users: Staff[] }) {
           : <button className="secondary" disabled={busy} onClick={() => setAsked({ id: rowId(request), status: 'revoked' })}>Remove staff access</button>}
       </li>)}
     </ul>}
-    <button className="text-button" disabled={busy} onClick={() => void load()}>Refresh access requests</button>
+    {!codeNeeded && <button className="text-button" disabled={busy} onClick={() => void load()}>Refresh access requests</button>}
   </section>;
 }

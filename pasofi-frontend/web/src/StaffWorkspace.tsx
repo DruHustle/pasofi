@@ -11,8 +11,11 @@ import AgentWorkspace from './staff/AgentWorkspace';
 import AdminWorkspace from './staff/AdminWorkspace';
 import SalesHistory from './staff/SalesHistory';
 import EcoCashChecks from './staff/EcoCashChecks';
+import ActionResult from './staff/ActionResult';
+import DeviceCheckCard, { offerDeviceCheckAgain } from './staff/DeviceCheckCard';
 import { StaffCapabilities } from './staff/staff-capabilities';
-import { clearStaffReturn, saveStaffReturn, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
+import type { DeviceProof } from './staff/staff-passkey';
+import { clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, staffStepLeft, unconfirmedRequests } from './staff/staff-session';
 import { forgetStaff, staffUnsure, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
@@ -23,7 +26,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   const [enrollmentUri, setEnrollmentUri] = useState(''), [passwordStrong, setPasswordStrong] = useState(false);
   const [onesaOrigin, setOnesaOrigin] = useState<string | null>();
   const [signInCheck, setSignInCheck] = useState(0);
-  const [reauthenticate, setReauthenticate] = useState<'verify' | 'session' | null>(null);
+  const [reauthenticate, setReauthenticate] = useState<'device' | 'verify' | 'session' | null>(null), [note, setNote] = useState('');
   const [unconfirmed, setUnconfirmed] = useState<string[]>([]);
   const [resetAvailable, setResetAvailable] = useState(false), [resetCode, setResetCode] = useState(''), [passwordConfirmation, setPasswordConfirmation] = useState('');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now());
@@ -59,12 +62,15 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   useEffect(() => {
     live.current = true; heading.current?.focus(); void load();
     void api<{ enabled: boolean }>('/api/staff/password-reset/availability').then(result => { if (live.current) setResetAvailable(result.enabled === true); }).catch(() => { if (live.current) setResetAvailable(false); });
-    const requireMfa = () => setReauthenticate('verify');
+    // Password and code always work. The device check is offered again only where it exists.
+    const requireMfa = (event: Event) => { setNote(''); setReauthenticate((event as CustomEvent<DeviceProof>).detail === 'failed' ? 'device' : 'verify'); };
+    const confirmed = () => setReauthenticate(asked => asked === 'session' ? asked : null);
     const sessionEnded = () => { staffSignInEnded(); setReauthenticate('session'); };
     window.addEventListener('pasofi:staff-mfa-required', requireMfa);
+    window.addEventListener(staffConfirmed, confirmed); window.addEventListener(staffStepLeft, confirmed);
     window.addEventListener(staffSessionEnded, sessionEnded);
     const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setReauthenticate(null); setUnconfirmed([]); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
-    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
+    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffConfirmed, confirmed); window.removeEventListener(staffStepLeft, confirmed); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -100,10 +106,41 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     return () => { active = false; clearTimeout(timer); };
   }, [password, email, displayName, step]);
   usePageRestored(() => setBusy(false));
+  // A short answer stays until the next press, which goes on with the work.
+  useEffect(() => {
+    if (!note) return;
+    const read = (event: MouseEvent) => { if ((event.target as Element).closest('button')) setNote(''); };
+    document.addEventListener('click', read);
+    return () => document.removeEventListener('click', read);
+  }, [note]);
+  async function confirmHere() {
+    const requestGeneration = generation.current; setBusy(true);
+    const proof: DeviceProof = await import('./staff/staff-passkey').then(device => device.confirmOnDevice(), () => 'failed' as const);
+    if (!isCurrent(requestGeneration)) return;
+    setBusy(false);
+    if (proof === 'confirmed') setNote('Confirmed. If your step isn’t done yet, press its button again.');
+    else if (proof === 'failed') setNote('Not confirmed yet. Press Confirm to try again. If nothing happens, check your connection.');
+    else if (proof === 'unavailable') setReauthenticate('verify');
+  }
+  // The first protected step may come on a weak connection, so the device check is fetched ahead.
+  const approved = staff?.status === 'approved';
+  useEffect(() => { if (approved && 'PublicKeyCredential' in window) void import('./staff/staff-passkey').catch(() => undefined); }, [approved]);
+  function signInAgain() {
+    if (staff) saveStaffReturn(staff.staffId);
+    if (!onesaOrigin && !capabilities?.demo && reauthenticate !== 'session') {
+      // Still signed in, so the workspace stays. The note comes after this press, which clears older ones.
+      setSignInCheck(attempt => attempt + 1);
+      setTimeout(() => setNote('Sign-in can’t be reached right now. Try again in a moment.'));
+      return;
+    }
+    if (reauthenticate === 'device') void import('./staff/staff-passkey').then(device => device.turnOffDeviceCheck()).catch(() => undefined);
+    if (onesaOrigin) void startOnesa(reauthenticate !== 'session');
+    else { setReauthenticate(null); setStep('login'); }
+  }
   async function startOnesa(fresh = false) {
     if (busy || !onesaOrigin) return;
     if (location.origin !== onesaOrigin) { location.assign(onesaOrigin + staffEntry); return; }
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage(''); offerDeviceCheckAgain();
     try {
       await startProductSignIn(true,staffEntry,fresh);
     } catch (error) { setBusy(false); setMessage(messageFor(error)); }
@@ -248,11 +285,12 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       <form className="form-grid" onSubmit={verifyMfa}><label>Authenticator code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" disabled={busy || (step === 'mfa_setup' && !secret)}>Verify authenticator</button></form><button className="text-button" disabled={busy} onClick={() => void logout()}>Cancel sign-in</button>
     </div>}
     {step === 'workspace' && staff && <>
-      {reauthenticate && <div className="reauth-bar" role="alert"><p>{reauthenticate === 'session' ? 'Your staff sign-in has ended or changed. Sign in again to continue where you were.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p><button autoFocus className="primary" disabled={busy} onClick={() => {
-        saveStaffReturn(staff.staffId);
-        if (onesaOrigin) void startOnesa(reauthenticate === 'verify');
-        else { setReauthenticate(null); setStep('login'); }
-      }}>{reauthenticate === 'session' ? 'Sign in again' : 'Verify staff sign-in'}</button></div>}
+      {reauthenticate && <div className="reauth-bar" role="alert" key={reauthenticate}><p>{reauthenticate === 'session' ? 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'
+        : reauthenticate === 'device' ? 'Confirm it’s you with Face ID, your fingerprint or your screen lock.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p>
+        {reauthenticate === 'device' ? <div className="button-row"><button autoFocus className="primary" disabled={busy} onClick={() => void confirmHere()}>Confirm</button><button className="secondary" disabled={busy} onClick={signInAgain}>Use password and code</button></div>
+          : <button autoFocus className="primary" disabled={busy} onClick={signInAgain}>{reauthenticate === 'session' ? 'Sign in again' : 'Verify staff sign-in'}</button>}</div>}
+      <ActionResult text={note} />
+      {staff.offerPasskey && staff.status === 'approved' && <DeviceCheckCard hidden={!!reauthenticate} say={setNote} />}
       {unconfirmed.length > 0 && <div className="reauth-bar" role="alert"><p>PasoFi hasn’t confirmed {unconfirmed.join(' and ')} yet. Retry it before you sign out: signing out removes the saved request from this device.</p><div className="button-row">
         <button autoFocus className="primary" onClick={() => setUnconfirmed([])}>Stay signed in</button>
         <button className="secondary" disabled={busy} onClick={() => void logout(true)}>Sign out anyway</button></div></div>}
@@ -260,7 +298,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       {staff.status === 'pending' && <div className="empty"><h3>{staff.role==='admin'?'Administrator account signed in':'Waiting for administrator approval'}</h3><p>Your authenticator is ready. An administrator must review your application and assign a role and sites before you can work with customer sales.</p></div>}
       {(staff.status === 'disabled' || staff.status === 'rejected') && <div className="empty"><h3>Staff access is {staff.status}</h3><p>This account cannot perform staff actions. Contact your PasoFi administrator to resolve access.</p></div>}
       {staff.status === 'approved' && staff.role === 'agent' && <AgentWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} />}
-      {staff.status === 'approved' && staff.role === 'admin' && <StaffCapabilities.Provider value={capabilities}><AdminWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} /></StaffCapabilities.Provider>}
+      {staff.status === 'approved' && staff.role === 'admin' && <StaffCapabilities.Provider value={capabilities}><AdminWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} askForCode={signInAgain} /></StaffCapabilities.Provider>}
       {staff.status === 'approved' && staff.role === 'support' && capabilities?.ecocashManualReview && <EcoCashChecks key={`${staff.staffId}:${staff.version}`} staff={staff} />}
       {staff.status === 'approved' && staff.role === 'support' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} />}
     </>}

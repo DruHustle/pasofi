@@ -136,7 +136,7 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
       const stopped = stoppedBySignInCheck(error, firstTry);
       if (rejected || stopped) finishMutation(owner, 'cash-refund');
       if (!live.current) return;
-      if (rejected || (error instanceof ApiError && error.status === 428)) setConfirmed(false);
+      if (rejected) setConfirmed(false);
       // From here on only the same request may be sent again.
       if (sent && !rejected && !stopped) setDraft(request);
       if (rejected) {

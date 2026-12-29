@@ -30,6 +30,22 @@ test('the form begins with one plain sentence and still needs the final counters
   await page.getByRole('checkbox').check(); await resolve.click(); await expect(page.getByText('Session closed. 1240.0 MB', { exact: false }).or(page.getByText('Session closed. 1,240.0 MB', { exact: false }))).toBeVisible(); await expect(rows(page)).toHaveCount(1);
 });
 
+test('the sign-in check keeps the counters and the tick, so the button works right after it', async ({ page }) => {
+  let recent = false; const sent: string[] = [];
+  await openAdmin(page, (route, path, method) => {
+    if (path !== `/api/admin/network/reviews/${second}/resolve` || method !== 'POST') return service([invoice, card])(route, path, method);
+    sent.push(route.request().headers()['idempotency-key']);
+    return recent ? service([invoice, card])(route, path, method) : answer(route, { error: 'staff_mfa_required' }, 428);
+  });
+  await openAdminPage(page, 'Wi-Fi sessions'); await rows(page).nth(1).getByRole('button', { name: 'Review final accounting' }).click();
+  await page.getByLabel('Verified final upload bytes').fill('0'); await page.getByLabel('Verified final download bytes').fill('1240000000'); await page.getByLabel('Evidence reference', { exact: true }).fill('Router log entry'); await page.getByLabel('Resolution reason').fill('Compared both counters.');
+  const resolve = page.getByRole('button', { name: 'Resolve using verified final counts' }); await page.getByRole('checkbox').check(); await resolve.click();
+  await expect(page.getByText('Confirm it’s you at the top of this page, then press the button again.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox')).toBeChecked(); await expect(page.getByLabel('Verified final download bytes')).toHaveValue('1240000000');
+  recent = true; await resolve.click(); await expect(page.getByText('Session closed.', { exact: false })).toBeVisible();
+  expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]);
+});
+
 test('an older service that names no purchase shows the site first', async ({ page }) => {
   await openAdmin(page, service([{ ...plain, id: first, uploadHigh: '0', downloadHigh: '0' }])); await openAdminPage(page, 'Wi-Fi sessions');
   await expect(rows(page).locator('td:first-child > strong')).toHaveText(['Kuwadzana']); await expect(rows(page).locator('td').first()).toHaveAttribute('data-label', 'Site'); await expect(page.getByText(first, { exact: false })).toBeHidden();
