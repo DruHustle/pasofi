@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { type Staff, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import { spacedNumber } from '../ecocash-manual';
 import { boughtTerms } from './labels';
-import { verifyStaff } from './staff-session';
+import { useSignInText, verifyStaff } from './staff-session';
 import './ecocash-checks.css';
 
 type State = 'awaiting_code' | 'to_check' | 'not_found' | 'confirmed' | 'cancelled' | 'reversed';
@@ -37,7 +37,7 @@ function waited(since: string, now: number) {
 /** Codes customers sent after paying the EcoCash number. A named person compares each with the account's own history. */
 export default function EcoCashChecks({ staff, users = [], bundleName = planName }: { staff: Staff; users?: Staff[]; bundleName?: (bundleId: string) => string }) {
   const [view, setView] = useState<View>('waiting'), [search, setSearch] = useState(''), [page, setPage] = useState<Page | null>(null), [payments, setPayments] = useState<Payment[]>([]);
-  const [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now);
+  const [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), shownMessage = useSignInText(message), [now, setNow] = useState(Date.now);
   const [choice, setChoice] = useState<{ payment: Payment; action: Action } | null>(null), [draft, setDraft] = useState<Draft | null>(null);
   const [received, setReceived] = useState(''), [reason, setReason] = useState<keyof typeof reasons | ''>(''), [kind, setKind] = useState<'money_returned' | 'confirmed_by_mistake' | ''>(''), [note, setNote] = useState('');
   const live = useRef(false), revision = useRef(0), firstField = useRef<HTMLInputElement>(null), owner = `staff:${staff.staffId}`;
@@ -166,7 +166,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       <form onSubmit={event => { event.preventDefault(); if (search.trim()) void show('search', search.trim()); }}><input type="search" aria-label="Approval code" placeholder="Approval code" minLength={4} maxLength={64} autoComplete="off" spellCheck={false} value={search} onChange={event => setSearch(event.target.value)} /><button className="secondary" disabled={busy || !search.trim()}>Find</button></form>
     </div>
     {draft && !busy && <div className="notice"><p>PasoFi has not confirmed your decision on {draft.code} yet. Send it again; it is only counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
-    {message && <p className="feedback" role="status">{message}</p>}
+    {message && <p className="feedback" role="status">{shownMessage}</p>}
     {failed && page && <p className="notice" role="status">This list could not be refreshed. It may be out of date.</p>}
     {!page && !failed && <p role="status">Loading EcoCash payments…</p>}
     {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals to compare with the EcoCash account</summary>

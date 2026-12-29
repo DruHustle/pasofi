@@ -17,7 +17,7 @@ import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
 import StockForm, { type Stock, stockRequestWaits } from './StockForm';
 import VoucherCards from './VoucherCards';
-import { isFirstTry, signInCheckMessage, staffSessionEnded, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
+import { failedMessage, isFirstTry, signInCheckMessage, staffSessionEnded, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
@@ -315,7 +315,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
           : ownRow ? 'Saved. You are signed out on all devices, this one too.' : decision === 'revoke_sessions' ? `Saved. ${name} must sign in again.` : `Saved. ${name} cannot use PasoFi Staff.`);
         // This sign-in has ended as well, so the page offers the next one at once.
         if (ownRow) window.dispatchEvent(new Event(staffSessionEnded)); }
-    } catch (error) { if (live.current) say('team', messageFor(error, 'This decision could not be saved. Choose Refresh, check the person again, then try once more.')); }
+    } catch (error) { if (live.current) say('team', failedMessage(error, 'This decision could not be saved. Choose Refresh, check the person again, then try once more.')); }
     finally { if (live.current) setBusy(false); }
   }
   async function allocate(event: React.FormEvent) {
@@ -361,7 +361,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       setSiteName(''); setSiteRequestId(crypto.randomUUID());
       try { const locations = await api<{ sites: Site[] }>('/api/staff/sites'); if (live.current) { setSites(locations.sites); say('site', `${name} is added. Its router and network are set up separately.`); } }
       catch { if (live.current) say('site', `${name} is added. The list could not be loaded again. Choose Refresh to see it.`); }
-    } catch (error) { if (live.current) say('site', messageFor(error)); }
+    } catch (error) { if (live.current) say('site', failedMessage(error)); }
     finally { if (live.current) setBusy(false); }
   }
   async function createBundle(event: React.FormEvent) {
@@ -379,7 +379,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       setNewBundleId(''); setNewPrice(''); setNewData(''); setNewDays(''); setCatalogueReason('');
       try { const catalogue = await api<{ products: (Product & { published: boolean })[] }>('/api/admin/bundles'); if (live.current) { setProducts(catalogue.products); say('bundle', 'Draft saved. Check it in the list, then publish it.'); } }
       catch { if (live.current) say('bundle', 'Draft saved. The list could not be loaded again. Choose Refresh to see it.'); }
-    } catch (error) { if (live.current) say('bundle', messageFor(error)); }
+    } catch (error) { if (live.current) say('bundle', failedMessage(error)); }
     finally { if (live.current) setBusy(false); }
   }
   async function publish(product: Product & { published: boolean }) {
@@ -389,7 +389,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     try {
       await verify(); await api(`/api/admin/bundles/${encodeURIComponent(product.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: !product.published, reason: publicationReason.trim() }) });
       if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, published: !product.published } : item)); setPublicationReason(''); setPublishingId(''); say(at, product.published ? 'Off sale now. Customers who bought it keep it.' : 'On sale now. Customers can buy it.'); }
-    } catch (error) { if (live.current) say(at, messageFor(error)); }
+    } catch (error) { if (live.current) say(at, failedMessage(error)); }
     finally { if (live.current) setBusy(false); }
   }
   async function audit(more = false) {

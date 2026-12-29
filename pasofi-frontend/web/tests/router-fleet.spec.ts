@@ -124,6 +124,15 @@ test('one admin session previews, confirms and verifies a revision-bound change 
   await expect(page.locator('.router-fleet')).not.toContainText('password');
 });
 
+test('a change stopped by the sign-in check names the top of the page only while it asks there', async ({ page }) => {
+  await mock(page, async (route, path, method) => { if (path !== `/api/admin/routers/${routerId}/changes` || method !== 'POST') return false; await json(route, { error: 'staff_mfa_required' }, 428); return true; });
+  await open(page); await selectMarket(page); await page.getByLabel('Router name', { exact: false }).fill('PasoFi Market East'); await page.getByLabel('Change reason', { exact: true }).fill('Make the site name easier to identify.');
+  await page.getByRole('button', { name: 'Review change', exact: true }).click();
+  const top = page.locator('.reauth-bar'), told = page.locator('.router-detail p.feedback');
+  await expect(told).toHaveText('Confirm it’s you at the top of this page, then press the button again.'); await expect(top).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh staff access' }).click(); await expect(top).toHaveCount(0); await expect(told).toHaveText('Press the button again.');
+});
+
 test('a whitelist addition is reviewed for the selected hotspot and uses a MAC only', async ({ page }) => {
   const base = `/api/admin/routers/${routerId}`;
   const existing = '02:00:00:00:00:04';

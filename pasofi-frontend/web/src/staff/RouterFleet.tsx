@@ -7,6 +7,7 @@ import {
   routerChangeLabel, routerChangePath, routerChangePending, routerChangeSettled, routerFieldError, routerKindLabel,
   routerMessage, routerPath, routerValueText, verifyRouterAdministrator,
 } from './router-fleet';
+import { useSignInText } from './staff-session';
 import '../router-fleet.css';
 
 type Observation = { state: 'reachable' | 'unreachable' | 'review'; at?: string };
@@ -54,7 +55,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
   const [history, setHistory] = useState<RouterChange[]>([]), [historyError, setHistoryError] = useState(''), [historyLoading, setHistoryLoading] = useState(false);
   const [change, setChange] = useState<RouterChange | null>(null), [pendingChangeId, setPendingChangeId] = useState<string | null>(null);
   const [targetKey, setTargetKey] = useState(''), [draft, setDraft] = useState<RouterValues>({}), [reason, setReason] = useState('');
-  const [confirmed, setConfirmed] = useState(false), [feedback, setFeedback] = useState(''), [accessError, setAccessError] = useState('');
+  const [confirmed, setConfirmed] = useState(false), [feedback, setFeedback] = useState(''), shownFeedback = useSignInText(feedback), [accessError, setAccessError] = useState('');
   const [action, setAction] = useState<'preview' | 'apply' | 'check' | 'rollback' | null>(null);
   const [previewSaved, setPreviewSaved] = useState(false), [rollbackSaved, setRollbackSaved] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false), [rollbackReason, setRollbackReason] = useState(''), [now, setNow] = useState(Date.now());
@@ -367,7 +368,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
           {snapshot && <><dl className="router-device-summary"><div><dt>Model</dt><dd>{snapshot.device.model || 'Not reported'}</dd></div><div><dt>RouterOS</dt><dd>{snapshot.device.version || 'Not reported'}</dd></div><div><dt>Last verified check</dt><dd><time dateTime={snapshot.observedAt}>{staffDate(snapshot.observedAt)}</time></dd></div></dl>
             <details className="router-device-more"><summary>Device details</summary><dl><div><dt>Identity</dt><dd>{snapshot.device.identity || 'Not reported'}</dd></div><div><dt>Serial</dt><dd>{snapshot.device.serial || 'Not reported'}</dd></div><div><dt>Router record</dt><dd>{selected.id}</dd></div></dl></details>
             {!writable && <p className="router-service-note">Configuration changes are disabled for this router. Its verified status and recorded history remain available.</p>}</>}
-          {feedback && <p className="feedback" role="status">{feedback}</p>}
+          {feedback && <p className="feedback" role="status">{shownFeedback}</p>}
           {pendingElsewhere && <div className="router-service-note" role="status"><p>A previous apply still needs verification before another change can start.</p><button className="secondary" disabled={busy} onClick={() => openChange(pendingChangeId!)}>Open pending change</button></div>}
           {snapshot && !change && !pendingElsewhere && <form className="router-config-form" onSubmit={prepare}>
             <h4>Configuration</h4>{snapshot.targets.length === 0 ? <p>No supported configuration areas are registered for this router.</p> : <>

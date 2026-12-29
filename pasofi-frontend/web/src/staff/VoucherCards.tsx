@@ -8,7 +8,7 @@ import CodeEntry, { lookUpCard } from './CodeEntry';
 import { bundleLabel, shortDay } from './labels';
 import { useOpenedSale } from './OpenedSale';
 import { StaffCapabilities } from './staff-capabilities';
-import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
+import { failedMessage, isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
 import { CARDS_PER_SHEET, clearVoucherCardPrint, printVoucherCards, type CardBatch, type SheetCard } from './VoucherCardSheet';
 
 type Draft = { bundleId: string; agentId: string | null; quantity: number; reason: string };
@@ -132,7 +132,7 @@ export default function VoucherCards({ staff, products, users, verify }: {
   async function reprint(batch: CardBatch) {
     if (busy) return; setBusy(true); say('');
     try { await verify(); await print(batch); }
-    catch (error) { if (live.current) say(messageFor(error), batch.id); }
+    catch (error) { if (live.current) say(failedMessage(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 
@@ -146,7 +146,7 @@ export default function VoucherCards({ staff, products, users, verify }: {
       if (!live.current) return;
       setBatches(previous => previous.map(item => item.id === batch.id ? result.batch : item)); setVoidingId(''); setVoidReason('');
       say(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards are unaffected; refunds go through Cash and refunds.` : `Batch ${batch.label} had no unsold cards to cancel.`, batch.id);
-    } catch (error) { if (live.current) say(messageFor(error), batch.id); }
+    } catch (error) { if (live.current) say(failedMessage(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 

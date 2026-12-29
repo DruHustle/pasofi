@@ -44,6 +44,8 @@ export const localDate = (value: string) => new Date(value).toLocaleString(undef
 /** Staff pages and receipts keep Zimbabwe’s time on every device, as the day totals do. Customers see their own clock. */
 export const staffTimeZone = 'Africa/Harare';
 export const staffDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: staffTimeZone });
+/** The next step after a stop by the sign-in check. `useSignInText` shortens it once nothing at the top asks any more. */
+export const confirmFirst = 'Confirm it’s you at the top of this page, then press the button again.';
 /** The PasoFi service itself said no, so nothing was done. Without its answer the request may still have worked. */
 export const refused = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 426, 428].includes(error.status) && error.code !== 'request_failed';
 export function messageFor(error: unknown, fallback = 'This request could not be completed. Please try again.') {
@@ -65,7 +67,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_storage_unavailable: 'This device could not save the agent checkout safely. Enable session storage, then reopen the link.',
     agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
-    staff_mfa_required: 'Verify your staff sign-in again to manage access.',
+    staff_mfa_required: confirmFirst,
     staff_code_required: 'Verify your staff sign-in again to manage access.',
     staff_administration_unavailable: 'Staff invitations and access requests are temporarily unavailable.',
     staff_review_conflict: 'This request changed. Refresh access requests before reviewing it again.',

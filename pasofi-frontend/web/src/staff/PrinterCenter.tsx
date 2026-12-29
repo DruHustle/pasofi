@@ -5,6 +5,7 @@ import {
   type Printer, type PrinterPreferences, type PrinterTransport, type PrintJob, type VerifyPrinterAccess,
   addPrinter, canPrintWithPasoFi, editPrinter, enrollPrinter, listPrinters, nativeReceiptLink, openSystemPrint, printJobFeedback, printMessage, queuePrint, removePrinter,
 } from './receipt-printing';
+import { useSignInText } from './staff-session';
 
 // Until somebody chooses, a printer becomes the default only when it is the site's first one.
 type SettingsDraft = Omit<PrinterPreferences, 'isDefault'> & { isDefault: boolean | null; transport: PrinterTransport; address: string };
@@ -32,7 +33,7 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
   const [printers, setPrinters] = useState<Printer[]>([]);
   const [draft, setDraft] = useState<SettingsDraft>(initialSettings);
   const [editing, setEditing] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState(''), shownFeedback = useSignInText(feedback);
   const [appLink, setAppLink] = useState('');
   const [loading, setLoading] = useState(true), [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -150,7 +151,7 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
       <div className="workspace-section-head"><h4>Configured printers</h4>
         <button type="button" className="secondary" disabled={busy || loading} onClick={() => setRevision(value => value + 1)}>Refresh printers</button>
       </div>
-      {feedback && <p className="feedback" role="status">{feedback}</p>}
+      {feedback && <p className="feedback" role="status">{shownFeedback}</p>}
       {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
       {!loading && listed && !printers.length && <p>No printers set up for this site yet.</p>}

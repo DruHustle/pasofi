@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { type Site, type Staff, finishMutation, messageFor, mutationIntent, staffDate, staffTimeZone } from '../business';
 import { planName } from '../planName';
-import { confirmFirst, useSignInText, verifyStaff } from './staff-session';
+import { useSignInText, verifyStaff } from './staff-session';
 import './network-reviews.css';
 
 type Review = { id: string; customerId: string; siteId: string; nasId: string; state: string; version: string; uploadHigh: string; downloadHigh: string; chargedBytes: string; reservedBytes: string | null; absentVerifiedAt: string | null; credentialFencedAt: string | null; reason: string; accountingAnomaly: boolean;
@@ -91,7 +91,7 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
       if (!stopped) setConfirmed(false);
       if (error instanceof ApiError && error.code === 'idempotency_conflict') { restore(selected); return; }
       if (refused && ['stale_review', 'review_not_required', 'not_found'].includes((error as ApiError).code)) await reload().catch(() => undefined);
-      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : stopped ? confirmFirst : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
+      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
     }
     finally { if (live.current) setBusy(false); }
   }
