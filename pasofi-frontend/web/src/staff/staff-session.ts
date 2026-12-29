@@ -5,6 +5,8 @@ import type { Staff } from '../business';
 export const staffSessionEnded = 'pasofi:staff-session-ended';
 /** The device has just confirmed who is here, so nothing at the top of the page asks for it any more. */
 export const staffConfirmed = 'pasofi:staff-confirmed';
+/** Another section is open, and the step that asked for a proof stayed behind. Pressing its button asks again. */
+export const staffStepLeft = 'pasofi:staff-step-left';
 
 /** Confirms this workspace still belongs to the same approved staff member before any read or write. */
 export async function verifyStaff(staff: Staff) {
@@ -63,7 +65,7 @@ export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[
   });
   const [tab, setTab] = useState<T>(first);
   const onChange = useRef(changed);
-  onChange.current = changed; currentTab = tab;
+  onChange.current = () => { window.dispatchEvent(new Event(staffStepLeft)); changed(); }; currentTab = tab;
   useEffect(() => {
     // The section is open again. Its forms wait in memory for the parts that are still loading.
     forgetStored(); if (returned) returned.tab = '';

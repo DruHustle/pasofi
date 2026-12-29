@@ -117,9 +117,11 @@ async function device(page: Page): Promise<Device & { may: (confirm: boolean) =>
 const card = (page: Page) => page.getByRole('region', { name: 'Quicker confirmation' });
 const turnOn = async (page: Page) => { await card(page).getByRole('button', { name: 'Turn on', exact: true }).click(); await expect(page.getByText(turnedOn, { exact: true })).toBeVisible(); };
 const turnedOn = 'Done. PasoFi now asks for Face ID, your fingerprint or your screen lock.';
-const nothingSent = 'Nothing was sent yet. Confirm it’s you with Face ID, your fingerprint or your screen lock.';
+const deviceBar = 'Confirm it’s you with Face ID, your fingerprint or your screen lock.';
 const codeBar = 'Verify with your authenticator before making this change. You’ll come back to this page.';
-const confirmed = 'Confirmed. Now press the button on this page again.';
+const confirmed = 'Confirmed. If your step isn’t done yet, press its button again.';
+const notYet = 'Not confirmed yet. Press Confirm to try again. If nothing happens, check your connection.';
+const cannotSignIn = 'Sign-in can’t be reached right now. Try again in a moment.';
 const listNeedsCode = 'Confirm with your password and code to see access requests';
 const usePassword = (page: Page) => page.getByRole('button', { name: 'Use password and code', exact: true });
 async function fillShift(page: Page) {
@@ -145,11 +147,11 @@ test('a cancelled look sends nothing, and Confirm then clears the way', async ({
   const phone = await device(page), state = await open(page);
   await turnOn(page); state.recent = false; await phone.may(false);
   await fillShift(page); await openShift(page).click();
-  await expect(page.getByText(nothingSent, { exact: true })).toBeVisible();
+  await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
   const confirm = page.getByRole('button', { name: 'Confirm', exact: true });
   await expect(confirm).toBeFocused(); await expect(usePassword(page)).toBeVisible(); await expect(page.getByText(codeBar)).toHaveCount(0);
   expect(state.shiftPosts).toHaveLength(1); expect(await savedOperations(page)).toEqual([]);
-  await confirm.click(); await expect.poll(() => state.prompts).toBe(2); await expect(confirm).toBeEnabled();
+  await confirm.click(); await expect.poll(() => state.prompts).toBe(2); await expect(confirm).toBeEnabled(); await expect(page.getByText(notYet, { exact: true })).toBeVisible();
   await phone.may(true); await confirm.click();
   await expect(page.getByText(confirmed, { exact: true })).toBeFocused(); await expect(page.locator('.reauth-bar')).toHaveCount(0);
   expect(state.shiftPosts).toHaveLength(1);
@@ -163,9 +165,21 @@ test('a cancelled look sends nothing, and Confirm then clears the way', async ({
 test('pressing the button itself again after a cancelled look also works and removes the bar', async ({ page }) => {
   const phone = await device(page), state = await open(page);
   await turnOn(page); state.recent = false; await phone.may(false);
-  await fillShift(page); await openShift(page).click(); await expect(page.getByText(nothingSent, { exact: true })).toBeVisible();
+  await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
   await phone.may(true); await openShift(page).click();
   await expect(page.getByText('Shift opened at Kuwadzana.', { exact: true })).toBeVisible(); await expect(page.locator('.reauth-bar')).toHaveCount(0);
+});
+
+test('the bar stays behind with its step when another section opens', async ({ page }) => {
+  const phone = await device(page), state = await open(page);
+  await turnOn(page); state.recent = false; await phone.may(false);
+  await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
+  // A customer is waiting. The sale needs no proof, and nothing above it says otherwise.
+  await openAgentSection(page, 'Sell'); await expect(page.locator('.reauth-bar')).toHaveCount(0);
+  await page.getByRole('checkbox', { name: /^I have received/ }).check(); await page.getByRole('button', { name: 'Confirm cash and issue voucher', exact: true }).click();
+  await expect.poll(() => state.saleKeys.length).toBe(1); await expect(page.locator('.reauth-bar')).toHaveCount(0);
+  await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
+  await page.goBack(); await expect(page.locator('.reauth-bar')).toHaveCount(0);
 });
 
 test('a lost download of the device check is made up for by Confirm', async ({ page }) => {
@@ -176,7 +190,7 @@ test('a lost download of the device check is made up for by Confirm', async ({ p
   Object.assign(state, { offer: false, recent: false }); await page.reload();
   await expect.poll(() => lost).toBe(1);
   await fillShift(page); await openShift(page).click();
-  await expect(page.getByText(nothingSent, { exact: true })).toBeVisible(); await expect(page.getByText(codeBar)).toHaveCount(0);
+  await expect(page.getByText(deviceBar, { exact: true })).toBeVisible(); await expect(page.getByText(codeBar)).toHaveCount(0);
   expect(lost).toBe(2); expect(state.prompts).toBe(0);
   await page.getByRole('button', { name: 'Confirm', exact: true }).click(); await expect(page.getByText(confirmed, { exact: true })).toBeVisible();
   await openShift(page).click(); await expect(page.getByText('Shift opened at Kuwadzana.', { exact: true })).toBeVisible();
@@ -186,7 +200,7 @@ test('a lost download of the device check is made up for by Confirm', async ({ p
 test('the way with password and code asks for a fresh code and brings the form back', async ({ page, baseURL }) => {
   const phone = await device(page), signIn = await secureStaffPage(page, baseURL!), state = await open(page, { path: signIn.page, handle: signIn.handle });
   await turnOn(page); state.recent = false; await phone.may(false);
-  await fillShift(page); await openShift(page).click(); await expect(page.getByText(nothingSent, { exact: true })).toBeVisible();
+  await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
   await usePassword(page).click(); await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
   expect(signIn.starts).toEqual([{ reauthenticate: true }]);
   // The device did not confirm, so its key goes and the check is offered anew.
@@ -246,6 +260,8 @@ test('a list that needs the code says so in its own card, and nothing else is di
   await expect(page.getByRole('region', { name: 'Team members' }).getByText('Tendai')).toBeVisible();
   await expect(page.locator('.reauth-bar')).toHaveCount(0); expect(state.prompts).toBe(0);
   await requests.getByRole('button', { name: 'Use password and code' }).click();
+  // The sign-in cannot be reached here. The person is still signed in, so the workspace stays.
+  await expect(page.getByText(cannotSignIn, { exact: true })).toBeFocused(); await expect(requests).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('pasofi.staff-return') ?? '')).toContain('"tab":"people"');
   expect(state.removed).toBe(0);
   locked = false; await page.reload();
@@ -276,7 +292,7 @@ test('a normal day asks for exactly two looks: opening and closing the shift', a
 
 for (const [when, code, status, bar] of [
   ['this sign-in has no key', 'passkey_not_set_up', 409, codeBar], ['the service does not know the check yet', 'not_found', 404, codeBar],
-  ['the service is not there', 'service_unavailable', 503, nothingSent], ['the person was blocked meanwhile', 'not_authenticated', 401, 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'],
+  ['the service is not there', 'service_unavailable', 503, deviceBar], ['the person was blocked meanwhile', 'not_authenticated', 401, 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'],
 ] as const) test(`when ${when}, one bar says how to go on`, async ({ page }) => {
   await device(page);
   const state = await open(page, { offer: false, recent: false, handle: (route, path) => path === '/api/staff/passkey/options' && answer(route, { error: code }, status) });
@@ -289,7 +305,7 @@ test('no connection during the proof keeps the form and offers it again', async 
   await device(page);
   await open(page, { offer: false, recent: false, handle: async (route, path) => { if (path !== '/api/staff/passkey/options') return false; await route.abort('internetdisconnected'); return true; } });
   await fillShift(page); await openShift(page).click();
-  await expect(page.getByText(nothingSent, { exact: true })).toBeVisible();
+  await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
 });
 
 test('a proof the service does not count leads to password and code instead of a second look', async ({ page }) => {
@@ -404,7 +420,7 @@ for (const width of [320, 390, 820, 1280]) test(`the offer and the bar fit a pag
   const picture = (name: string) => fits(page, width, info.outputPath(`${name}-${width}.png`));
   await expect(card(page)).toBeVisible(); await expect(page.getByRole('button', { name: 'Scan voucher or customer’s code' })).toBeVisible(); await picture('card');
   await turnOn(page); await picture('turned-on'); state.recent = false; await phone.may(false);
-  await fillShift(page); await openShift(page).click(); await expect(page.getByText(nothingSent, { exact: true })).toBeVisible(); await picture('bar');
+  await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible(); await picture('bar');
   await phone.may(true); await page.getByRole('button', { name: 'Confirm', exact: true }).click(); await expect(page.getByText(confirmed, { exact: true })).toBeVisible(); await picture('confirmed');
   await page.evaluate(() => window.dispatchEvent(new Event('pasofi:staff-mfa-required'))); await expect(page.getByText(codeBar, { exact: true })).toBeVisible(); await picture('code-bar');
 });

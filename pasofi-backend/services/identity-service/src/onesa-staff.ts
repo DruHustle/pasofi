@@ -272,23 +272,24 @@ export class OnesaStaff {
       if (!row) throw denied();
       if (current(row))
         return check(row,this.readAccess(row.access_ciphertext,'onesa-access:' + id));
-      const confidential = await this.protocolClient();
-      let provider = confidential;
-      if(row.client_id!==this.config.clientId){
-        if(staff || !this.publicCustomerClients().includes(row.client_id))throw denied();
-        provider = new oidc.Configuration(confidential.serverMetadata(),row.client_id,undefined,oidc.None());
-        provider.timeout=5;
-        provider[oidc.customFetch]=(url, init)=>fetch(url,{...init,redirect:'error'} as RequestInit);
-      }
+      const own = row.client_id===this.config.clientId, { clientSecret } = this.config;
+      if(!own && (staff || !this.publicCustomerClients().includes(row.client_id)))throw denied();
+      // A client of its own, without the check of the unused ID token. That check may have to fetch
+      // keys after the token was replaced; when only that failed, the new one was lost with the sign-in.
+      const provider = new oidc.Configuration((await this.protocolClient()).serverMetadata(),row.client_id,
+        own ? clientSecret : undefined,own ? oidc.ClientSecretBasic(clientSecret) : oidc.None());
+      provider.timeout=5;
+      provider[oidc.customFetch]=(url, init)=>fetch(url,{...init,redirect:'error'} as RequestInit);
       const saved = this.readAccess(row.refresh_ciphertext,'onesa-refresh:' + id);
       let tokens;
       try { tokens = await oidc.refreshTokenGrant(provider,saved); }
       catch(error) {
         // Onesa refuses a blocked person and everybody during its own restart with
         // the same words. Staff get no access while it refuses, and are signed out
-        // only when it still does after half an hour.
-        if(staff && error instanceof oidc.ResponseBodyError && error.error==='access_denied') {
-          await store.query("UPDATE onesa_session_renewals SET expires_at=LEAST(expires_at,now()+interval '30 minutes') WHERE id=$1",[id]);
+        // only when it refuses again half an hour after the first time.
+        if(staff && error instanceof oidc.ResponseBodyError && error.error==='access_denied' &&
+            !(row.refused_since && row.refused_since.getTime()<Date.now()-1800000)) {
+          await store.query('UPDATE onesa_session_renewals SET refused_since=COALESCE(refused_since,now()) WHERE id=$1',[id]);
           return new OnesaError(503,'onesa_unavailable');
         }
         if(error instanceof oidc.ResponseBodyError && ['invalid_grant','access_denied'].includes(error.error)) {
@@ -311,7 +312,7 @@ export class OnesaStaff {
         return denied();
       }
       await store.query(`UPDATE onesa_session_renewals SET access_ciphertext=$2,refresh_ciphertext=$3,access_expires_at=to_timestamp($4),
-        expires_at=CASE WHEN staff_mfa_at IS NULL THEN expires_at ELSE now()+$5*interval '1 second' END WHERE id=$1`,
+        refused_since=NULL,expires_at=CASE WHEN staff_mfa_at IS NULL THEN expires_at ELSE now()+$5*interval '1 second' END WHERE id=$1`,
         [id,this.protectAccess(tokens.access_token,'onesa-access:' + id),
           this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.identity.expires,staffIdle]);
       return checked;
@@ -492,13 +493,15 @@ export class OnesaStaff {
       await db.query('INSERT INTO staff_onesa_sessions(token_hash,issuer,subject,access_ciphertext,expires_at,renewal_id) VALUES($1,$2,$3,$4,to_timestamp($5),$6)', values);
     }
     // This browser now holds the new sign-in; nobody could end the earlier one. The same person
-    // has just given password and code here, so a device check they turned on stays on.
+    // has just given password and code here, so a device check they turned on stays on. One from
+    // before a password change goes, because whoever knew the old password may have turned it on.
     if (isOpaque(previous)) {
       await db.query(`UPDATE onesa_session_renewals r SET passkey_id=e.passkey_id,passkey_key=e.passkey_key
         FROM staff_onesa_sessions n, staff_onesa_sessions p JOIN onesa_session_renewals e ON e.id=p.renewal_id
         WHERE n.token_hash=$1 AND r.id=n.renewal_id AND p.token_hash=$2 AND p.issuer=n.issuer AND p.subject=n.subject
           AND p.binding_id=n.binding_id AND p.staff_version=n.staff_version AND p.expires_at>now() AND e.expires_at>now()
-          AND e.staff_mfa_at IS NOT NULL AND e.passkey_id IS NOT NULL`, [hash, opaqueHash(previous)]);
+          AND e.staff_mfa_at IS NOT NULL AND e.passkey_id IS NOT NULL
+          AND ($3::float8 IS NULL OR p.created_at>=to_timestamp($3))`, [hash, opaqueHash(previous), staff.passwordTime ?? null]);
       await endStaffSession(db, opaqueHash(previous));
     }
     return { session, maxAge: this.config.managed ? staffCookieAge : Math.max(1, staff.expires - Math.floor(Date.now() / 1000)) };

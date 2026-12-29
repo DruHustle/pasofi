@@ -15,7 +15,7 @@ import ActionResult from './staff/ActionResult';
 import DeviceCheckCard, { offerDeviceCheckAgain } from './staff/DeviceCheckCard';
 import { StaffCapabilities } from './staff/staff-capabilities';
 import type { DeviceProof } from './staff/staff-passkey';
-import { clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, unconfirmedRequests } from './staff/staff-session';
+import { clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, staffStepLeft, unconfirmedRequests } from './staff/staff-session';
 import { forgetStaff, staffUnsure, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
@@ -67,10 +67,10 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     const confirmed = () => setReauthenticate(asked => asked === 'session' ? asked : null);
     const sessionEnded = () => { staffSignInEnded(); setReauthenticate('session'); };
     window.addEventListener('pasofi:staff-mfa-required', requireMfa);
-    window.addEventListener(staffConfirmed, confirmed);
+    window.addEventListener(staffConfirmed, confirmed); window.addEventListener(staffStepLeft, confirmed);
     window.addEventListener(staffSessionEnded, sessionEnded);
     const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setReauthenticate(null); setUnconfirmed([]); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; discardStaffDrafts(kind === 'signed_in' ? staffId : undefined); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
-    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffConfirmed, confirmed); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
+    return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffConfirmed, confirmed); window.removeEventListener(staffStepLeft, confirmed); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -118,7 +118,8 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     const proof: DeviceProof = await import('./staff/staff-passkey').then(device => device.confirmOnDevice(), () => 'failed' as const);
     if (!isCurrent(requestGeneration)) return;
     setBusy(false);
-    if (proof === 'confirmed') setNote('Confirmed. Now press the button on this page again.');
+    if (proof === 'confirmed') setNote('Confirmed. If your step isn’t done yet, press its button again.');
+    else if (proof === 'failed') setNote('Not confirmed yet. Press Confirm to try again. If nothing happens, check your connection.');
     else if (proof === 'unavailable') setReauthenticate('verify');
   }
   // The first protected step may come on a weak connection, so the device check is fetched ahead.
@@ -126,6 +127,12 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   useEffect(() => { if (approved && 'PublicKeyCredential' in window) void import('./staff/staff-passkey').catch(() => undefined); }, [approved]);
   function signInAgain() {
     if (staff) saveStaffReturn(staff.staffId);
+    if (!onesaOrigin && !capabilities?.demo && reauthenticate !== 'session') {
+      // Still signed in, so the workspace stays. The note comes after this press, which clears older ones.
+      setSignInCheck(attempt => attempt + 1);
+      setTimeout(() => setNote('Sign-in can’t be reached right now. Try again in a moment.'));
+      return;
+    }
     if (reauthenticate === 'device') void import('./staff/staff-passkey').then(device => device.turnOffDeviceCheck()).catch(() => undefined);
     if (onesaOrigin) void startOnesa(reauthenticate !== 'session');
     else { setReauthenticate(null); setStep('login'); }
@@ -279,7 +286,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     </div>}
     {step === 'workspace' && staff && <>
       {reauthenticate && <div className="reauth-bar" role="alert" key={reauthenticate}><p>{reauthenticate === 'session' ? 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'
-        : reauthenticate === 'device' ? 'Nothing was sent yet. Confirm it’s you with Face ID, your fingerprint or your screen lock.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p>
+        : reauthenticate === 'device' ? 'Confirm it’s you with Face ID, your fingerprint or your screen lock.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p>
         {reauthenticate === 'device' ? <div className="button-row"><button autoFocus className="primary" disabled={busy} onClick={() => void confirmHere()}>Confirm</button><button className="secondary" disabled={busy} onClick={signInAgain}>Use password and code</button></div>
           : <button autoFocus className="primary" disabled={busy} onClick={signInAgain}>{reauthenticate === 'session' ? 'Sign in again' : 'Verify staff sign-in'}</button>}</div>}
       <ActionResult text={note} />

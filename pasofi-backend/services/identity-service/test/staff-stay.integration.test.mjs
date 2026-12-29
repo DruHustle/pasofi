@@ -29,7 +29,8 @@ async function lab(t, environment = {}) {
     PASOFI_ONESA_REDIRECT_URI: origin + '/onesa-callback.html', PASOFI_ONESA_AUDIENCE: audience, PASOFI_ONESA_PUBLIC_JWKS: JSON.stringify(jwks),
     PASOFI_ONESA_SESSION_RENEWAL: 'true', PASOFI_ONESA_CUSTOMER_SESSION_DAYS: '30', ...environment,
   });
-  const app = buildApp(), internalSecret = process.env.INTERNAL_IDENTITY_SECRET;
+  let app = buildApp();
+  const internalSecret = process.env.INTERNAL_IDENTITY_SECRET;
   const fixture = new URL(process.env.PAMOFI_TEST_STAFF_FIXTURE_URL || url), service = new URL(url);
   assert.equal(fixture.host + fixture.pathname, service.host + service.pathname);
   assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(fixture.hostname));
@@ -43,14 +44,14 @@ async function lab(t, environment = {}) {
     Object.assign(process.env, saved);
   });
   // What Onesa answers: `refresh` is the outcome of a renewal, `onesa` that of the access requests.
-  const world = { refresh: 'ok', claims: {}, onesa: { status: 200, calls: [] }, offline: true };
+  const world = { refresh: 'ok', claims: {}, onesa: { status: 200, calls: [] }, offline: true, keys: true };
   let person, query;
   const sign = (claims, target, subject) => new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid: 'one' }).setIssuer(issuer).setAudience(target)
     .setSubject(subject).setJti(randomUUID()).setIssuedAt().setExpirationTime('300s').sign(privateKey);
   t.mock.method(globalThis, 'fetch', async (target, init) => {
     if (String(target) === issuer + '.well-known/openid-configuration') return Response.json({ issuer, authorization_endpoint: issuer + 'authorize',
       token_endpoint: issuer + 'oauth/token', jwks_uri: issuer + 'keys', response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'] });
-    if (String(target) === issuer + 'keys') return Response.json(jwks);
+    if (String(target) === issuer + 'keys') return world.keys ? Response.json(jwks) : Response.json({ error: 'unavailable' }, { status: 503 });
     if (String(target) === 'https://account.onesa.eu/internal/pasofi/staff-administration') {
       world.onesa.calls.push({ method: init.method, token: decodeJwt(init.headers.Authorization.slice(7)) });
       return Response.json(world.onesa.status === 200 ? { requests: [] } : { error: 'refused' }, { status: world.onesa.status });
@@ -66,11 +67,12 @@ async function lab(t, environment = {}) {
       const next = randomUUID();
       refreshTokens.set(next, known);
       // Like the real rule, a renewal carries no time of a code.
-      return Response.json({ token_type: 'Bearer', refresh_token: next, access_token: await sign({ ...known.claims, renewed: true, ...world.claims }, audience, known.subject) });
+      return Response.json({ token_type: 'Bearer', refresh_token: next, access_token: await sign({ ...known.claims, renewed: true, ...world.claims }, audience, known.subject),
+        id_token: await sign({ auth_time: now() }, clientId, known.subject) });
     }
     const claims = { azp: clientId, [ns + 'user_id']: person.subject, [ns + 'products']: ['pasofi'], [ns + 'roles']: [person.role] }, refresh = world.offline ? randomUUID() : undefined;
     if (refresh) refreshTokens.set(refresh, { claims, subject: 'auth0|' + person.subject });
-    return Response.json({ token_type: 'Bearer', refresh_token: refresh, access_token: await sign({ ...claims, [ns + 'mfa_time']: now() }, audience, 'auth0|' + person.subject),
+    return Response.json({ token_type: 'Bearer', refresh_token: refresh, access_token: await sign({ ...claims, [ns + 'mfa_time']: now(), ...world.claims }, audience, 'auth0|' + person.subject),
       id_token: await sign({ nonce: query.get('nonce'), auth_time: now() }, clientId, 'auth0|' + person.subject) });
   });
   const request = (method, path, payload, cookie, headers = { origin }) => app.inject({ method, url: '/v1/' + path, remoteAddress: address(),
@@ -118,7 +120,9 @@ async function lab(t, environment = {}) {
       .setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(internalSecret));
     return app.inject({ url: '/internal/v1/staff/session', headers: { cookie, authorization: 'Bearer ' + token } });
   }
-  return { app, db, world, request, hire, enter, signIn, renewal, change, expireAccess, age, rows, ask, answer, turnOn, resolve };
+  /** A release: the service starts anew and has nothing in memory. */
+  const restart = async () => { await app.close(); app = buildApp(); };
+  return { get app() { return app; }, db, restart, world, request, hire, enter, signIn, renewal, change, expireAccess, age, rows, ask, answer, turnOn, resolve };
 }
 const refused = (response, status, error, label) => {
   assert.equal(response.statusCode, status, `${label ?? ''} ${response.body}`);
@@ -215,15 +219,18 @@ test('a short refusal by Onesa signs nobody out, a real one does', options, asyn
   await expireAccess(cookie);
   world.refresh = 'access_denied';
   for (const path of ['staff/session', 'staff/users', 'staff/audit']) refused(await request('GET', path, undefined, cookie), 503, 'onesa_unavailable', path);
-  let row = await renewal(cookie);
-  assert.ok(row.remaining > 1700 && row.remaining <= 1800, 'half an hour is left');
+  const row = await renewal(cookie);
+  assert.ok(row.remaining > 89.9 * day, 'the refusal alone ends nothing');
   assert.equal(row.refresh_ciphertext, kept, 'the credential is kept for the next try');
-  await change(cookie, "expires_at=now()+interval '10 minutes'");
+  await change(cookie, "refused_since=now()-interval '29 minutes'");
+  const { refused_since: first } = await renewal(cookie);
   refused(await request(...session(cookie)), 503, 'onesa_unavailable');
-  assert.ok((await renewal(cookie)).remaining <= 600, 'further refusals give no more time');
+  assert.deepEqual((await renewal(cookie)).refused_since, first, 'further refusals give no more time');
+  // One request fell into a restart of Onesa, and the next one comes in the morning.
+  await change(cookie, "refused_since=now()-interval '12 hours'");
   world.refresh = 'ok';
   assert.equal((await request(...session(cookie))).statusCode, 200);
-  assert.ok((await renewal(cookie)).remaining > 89.9 * day, 'the next good renewal gives the 90 days back');
+  assert.equal((await renewal(cookie)).refused_since, null, 'a good renewal starts afresh');
 
   // An outage is no refusal: nothing changes.
   await expireAccess(cookie);
@@ -233,7 +240,7 @@ test('a short refusal by Onesa signs nobody out, a real one does', options, asyn
 
   world.refresh = 'access_denied';
   refused(await request(...session(cookie)), 503, 'onesa_unavailable');
-  await change(cookie, "expires_at=expires_at-interval '31 minutes'");
+  await change(cookie, "refused_since=refused_since-interval '31 minutes'");
   refused(await request(...session(cookie)), 401, 'onesa_sign_in_rejected', 'refused for longer than half an hour');
   assert.deepEqual(await rows(cookie, id), [0, 0]);
 
@@ -243,6 +250,18 @@ test('a short refusal by Onesa signs nobody out, a real one does', options, asyn
   world.refresh = 'invalid_grant';
   refused(await request(...session(second)), 401, 'onesa_sign_in_rejected', 'an ended credential ends the sign-in at once');
   assert.deepEqual(await rows(second, ended), [0, 0]);
+});
+
+test('a renewal right after a release needs only the answer to the renewal', options, async t => {
+  const { world, restart, request, hire, signIn, expireAccess } = await lab(t);
+  const cookie = await signIn(await hire());
+  await restart(); world.keys = false;
+  // Onesa has replaced the token by then, so an error here would lose the sign-in at the next request.
+  for (const time of ['first', 'second']) {
+    await expireAccess(cookie);
+    const answer = await request(...session(cookie));
+    assert.equal(answer.statusCode, 200, `${time} ${answer.body}`);
+  }
 });
 
 test('a password change at Onesa ends the staff sign-ins from before it', options, async t => {
@@ -294,7 +313,7 @@ test('signing out never waits for a provider that does not answer', options, asy
 });
 
 test('password and code again keep the device check of the same person in the same browser', options, async t => {
-  const { db, request, hire, signIn, renewal, change, age, ask, answer, turnOn } = await lab(t);
+  const { db, world, request, hire, signIn, renewal, change, age, ask, answer, turnOn } = await lab(t);
   const who = await hire(), cookie = await signIn(who), device = await turnOn(cookie);
   const again = await signIn(who, cookie);
   assert.equal((await request(...session(again))).json().offerPasskey, undefined, 'it is not offered a second time');
@@ -309,6 +328,16 @@ test('password and code again keep the device check of the same person in the sa
   await without(await signIn(who), 'another browser');
   await change(own, "expires_at=now()-interval '1 second'");
   await without(await signIn(who, own), 'a sign-in that has ended');
+  // Whoever knew the old password may have turned the check on, so a change of it ends the check as well.
+  const older = await signIn(who), kept = await turnOn(older);
+  const earlier = cookie => db.query("UPDATE staff_onesa_sessions SET created_at=now()-interval '1 hour' WHERE token_hash=$1", [hash(cookie)]);
+  await earlier(older); world.claims = { [ns + 'password_time']: now() - 7200 };
+  const same = await signIn(who, older);
+  assert.equal((await renewal(same)).passkey_id, kept.id, 'the password is older than both sign-ins');
+  await earlier(same); world.claims = { [ns + 'password_time']: now() - 60 };
+  await without(await signIn(who, same), 'a password change in between');
+  world.claims = {};
+
   const blocked = await signIn(who); await turnOn(blocked);
   await db.query('UPDATE staff_users SET version=version+1 WHERE id=$1', [who.id]);
   await without(await signIn(who, blocked), 'signed out by an administrator');

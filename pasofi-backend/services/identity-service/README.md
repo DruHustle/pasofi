@@ -181,7 +181,7 @@ What ends a staff sign-in:
 
 - Signing out, or signing in again in the same browser. Both also delete the stored provider credential. Neither waits for a renewal under way: a credential that one still holds opens nothing without its session, and a later staff sign-in deletes it after a day.
 - A block, another role, a removed binding or **Sign out on all devices** in PasoFi: refused at the next request.
-- A block at Onesa: refused at the next renewal, at most about five minutes later. While Onesa answers `access_denied`, staff get `503 onesa_unavailable` and no data, and after half an hour the sign-in ends. The half hour is there because Onesa answers everybody the same way while it restarts. `invalid_grant` ends the sign-in at once.
+- A block at Onesa: refused at the next renewal, at most about five minutes later. While Onesa answers `access_denied`, staff get `503 onesa_unavailable` and no data. The sign-in ends when Onesa refuses again half an hour or more after its first refusal (`refused_since`); a good renewal in between clears that. The half hour is there because Onesa answers everybody the same way while it restarts, and the time alone ends nothing: somebody whose one request fell into a restart is still signed in the next morning. `invalid_grant` ends the sign-in at once.
 - A password change at Onesa, once its sign-in rule sends the claim `password_time` for staff.
 
 #### Confirming with the device
@@ -191,7 +191,7 @@ Protected steps still need a proof that is at most five minutes old. Renewal doe
 - `POST /v1/staff/passkey/options` with `{"setUp":true}` starts the set-up. It is allowed only within five minutes of password and code and while the sign-in has no key, so nobody holding a signed-in phone can add their own finger. `GET /v1/staff/session` says so with `offerPasskey: true`. With `{}` it asks for a proof.
 - `POST /v1/staff/passkey` checks the answer. Each question works once, for two minutes, for one purpose and for the sign-in that asked. A wrong answer is `400 passkey_not_accepted`, never 401.
 - `POST /v1/staff/passkey` with `{"remove":true}` turns the check off and forgets the last proof as well, so only password and code can set up the next key. The website sends it when the device did not confirm and the person goes on with password and code: the key may be gone from the device.
-- The key belongs to one sign-in and disappears with it. Only signing in again as the same person in the same browser, which takes password and code, hands it on. There is no list of devices to look after. Only the public key and its ID are stored; faces and fingerprints stay on the device.
+- The key belongs to one sign-in and disappears with it. Only signing in again as the same person in the same browser, which takes password and code, hands it on, unless the password was changed since the earlier sign-in. There is no list of devices to look after. Only the public key and its ID are stored; faces and fingerprints stay on the device.
 
 Release the website before this service. The new website shows the earlier way with password and code while the service does not know the check, but the earlier website has no answer to `staff_code_required`.
 
