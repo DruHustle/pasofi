@@ -18,42 +18,47 @@ function validBundleEnd(value: unknown): value is BundleEnd {
 }
 
 // Noted by every balance that is read, so that only a phone with a running bundle keeps asking.
-const inUseKey = 'pasofi.bundleInUse.v1', toldKey = 'pasofi.bundleEnded.v1', changed = 'pasofi:bundle-end', forgotten = 'pasofi:bundle-end-forgotten';
+const inUseKey = 'pasofi.bundleInUse.v1', toldKey = 'pasofi.bundleEnded.v1', redeemedKey = 'pasofi.bundleRedeemed.v1', changed = 'pasofi:bundle-end', outdated = 'pasofi:bundle-end-outdated';
 const memory = new Map<string, string>();
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return memory.get(key) ?? null; } };
 function write(key: string, value: string | null) {
   if (value === null) memory.delete(key); else memory.set(key, value);
   try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* This page only. */ }
 }
-/** The moment a balance shows that no bundle runs any more, the service is asked why. */
+/** The moment a balance shows that no bundle runs any more, the service is asked why. While one runs, the end of an earlier one is no news. */
 export function noteBundleInUse(running: boolean) {
-  if (running) { if (read(inUseKey) !== '1') write(inUseKey, '1'); }
+  if (running) { if (read(inUseKey) !== '1') write(inUseKey, '1'); dispatchEvent(new Event(outdated)); }
   else if (read(inUseKey) === '1') dispatchEvent(new Event(changed));
 }
+/**
+ * A voucher was redeemed on this phone, so its customer knows that the last bundle is over.
+ * The service cannot tell: a redeemed voucher counts from the day it was sold. Whatever was
+ * bought just now, here or on another phone, it does tell.
+ */
+export function noteVoucherRedeemed() { write(redeemedKey, '1'); }
 /** Another customer on this phone must not hear about this one's bundle. */
-export function forgetBundleEnd() { write(inUseKey, null); dispatchEvent(new Event(forgotten)); }
+export function forgetBundleEnd() { write(inUseKey, null); write(redeemedKey, null); dispatchEvent(new Event(outdated)); }
 
 const checkEveryMs = 30_000, checkAgainMs = 8_000;
 
 /**
- * `buying` while the customer buys, pays or redeems; `quiet` for any other time to say nothing.
+ * `quiet` while the customer buys, pays or redeems, and at any other time to say nothing.
  * `customerHere` says whether this phone may hold a customer at all, so a visitor is never asked about.
  */
-export function useBundleEnd(buying: boolean, quietNow: boolean, customerHere: () => boolean) {
-  const quiet = buying || quietNow;
+export function useBundleEnd(quiet: boolean, customerHere: () => boolean) {
   const [ended, setEnded] = useState<EndedBundle | null>(null), hushed = useRef(quiet), here = useRef(customerHere); hushed.current = quiet; here.current = customerHere;
-  const check = useRef<(afterBuying: boolean) => void>(() => {}), stop = useRef(() => {}), bought = useRef(false);
+  const check = useRef(() => {}), stop = useRef(() => {});
   useEffect(() => {
     let controller: AbortController | null = null, last = -Infinity;
-    const run = async ({ now = false, afterBuying = false } = {}) => {
+    const run = async (now = false) => {
       if (controller || hushed.current || document.hidden || !navigator.onLine || (!now && performance.now() - last < checkAgainMs)) return;
       const request = new AbortController(); controller = request; last = performance.now();
       try {
         const answer = await apiRead<unknown>('/api/ended-bundle', request.signal);
         if (request.signal.aborted || hushed.current || !validBundleEnd(answer)) return;
         const { ended: end, running } = answer;
-        // Someone who has just bought or redeemed the next bundle knows.
-        if (afterBuying && end?.nextReady) write(toldKey, end.id);
+        if (end?.nextReady && read(redeemedKey) === '1') write(toldKey, end.id);
+        write(redeemedKey, null);
         const news = end && end.id !== read(toldKey) ? end : null;
         write(inUseKey, running || news ? '1' : null);
         // The same news leaves the open pop-up as it is.
@@ -64,20 +69,20 @@ export function useBundleEnd(buying: boolean, quietNow: boolean, customerHere: (
     };
     const poll = () => { if (read(inUseKey) === '1') void run(); };
     const back = () => { if (read(inUseKey) === '1' || here.current()) void run(); };
-    const forget = () => { controller?.abort(); controller = null; setEnded(null); };
-    stop.current = forget;
+    const drop = () => { controller?.abort(); controller = null; setEnded(null); };
+    stop.current = drop;
     // Closed in one tab is closed in all.
     const storage = (event: StorageEvent) => { if (event.key === toldKey) setEnded(null); };
-    check.current = afterBuying => { if (read(inUseKey) === '1' || here.current()) void run({ now: true, afterBuying }); };
+    check.current = () => { if (read(inUseKey) === '1' || here.current()) void run(true); };
     const timer = setInterval(poll, checkEveryMs);
-    addEventListener(changed, poll); addEventListener(forgotten, forget); addEventListener('online', back); addEventListener('storage', storage); document.addEventListener('visibilitychange', back);
+    addEventListener(changed, poll); addEventListener(outdated, drop); addEventListener('online', back); addEventListener('storage', storage); document.addEventListener('visibilitychange', back);
     return () => {
       controller?.abort(); clearInterval(timer);
-      removeEventListener(changed, poll); removeEventListener(forgotten, forget); removeEventListener('online', back); removeEventListener('storage', storage); document.removeEventListener('visibilitychange', back);
+      removeEventListener(changed, poll); removeEventListener(outdated, drop); removeEventListener('online', back); removeEventListener('storage', storage); document.removeEventListener('visibilitychange', back);
     };
   }, []);
   // What was known before a purchase is out of date after it, so it is asked again.
-  useEffect(() => { if (buying) bought.current = true; if (quiet) stop.current(); else { check.current(bought.current); bought.current = false; } }, [quiet, buying]);
+  useEffect(() => { if (quiet) stop.current(); else check.current(); }, [quiet]);
   const close = useCallback(() => setEnded(open => { if (open) { write(toldKey, open.id); write(inUseKey, null); } return null; }), []);
   return { ended: quiet ? null : ended, close };
 }

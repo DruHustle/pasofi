@@ -16,6 +16,7 @@ import NetworkAccess, { useConfirmedHotspot, type ConnectRequest } from './Netwo
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
 import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
+import { noteVoucherRedeemed } from './bundle-end';
 import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveUsage';
 import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
@@ -128,7 +129,7 @@ const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
 const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales_not_ready', 'cash_site_not_accepted'].includes(error.code);
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, onStaff, reconnect = null, onReconnectHandled }: { onStaff?: (button: HTMLButtonElement) => void; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', printedVoucher, onSessionStatus, onAccountDeleted, onNavigate, onBuyData, onStaff, reconnect = null, onReconnectHandled, startConnect = false, onStartConnect }: { onStaff?: (button: HTMLButtonElement) => void; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; printedVoucher?: { code: string } | null; onSessionStatus: (status: CustomerSessionStatus) => void; onAccountDeleted?: (logout: LogoutResponse) => void; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; startConnect?: boolean; onStartConnect?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   // A hotspot the phone has just joined, shown by name before a one-tap connection uses it.
   const [safariLink, setSafariLink] = useState<'idle' | 'copied' | 'manual'>('idle');
@@ -533,12 +534,15 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error, 'The paid receipt could not be loaded. Open it again from invoice history.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
-  /** Shows the connection and, on a phone that was at a hotspot a moment ago, starts it without another tap. */
-  function connectNow(added: boolean) {
-    selectTab(readyTab);
+  /** On a phone that was at a hotspot a moment ago, starts the connection without another tap. */
+  function connectHere(added: boolean) {
     const nas = hotspotNow();
     if (capabilities.networkAccess && nas) setConnect({ nas, added });
   }
+  /** Shows the connection and starts it there. */
+  function connectNow(added: boolean) { selectTab(readyTab); connectHere(added); }
+  // The pop-up about a used-up bundle leads here to go on with the next one.
+  useEffect(() => { if (startConnect) { onStartConnect?.(); connectHere(true); } }, [startConnect]);
   async function redeem(event?: React.FormEvent, receiptCode?: string, paid?: { saleId: string; pairingId: string; found?: boolean }, scanned?: string) {
     event?.preventDefault();
     if (busy || !capabilities.vouchers) return;
@@ -571,6 +575,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         throw error;
       });
       if (!result.entitlementId) throw Error('invalid_redemption');
+      noteVoucherRedeemed();
       if (!isCurrent(revision)) return;
       if (receipt?.voucher.code && code === normalizeVoucherCode(receipt.voucher.code)) {
         try { sessionStorage.removeItem(`pamofi.operation:customer:${id}:paid-receipt`); } catch { /* Redemption has already succeeded. */ }

@@ -81,7 +81,7 @@ export default function MobileApp() {
   const [wifiEntry] = useState(() => location.hash === '#wifi');
   useEffect(() => { if (wifiEntry) history.replaceState(null, '', location.pathname); }, [wifiEntry]);
   const [accountOpen, setAccountOpen] = useState(Boolean(pending) || checkoutEntry || wifiEntry), [accountTab, setAccountTab] = useState<CustomerTab>(checkoutEntry ? 'purchase' : pending ?? (wifiEntry ? 'wifi' : 'access'));
-  const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut; recovering?: boolean }>({});
+  const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut; recovering?: boolean; connect?: boolean }>({});
   const [accountNavigationVersion, setAccountNavigationVersion] = useState(0);
   // Which account screen is open; null while the customer signs in there.
   const [accountScreen, setAccountScreen] = useState<CustomerTab | null>(null);
@@ -173,7 +173,7 @@ export default function MobileApp() {
   const leaveAccount = (next: Tab) => { refreshCatalogue(false); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
   // Not while they already buy, pay, redeem or sign in.
   const buying = accountOpen && !!accountScreen && ['voucher', 'purchase', 'receipt'].includes(accountScreen);
-  const bundleEnd = useBundleEnd(buying, !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere);
+  const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere);
   // The Connect screen itself offers the bundle that is ready.
   const usedUp = bundleEnd.ended && !(bundleEnd.ended.nextReady && accountOpen && accountScreen === 'wifi') ? bundleEnd.ended : null;
   // Screens here are React state, not browser history, so Android's Back button
@@ -199,7 +199,7 @@ export default function MobileApp() {
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount('recovery') : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     <StaffHereBar />
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
       {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
 
@@ -269,6 +269,6 @@ export default function MobileApp() {
     </main>
     <nav className="mobile-nav" aria-label="Main navigation">{navigation.map(item => <button key={item.id} aria-current={tab === item.id ? 'page' : undefined} onClick={() => go(item.id)}><span className="mobile-nav-icon"><Icon name={item.icon} /></span>{item.label}</button>)}</nav>
     </>}
-    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => accountOpen ? leaveAccount('bundles') : choose('bundles')} redeem={capabilities?.vouchers ? () => accountFeature('voucher') : undefined} connect={() => accountFeature('wifi')} />}
+    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => accountOpen ? leaveAccount('bundles') : choose('bundles')} redeem={capabilities?.vouchers ? () => accountFeature('voucher') : undefined} connect={() => openAccount('wifi', { shortcut: 'wifi', connect: true })} />}
   </div>;
 }

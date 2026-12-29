@@ -68,6 +68,23 @@ test('the router welcome link reconnects a returning customer once, without a de
   expect(state.routerPosts).toHaveLength(1);
 });
 
+// The router's first page leads back here by itself after a connection ends. The customer who
+// ended it on purpose is not put online again by that.
+for (const [link, waits] of [['the first one', true], ['the second one', false], ['one more than an hour later', false], ['one after connecting again', false]] as const) test(`after Disconnect a router link ${waits ? 'waits for a tap' : 'connects as usual'}: ${link}`, async ({ page }) => {
+  const state = await setup(page, 'active'), again = '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu', online = page.getByRole('heading', { name: 'Router sign-in' });
+  const paused = page.getByText('You chose Disconnect earlier. Choose Connect to Wi-Fi to go online again.'), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await page.goto('/connect#wifi'); await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connect).toBeEnabled({ timeout: 20_000 }); expect(state.disconnects).toEqual([{ grantId }]);
+  if (link === 'one after connecting again') { await connect.click(); await expect(online).toBeVisible(); }
+  if (link === 'one more than an hour later') await page.evaluate(at => localStorage.setItem('pasofi.disconnected.v1', String(at)), Date.now() - 61 * 60_000);
+  const before = state.credentials.length;
+  await page.goto(routerLogin); await page.goto(again);
+  if (link === 'the second one') { await expect(paused).toBeVisible({ timeout: 15_000 }); await page.goto(routerLogin); await page.goto(again); }
+  if (!waits) { await expect(online).toBeVisible({ timeout: 15_000 }); expect(state.credentials).toHaveLength(before + 1); return; }
+  await expect(paused).toBeVisible({ timeout: 15_000 }); expect(state.credentials).toEqual([]);
+  await connect.click(); await expect(online).toBeVisible(); expect(state.credentials).toHaveLength(1);
+});
+
 test('automatic reconnect can be cancelled before it signs in', async ({ page }) => {
   const state = await setup(page);
   let release!: () => void;
