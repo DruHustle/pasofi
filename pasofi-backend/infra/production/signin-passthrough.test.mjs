@@ -327,7 +327,7 @@ test('phones that stop reading cannot use up the gateway, from two sites at thei
     assert.deepEqual([state.Running, state.OOMKilled, restarts], [true, false, 0]);
     assert.match((await shell('on', 'cat /sys/fs/cgroup/memory.events')).stdout, /^oom_kill 0$/m);
     const used = Number((await shell('on', 'cat /sys/fs/cgroup/memory.current')).stdout);
-    assert.ok(used < 400 * 1024 * 1024, `the gateway used ${Math.round(used / 1048576)} of 512 MB`);
+    assert.ok(used < 400 * 1024 * 1024, `the gateway used ${Math.round(used / 1048576)} MB`);
     if (process.env.PASOFI_TEST_SHOW_MEMORY === '1') console.log(`gateway memory with ${sockets.length} stalled connections: ${Math.round(used / 1048576)} MB`);
   } finally { for (const socket of sockets) socket.destroy(); }
   await compose(['rm', '--stop', '--force', 'second']);

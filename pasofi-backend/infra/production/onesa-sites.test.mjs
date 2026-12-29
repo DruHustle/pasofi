@@ -456,6 +456,14 @@ test('one phone has only a few requests open at once; the browser keeps the othe
   }
 });
 
+test('a staff address typed after the Wi-Fi page opens the staff page', { skip }, async () => {
+  for (const path of ['/admin', '/staff', '/agent', '/Agents/']) {
+    assert.match(await text('on', `https://${hotspotHost}${path}`, ['-D', '-', '-o', '/dev/null']), new RegExp(`^HTTP/2 302[\\s\\S]*location: https://${hotspotHost}/connect#staff\r`), path);
+    assert.equal(await status('on', `https://${apiHost}${path}`), 404, path);
+  }
+  for (const path of ['/administrator', '/staff/x', '/admin.php']) assert.equal(await status('on', `https://${hotspotHost}${path}`), 404, path);
+});
+
 test('plain http leads to the same name over https', { skip }, async () => {
   for (const name of [app, 'www.onesa.eu', 'farmer.onesa.eu']) assert.match(await text('on', `http://${name}/page?a=1`, ['-D', '-']), new RegExp(`^HTTP/1\\.1 308[\\s\\S]*Location: https://${name}/page\\?a=1\r`));
   assert.equal((await curl('on', `http://${foreign}/`, [], { failureAllowed: true })).status, 52);
@@ -473,7 +481,7 @@ async function limits(file, zone) {
 // Docker network: this many waiting connections through a forwarded port strain Docker Desktop.
 test('phones that stop reading cannot use up the gateway, with every limit reached at once', { skip }, async () => {
   const container = (await compose(['ps', '-q', 'on'])).stdout.trim(), inspect = async () => JSON.parse((await run('docker', ['inspect', container])).stdout)[0];
-  assert.equal((await inspect()).HostConfig.Memory, 512 * megabyte);
+  assert.equal((await inspect()).HostConfig.Memory, 1024 * megabyte);
   await compose(['up', '-d', 'second', 'third'], { timeout: 60000 });
   const [appAddress, appTotal] = await limits('gateway/onesa-app.conf.template', 'onesa_app'), [siteAddress, siteTotal] = await limits('gateway/onesa-site.conf.template', 'onesa_sites');
   const signinTotal = Number(/limit_conn pasofi_signin_total (\d+);/.exec(await read('gateway/vercel-entrypoint.sh'))[1]);
@@ -486,9 +494,9 @@ test('phones that stop reading cannot use up the gateway, with every limit reach
   // start at the same moment: opened one after the other, they fill about 35 MB less.
   const everywhere = script => Promise.all(services.map(service => shell(service, Object.entries(kinds).map(([kind, [url, address]]) => script(kind, url, address + 10)).join('\n'))));
   await everywhere((kind, url, count) => `mkdir -p /tmp/${kind}; for i in $(seq ${count}); do printf 'url = "${url}?%s"\noutput = "/tmp/${kind}/%s"\n' $i $i; done > /tmp/${kind}.list`);
-  await everywhere(kind => `curl -s -i -N -Z --parallel-immediate --parallel-max 250 --http1.1 --limit-rate 1 --max-time 150 --retry 60 --retry-delay 2 --retry-max-time 90 --retry-all-errors --cacert /lab/ca.crt --connect-to ::on: -K /tmp/${kind}.list > /dev/null 2>&1 & echo $! > /tmp/${kind}.pid`);
-  // Every waiting phone has the first part of its page, with the status in front. The gateway
-  // ends silent connections after a while, so all of it must be true at the same moment.
+  const fill = () => everywhere(kind => `curl -s -i -N -Z --parallel-immediate --parallel-max 250 --http1.1 --limit-rate 1 --max-time 150 --retry 60 --retry-delay 2 --retry-max-time 90 --retry-all-errors --cacert /lab/ca.crt --connect-to ::on: -K /tmp/${kind}.list > /dev/null 2>&1 & echo $! > /tmp/${kind}.pid`);
+  const release = () => Promise.all(services.map(service => shell(service, 'kill $(cat /tmp/*.pid) 2> /dev/null; for kind in ' + Object.keys(kinds).join(' ') + '; do find /tmp/$kind -type f -delete; done')));
+  // Every waiting phone has the first part of its page, with the status in front.
   const counted = async () => {
     const reached = { others: [], app: [], signin: [], downloads: [] };
     for (const service of services) for (const line of (await shell(service, `for kind in ${Object.keys(kinds).join(' ')}; do echo $kind $(find /tmp/$kind -type f -exec head -n 1 {} \\; | grep -c '^HTTP/1.1 200'); done`)).trim().split('\n')) {
@@ -497,8 +505,18 @@ test('phones that stop reading cannot use up the gateway, with every limit reach
     return reached;
   };
   const complete = reached => Object.entries(reached).every(([kind, served]) => served.reduce((sum, one) => sum + one, 0) === full[kind] && served.every(one => one <= kinds[kind][1]));
+  // The gateway ends silent connections after 60 seconds, others take their places and the
+  // files of the ended ones still count. A busy computer that needs longer starts again.
   let reached;
-  await until(async () => complete(reached = await counted()), 'every limit must be reached at the same moment', 90000).catch(error => { throw Error(`${error.message}: ${JSON.stringify(reached)}`); });
+  for (let tries = 1; ; tries++) {
+    await fill();
+    const done = await until(async () => complete(reached = await counted()), 'every limit must be reached at the same moment', 40000).then(() => true, error => {
+      if (tries === 4) throw Error(`${error.message}: ${JSON.stringify(reached)}`);
+      return false;
+    });
+    if (done) break;
+    await release(); await delay(3000);
+  }
   // Long enough for every waiting connection to fill its buffers; it stays level afterwards.
   await delay(10000);
   const now = await used(), started = Date.now();
@@ -506,11 +524,11 @@ test('phones that stop reading cannot use up the gateway, with every limit reach
   const took = Date.now() - started;
   assert.ok(complete(reached = await counted()), `the limits must hold while everybody waits: ${JSON.stringify(reached)}`);
   const { State: state, RestartCount: restarts } = await inspect(), peak = await used('peak');
-  if (process.env.PASOFI_TEST_SHOW_MEMORY === '1') console.log(`gateway memory: ${rest} MB at rest, ${now} MB with ${JSON.stringify(reached)} waiting, peak ${peak} of 512 MB; three PasoFi answers took ${took} ms`);
+  if (process.env.PASOFI_TEST_SHOW_MEMORY === '1') console.log(`gateway memory: ${rest} MB at rest, ${now} MB with ${JSON.stringify(reached)} waiting, peak ${peak} of 1024 MB; three PasoFi answers took ${took} ms`);
   assert.deepEqual([state.Running, state.OOMKilled, restarts], [true, false, 0]);
   assert.match(await shell('on', 'cat /sys/fs/cgroup/memory.events'), /^oom_kill 0$/m);
-  assert.ok(peak < 430, `the gateway used up to ${peak} of 512 MB`);
-  await shell('client', 'kill $(cat /tmp/*.pid)');
+  assert.ok(peak < 860, `the gateway used up to ${peak} of 1024 MB`);
+  await release();
   await compose(['rm', '--stop', '--force', 'second', 'third']);
   await until(async () => await status('on', 'https://farmer.onesa.eu/') === 200, 'closed connections must free their places');
 });

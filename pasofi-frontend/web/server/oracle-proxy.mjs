@@ -2,6 +2,8 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 // This module is server-only. Vite never imports it into the customer bundle.
+// The hotspot gateway repeats its Origin, address and capability rules for phones without a
+// bundle: pasofi-backend/infra/production/gateway/onesa-app.conf.template. Change both together.
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';

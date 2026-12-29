@@ -10,7 +10,7 @@ services:
     # may hold several megabytes, and a few hundred of them stop the whole gateway.
     # A smaller send buffer would make the app download slow for a phone far away.
     # signin-passthrough.test.mjs and onesa-sites.test.mjs run that case with exactly these values.
-    mem_limit: 512m
+    mem_limit: 1g
     sysctls:
       net.ipv4.tcp_wmem: 4096 16384 524288
       net.ipv4.tcp_rmem: 4096 32768 131072

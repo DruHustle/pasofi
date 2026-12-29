@@ -43,9 +43,9 @@ server {
   location / {
     if ($request_method !~ ^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$) { return 405; }
     # Measured in onesa-sites.test.mjs together with every other limit: a waiting phone takes
-    # up to 0.6 MB of the gateway's 512 MB.
-    limit_conn onesa_sites_address 64;
-    limit_conn onesa_sites_total 100;
+    # up to 0.6 MB of the gateway's 1 GB.
+    limit_conn onesa_sites_address 160;
+    limit_conn onesa_sites_total 240;
     limit_conn_status 429;
     limit_conn_log_level info;
     proxy_pass https://onesa___KEY__;

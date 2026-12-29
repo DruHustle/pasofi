@@ -112,7 +112,7 @@ HTTP/2, the port 80 redirect and the health check. One public address can hold
 together can hold 400. A passed connection closes after 60 idle seconds. The memory
 and socket limits in `hotspot-portal.compose.yaml` belong to these numbers: with the
 earlier 96 MB, 200 phones that stopped reading ended the whole gateway; with these,
-450 use up to 240 of 512 MB. The send buffer also decides how fast one phone can
+450 use up to 240 MB. The send buffer also decides how fast one phone can
 download: measured at 220 ms delay, 512 KB gives about 11 Mbit/s and 128 KB only 4.
 Change them together and run `signin-passthrough.test.mjs` again. If DNS fails, only the two
 names stop working. If one of them ever resolves to this gateway, the connection
@@ -245,15 +245,16 @@ customer's bank use addresses that cannot be listed; the app stores; map picture
 and pages that lead to other companies. `security.onesa.eu` asks for a Vercel sign-in and
 opens only with internet access. Cash codes, vouchers, account pages and usage work.
 
-**Limits.** One public address can hold 80 requests for PasoFi pages at once and all
-addresses together 120. The other sites have 64 and 100 of their own, so they cannot take
+**Limits.** One public address can hold 240 requests for PasoFi pages at once, enough for
+30 phones that open a page at the same moment, and all addresses together 360. The other
+sites have 160 and 240 of their own, so they cannot take
 the places of PasoFi. A further request gets 429. PasoFi's API has no such limit here; the
 services keep theirs. One phone has at most 8 requests open at once and asks for the rest
 of a page afterwards. Uploads to the other sites may have 25 MB, to PasoFi 32 KB. An answer
 may pause for 60 seconds, for example in a chat. Uploads and answers flow through and are
 not stored. WebSocket is not passed on. The numbers belong to the memory and socket limits in `hotspot-portal.compose.yaml`.
-Measured with every limit of this gateway reached at once (220 waiting requests here, 400
-passed sign-in connections and 60 app downloads): up to 390 of 512 MB. Change them together and
+Measured with every limit of this gateway reached at once (600 waiting requests here, 400
+passed sign-in connections and 60 app downloads): up to 530 of 1024 MB. Change them together and
 run `onesa-sites.test.mjs` again.
 
 Keep these effects in mind:
