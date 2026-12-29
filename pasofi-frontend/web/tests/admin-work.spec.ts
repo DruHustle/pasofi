@@ -120,9 +120,10 @@ test('a refund decision names the agent and survives the sign-in check without a
   await page.getByLabel('Your note to the agent').fill('Voucher is still unused');
   const tick = page.getByRole('checkbox', { name: /I have checked this sale/ }), approve = page.getByRole('button', { name: 'Approve and withdraw unused access' });
   await tick.check(); await approve.click();
-  await expect(page.getByText('Nothing was sent yet. Verify your staff sign-in, then confirm here again.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send it again' })).toHaveCount(0); await expect(tick).not.toBeChecked();
-  expect(await savedOperations(page)).toEqual([]);
+  await expect(page.getByText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send it again' })).toHaveCount(0);
+  // The page is still open, so the tick stays. Leaving it for password and code asks for it again.
+  await expect(tick).toBeChecked(); expect(await savedOperations(page)).toEqual([]);
   await verifyAndReturn(page); verified = true;
   await expect(page.getByRole('heading', { name: 'Approve refund', exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Your note to the agent' })).toHaveValue('Voucher is still unused'); await expect(tick).not.toBeChecked();

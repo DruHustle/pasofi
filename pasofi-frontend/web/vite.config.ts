@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
     '^/api/invoice-downloads(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/recovery(?:/(?:status|setup|rotate))?(?:\\?|$)': { target: identity, rewrite },
     '^/api/handoff(?:/redeem)?(?:\\?|$)': { target: identity, rewrite },
-    '^/api/staff/(?:register|login|session|administration|onesa/(?:availability|start|complete)|mfa/(?:setup|confirm|verify)|password-reset/(?:availability|request|confirm)|users(?:/[0-9a-fA-F-]+/(?:decision|revoke-sessions|recover-mfa))?|audit)(?:\\?|$)': { target: identity, rewrite },
+    '^/api/staff/(?:register|login|session|administration|passkey(?:/options)?|onesa/(?:availability|start|complete)|mfa/(?:setup|confirm|verify)|password-reset/(?:availability|request|confirm)|users(?:/[0-9a-fA-F-]+/(?:decision|revoke-sessions|recover-mfa))?|audit)(?:\\?|$)': { target: identity, rewrite },
     '^/api/staff/(?:sites|inventory|agent-checkouts(?:/[0-9a-fA-F-]+)?|cash-refunds(?:/[0-9a-fA-F-]+/(?:prepare-payout|payout))?|ecocash-payments(?:/[0-9a-fA-F-]+/(?:confirm|not-found))?|cash-shifts(?:/[0-9a-fA-F-]+/close)?|cash-references/lookup|sales(?:/search|/[0-9a-fA-F-]+/(?:receipt|delivery|resend))?)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/staff/(?:printers(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?:/credentials)?)?|print-jobs(?:/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/(?:begin|result|native-handoff))?)(?:\\?|$)': { target: prepaid, rewrite },
     '^/api/native/receipt-print/(?:claim|result)(?:\\?|$)': { target: prepaid, rewrite },

@@ -169,9 +169,40 @@ On the pilot PasoFi service set `PASOFI_ONESA_MODE=managed`, `PASOFI_ONESA_ISSUE
 
 Set `PASOFI_ONESA_RECORD_ISSUER` to the original Portal issuer written into this environment's customer associations and staff bindings. Export and reconcile those records before rollout. The provider-signed stable Onesa user UUID selects the existing PasoFi customer ID in that namespace. The provider subject must match the signed ID token at exchange. Repeated logins and simultaneous cutover workers reuse the same association. A guest account is reached only through its own guest session. Staff need a matching local approved, owner-bound staff record, the same PasoFi role at Identity, and provider MFA within five minutes. Reconcile staff bindings and site assignments before switching. Do not promote an old global administrator to product administrator without a supported PasoFi approval and binding.
 
-Apply migration 014 and the reviewed runtime grants before deploying renewal. Enable `PASOFI_ONESA_SESSION_RENEWAL=true` after the PasoFi API permits offline access, the confidential web client and enabled native clients allow rotating refresh tokens, and the Onesa policy Action rechecks the PasoFi role during refresh. The service caps each access token's authorization at five minutes and each renewed PasoFi session at eight hours. `PASOFI_ONESA_CUSTOMER_SESSION_DAYS` (whole days, at most 30) lets customers stay signed in longer while staff keep eight hours; `PASOFI_ONESA_SESSION_DAYS` sets both. Either needs renewal, a refresh token at every sign-in and rotating refresh tokens, and the provider's refresh-token lifetimes still apply. A handoff shares the same encrypted, serialized renewal grant within the original expiry. Refresh cannot renew the staff MFA timestamp. Sensitive actions still request a new check when that timestamp is five minutes old.
+Apply migration 014 and the reviewed runtime grants before deploying renewal. Enable `PASOFI_ONESA_SESSION_RENEWAL=true` after the PasoFi API permits offline access, the confidential web client and enabled native clients allow rotating refresh tokens, and the Onesa policy Action rechecks the PasoFi role during refresh. The service caps each access token's authorization at five minutes and a renewed customer session at eight hours. `PASOFI_ONESA_CUSTOMER_SESSION_DAYS` (whole days, at most 30) lets customers stay signed in longer; the older `PASOFI_ONESA_SESSION_DAYS` does the same where the first is not set. Both concern customers only and need a refresh token at every sign-in and rotating refresh tokens. A handoff shares the same encrypted, serialized renewal grant within the original expiry. The length of a staff sign-in is described in the next section. The provider's refresh-token lifetimes apply to customers and staff.
 
 Direct iOS and Android public clients use distinct registered client IDs and exact registered callbacks. The native session endpoint checks the signed platform client (`azp`), API audience and stable Onesa ID before storing its tokens. The application keeps the opaque member cookie long enough to recognize an expired member and ask for sign-in before checkout. Register the exact web and hotspot return origins in the confidential client's Allowed Logout URLs.
+
+### Staff stay signed in
+
+With renewal on, staff stay signed in while they use PasoFi: every renewal moves the end to 90 days ahead (`staffIdle` in `src/onesa-staff.ts`). The end is kept in `onesa_session_renewals`; the row in `staff_onesa_sessions` lies ten years ahead, because the runtime role may not change it. The cookie lasts 400 days and is sent again by `GET /v1/staff/session` when that request renewed the sign-in, so the server alone decides the end. Without renewal nothing changes: a staff sign-in ends with its five-minute token.
+
+What ends a staff sign-in:
+
+- Signing out, or signing in again in the same browser. Both also delete the stored provider credential. Neither waits for a renewal under way: a credential that one still holds opens nothing without its session, and a later staff sign-in deletes it after a day.
+- A block, another role, a removed binding or **Sign out on all devices** in PasoFi: refused at the next request.
+- A block at Onesa: refused at the next renewal, at most about five minutes later. While Onesa answers `access_denied`, staff get `503 onesa_unavailable` and no data, and after half an hour the sign-in ends. The half hour is there because Onesa answers everybody the same way while it restarts. `invalid_grant` ends the sign-in at once.
+- A password change at Onesa, once its sign-in rule sends the claim `password_time` for staff.
+
+#### Confirming with the device
+
+Protected steps still need a proof that is at most five minutes old. Renewal does not count as one. The proof is password and code, or the lock of the device (Face ID, fingerprint, screen lock) through WebAuthn (`src/staff-passkey.ts`, migration 019). The host and origin come from `PASOFI_ONESA_REDIRECT_URI`; there is nothing to configure. Without managed mode and renewal both routes answer 404.
+
+- `POST /v1/staff/passkey/options` with `{"setUp":true}` starts the set-up. It is allowed only within five minutes of password and code and while the sign-in has no key, so nobody holding a signed-in phone can add their own finger. `GET /v1/staff/session` says so with `offerPasskey: true`. With `{}` it asks for a proof.
+- `POST /v1/staff/passkey` checks the answer. Each question works once, for two minutes, for one purpose and for the sign-in that asked. A wrong answer is `400 passkey_not_accepted`, never 401.
+- `POST /v1/staff/passkey` with `{"remove":true}` turns the check off and forgets the last proof as well, so only password and code can set up the next key. The website sends it when the device did not confirm and the person goes on with password and code: the key may be gone from the device.
+- The key belongs to one sign-in and disappears with it. Only signing in again as the same person in the same browser, which takes password and code, hands it on. There is no list of devices to look after. Only the public key and its ID are stored; faces and fingerprints stay on the device.
+
+Release the website before this service. The new website shows the earlier way with password and code while the service does not know the check, but the earlier website has no answer to `staff_code_required`.
+
+Access requests (`/v1/staff/administration`) are decided by Onesa, which accepts only its own recent code. A decision more than five minutes after the sign-in therefore gets `428 staff_code_required`, and the device check does not help. Reading the list needs no proof here; while Onesa itself still asks for a recent code to read it, that also answers `428 staff_code_required`.
+
+#### Operating it
+
+- **Lost phone:** an administrator chooses **Sign out on all devices** for that person (`POST /v1/staff/users/{id}/revoke-sessions`). It works at the phone's next request.
+- **Everybody out at once:** `UPDATE onesa_session_renewals SET expires_at = now() WHERE staff_mfa_at IS NOT NULL;`
+- **Going back to an earlier image:** the columns of migration 019 may stay. In the same step run `UPDATE onesa_session_renewals SET expires_at = LEAST(expires_at, now() + interval '8 hours') WHERE staff_mfa_at IS NOT NULL;`, because the earlier code does not end long sign-ins earlier.
+- **Changing `STAFF_MFA_ENCRYPTION_KEY`:** stored sign-ins become unreadable and answer 503. Delete the staff sessions in the same step.
 
 ### PasoFi customer login
 

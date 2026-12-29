@@ -50,8 +50,12 @@ tombstone; accounts made with the shared login close where they were made.
 Keep the original issuer namespace and proven stable Onesa UUID when resolving
 existing PasoFi customers and site operators. Never merge identities by email.
 Managed staff require a matching local approval, product role, assigned site
-scope and recent provider MFA. Use the original token expiry to bound sessions
-and native one-use transfers. Local guest recovery must never bypass revoked
+scope and provider MFA at sign-in. They stay signed in while they use PasoFi
+(every renewal moves the end 90 days ahead), and approval, role and version are
+checked on every request. Protected steps need a proof at most five minutes old:
+password and code, or the lock of the device. A renewal is never a proof, and a
+key for the device is set up only right after password and code. Use the original
+expiry to bound customer sessions and native one-use transfers. Local guest recovery must never bypass revoked
 federated access. Preserve guest purchase ownership, operator recovery controls,
 router telemetry and network enforcement independently of human authentication.
 Use a qualified shared public client with verified HTTPS links, or the

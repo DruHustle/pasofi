@@ -17,7 +17,7 @@ import SalesLocationStatus from './SalesLocationStatus';
 import PrinterCenter from './PrinterCenter';
 import StockForm, { type Stock, stockRequestWaits } from './StockForm';
 import VoucherCards from './VoucherCards';
-import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
+import { isFirstTry, signInCheckMessage, staffSessionEnded, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, cashListUrl, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
 const RouterFleet = lazy(() => import('./RouterFleet'));
@@ -67,12 +67,16 @@ const loadedPages = new Set<AdminTab>(['overview', 'inventory', 'catalogue', 'si
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // What waits for the administrator outside the setup lists. A list may hold more than its first page.
-type Waiting = { ecocash: number; refunds: number; approvedRefunds: number; moreRefunds: boolean; requests: number; blocked: number; moreBlocked: boolean; shifts: Shift[]; failed: string[] };
+type Waiting = { ecocash: number; refunds: number; approvedRefunds: number; moreRefunds: boolean; requests: number; codeNeeded: boolean; blocked: number; moreBlocked: boolean; shifts: Shift[]; failed: string[] };
 async function readWaiting(demo: boolean, ecocash: boolean): Promise<Waiting> {
-  const failed: string[] = [];
+  const failed: string[] = []; let codeNeeded = false;
   const read = async <T,>(name: string, path: string, none: T) => {
     try { return await api<T>(path); }
-    catch (error) { if (!(error instanceof ApiError && error.code === 'commerce_disabled')) failed.push(name); return none; }
+    catch (error) {
+      const code = error instanceof ApiError ? error.code : '';
+      if (code === 'staff_code_required') codeNeeded = true; else if (code !== 'commerce_disabled') failed.push(name);
+      return none;
+    }
   };
   const [refunds, shifts, reviews, access, payments] = await Promise.all([
     read<{ refunds: { state: string }[]; nextCursor?: string | null }>('Refunds', cashListUrl('/api/staff/cash-refunds', true, null), { refunds: [] }),
@@ -84,15 +88,15 @@ async function readWaiting(demo: boolean, ecocash: boolean): Promise<Waiting> {
   return {
     ecocash: payments.waitingCount, moreRefunds: !!refunds.nextCursor, refunds: refunds.refunds.filter(refund => refund.state === 'requested').length,
     approvedRefunds: refunds.refunds.filter(refund => refund.state === 'approved' || refund.state === 'paying').length,
-    requests: access.requests.filter(request => request.status === 'pending').length,
+    requests: access.requests.filter(request => request.status === 'pending').length, codeNeeded,
     blocked: new Set(reviews.reviews.map(review => review.customerId)).size, moreBlocked: reviews.hasMore, shifts: shifts.shifts.filter(forgottenShift), failed,
   };
 }
 
-function AdminOverview({ users, morePeople, sites, products, stock, failures, waiting, savedStock, capabilities, busy, open, review, retry }: {
+function AdminOverview({ users, morePeople, sites, products, stock, failures, waiting, savedStock, capabilities, busy, open, review, retry, askForCode }: {
   users: Staff[]; morePeople: boolean; sites: Site[]; products: (Product & { published: boolean })[]; stock: Stock[];
   failures: Partial<Record<SetupSection, string>>; waiting: Waiting | null; savedStock: boolean; capabilities: Capabilities | null; busy: boolean;
-  open: (tab: AdminTab) => void; review: (user: Staff) => void; retry: () => void;
+  open: (tab: AdminTab) => void; review: (user: Staff) => void; retry: () => void; askForCode: () => void;
 }) {
   const pending = users.filter(user => user.status === 'pending');
   const drafts = products.filter(product => !product.published).length;
@@ -121,6 +125,7 @@ function AdminOverview({ users, morePeople, sites, products, stock, failures, wa
       {failed.length > 0 && <div className="notice" role="alert"><p>{failed.join(', ')} could not be loaded.</p><button className="secondary" disabled={busy} onClick={retry}>Retry unavailable sections</button></div>}
       {items.length === 0 ? !waiting ? <p role="status">Checking…</p> : failed.length === 0 && <p>Nothing needs your attention right now.</p>
         : <ul className="inventory-list attention-list">{items.map(item => <li key={item.key}><strong>{item.text}</strong><button className="secondary" aria-label={item.user ? `${item.action} for ${item.user.displayName}` : undefined} onClick={() => item.user ? review(item.user) : open(item.tab)}>{item.action}</button></li>)}</ul>}
+      {waiting?.codeNeeded && <p className="attention-note">Access requests are shown after your password and code. <button type="button" className="text-button" onClick={askForCode}>Show access requests</button></p>}
     </section>
     <div className="admin-stack">
       {!failures.sites && <section className="workspace-card" aria-labelledby="overview-sites-heading">
@@ -151,7 +156,7 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
     {capabilities?.demo === false && !capabilities.staffSales && <p className="notice">Cash voucher sales require a qualified site and enabled customer Wi-Fi. You can prepare bundles and stock while sales are paused.</p>}
   </section>;
 }
-export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
+export default function AdminWorkspace({ staff, capabilities, askForCode }: { staff: Staff; capabilities: Capabilities | null; askForCode: () => void }) {
   const [tab, openTab] = useStaffTab(staff.staffId, Object.keys(tabLabels) as AdminTab[], () => 'overview', () => { setMenuOpen(false); setMessage(''); say(''); setPublishingId(''); setPublicationReason(''); });
   const [menuOpen, setMenuOpen] = useState(false), [waiting, setWaiting] = useState<Waiting | null>(null), [invoicesShown, setInvoicesShown] = useState(false);
   const [publishingId, setPublishingId] = useState(''), [historyShown, setHistoryShown] = useState(false);
@@ -201,7 +206,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
   }, [tab, loaded, busy, capabilities?.demo, capabilities?.ecocashManualReview]);
   const bundleName = (id: string) => bundleLabel(products, id);
   const physicalSites = sites.filter(site => site.kind !== 'online');
-  const selected = users.find(user => user.staffId === selectedId), agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
+  const selected = users.find(user => user.staffId === selectedId), ownRow = selectedId === staff.staffId, agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
   // An older service has neither the stock list nor the day total.
   const stockList = capabilities?.stockReturns === true, cashDay = capabilities?.cashDay === true;
@@ -249,10 +254,10 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     catch (error) { if (live.current) setMessage(messageFor(error)); }
     finally { if (live.current) setBusy(false); }
   }
-  function selectUser(user: Staff) { setSelectedId(user.staffId); setDecision(user.status === 'approved' ? 'disabled' : 'approved'); setRole(user.role ?? 'agent'); setAssigned(user.siteIds); setReason(''); setAdminConfirmed(false); setRecoveryConfirmed(false); setMessage(''); say(''); }
+  function selectUser(user: Staff) { setSelectedId(user.staffId); setDecision(user.staffId === staff.staffId ? 'revoke_sessions' : user.status === 'approved' ? 'disabled' : 'approved'); setRole(user.role ?? 'agent'); setAssigned(user.siteIds); setReason(''); setAdminConfirmed(false); setRecoveryConfirmed(false); setMessage(''); say(''); }
   function reviewPerson(user: Staff) { openTab('people'); if (user.staffId !== selectedId) selectUser(user); }
   async function decide(event: React.FormEvent) {
-    event.preventDefault(); if (busy || !selected || selected.staffId === staff.staffId || (decision === 'recover_mfa' && !recoveryConfirmed)) return;
+    event.preventDefault(); if (busy || !selected || (ownRow && decision !== 'revoke_sessions') || (decision === 'recover_mfa' && !recoveryConfirmed)) return;
     const name = selected.displayName;
     setBusy(true); setMessage(''); say('team');
     try {
@@ -261,7 +266,9 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
       if (live.current) { setUsers(previous => previous.map(user => user.staffId === result.staffId ? result : user)); setSelectedId('');
         say('team', decision === 'recover_mfa' ? `Recovery started. ${name} signs in with their password, sets up a new authenticator, and is then approved again.`
           : decision === 'approved' ? `Saved. ${name} can work as ${role === 'admin' ? 'an administrator' : role === 'agent' ? 'an agent' : 'support'} after signing in again.`
-          : decision === 'revoke_sessions' ? `Saved. ${name} must sign in again.` : `Saved. ${name} cannot use PasoFi Staff.`); }
+          : ownRow ? 'Saved. You are signed out on all devices, this one too.' : decision === 'revoke_sessions' ? `Saved. ${name} must sign in again.` : `Saved. ${name} cannot use PasoFi Staff.`);
+        // This sign-in has ended as well, so the page offers the next one at once.
+        if (ownRow) window.dispatchEvent(new Event(staffSessionEnded)); }
     } catch (error) { if (live.current) say('team', messageFor(error, 'This decision could not be saved. Choose Refresh, check the person again, then try once more.')); }
     finally { if (live.current) setBusy(false); }
   }
@@ -372,7 +379,7 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
     {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} waiting={waiting} savedStock={stockList ? stockRequestWaits(owner) : pendingAllocation || listWaits}
-      capabilities={capabilities} busy={busy} open={openTab} review={reviewPerson} retry={load} />}
+      capabilities={capabilities} busy={busy} open={openTab} review={reviewPerson} retry={load} askForCode={askForCode} />}
     {tab === 'sales' && <FindPurchase staff={staff} users={users}>{capabilities?.invoices && <div className="button-row ecocash-views" role="group" aria-label="Show sales">
       <button type="button" className="secondary" aria-pressed={!invoicesShown} onClick={() => setInvoicesShown(false)}>Agents’ cash sales</button>
       <button type="button" className="secondary" aria-pressed={invoicesShown} onClick={() => setInvoicesShown(true)}>Paid invoices</button></div>}
@@ -404,13 +411,14 @@ export default function AdminWorkspace({ staff, capabilities }: { staff: Staff; 
     {tab === 'sites' && loaded && !sectionErrors.sites && <div className="workspace-columns"><SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} /><section className="workspace-card"><h3>Add a site</h3><p>This adds the site to PasoFi. Its router and network are set up separately.</p><form className="form-grid" onSubmit={createSite}><label>Site name<input required minLength={2} maxLength={100} value={siteName} onChange={event => setSiteName(event.target.value)} /></label><button className="primary" disabled={busy}>Create site</button>{answer('site')}</form></section></div>}
     {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
       && <PrinterCenter staff={staff} sites={sites} verify={verify} nativeEnabled={nativeReceiptRoute(capabilities)} />}
-    {loaded && tab === 'people' && !sectionErrors.people && <>{capabilities?.demo ? <AgentOnboarding demo /> : <StaffAccessRequests users={users} />}
-      {selected && <section className="workspace-card" aria-labelledby="staff-review-heading"><h3 id="staff-review-heading" ref={reviewHeading} tabIndex={-1}>Review {selected.displayName}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option><option value="revoke_sessions">Revoke existing sessions only</option><option value="recover_mfa">Recover a lost authenticator</option></select></label>
+    {loaded && tab === 'people' && !sectionErrors.people && <>{capabilities?.demo ? <AgentOnboarding demo /> : <StaffAccessRequests staff={staff} users={users} askForCode={askForCode} />}
+      {selected && <section className="workspace-card" aria-labelledby="staff-review-heading"><h3 id="staff-review-heading" ref={reviewHeading} tabIndex={-1}>{ownRow ? 'Your account' : `Review ${selected.displayName}`}</h3><p>{selected.email} · Record version {selected.version}</p><form className="form-grid" onSubmit={decide}><fieldset disabled={busy}><label>Decision<select value={decision} onChange={event => setDecision(event.target.value as typeof decision)}>{!ownRow && <><option value="approved">Approve or update access</option><option value="rejected">Reject application</option><option value="disabled">Disable access</option></>}<option value="revoke_sessions">Sign out on all devices{!ownRow && ' (lost phone)'}</option>{!ownRow && <option value="recover_mfa">Recover a lost authenticator</option>}</select></label>
+        {ownRow && <p className="notice">This device is signed out too. Sign in again with your password and code.</p>}
         {decision === 'approved' && <><label>Role<select value={role} onChange={event => { setRole(event.target.value as typeof role); setAdminConfirmed(false); }}><option value="agent">Agent · sells at any site</option><option value="support">Support · assigned-site help</option><option value="admin">Administrator · all sites</option></select></label>{role !== 'admin' && (sectionErrors.sites || physicalSites.length === 0) && <p className="notice">{sectionErrors.sites ? 'Sites could not be loaded. Choose Refresh before you approve this role.' : 'Add a site before you approve this role.'}</p>}{role === 'support' && physicalSites.length > 0 && <div className="site-checkboxes"><strong>Assigned sites</strong>{physicalSites.map(site => <label className="check-label" key={site.id}><input type="checkbox" checked={assigned.includes(site.id)} onChange={event => setAssigned(previous => event.target.checked ? [...previous, site.id] : previous.filter(id => id !== site.id))} />{site.name}{site.enabled === false ? ' · sales paused' : ''}</label>)}</div>}{role === 'admin' && <label className="check-label"><input type="checkbox" required checked={adminConfirmed} onChange={event => setAdminConfirmed(event.target.checked)} />I intend to grant administrator access to all sites and staff controls.</label>}{!selected.mfaEnrolled && !selected.managedSignIn && <p className="notice">This person must complete authenticator setup before approval.</p>}</>}
         {decision === 'recover_mfa' && <div className="notice"><p>Verify this person’s identity through your approved independent process first. This revokes their sessions and site access. They must sign in with their existing password, enroll a new authenticator, and receive administrator approval again. An administrator cannot recover their own authenticator.</p><label className="check-label"><input type="checkbox" checked={recoveryConfirmed} onChange={event => setRecoveryConfirmed(event.target.checked)} />I verified this person’s identity and intend to revoke access for authenticator recovery.</label></div>}
         <label>Reason<textarea required minLength={5} maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || (decision === 'recover_mfa' && (!recoveryConfirmed || !selected.mfaEnrolled || !['pending', 'approved'].includes(selected.status))) || (decision === 'approved' && ((!selected.mfaEnrolled && !selected.managedSignIn) || (role !== 'admin' && (!!sectionErrors.sites || (role === 'agent' ? physicalSites.length === 0 : assigned.length === 0))) || (role === 'admin' && !adminConfirmed)))}>Save staff decision</button><button type="button" className="secondary" disabled={busy} onClick={() => setSelectedId('')}>Cancel review</button>{answer('team')}</form></section>}
       {!selected && answer('team')}
-      <section className="workspace-card" aria-labelledby="team-members-heading"><h3 id="team-members-heading">Team members</h3><div className="table-scroll"><table className="stack-table"><thead><tr><th>Team member</th><th>Access</th><th>Authenticator</th><th>Review</th></tr></thead><tbody>{users.map(user => <tr key={user.staffId}><td data-label="Team member"><strong>{user.displayName}</strong><small>{user.email}</small></td><td data-label="Access"><span className={`status-pill status-${user.status}`}>{user.status}</span> {user.role ? capitalized(user.role) : 'No role'}<small>{user.role === 'admin' || user.role === 'agent' ? 'All sites' : plural(user.siteIds.length, 'assigned site')}</small></td><td data-label="Authenticator">{user.managedSignIn ? 'Verified sign-in' : user.mfaEnrolled ? 'Configured' : 'Setup needed'}</td><td data-label="Review"><button className="secondary" disabled={busy || user.staffId === staff.staffId} onClick={() => selectUser(user)}>{user.staffId === staff.staffId ? 'Your account' : 'Review access'}</button></td></tr>)}</tbody></table></div>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff</button>}</section>
+      <section className="workspace-card" aria-labelledby="team-members-heading"><h3 id="team-members-heading">Team members</h3><div className="table-scroll"><table className="stack-table"><thead><tr><th>Team member</th><th>Access</th><th>Authenticator</th><th>Review</th></tr></thead><tbody>{users.map(user => <tr key={user.staffId}><td data-label="Team member"><strong>{user.displayName}</strong><small>{user.email}</small></td><td data-label="Access"><span className={`status-pill status-${user.status}`}>{user.status}</span> {user.role ? capitalized(user.role) : 'No role'}<small>{user.role === 'admin' || user.role === 'agent' ? 'All sites' : plural(user.siteIds.length, 'assigned site')}</small></td><td data-label="Authenticator">{user.managedSignIn ? 'Verified sign-in' : user.mfaEnrolled ? 'Configured' : 'Setup needed'}</td><td data-label="Review"><button className="secondary" disabled={busy} onClick={() => selectUser(user)}>{user.staffId === staff.staffId ? 'Your account' : 'Review access'}</button></td></tr>)}</tbody></table></div>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more staff</button>}</section>
       <section className="workspace-card" aria-labelledby="access-history-heading"><div className="workspace-section-head"><h3 id="access-history-heading">Access history</h3><button className="secondary" disabled={busy} onClick={() => { setHistoryShown(true); void audit(); }}>{historyShown ? 'Refresh access history' : 'Show access history'}</button></div>
         {!historyShown ? <p>Approvals, role changes and revocations, newest first.</p> : events.length === 0 ? <p>No access decisions are shown.</p> : <ol className="audit-list">{events.map(event => <li key={event.id}><strong>{capitalized(event.action.replace(/_/g, ' '))} · {localDate(event.createdAt)}</strong><p>{event.reason}</p><small>Account: {users.find(user => user.staffId === event.targetStaffId)?.email ?? event.targetStaffId} · Version {event.newVersion}</small></li>)}</ol>}
         {historyShown && auditCursor && <button className="secondary" disabled={busy} onClick={() => audit(true)}>Load older entries</button>}</section>

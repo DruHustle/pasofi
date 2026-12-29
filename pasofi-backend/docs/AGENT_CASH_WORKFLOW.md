@@ -50,8 +50,8 @@ administrator can cancel its unsold cards.
 
 1. **Print.** In **Administration → Voucher cards**, choose a published bundle,
    the agent who will hold the sheets (or **Any approved agent**), the number of
-   cards (1–500) and a reason. Printing requires a recent MFA check and is
-   audited as `voucher_cards.print`. **Print unsold cards** reprints only cards
+   cards (1–500) and a reason. Printing requires a recent check (the device's
+   lock, or password and code) and is audited as `voucher_cards.print`. **Print unsold cards** reprints only cards
    that are still unsold; sold and cancelled codes are never shown again.
 2. **Sell.** The agent opens their sales screen, selects **Scan voucher
    or customer’s code** and points the phone's rear camera at the card's QR code.
@@ -71,7 +71,7 @@ administrator can cancel its unsold cards.
    and looking up a sold card tells the agent who sold it, or an administrator,
    when it was sold and which sale it was. Another agent only learns that it is sold.
 5. **Cancel unsold cards.** **Cancel unsold cards** on a batch (with a reason,
-   recent MFA, audited as `voucher_cards.void`) makes every unsold card on it
+   a recent check, audited as `voucher_cards.void`) makes every unsold card on it
    permanently unusable. Sold cards are unaffected.
 
 Card printing and card lookup are blocked on the hotspot portal host; staff

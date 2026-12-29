@@ -317,13 +317,16 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   // still signs in instead of presenting an already used token.
   const renewalsBefore=refreshCalls;
   const expireAccess=()=>db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second',staff_mfa_at=now()-interval '6 minutes' WHERE id=(SELECT renewal_id FROM staff_onesa_sessions WHERE token_hash=$1)",[createHash('sha256').update(adminCookie.split('=')[1]).digest()]);
-  for(const [path,body] of [['staff/administration',{action:'invite',email:'new-seller@example.invalid'}],
+  // An access request needs the code of a new sign-in, which Onesa itself would ask for as well.
+  const recentCode=interval=>db.query('UPDATE staff_onesa_sessions SET created_at=now()-$2::interval WHERE token_hash=$1',[createHash('sha256').update(adminCookie.split('=')[1]).digest(),interval]);
+  await recentCode('5 minutes');
+  for(const [path,body,error='staff_mfa_required'] of [['staff/administration',{action:'invite',email:'new-seller@example.invalid'},'staff_code_required'],
     [`staff/users/${randomUUID()}/decision`,{expectedVersion:1,status:'disabled',reason:'Refused without fresh MFA'}],
     [`staff/users/${randomUUID()}/revoke-sessions`,{expectedVersion:1,reason:'Refused without fresh MFA'}],
     [`staff/users/${randomUUID()}/recover-mfa`,{expectedVersion:1,reason:'Refused without fresh MFA'}]]){
     assert.equal((await expireAccess()).rowCount,1);
     const refused=await request('POST',path,body,adminCookie);
-    assert.equal(refused.statusCode,428,refused.body);assert.equal(refused.json().error,'staff_mfa_required');
+    assert.equal(refused.statusCode,428,refused.body);assert.equal(refused.json().error,error);
     await expireAccess();
     const next=await request('GET','staff/session',undefined,adminCookie);
     assert.equal(next.statusCode,200,`${path} lost the rotated token: ${next.body}`);
@@ -844,7 +847,7 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   assert.equal((await request('POST','session',undefined,longCookie)).json().error,'onesa_sign_in_required');
   delete process.env.PASOFI_ONESA_SESSION_DAYS;
 
-  // Customers can stay signed in for 30 days while staff keep eight hours.
+  // Customers can stay signed in for 30 days. Staff stay signed in for 90 days without use.
   await app.close();
   process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS = '31';
   app = buildApp();
@@ -864,13 +867,13 @@ test('managed PasoFi preserves customer and operator bindings, audience, MFA and
   role = 'agent'; factor = now();
   const staffLogin = await login(true);
   assert.equal(staffLogin.statusCode,200,staffLogin.body);
-  const shortStaffCookie = cookie(staffLogin,'staff_session');
-  assert.ok(await remaining('staff_onesa_sessions', shortStaffCookie) <= 8 * 3600, 'staff keep eight hours');
-  // The customer length does not change staff renewal: a refresh that does not
-  // rotate still renews a staff session.
+  const longStaffCookie = cookie(staffLogin,'staff_session');
+  const staffSeconds = await remaining('staff_onesa_sessions', longStaffCookie);
+  assert.ok(staffSeconds > 89 * 86400 && staffSeconds <= 90 * 86400, 'the customer length does not change the staff one');
+  // A refresh that does not rotate still renews a staff session.
   rotateRefresh = false;
-  await db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second' WHERE id=(SELECT renewal_id FROM staff_onesa_sessions WHERE token_hash=$1)",[hash(shortStaffCookie)]);
-  assert.equal((await request('GET','staff/session',undefined,shortStaffCookie)).json().staffId,operator);
+  await db.query("UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 second' WHERE id=(SELECT renewal_id FROM staff_onesa_sessions WHERE token_hash=$1)",[hash(longStaffCookie)]);
+  assert.equal((await request('GET','staff/session',undefined,longStaffCookie)).json().staffId,operator);
   rotateRefresh = true;
   delete process.env.PASOFI_ONESA_CUSTOMER_SESSION_DAYS;
 });

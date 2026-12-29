@@ -1,4 +1,5 @@
 import { notePurchase } from './purchase-notes';
+import type { DeviceProof } from './staff/staff-passkey';
 import { allowanceApiPath, allowanceContractVersion, decodeAllowanceResponse, isAllowanceRoute, observeAllowanceCapabilities } from './allowance-contract';
 export class ApiError extends Error {
   /** `bundleId` names the bundle a stock request was refused for. */
@@ -28,7 +29,6 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
     const response = await fetch(endpoint, { ...init, credentials: publicHelpChat ? 'omit' : 'same-origin', cache: 'no-store', signal: controller.signal });
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      if (response.status === 428 && body?.error === 'staff_mfa_required') window.dispatchEvent(new Event('pasofi:staff-mfa-required'));
       const retryAfter = response.headers.get('Retry-After');
       const delay = retryAfter ? /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
       throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, typeof body?.bundleId === 'string' ? body.bundleId : undefined);
@@ -40,6 +40,25 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
   }
 }
 
+// A step that needs a recent proof of who is here is answered with 428 before anything is
+// written. The device gives the proof, then the same request goes out once more. Only where
+// that does not work does the staff page ask at its top.
+async function withProof<T>(error: unknown, method: string, send: () => Promise<T>): Promise<T> {
+  if (!(error instanceof ApiError) || error.status !== 428 || !['staff_mfa_required', 'staff_code_required'].includes(error.code)) throw error;
+  let proof: DeviceProof = 'unavailable';
+  if (error.code === 'staff_mfa_required' && 'PublicKeyCredential' in window) {
+    // Without this small file the device may still be able to confirm, so the page offers it again.
+    proof = await import('./staff/staff-passkey').then(device => device.confirmOnDevice(), () => 'failed' as const);
+    if (proof === 'confirmed') try { return await send(); } catch (again) {
+      if (!(again instanceof ApiError) || again.status !== 428) throw again;
+      proof = 'unavailable';
+    }
+  }
+  // A list that needs the code says so in its own place.
+  if (proof !== 'ended' && (method !== 'GET' || error.code !== 'staff_code_required')) window.dispatchEvent(new CustomEvent('pasofi:staff-mfa-required', { detail: proof }));
+  throw error;
+}
+
 let capabilityRead = 0;
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const capabilityRevision = path === '/api/capabilities' ? ++capabilityRead : null;
@@ -48,7 +67,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
   const over = notePurchase(path, method, new Headers(init?.headers).get('Idempotency-Key'));
   let outcome: 'accepted' | 'refused' | 'unknown' = 'unknown';
-  const value = await request<T>(endpoint, init, async response => { outcome = 'accepted'; return response.status === 204 ? undefined as T : await response.json(); })
+  const send = () => request<T>(endpoint, init, async response => { outcome = 'accepted'; return response.status === 204 ? undefined as T : await response.json(); });
+  // The hotspot page has no staff, so this part is left out of its build.
+  const value = await (hotspotPortal ? send() : send().catch(error => withProof(error, method, send)))
     .catch(error => { if (error instanceof ApiError && error.status < 500) outcome = 'refused'; throw error; })
     .finally(() => over(outcome));
   if (capabilityRevision === capabilityRead && !init?.signal?.aborted) observeAllowanceCapabilities(value);

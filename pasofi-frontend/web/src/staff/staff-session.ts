@@ -3,6 +3,8 @@ import { api, ApiError } from '../api';
 import type { Staff } from '../business';
 
 export const staffSessionEnded = 'pasofi:staff-session-ended';
+/** The device has just confirmed who is here, so nothing at the top of the page asks for it any more. */
+export const staffConfirmed = 'pasofi:staff-confirmed';
 
 /** Confirms this workspace still belongs to the same approved staff member before any read or write. */
 export async function verifyStaff(staff: Staff) {
@@ -20,7 +22,7 @@ export async function verifyStaff(staff: Staff) {
 export const isFirstTry = (owner: string, operation: string) => sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`) === null;
 /** The five-minute sign-in check refuses before anything is written, so a first try is certainly not recorded. */
 export const stoppedBySignInCheck = (error: unknown, firstTry: boolean) => firstTry && error instanceof ApiError && error.status === 428;
-export const signInCheckMessage = 'Nothing was sent yet. Verify your staff sign-in, then confirm here again.';
+export const signInCheckMessage = 'Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.';
 
 // Verifying again leaves this page. Keep the open section and any unsaved forms
 // for this tab, so staff come back to the task they were doing.

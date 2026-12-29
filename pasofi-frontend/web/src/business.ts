@@ -36,6 +36,8 @@ export type Staff = {
   staffId: string; email: string; displayName: string; status: 'pending' | 'approved' | 'rejected' | 'disabled';
   role: 'admin' | 'agent' | 'support' | null; siteIds: string[]; version: number;
   mfaEnrolled?: boolean; mfaVerified?: boolean; managedSignIn?: boolean; createdAt?: string;
+  /** Just signed in with password and code, and this sign-in has no device check yet. */
+  offerPasskey?: boolean;
 };
 export const money = (minor: number, currency = 'USD') => new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(minor / 100);
 export const localDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -61,6 +63,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
     staff_mfa_required: 'Verify your staff sign-in again to manage access.',
+    staff_code_required: 'Verify your staff sign-in again to manage access.',
     staff_administration_unavailable: 'Staff invitations and access requests are temporarily unavailable.',
     staff_review_conflict: 'This request changed. Refresh access requests before reviewing it again.',
     credential_contract_conflict: 'Your earlier hotspot sign-in was prepared before this update. Keep the original request and wait for its expiry before preparing another connection; do not start a second request.',

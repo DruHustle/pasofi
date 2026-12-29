@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { createServer as httpsServer, request as httpsRequest } from 'node:https';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -461,7 +462,7 @@ test('cash and digital sale workflows, recovery, staff and network routes are av
     ['GET','/api/onesa/availability'], ['POST','/api/onesa/start'], ['POST','/api/onesa/complete'], ['POST','/api/onesa/verification-email'],
     ['GET', '/api/capabilities'], ['GET', '/api/usage?entitlementIds=a%2Cb'], ['POST', '/api/session'], ['DELETE', '/api/session'],
     ['GET', '/api/staff/onesa/availability'], ['POST', '/api/staff/onesa/start'], ['POST', '/api/staff/onesa/complete'], ['POST', `/api/staff/users/${id}/decision`], ['POST', `/api/staff/users/${id}/recover-mfa`],
-    ['GET', '/api/staff/administration'], ['POST', '/api/staff/administration'],
+    ['GET', '/api/staff/administration'], ['POST', '/api/staff/administration'], ['POST', '/api/staff/passkey'], ['POST', '/api/staff/passkey/options'],
     ['POST', '/api/admin/inventory/allocations'], ['PATCH', `/api/admin/sites/${id}`], ['POST', '/api/staff/sales'], ['GET', `/api/staff/sales/${id}/receipt`],
     ['POST', '/api/agent-checkouts/preview'], ['GET', '/api/staff/agent-checkouts'], ['POST', '/api/staff/agent-checkouts'], ['GET', `/api/staff/agent-checkouts/${id}`],
     ['GET', '/api/customer/invoices'], ['GET', '/api/staff/invoices'], ['GET', `/api/customer/invoices/${id}`], ['GET', `/api/staff/invoices/${id}`],
@@ -502,6 +503,19 @@ test('router management exposes only the explicit fleet contract', () => {
   }
   for (const [path, method] of [['/api/admin/routers', 'POST'], [`/api/admin/routers/${id}`, 'PATCH'], [`/api/admin/routers/${id}/changes/${id}/apply`, 'GET'], [`/api/admin/routers/${id}/changes/${id}`, 'DELETE']]) {
     assert.throws(() => publicRoute(path, method), error => error.status === 405);
+  }
+});
+
+test('the staff device check passes as POST only, in each of the three route lists', () => {
+  for (const path of ['/api/staff/passkey', '/api/staff/passkey/options']) for (const method of ['GET', 'PUT', 'DELETE']) assert.throws(() => publicRoute(path, method), error => error.status === 405);
+  const others = ['/api/staff/passkeys', '/api/staff/passkey/', `/api/staff/passkey/${id}`, '/api/staff/passkey/options/all'];
+  for (const path of others) assert.throws(() => publicRoute(path, 'POST'), error => error.status === 404);
+  const identity = [/location ~ (\^\/api\/\(staff\/\S+passkey\S+) \{/.exec(readFileSync(new URL('../nginx.conf', import.meta.url), 'utf8'))?.[1],
+    /'(\^\/api\/staff\/[^']+passkey[^']+)'/.exec(readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8'))?.[1]];
+  for (const pattern of identity) {
+    assert.ok(pattern); const route = new RegExp(pattern.replaceAll('\\\\', '\\'));
+    for (const path of ['/api/staff/passkey', '/api/staff/passkey/options', '/api/staff/session']) assert.match(path, route);
+    for (const path of others) assert.doesNotMatch(path, route);
   }
 });
 

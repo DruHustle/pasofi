@@ -107,7 +107,7 @@ for (const back of [false, true]) test(`${back ? 'taking back' : 'giving'} stopp
   let verified = false; const stock = ledger(); await openAdmin(page, stock.handle(route => !verified && answer(route, { error: 'staff_mfa_required' }, 428)));
   await openAdminPage(page, 'Agent stock'); if (back) await takeBack(page); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await reason(page).fill('Counted with the agent');
   const send = back ? take(page) : give(page); await send.click();
-  await expect(result(page)).toHaveText('Nothing was sent yet. Verify your staff sign-in, then confirm here again.'); await expect(again(page)).toHaveCount(0); expect(await savedOperations(page)).toEqual([]);
+  await expect(result(page)).toHaveText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.'); await expect(again(page)).toHaveCount(0); expect(await savedOperations(page)).toEqual([]);
   await verifyAndReturn(page); verified = true;
   await expect(page.locator('.admin-page-head h3')).toHaveText('Agent stock'); await expect(page.getByRole('radio', { name: back ? 'Take back' : 'Give stock' })).toBeChecked();
   await expect(agent(page)).toHaveValue(tendai.staffId); await expect(number(page, week)).toHaveValue('10'); await expect(reason(page)).toHaveValue('Counted with the agent');

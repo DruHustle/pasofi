@@ -140,7 +140,6 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
       if (stopped) finishMutation(owner, 'cash-shift');
       if (!live.current) { if (rejected) finishMutation(owner, 'cash-shift'); return; }
       clearOnAccessLoss(error);
-      if (error instanceof ApiError && error.status === 428) setConfirmed(false);
       if (rejected) { finishMutation(owner, 'cash-shift'); reset(); await refresh().catch(() => undefined); }
       // From here on only the same request may be sent again.
       else if (sent && !stopped) setDraft(request);

@@ -453,6 +453,9 @@ paths:
                 code: {type: string, minLength: 1, maxLength: 2048}
                 state: {type: string, minLength: 43, maxLength: 43}
                 iss: {type: string, maxLength: 1024}
+      description: >-
+        Also ends the staff sign-in this browser held before. With renewal on the cookie lasts
+        400 days and the server ends the sign-in 90 days after its last use.
       responses:
         '200': {description: Verified platform administrator and secure staff session cookie}
         '401': {description: Callback or live administrator grant rejected}
@@ -514,6 +517,7 @@ paths:
   /v1/staff/session:
     get:
       summary: Resolve the current MFA-completed staff session
+      description: Sends the HttpOnly staff cookie again when this request renewed the sign-in.
       responses:
         '200':
           description: Public staff fields with mfaVerified true; pending status confers no privileges
@@ -523,9 +527,11 @@ paths:
                 $ref: '#/components/schemas/staffSession'
         '401':
           description: Session absent, expired, revoked or version obsolete
+        '503':
+          description: Identity service or Onesa unavailable, or Onesa refuses for the moment; the sign-in is kept
     delete:
       summary: Revoke the current staff session and challenge
-      description: Requires configured Origin; clears cookies only after the database update commits. Other staff sessions and customer sessions remain valid.
+      description: Requires configured Origin; clears cookies only after the database update commits. Also deletes the stored provider credential and device key. Other staff sessions and customer sessions remain valid.
       parameters:
         - $ref: '#/components/parameters/OnesaBrowserLogout'
       responses:
@@ -537,6 +543,83 @@ paths:
           description: Origin rejected
         '503':
           description: Revocation unconfirmed; cookies not cleared
+  /v1/staff/passkey/options:
+    post:
+      summary: Start the set-up of the device check, or ask the device for a proof
+      description: >-
+        Approved staff with a renewed Onesa sign-in, from the configured callback origin only. The
+        answer is the optionsJSON object for the browser. It works once, for two minutes, for one
+        purpose and for this sign-in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                setUp: {const: true, description: Set up this device instead of asking for a proof}
+      responses:
+        '200': {description: 'WebAuthn options, no-store'}
+        '401': {description: Signed out}
+        '403': {description: Origin rejected or staff member not approved}
+        '404': {description: Not available for this sign-in or in this environment}
+        '409': {description: passkey_not_set_up for a proof without a key; passkey_already_set_up for a set-up with one}
+        '428': {description: staff_code_required; the set-up needs password and code within the last five minutes}
+        '429': {description: More than 12 requests in a minute}
+        '503': {description: Identity service or Onesa unavailable}
+  /v1/staff/passkey:
+    post:
+      summary: Check the answer of the device, or turn the device check off
+      description: >-
+        For a set-up it stores the public key with this sign-in. For a proof it counts like password
+        and code for five minutes. With remove it forgets the key and the last proof, so that the next
+        protected step needs password and code. None of them lengthens the sign-in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [response]
+                  properties:
+                    setUp: {const: true}
+                    response: {type: object, description: RegistrationResponseJSON or AuthenticationResponseJSON of the browser}
+                - type: object
+                  additionalProperties: false
+                  required: [remove]
+                  properties:
+                    remove: {const: true}
+      responses:
+        '204': {description: Accepted}
+        '400': {description: 'passkey_not_accepted: wrong, late or already used; start again with new options'}
+        '401': {description: Signed out}
+        '403': {description: Origin rejected or staff member not approved}
+        '404': {description: Not available for this sign-in or in this environment}
+        '429': {description: More than 12 requests in a minute}
+        '503': {description: Identity service or Onesa unavailable}
+  /v1/staff/administration:
+    get:
+      summary: Read the open access requests from Onesa
+      description: Requires an approved administrator.
+      responses:
+        '200': {description: 'The requests array from Onesa, no-store'}
+        '403': {description: Administrator required}
+        '428': {description: staff_code_required; Onesa asks for a recent code}
+        '503': {description: Onesa or identity service unavailable}
+    post:
+      summary: Invite a person or decide an access request at Onesa
+      description: >-
+        Requires configured Origin and an approved administrator who signed in with password and code
+        within the last five minutes. The device check does not count, because Onesa decides.
+      responses:
+        '200': {description: The answer from Onesa}
+        '403': {description: Origin rejected or administrator required}
+        '409': {description: staff_invitation_unavailable or staff_review_conflict}
+        '428': {description: staff_code_required}
+        '503': {description: Onesa or identity service unavailable}
   /v1/staff/users:
     get:
       summary: List staff applicants and roles for an approved MFA-authenticated administrator
@@ -774,6 +857,7 @@ components:
         mfaEnrolled: {type: boolean}
         createdAt: {type: string, format: date-time}
         mfaVerified: {const: true}
+        offerPasskey: {const: true, description: This device may be set up now. Only from GET /v1/staff/session.}
   securitySchemes:
     serviceToken:
       type: http

@@ -237,17 +237,17 @@ try {
     // All HTTP handlers, including the callback, use the service's runtime role.
     const fixtureUrl = new URL(identity.migrationUrl);
     fixtureUrl.searchParams.set('options', '-c role=' + identity.owner);
-    const federation = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/onesa-staff.integration.test.mjs'], {
+    const federation = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=tap', 'test/onesa-staff.integration.test.mjs', 'test/staff-stay.integration.test.mjs'], {
       cwd: join(backend, 'services/identity-service'),
       env: { ...process.env, PAMOFI_TEST_DATABASE_URL: identity.runtimeUrl.toString(), PAMOFI_TEST_STAFF_FIXTURE_URL: fixtureUrl.toString() },
       encoding: 'utf8', timeout: 60000,
     });
-    if (federation.error || federation.status !== 0) throw Error('Runtime Portal staff qualification failed: ' + (federation.error?.code || federation.stdout.slice(-2200)));
+    if (federation.error || federation.status !== 0) throw Error('Runtime staff qualification failed: ' + (federation.error?.code || federation.stdout.slice(-2200)));
     assert.match(federation.stdout, /# skipped 0\b/);
     assert.match(federation.stdout, /# pass [1-9]\d*\b/);
     checks++;
     active();
-    console.log(`Production role qualification passed ${checks} checks across five independently migrated databases, including guest retry and Portal staff MFA, site scope and revocation using a synthetic issuer.`);
+    console.log(`Production role qualification passed ${checks} checks across five independently migrated databases, including guest retry, Portal staff MFA, site scope and revocation, and managed staff renewal and device check using a synthetic issuer.`);
   } finally {
     cleaning = true;
     await stopChild();

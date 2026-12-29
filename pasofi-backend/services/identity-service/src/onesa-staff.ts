@@ -9,8 +9,8 @@ export type Configuration = {
   issuer: string; clientId: string; clientSecret: string; callback: URL;
   managed?: {
     audience: string; recordIssuer: string; keys: JSONWebKeySet; renewal?: boolean; sessionDays?: number;
-    // Customers only: a longer absolute session than staff (whole days, at
-    // most 30). Staff keep sessionDays, or eight hours without it.
+    // Both lengths concern customers only (whole days, at most 30). Staff stay
+    // signed in while they use PasoFi, see staffIdle.
     customerSessionDays?: number;
     // PasoFi's own customer login: a public application whose only connection
     // is the PasoFi customer store (see onesa-identity docs/product-sign-in.md).
@@ -18,6 +18,8 @@ export type Configuration = {
   };
 };
 export type Admin = { subject: string; email: string; name: string; expires: number; authenticated: number; siteOperator?: true; providerSubject?: string; authorizedClient?: string; localRole?: string; realm?: 'pasofi-customer'; emailUnconfirmed?: true; passwordTime?: number; staffRole?: true };
+// `renewed`: this request exchanged the token. `passkeyId`: the device key of a staff sign-in, if one is set up.
+type RenewalSession = { identity: Admin; access: string; renewed: boolean; passkeyId: string | null };
 // Mirrors the Onesa post-login Action: a PasoFi customer ID derived from the
 // provider's immutable user ID (RFC 9562 version 8 layout).
 export function pasofiCustomerId(providerSubject: string) {
@@ -31,6 +33,25 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export class OnesaError extends Error {
   constructor(readonly status: number, readonly code: string) { super(code); }
+}
+// Staff stay signed in: every renewal moves the end this far ahead, in seconds.
+const staffIdle = 90 * 86400;
+// The longest a browser keeps a cookie, so that the server alone ends a staff sign-in.
+export const staffCookieAge = 400 * 86400;
+/**
+ * Ends a staff sign-in together with the provider credential behind it. Tells whether it was a managed one.
+ * A renewal under way holds the credential while it waits for the provider, and signing out never waits for
+ * that: the credential then opens nothing without its session, and a later sign-in clears it (startRenewal).
+ */
+export async function endStaffSession(db: Store, hash: Buffer): Promise<boolean> {
+  const ended = await db.query(`WITH ended AS (
+      DELETE FROM staff_onesa_sessions WHERE token_hash=$1 RETURNING renewal_id,left(access_ciphertext,8)='managed.' AS managed
+    ), idle AS (
+      SELECT id FROM onesa_session_renewals WHERE id IN (SELECT renewal_id FROM ended) AND staff_mfa_at IS NOT NULL FOR UPDATE SKIP LOCKED
+    ), credential AS (
+      DELETE FROM onesa_session_renewals WHERE id IN (SELECT id FROM idle)
+    ) SELECT managed FROM ended`, [hash]);
+  return ended.rows[0]?.managed === true;
 }
 // Retire the credential after any enclosing authorization transaction releases its locks.
 export class RejectedStaffSession extends OnesaError {
@@ -193,11 +214,11 @@ export class OnesaStaff {
     return decryptMfa(isManaged ? envelope.slice(8) : envelope, this.key, context);
   }
 
-  // The absolute session length in days, if one is configured for this kind
-  // of session. Without one a renewed session ends after eight hours.
+  // The absolute length of a customer session in days, if one is configured.
+  // Without one a renewed customer session ends after eight hours.
   protected sessionDays(staff: boolean) {
     const managed = this.config.managed;
-    return staff ? managed?.sessionDays : managed?.customerSessionDays ?? managed?.sessionDays;
+    return staff ? undefined : managed?.customerSessionDays ?? managed?.sessionDays;
   }
 
   protected async startRenewal(db: Store, access: string, refresh: unknown, identity: Admin) {
@@ -209,9 +230,13 @@ export class OnesaStaff {
       if (days) throw new OnesaError(503, 'onesa_unavailable');
       return null;
     }
-    const lifetime = days ? days * 86400 : 8 * 3600;
+    const lifetime = this.staffFlow ? staffIdle : days ? days * 86400 : 8 * 3600;
     const id = randomUUID(), expires = Math.floor(Date.now() / 1000) + lifetime;
-    await db.query("DELETE FROM onesa_session_renewals WHERE expires_at<now()-interval '10 minutes'");
+    // A staff credential without a session is not left to run for months. A day
+    // spares one that another sign-in has stored but not yet attached.
+    await db.query(`DELETE FROM onesa_session_renewals r WHERE expires_at<now()-interval '10 minutes'
+      OR staff_mfa_at IS NOT NULL AND access_expires_at<now()-interval '1 day'
+        AND NOT EXISTS (SELECT 1 FROM staff_onesa_sessions s WHERE s.renewal_id=r.id AND s.expires_at>now())`);
     await db.query(`INSERT INTO onesa_session_renewals
         (id,subject,provider_subject,client_id,access_ciphertext,refresh_ciphertext,access_expires_at,expires_at,staff_mfa_at)
       VALUES($1,$2,$3,$4,$5,$6,to_timestamp($7),to_timestamp($8),to_timestamp($9))`,
@@ -223,29 +248,29 @@ export class OnesaStaff {
   /** Whether this sign-in may not go on because the password was reset after it. Only for customers. */
   protected async endedByPasswordReset(_store: Store, _id: string, _identity: Admin) { return false; }
 
-  protected async renewalIdentity(db: Store, id: string, staff: boolean, inTransaction = false): Promise<Admin> {
-    return (await this.renewalSession(db, id, staff, inTransaction)).identity;
-  }
-
   // Keep the validated current credential server-side for an optional profile
   // request. Callers that only authorize a request still receive identity only.
-  protected async renewalSession(db: Store, id: string, staff: boolean, inTransaction = false): Promise<{ identity: Admin; access: string }> {
+  protected async renewalSession(db: Store, id: string, staff: boolean, inTransaction = false): Promise<RenewalSession> {
+    // Requests renew before they open a transaction, because a transaction that
+    // is refused loses the rotated token. Inside one, the token is used almost to its end.
+    const current = (row: { access_expires_at: Date }) => row.access_expires_at.getTime() > Date.now() + (inTransaction ? 1000 : 20000);
     const load = async (store: Store, lock: boolean) => (await store.query(`SELECT * FROM onesa_session_renewals
       WHERE id=$1 AND expires_at>now() AND (staff_mfa_at IS NOT NULL)=$2 ${lock ? 'FOR UPDATE' : ''}`, [id, staff])).rows[0];
-    const check = async (row: { subject: string; provider_subject: string; client_id: string; staff_mfa_at?: Date }, access: string) => {
+    const check = async (row: { subject: string; provider_subject: string; client_id: string; staff_mfa_at?: Date; passkey_id: string | null }, access: string, renewed = false): Promise<RenewalSession> => {
       const identity = await this.inspect(access, true);
       if(identity.subject!==row.subject || identity.providerSubject!==row.provider_subject || identity.authorizedClient!==row.client_id)throw denied();
-      return { identity: staff && row.staff_mfa_at ? {...identity, authenticated: Math.floor(row.staff_mfa_at.getTime()/1000)} : identity, access };
+      return { identity: staff && row.staff_mfa_at ? {...identity, authenticated: Math.floor(row.staff_mfa_at.getTime()/1000)} : identity, access, renewed, passkeyId: row.passkey_id };
     };
     const existing = await load(db,false);
     if (!existing) throw denied();
-    if (existing.access_expires_at.getTime() > Date.now() + 20000) {
+    if (current(existing)) {
       return check(existing,this.readAccess(existing.access_ciphertext,'onesa-access:' + id));
     }
-    const renew = async (store: Store) => {
+    // A returned refusal is thrown only after the change made for it is committed.
+    const renew = async (store: Store): Promise<RenewalSession | OnesaError> => {
       const row = await load(store,true);
       if (!row) throw denied();
-      if (row.access_expires_at.getTime() > Date.now() + 20000)
+      if (current(row))
         return check(row,this.readAccess(row.access_ciphertext,'onesa-access:' + id));
       const confidential = await this.protocolClient();
       let provider = confidential;
@@ -259,11 +284,18 @@ export class OnesaStaff {
       let tokens;
       try { tokens = await oidc.refreshTokenGrant(provider,saved); }
       catch(error) {
+        // Onesa refuses a blocked person and everybody during its own restart with
+        // the same words. Staff get no access while it refuses, and are signed out
+        // only when it still does after half an hour.
+        if(staff && error instanceof oidc.ResponseBodyError && error.error==='access_denied') {
+          await store.query("UPDATE onesa_session_renewals SET expires_at=LEAST(expires_at,now()+interval '30 minutes') WHERE id=$1",[id]);
+          return new OnesaError(503,'onesa_unavailable');
+        }
         if(error instanceof oidc.ResponseBodyError && ['invalid_grant','access_denied'].includes(error.error)) {
           // Remove the rejected provider credential, allowing any sibling
           // handoff session to fail closed from the same revocation.
           await store.query("UPDATE onesa_session_renewals SET expires_at=now(),refresh_ciphertext='' WHERE id=$1",[id]);
-          return null;
+          return denied();
         }
         throw new OnesaError(503,'onesa_unavailable');
       }
@@ -271,34 +303,35 @@ export class OnesaStaff {
           tokens.refresh_token!==undefined&&(!tokens.refresh_token||tokens.refresh_token.length>16384))throw denied();
       if (this.sessionDays(staff) && (!tokens.refresh_token || tokens.refresh_token === saved)) {
         await store.query("UPDATE onesa_session_renewals SET expires_at=now(),refresh_ciphertext='' WHERE id=$1",[id]);
-        return null;
+        return denied();
       }
-      const checked = await check(row,tokens.access_token);
+      const checked = await check(row,tokens.access_token,true);
       if (await this.endedByPasswordReset(store,id,checked.identity)) {
         await store.query("UPDATE onesa_session_renewals SET expires_at=now(),access_ciphertext='',refresh_ciphertext='' WHERE id=$1",[id]);
-        return null;
+        return denied();
       }
-      await store.query(`UPDATE onesa_session_renewals SET access_ciphertext=$2,refresh_ciphertext=$3,access_expires_at=to_timestamp($4) WHERE id=$1`,
+      await store.query(`UPDATE onesa_session_renewals SET access_ciphertext=$2,refresh_ciphertext=$3,access_expires_at=to_timestamp($4),
+        expires_at=CASE WHEN staff_mfa_at IS NULL THEN expires_at ELSE now()+$5*interval '1 second' END WHERE id=$1`,
         [id,this.protectAccess(tokens.access_token,'onesa-access:' + id),
-          this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.identity.expires]);
+          this.protectAccess(tokens.refresh_token ?? saved,'onesa-refresh:' + id),checked.identity.expires,staffIdle]);
       return checked;
     };
     if (inTransaction) {
       const result = await renew(db);
-      if (!result) throw denied();
+      if (result instanceof OnesaError) throw result;
       return result;
     }
     const client = await (db as pg.Pool).connect();
-    let identity: { identity: Admin; access: string } | null;
+    let result: RenewalSession | OnesaError;
     try {
       await client.query('BEGIN');
       await client.query("SET LOCAL lock_timeout='5s'");
-      identity = await renew(client);
+      result = await renew(client);
       await client.query('COMMIT');
     } catch(error) { await client.query('ROLLBACK'); throw error; }
     finally { client.release(); }
-    if (!identity) throw denied();
-    return identity;
+    if (result instanceof OnesaError) throw result;
+    return result;
   }
 
   constructor(readonly config: Configuration, protected readonly key: Buffer) {
@@ -355,7 +388,8 @@ export class OnesaStaff {
         authenticated: payload.iat, expires: Math.min(payload.exp,payload.iat + 300) };
       const mfa = payload[ns + 'mfa_time'];
       const freshMfa = typeof mfa === 'number' && Number.isSafeInteger(mfa) && mfa <= now && mfa + 300 > now;
-      const realm = payload[ns + 'realm'];
+      const realm = payload[ns + 'realm'], changed = payload[ns + 'password_time'];
+      const passwordTime = typeof changed === 'number' ? { passwordTime: changed } : {};
       if (realm !== undefined) {
         // A PasoFi-only customer login is never staff, carries exactly the
         // customer role and the ID derived from its own provider user.
@@ -363,10 +397,9 @@ export class OnesaStaff {
             roles.length !== 1 || roles[0] !== 'customer' || identity.subject !== pasofiCustomerId(payload.sub)) throw denied();
         // A new customer may confirm the email later. Until the provider stops
         // saying so, nothing here may take the address for the customer's own.
-        const confirmed = payload[ns + 'email_confirmed'], changed = payload[ns + 'password_time'];
+        const confirmed = payload[ns + 'email_confirmed'];
         return { ...identity, realm: 'pasofi-customer' as const,
-          ...(confirmed === undefined || confirmed === true ? {} : { emailUnconfirmed: true as const }),
-          ...(typeof changed === 'number' ? { passwordTime: changed } : {}) };
+          ...(confirmed === undefined || confirmed === true ? {} : { emailUnconfirmed: true as const }), ...passwordTime };
       }
       if (!this.staffFlow) {
         // Customer access requires its own product grant. Legacy global roles
@@ -382,7 +415,7 @@ export class OnesaStaff {
       const localRoles = roles.filter(role => role === 'admin' || role === 'administrator' || role === 'agent' || role === 'support');
       if (localRoles.length !== 1 || (!freshMfa && !renewal)) throw denied();
       return { ...identity, localRole: (localRoles[0] === 'administrator' ? 'admin' : localRoles[0]) as 'admin' | 'agent' | 'support', siteOperator: true as const,
-        authenticated: freshMfa ? mfa as number : 0, expires: identity.expires };
+        authenticated: freshMfa ? mfa as number : 0, expires: identity.expires, ...passwordTime };
     }
     const { clientId, clientSecret, issuer } = this.config;
     const encode = (value: string) => new URLSearchParams({ c: value }).toString().slice(2);
@@ -396,7 +429,7 @@ export class OnesaStaff {
     return this.assertion(await response.json());
   }
 
-  async finish(db: Store, browser: unknown, params: { state: string; code: string; iss?: string }) {
+  async finish(db: Store, browser: unknown, params: { state: string; code: string; iss?: string }, previous?: unknown) {
     if (!isOpaque(params.state)) throw denied();
     if (!isOpaque(browser)) throw new OnesaError(401, 'staff_sign_in_expired');
     const result = await db.query('DELETE FROM staff_onesa_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>now() RETURNING verifier,nonce',
@@ -436,8 +469,12 @@ export class OnesaStaff {
     const renewal = await this.startRenewal(db,tokens.access_token,tokens.refresh_token,staff);
     // Keep recently expired managed session records available for explicit SSO
     // logout. Principal lookup still checks the database expiry independently.
-    await db.query("DELETE FROM staff_onesa_sessions WHERE expires_at<=now() AND (left(access_ciphertext,8)<>'managed.' OR expires_at<now()-interval '30 days')");
-    const values = [hash, this.recordIssuer, staff.subject, envelope, renewal?.expires ?? staff.expires, renewal?.id ?? null];
+    await db.query(`DELETE FROM staff_onesa_sessions WHERE expires_at<=now() AND (left(access_ciphertext,8)<>'managed.' OR expires_at<now()-interval '30 days')
+      OR renewal_id IS NULL AND created_at<now()-interval '30 days'`);
+    // The renewal holds the real end and moves it. The service may not change
+    // this row later, so its own end lies far behind any renewal.
+    const ends = renewal ? Math.floor(Date.now() / 1000) + 10 * 365 * 86400 : staff.expires;
+    const values = [hash, this.recordIssuer, staff.subject, envelope, ends, renewal?.id ?? null];
     if (staff.siteOperator) {
       const inserted = await db.query(`INSERT INTO staff_onesa_sessions(token_hash,issuer,subject,access_ciphertext,expires_at,renewal_id,binding_id,staff_version)
         SELECT $1,$2,$3,$4,to_timestamp($5),$6,b.id,u.version FROM staff_onesa_bindings b JOIN staff_users u ON u.id=b.staff_id
@@ -454,7 +491,17 @@ export class OnesaStaff {
     } else {
       await db.query('INSERT INTO staff_onesa_sessions(token_hash,issuer,subject,access_ciphertext,expires_at,renewal_id) VALUES($1,$2,$3,$4,to_timestamp($5),$6)', values);
     }
-    return { session, maxAge: this.config.managed ? 30 * 86400 : Math.max(1, staff.expires - Math.floor(Date.now() / 1000)) };
+    // This browser now holds the new sign-in; nobody could end the earlier one. The same person
+    // has just given password and code here, so a device check they turned on stays on.
+    if (isOpaque(previous)) {
+      await db.query(`UPDATE onesa_session_renewals r SET passkey_id=e.passkey_id,passkey_key=e.passkey_key
+        FROM staff_onesa_sessions n, staff_onesa_sessions p JOIN onesa_session_renewals e ON e.id=p.renewal_id
+        WHERE n.token_hash=$1 AND r.id=n.renewal_id AND p.token_hash=$2 AND p.issuer=n.issuer AND p.subject=n.subject
+          AND p.binding_id=n.binding_id AND p.staff_version=n.staff_version AND p.expires_at>now() AND e.expires_at>now()
+          AND e.staff_mfa_at IS NOT NULL AND e.passkey_id IS NOT NULL`, [hash, opaqueHash(previous)]);
+      await endStaffSession(db, opaqueHash(previous));
+    }
+    return { session, maxAge: this.config.managed ? staffCookieAge : Math.max(1, staff.expires - Math.floor(Date.now() / 1000)) };
   }
 
   async administerStaff(db: Store, session: unknown, body?: unknown) {
@@ -463,16 +510,22 @@ export class OnesaStaff {
       throw new OnesaError(503, 'staff_administration_unavailable');
     if (!isOpaque(session)) throw denied();
     const hash = opaqueHash(session);
-    const result = await db.query('SELECT access_ciphertext FROM staff_onesa_sessions WHERE token_hash=$1 AND issuer=$2 AND expires_at>now()',
+    const result = await db.query('SELECT access_ciphertext,created_at,renewal_id FROM staff_onesa_sessions WHERE token_hash=$1 AND issuer=$2 AND expires_at>now()',
       [hash, this.recordIssuer]);
     if (!result.rowCount) throw denied();
-    const token = this.readAccess(result.rows[0].access_ciphertext, 'onesa-session:' + hash.toString('hex'));
+    const row = result.rows[0];
+    // Onesa decides about people itself and accepts only its own recent code,
+    // which is as old as this sign-in. The device check does not count there.
+    const codeRequired = () => new OnesaError(428, 'staff_code_required');
+    if (body !== undefined && Date.now() - row.created_at.getTime() >= 300000) throw codeRequired();
+    const token = row.renewal_id ? (await this.renewalSession(db, row.renewal_id, true, body !== undefined)).access
+      : this.readAccess(row.access_ciphertext, 'onesa-session:' + hash.toString('hex'));
     const response = await fetch('https://account.onesa.eu/internal/pasofi/staff-administration', {
       method: body === undefined ? 'GET' : 'POST', redirect: 'error', signal: AbortSignal.timeout(4000),
       headers: { Authorization: 'Bearer ' + token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (response.status === 401 || response.status === 428) throw new OnesaError(428, 'staff_mfa_required');
+    if (response.status === 401 || response.status === 428) throw codeRequired();
     if (response.status === 403) throw new OnesaError(403, 'admin_required');
     if (response.status === 409) {
       const invitation = (body as { action?: unknown } | null)?.action === 'invite';
@@ -489,15 +542,17 @@ export class OnesaStaff {
       [hash, this.recordIssuer]);
     if (!result.rowCount) throw denied();
     const row = result.rows[0];
-    let assertion: Admin;
+    let assertion: Admin, renewal: RenewalSession | undefined;
     try {
-      assertion = row.renewal_id ? await this.renewalIdentity(db,row.renewal_id,true,lock)
-        : await this.inspect(this.readAccess(row.access_ciphertext, 'onesa-session:' + hash.toString('hex')));
+      if (row.renewal_id) renewal = await this.renewalSession(db,row.renewal_id,true,lock);
+      assertion = renewal?.identity ?? await this.inspect(this.readAccess(row.access_ciphertext, 'onesa-session:' + hash.toString('hex')));
     } catch (error) {
       if (error instanceof OnesaError && error.status === 401) throw new RejectedStaffSession(hash);
       throw error;
     }
-    if (row.subject !== assertion.subject) throw new RejectedStaffSession(hash);
+    // A password change at Onesa ends the sign-ins from before it.
+    if (row.subject !== assertion.subject ||
+        assertion.passwordTime !== undefined && row.created_at.getTime() < assertion.passwordTime * 1000) throw new RejectedStaffSession(hash);
     const pendingAdmin=!row.binding_id && this.config.managed && assertion.siteOperator && assertion.localRole==='admin';
     if(pendingAdmin){
       const current=await db.query(`SELECT 1 FROM staff_onesa_sessions s WHERE token_hash=$1 AND expires_at>now()
@@ -515,7 +570,8 @@ export class OnesaStaff {
         WHERE s.token_hash=$1 AND s.expires_at>now() AND u.status='approved' AND (($2::text IS NULL AND u.role IN ('agent','support')) OR u.role=$2)
         ${lock ? 'FOR UPDATE OF u,s' : ''}`, [hash, assertion.localRole ?? null]);
       if (!operator.rowCount) throw new RejectedStaffSession(hash);
-      return { ...operator.rows[0], mfa_enrolled_at: new Date(assertion.authenticated * 1000), mfa_verified_at: new Date(assertion.authenticated * 1000) };
+      return { ...operator.rows[0], mfa_enrolled_at: new Date(assertion.authenticated * 1000), mfa_verified_at: new Date(assertion.authenticated * 1000),
+        renewed: renewal?.renewed, passkey_id: renewal?.passkeyId };
     }
     // Fence sign-out while the live Portal check was in flight.
     const current = await db.query('SELECT 1 FROM staff_onesa_sessions WHERE token_hash=$1 AND expires_at>now()' + (lock ? ' FOR UPDATE' : ''), [hash]);
