@@ -1536,6 +1536,36 @@ test('pre-printed voucher cards stay worthless until an agent scans one and reco
 async function stockOf(f,agentId=f.agent) {
  return Object.fromEntries((await f.pool.query('SELECT bundle_id,quantity FROM agent_stock WHERE agent_id=$1 ORDER BY bundle_id',[agentId])).rows.map(row=>[row.bundle_id,row.quantity]));
 }
+test('every card batch stays reachable behind a cursor, and a page without one still gets the newest hundred',{skip:!url},async()=>{
+ const f=await setup({shifts:false});
+ try{
+  const path='/v1/admin/voucher-cards/batches',older=Array.from({length:102},()=>randomUUID()),letters='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  // They share one time, so only the id tells which comes first.
+  await f.pool.query(`INSERT INTO voucher_card_batches(id,actor_id,request_key,request_hash,bundle_id,quantity,label,reason,created_at)
+    SELECT id,$3,gen_random_uuid(),sha256(label::bytea),'mini',1,label,'Cards for the paging check',now()-interval '1 day'
+    FROM unnest($1::uuid[],$2::text[]) AS u(id,label)`,[older,older.map((_,n)=>`QA${letters[n>>5]}${letters[n&31]}`),f.admin]);
+  const newest=(await f.call('POST',path,{bundleId:'mini',quantity:1,reason:'The newest batch of this check'})).json().batch;
+  const first=(await f.call('GET',path)).json();assert.equal(first.batches.length,100);assert.ok(first.batches.some(batch=>batch.id===newest.id));assert.equal(first.nextCursor,first.batches.at(-1).id);
+  const rest=(await f.call('GET',`${path}?before=${first.nextCursor}`)).json();
+  const mine=[...first.batches,...rest.batches].map(batch=>batch.id).filter(id=>older.includes(id));
+  assert.deepEqual(mine,[...older].sort().reverse());assert.equal(rest.nextCursor,null);
+  assert.equal((await f.call('GET',`${path}?before=nope`)).statusCode,400);assert.equal((await f.call('GET',`${path}?before=${first.nextCursor}`,undefined,'agent')).statusCode,403);
+ }finally{await f.cleanup();}
+});
+
+test('a new site needs a name no other site has, while the repeat of a lost answer still succeeds',{skip:!url},async()=>{
+ const f=await setup({shifts:false}),name=`Mbare ${f.site.slice(0,8)} Hall`,first=randomUUID();
+ try{
+  const add=(id,value)=>f.call('POST','/v1/admin/sites',{id,name:value});
+  assert.equal((await add(first,name)).statusCode,201);assert.equal((await add(first,name)).statusCode,200);
+  for(const same of [name,` ${name.toUpperCase().replace(/ /g,'  ')} `]){
+   const second=randomUUID(),result=await add(second,same);assert.equal(result.statusCode,409);assert.equal(result.json().error,'site_name_taken');
+   assert.equal((await f.pool.query('SELECT 1 FROM sales_locations WHERE id=$1',[second])).rowCount,0);
+  }
+  assert.equal((await add(first,`${name} two`)).json().error,'idempotency_conflict');
+ }finally{await f.pool.query('DELETE FROM sales_locations WHERE id=$1',[first]);await f.cleanup();}
+});
+
 test('several bundles are given to an agent in one request that commits once or not at all',{skip:!url},async()=>{
  const f=await setup(),path='/v1/admin/inventory/allocations';
  try{

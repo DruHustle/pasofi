@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { localDate, type Site, type Staff } from '../business';
+import { type Site, type Staff, staffDate } from '../business';
 import PrintHistory from './PrintHistory';
 import {
   type Printer, type PrinterPreferences, type PrinterTransport, type PrintJob, type VerifyPrinterAccess,
   addPrinter, canPrintWithPasoFi, editPrinter, enrollPrinter, listPrinters, nativeReceiptLink, openSystemPrint, printJobFeedback, printMessage, queuePrint, removePrinter,
 } from './receipt-printing';
+import { useSignInText } from './staff-session';
 
 // Until somebody chooses, a printer becomes the default only when it is the site's first one.
 type SettingsDraft = Omit<PrinterPreferences, 'isDefault'> & { isDefault: boolean | null; transport: PrinterTransport; address: string };
@@ -20,19 +21,19 @@ function printerStatus(printer: Printer) {
   if (!printer.enabled) return 'Disconnected';
   if (printer.transport === 'system') return 'Uses this device’s print dialog';
   if (printer.deviceStatus && printer.deviceStatusAt) {
-    return `Last reported ${deviceLabels[printer.deviceStatus] ?? 'device status'} · ${localDate(printer.deviceStatusAt)}`;
+    return `Last reported ${deviceLabels[printer.deviceStatus] ?? 'device status'} · ${staffDate(printer.deviceStatusAt)}`;
   }
-  if (printer.lastSeenAt) return `Worker last seen ${localDate(printer.lastSeenAt)} · awaiting printer status`;
+  if (printer.lastSeenAt) return `Worker last seen ${staffDate(printer.lastSeenAt)} · awaiting printer status`;
   return 'Awaiting the site print worker';
 }
 
-function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeEnabled }: {
-  staff: Staff; siteId: string; verify: VerifyPrinterAccess; refreshVersion: number; onChanged?: () => void; nativeEnabled: boolean;
+function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, nativeEnabled }: {
+  staff: Staff; users?: Staff[]; siteId: string; verify: VerifyPrinterAccess; refreshVersion: number; onChanged?: () => void; nativeEnabled: boolean;
 }) {
   const [printers, setPrinters] = useState<Printer[]>([]);
   const [draft, setDraft] = useState<SettingsDraft>(initialSettings);
   const [editing, setEditing] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState(''), shownFeedback = useSignInText(feedback);
   const [appLink, setAppLink] = useState('');
   const [loading, setLoading] = useState(true), [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -150,7 +151,7 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
       <div className="workspace-section-head"><h4>Configured printers</h4>
         <button type="button" className="secondary" disabled={busy || loading} onClick={() => setRevision(value => value + 1)}>Refresh printers</button>
       </div>
-      {feedback && <p className="feedback" role="status">{feedback}</p>}
+      {feedback && <p className="feedback" role="status">{shownFeedback}</p>}
       {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
       {!loading && listed && !printers.length && <p>No printers set up for this site yet.</p>}
@@ -221,12 +222,12 @@ function PrinterSite({ staff, siteId, verify, refreshVersion, onChanged, nativeE
       </form>
     </section>
     <PrintHistory siteId={siteId} printers={printers} refreshVersion={revision + refreshVersion}
-      requestingStaffId={staff.staffId} onResume={job => test(undefined, job)} busy={busy} />
+      requestingStaffId={staff.staffId} users={users} onResume={job => test(undefined, job)} busy={busy} />
   </>;
 }
 
-export default function PrinterCenter({ staff, sites, preferredSiteId, verify, refreshVersion = 0, onChanged, nativeEnabled = false }: {
-  staff: Staff; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void; nativeEnabled?: boolean;
+export default function PrinterCenter({ staff, users, sites, preferredSiteId, verify, refreshVersion = 0, onChanged, nativeEnabled = false }: {
+  staff: Staff; users?: Staff[]; sites: Site[]; preferredSiteId?: string; verify: VerifyPrinterAccess; refreshVersion?: number; onChanged?: () => void; nativeEnabled?: boolean;
 }) {
   const [selected, setSelected] = useState('');
   // Agents may sell and print at any physical site; the Online location has no counter.
@@ -242,7 +243,7 @@ export default function PrinterCenter({ staff, sites, preferredSiteId, verify, r
       </select></label>
       {!site && <p>{choices.length ? 'Choose a site to manage its printers and see print history.' : 'No sites are available.'}</p>}
     </section>
-    {site && <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff}
+    {site && <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff} users={users}
       verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />}
   </div>;
 }

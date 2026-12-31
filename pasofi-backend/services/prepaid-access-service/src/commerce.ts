@@ -174,7 +174,14 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    await client.query('COMMIT');return {product:row.rows[0]};
   }catch(error){await client.query('ROLLBACK');return errors(reply,error);}finally{client.release();}
  });
- app.post('/v1/admin/sites',{onRequest:limits.staff(20)},async(request,reply)=>{const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request),id=typeof b.id==='string'?b.id:key;if(!id||!uuid.test(id)||typeof b.name!=='string'||b.name.trim().length<1||b.name.trim().length>100)return reply.code(400).send({error:'invalid_site'});try{const created=await pool!.query('INSERT INTO sales_locations(id,name) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING id,name',[id,b.name.trim()]);const site=created.rows[0]??(await pool!.query('SELECT id,name FROM sales_locations WHERE id=$1',[id])).rows[0];if(site.name!==b.name.trim())return reply.code(409).send({error:'idempotency_conflict'});return reply.code(created.rowCount?201:200).send({site});}catch{return errors(reply,null);}});
+ app.post('/v1/admin/sites',{onRequest:limits.staff(20)},async(request,reply)=>{const s=await staff(request,reply,['admin'],false,true);if(!s)return;const b=record(request.body),key=requestKey(request),id=typeof b.id==='string'?b.id:key;if(!id||!uuid.test(id)||typeof b.name!=='string'||b.name.trim().length<1||b.name.trim().length>100)return reply.code(400).send({error:'invalid_site'});try{
+  // Lists and reports tell sites apart by name. The data may already hold two equal names, so this is checked here and not by an index.
+  const created=await pool!.query(`INSERT INTO sales_locations(id,name) SELECT $1::uuid,$2::text WHERE NOT EXISTS(
+    SELECT 1 FROM sales_locations WHERE lower(regexp_replace(btrim(name),'[[:space:]]+',' ','g'))=lower($3::text))
+    ON CONFLICT DO NOTHING RETURNING id,name`,[id,b.name.trim(),b.name.trim().replace(/\s+/g,' ')]);
+  const site=created.rows[0]??(await pool!.query('SELECT id,name FROM sales_locations WHERE id=$1',[id])).rows[0];
+  if(!site)return reply.code(409).send({error:'site_name_taken'});
+  if(site.name!==b.name.trim())return reply.code(409).send({error:'idempotency_conflict'});return reply.code(created.rowCount?201:200).send({site});}catch{return errors(reply,null);}});
  app.patch<{Params:{id:string}}>('/v1/admin/sites/:id',{onRequest:limits.staff(20)},async(request,reply)=>{
   const s=await staff(request,reply,['admin'],false,true);if(!s)return;
   const b=record(request.body),key=requestKey(request);
@@ -302,9 +309,10 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     return reply.code(result.replayed?200:201).send(result);
    }catch(error){return errors(reply,error);}
   });
-  app.get(`/v${version}/admin/voucher-cards/batches`,async(request,reply)=>{
+  app.get<{Querystring:{before?:string}}>(`/v${version}/admin/voucher-cards/batches`,async(request,reply)=>{
    const s=await staff(request,reply,['admin'],false);if(!s)return;
-   try{return {batches:await listCardBatches(pool!,version)};}catch(error){return errors(reply,error);}
+   const {before}=request.query;if(before!==undefined&&!uuid.test(before))return reply.code(400).send({error:'invalid_request'});
+   try{return await listCardBatches(pool!,version,before);}catch(error){return errors(reply,error);}
   });
   app.get<{Params:{id:string}}>(`/v${version}/admin/voucher-cards/batches/:id/sheet`,{onRequest:limits.staff(20)},async(request,reply)=>{
    if(!keys)return reply.code(404).send({error:'commerce_disabled'});

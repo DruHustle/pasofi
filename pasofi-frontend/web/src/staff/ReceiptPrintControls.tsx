@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { localDate, type Staff } from '../business';
+import { type Staff, staffDate } from '../business';
 import type { Receipt } from './AgentWorkspace';
 import {
   type Printer, type PrintJob, type VerifyPrinterAccess, listPrinters, listPrintJobs,
@@ -116,9 +116,9 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
       <div>
         <h4>Receipt printing</h4>
         <p>{loading ? 'Checking printers and print status…' : latest
-          ? `${printStatus[latest.status]}${latest.startedAt ? ` · ${localDate(latest.startedAt)}` : ''}`
+          ? `${printStatus[latest.status]}${latest.startedAt ? ` · ${staffDate(latest.startedAt)}` : ''}`
           : ready ? 'No print requests for this receipt.' : 'Print status unavailable.'}</p>
-        {latest && <small>{original?.startedAt ? `Original attempt ${localDate(original.startedAt)} · ` : ''}{reprints}{hasMore ? '+' : ''} {reprints === 1 && !hasMore ? 'reprint' : 'reprints'}</small>}
+        {latest && <small>{original?.startedAt ? `Original attempt ${staffDate(original.startedAt)} · ` : ''}{reprints}{hasMore ? '+' : ''} {reprints === 1 && !hasMore ? 'reprint' : 'reprints'}</small>}
       </div>
       <button type="button" className="secondary" disabled={busy || loading} onClick={() => { setLoading(true); setFeedback(''); setRefresh(value => value + 1); }}>Refresh print status</button>
     </div>

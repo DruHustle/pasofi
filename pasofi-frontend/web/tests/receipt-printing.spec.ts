@@ -231,6 +231,16 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   expect(state.actions.filter(action => action === 'sale')).toHaveLength(1);
 });
 
+test.describe('on a phone far from Zimbabwe', () => {
+  test.use({ timezoneId: 'Pacific/Auckland' });
+  test('the printed receipt has the time in Zimbabwe', async ({ page }) => {
+    await setup(page); await confirmPaperSale(page); await page.emulateMedia({ media: 'print' });
+    await page.getByRole('button', { name: 'Print receipt', exact: true }).click();
+    // 18:00 UTC: 8 in the evening in Harare, already the next morning in Auckland.
+    await expect(page.locator('body')).toHaveAttribute('data-printed', /Jan 2, 2027, 8:00\sPM/);
+  });
+});
+
 test.describe('iOS receipt handoff', () => {
   test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' });
 

@@ -15,7 +15,7 @@ import ActionResult from './staff/ActionResult';
 import DeviceCheckCard, { offerDeviceCheckAgain } from './staff/DeviceCheckCard';
 import { StaffCapabilities } from './staff/staff-capabilities';
 import type { DeviceProof } from './staff/staff-passkey';
-import { clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, staffStepLeft, unconfirmedRequests } from './staff/staff-session';
+import { AskedAtTop, clearStaffReturn, saveStaffReturn, staffConfirmed, staffSessionEnded, staffStepLeft, unconfirmedRequests } from './staff/staff-session';
 import { forgetStaff, staffUnsure, noteStaff, roleNames, staffSignInEnded } from './staff-here';
 
 type Step = 'loading' | 'login' | 'register' | 'reset_request' | 'reset_confirm' | 'mfa_setup' | 'mfa_verify' | 'workspace' | 'unavailable';
@@ -299,7 +299,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       {step === 'mfa_setup' && <>{!secret ? <button className="secondary" disabled={busy} onClick={prepareMfa}>Create authenticator setup key</button> : <div className="private-value"><p>Scan this QR code with your authenticator. Keep the QR code and setup key private.</p>{enrollmentUri && <div className="staff-mfa-qr"><QRCodeSVG value={enrollmentUri} size={208} level="M" marginSize={4} title="Authenticator setup QR code" /></div>}<p>Or enter this setup key manually:</p><code data-testid="mfa-setup-key">{secret}</code></div>}</>}
       <form className="form-grid" onSubmit={verifyMfa}><label>Authenticator code<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} /></label><button className="primary" disabled={busy || (step === 'mfa_setup' && !secret)}>Verify authenticator</button></form><button className="text-button" disabled={busy} onClick={() => void logout()}>Cancel sign-in</button>
     </div>}
-    {step === 'workspace' && staff && <>
+    {step === 'workspace' && staff && <AskedAtTop.Provider value={!!reauthenticate}>
       {reauthenticate && <div className="reauth-bar" role="alert" key={reauthenticate}><p>{reauthenticate === 'session' ? 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'
         : reauthenticate === 'device' ? 'Confirm it’s you with Face ID, your fingerprint or your screen lock.' : 'Verify with your authenticator before making this change. You’ll come back to this page.'}</p>
         {reauthenticate === 'device' ? <div className="button-row"><button autoFocus className="primary" disabled={busy} onClick={() => void confirmHere()}>Confirm</button><button className="secondary" disabled={busy} onClick={signInAgain}>Use password and code</button></div>
@@ -316,6 +316,6 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       {staff.status === 'approved' && staff.role === 'admin' && <StaffCapabilities.Provider value={capabilities}><AdminWorkspace key={`${staff.staffId}:${staff.version}`} staff={staff} capabilities={capabilities} askForCode={signInAgain} /></StaffCapabilities.Provider>}
       {staff.status === 'approved' && staff.role === 'support' && capabilities?.ecocashManualReview && <EcoCashChecks key={`${staff.staffId}:${staff.version}`} staff={staff} />}
       {staff.status === 'approved' && staff.role === 'support' && <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} />}
-    </>}
+    </AskedAtTop.Provider>}
   </section>;
 }
