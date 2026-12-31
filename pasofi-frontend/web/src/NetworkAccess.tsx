@@ -36,7 +36,7 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // the earlier connection's confirmed end; the ledger still decides when that is.
 // "added" follows a bundle that was added just now on a phone at a hotspot.
 type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; reachable?: boolean; via: string | null; nasId: string | null; deadline: number };
-/** `added`: a bundle was added just now, so the balance may still learn of it. */
+/** `added`: a bundle was added or used up just now, so the balance may still show what was before. */
 export type ConnectRequest = { nas: string | null; added: boolean };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
@@ -45,6 +45,12 @@ const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 // These speak about the prepared details, so they go when the details do.
 const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.', readyManuallyMessage = 'Your Wi-Fi is ready for this phone. Finish with the connection details below.';
+// After a connection ends, the router's next page leads back here by itself. Someone who
+// has just chosen Disconnect wanted that, so this first link waits for their own tap. The
+// next person who signs in on this phone has chosen nothing yet.
+const leftKey = 'pasofi.disconnected.v1', leftForMs = 60 * 60_000;
+function noteLeft(customerId: string | null) { try { if (customerId) localStorage.setItem(leftKey, `${customerId} ${Date.now()}`); else localStorage.removeItem(leftKey); } catch { /* The link connects as usual. */ } }
+function justLeft(customerId: string) { let left = ''; try { left = localStorage.getItem(leftKey) ?? ''; } catch { /* Nothing was kept. */ } noteLeft(null); const [by, at] = left.split(' '); return by === customerId && Math.abs(Date.now() - Number(at)) < leftForMs; }
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
 // have; the network service authorizes the connection itself.
@@ -77,7 +83,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const showProblem = (text: string) => { setProblem(text); setMessage(text); };
   const retrying = useRef(false);
   const request = useRef<NetworkRequest | null>(null), restored = useRef(false), live = useRef(false), generation = useRef(0);
-  const [automatic, setAutomatic] = useState<Automatic | null>(null), [pausedFor, setPausedFor] = useState<string | null>(null);
+  const [automatic, setAutomatic] = useState<Automatic | null>(null), [pausedFor, setPausedFor] = useState<string | null>(null), [pausedText, setPausedText] = useState('');
   const submitOnReady = useRef(false), promptOnReady = useRef(false), loginForm = useRef<HTMLFormElement>(null), handledReconnect = useRef<ReconnectRequest | null>(null);
   const session = usage?.customerId === customerId ? usage.session : null;
   const noDataRemaining = usage?.customerId === customerId && (usage.contractVersion === 2 ? usage.hasUsableAllowance !== true : usage.totals.remainingBytes === '0');
@@ -168,7 +174,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   async function prepareFor(selected: NetworkPoint) {
     if (busy || sitesLoading || sitesError || !capabilities.networkAccess || !canShowCredentials || (session && !retryPending)) return;
     const revision = generation.current, verifiedRevision = validity.current.revision;
-    reconnectUsed(); chooseHotspot(selected.nasId);
+    reconnectUsed(); chooseHotspot(selected.nasId); noteLeft(null); setPausedFor(null);
     setBusy(true); setMessage(''); setCredentials(null); setShowPassword(false);
     try {
       // Connecting starts only from a fresh balance, and that balance has just confirmed this account.
@@ -217,7 +223,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           // phone just opened names the one it is on.
           setAutomatic({ customerId, kind: 'move', via: null, nasId: linkedHotspot() ?? site?.nasId ?? null, deadline: Date.now() + moveWaitMs });
           setMessage('Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.');
-        } else setMessage(disconnectingMessage);
+        } else { noteLeft(customerId); setMessage(disconnectingMessage); }
         await refresh();
       }
     } catch (error) { if (isCurrent(revision)) { setAutomatic(null); showProblem(messageFor(error)); } }
@@ -256,7 +262,9 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (!reconnect || handledReconnect.current === reconnect || linkWaits) return;
     handledReconnect.current = reconnect; setPausedFor(null);
     if (!capabilities.networkAccess || Date.now() - reconnect.at >= pendingReconnectLifetimeMs) return reconnectUsed();
-    if (recentAutomaticReconnect()) { setPausedFor(customerId); return reconnectUsed(); }
+    const waits = justLeft(customerId) ? 'You chose Disconnect earlier. Choose Connect to Wi-Fi to go online again.'
+      : recentAutomaticReconnect() ? 'PasoFi tried to sign you in a moment ago. Choose Connect to Wi-Fi to try again.' : '';
+    if (waits) { setPausedText(waits); setPausedFor(customerId); return reconnectUsed(); }
     setAutomatic({ customerId, kind: 'reconnect', via: reconnect.via, nasId: reconnect.nas, deadline: Date.now() + automaticReconnectWaitMs });
   }, [reconnect, capabilities.networkAccess, customerId, linkWaits]);
   // A bundle was just added on a phone that is on PasoFi Wi-Fi: one attempt, without another tap.
@@ -327,7 +335,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {!fresh && unverified && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
     {capabilities.networkAccess && fresh && noDataRemaining && !session && !usage?.hold.active && <div className="notice"><p role="status">{usage?.contractVersion === 2 ? 'You have no bundle left to connect with.' : 'You have no data left.'} Buy a bundle to get back online.</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Browse bundles</button>}</div>}
     {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}</p>}
-    {pausedFor === customerId && !active && !credentials && <p className="feedback" role="status">PasoFi tried to sign you in a moment ago. Choose Connect to Wi-Fi to try again.</p>}
+    {/* It asks for a tap, so it goes with that tap and with the button. */}
+    {pausedFor === customerId && !active && !credentials && (!session || retryPending) && <p className="feedback" role="status">{pausedText}</p>}
     {(active || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
     {canMove && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p><button className="secondary" disabled={busy || refreshing} onClick={() => void disconnect(true)}>Move my Wi-Fi to this phone</button></div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}

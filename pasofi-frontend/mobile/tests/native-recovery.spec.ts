@@ -1678,6 +1678,17 @@ for (const [where, nearby] of [['away from PasoFi Wi-Fi', false], ['with a phone
     await connect(page).click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible();
   });
 }
+// Home's own button only opens the screen, wherever the phone is.
+for (const [from, nearby, connects] of [['the used-up pop-up', true, true], ['the used-up pop-up', false, false], ['Home', true, false]] as const) test(`Connect in ${from} ${nearby ? 'on PasoFi Wi-Fi' : 'elsewhere'} ${connects ? 'connects the phone by itself' : 'opens the Wi-Fi screen'}`, async ({ page, appURL }) => {
+  await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
+  const ended = { id: orderId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: true };
+  const requests = await nativeApp(page, ({ path }) => path === '/api/ended-bundle' ? reply({ customerId, running: false, ended: from === 'Home' ? null : ended }) : wifiReady(path), { nearby }), received = await routerPage(page);
+  await page.goto(appURL);
+  await page.getByRole(from === 'Home' ? 'main' : 'dialog').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  if (connects) { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 }); expect(received).toHaveLength(1); expect(asked(requests)).toBe(1); return; }
+  await expect(page.locator('.connection-state')).toHaveText('Not connected'); await expect(connect(page)).toBeEnabled(); await page.waitForTimeout(1_000);
+  expect(asked(requests)).toBe(0); expect(received).toHaveLength(0); await expect(page.locator('.network-automatic')).toHaveCount(0);
+});
 test('success is shown: first the redeemed voucher, then the connection', async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
   let online = false; const answers = redeeming(), now = new Date().toISOString();

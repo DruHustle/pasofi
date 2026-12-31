@@ -1,4 +1,5 @@
 import type {Pool} from 'pg';
+import {boundedRead} from './bounded-read.js';
 import {healthySessionSql} from './customer-sites.js';
 
 export type UsageIdentity={customerId:string;guest:boolean};
@@ -7,11 +8,7 @@ export type UsageIdentity={customerId:string;guest:boolean};
 // activity response contains no historical totals, closed sessions or bundle
 // history, even when that guest owns older purchases or recovers its cookie.
 export async function readUsageActivity(pool:Pool,identity:UsageIdentity,limit=25,offset=0){
- const client=await pool.connect();let discard=false;
- try{
-  await client.query('BEGIN READ ONLY');
-  await client.query("SET LOCAL statement_timeout='2s'");
-  const result=await client.query(`WITH c AS MATERIALIZED (SELECT statement_timestamp() AS as_of),
+ const result=await boundedRead(pool,client=>client.query(`WITH c AS MATERIALIZED (SELECT statement_timestamp() AS as_of),
    sessions AS MATERIALIZED (
     SELECT g.id,g.issued_at,COALESCE(${healthySessionSql},false) AS connected,
      jsonb_build_object('grantId',g.id,'siteId',g.site_id,'siteName',s.name,'state',g.state,
@@ -31,8 +28,6 @@ export async function readUsageActivity(pool:Pool,identity:UsageIdentity,limit=2
      'sessions',COALESCE((SELECT jsonb_agg(value ORDER BY issued_at DESC,id DESC) FROM (SELECT * FROM page ORDER BY issued_at DESC,id DESC LIMIT $5) shown),'[]'::jsonb),
      'hasMore',(SELECT count(*) FROM page)>$5,
      'nextOffset',CASE WHEN (SELECT count(*) FROM page)>$5 THEN $4+$5 ELSE NULL END) END AS activity
-   FROM c`,[identity.customerId,identity.guest,limit+1,offset,limit]);
-  await client.query('COMMIT');return result.rows[0].activity;
- }catch(error){try{await client.query('ROLLBACK');}catch{discard=true;}throw error;}
- finally{client.release(discard);}
+   FROM c`,[identity.customerId,identity.guest,limit+1,offset,limit]));
+ return result.rows[0].activity;
 }

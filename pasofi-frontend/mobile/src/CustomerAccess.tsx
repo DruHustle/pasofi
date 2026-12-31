@@ -15,6 +15,7 @@ import NetworkAccess, { useConfirmedHotspot, type ConnectRequest } from './Netwo
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
 import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
+import { noteVoucherRedeemed } from './bundle-end';
 import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveUsage';
 import CustomerActivity from './CustomerActivity';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
@@ -138,7 +139,7 @@ const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
 const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales_not_ready', 'cash_site_not_accepted'].includes(error.code);
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, startConnect = false, onStartConnect }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; startConnect?: boolean; onStartConnect?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   function customerMessage(error: unknown, fallback?: string) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
@@ -530,9 +531,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error, 'The paid receipt could not be loaded. Open it again from invoice history.')); }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
-  /** Shows the connection and, on a phone that is on PasoFi Wi-Fi, starts it without another tap. */
-  function connectNow(added: boolean, here = pasoFiHotspot()) {
-    selectTab(readyTab);
+  /** On a phone that is on PasoFi Wi-Fi, starts the connection without another tap. */
+  function connectHere(added: boolean, here = pasoFiHotspot()) {
     if (!capabilities.networkAccess) return;
     const revision = generation.current;
     void here.then(at => {
@@ -540,6 +540,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       setConnect({ nas: at.nas && rememberHotspot(at.nas) ? at.nas : null, added });
     });
   }
+  /** Shows the connection and starts it there. */
+  function connectNow(added: boolean, here?: ReturnType<typeof pasoFiHotspot>) { selectTab(readyTab); connectHere(added, here); }
+  // The pop-up about a used-up bundle leads here to go on with the next one.
+  useEffect(() => { if (startConnect) { onStartConnect?.(); connectHere(true); } }, [startConnect]);
   async function redeem(event?: React.FormEvent, receiptCode?: string, paid?: { saleId: string; pairingId: string; found?: boolean }, scanned?: string) {
     event?.preventDefault();
     if (busy || !capabilities.vouchers) return;
@@ -575,6 +579,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         throw error;
       });
       if (!result.entitlementId) throw Error('invalid_redemption');
+      noteVoucherRedeemed();
       if (!receiptCode) setVoucherCode(''); // Also when the customer has left this screen meanwhile.
       if (!isCurrent(revision)) return;
       if (receipt?.voucher.code && code === normalizeVoucherCode(receipt.voucher.code)) {

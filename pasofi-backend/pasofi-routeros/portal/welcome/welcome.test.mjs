@@ -212,6 +212,16 @@ test('a paid connection leaves a note, and coming back without one leads on to t
   trial.router = { captive: true }; trial.events.visibilitychange(); await settled();
   assert.equal(trial.asked, 0); assert.deepEqual(trial.left, []);
 });
+test('Disconnect takes the note away, so the first page never leads that customer back online', async () => {
+  const pages = await buildPages({}), notes = new Map([['paid', '1']]), localStorage = { removeItem: key => notes.delete(key) };
+  const scripts = vars => [...render(pages['logout.html'], vars).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+  // Ending the free time for a bundle passes this page as well, and that connection goes on.
+  assert.doesNotMatch(scripts({ var: 'synthetic-user', 'session-id': 'synthetic-pass', 'login-by': 'trial' }).join(), /paid/);
+  const [script, ...more] = scripts({ 'login-by': 'https' }); assert.deepEqual(more, []);
+  vm.runInNewContext(script, { localStorage }); assert.equal(notes.size, 0);
+  // A sign-in window without storage still shows the page.
+  vm.runInNewContext(script, {});
+});
 test('installer escapes templates, preserves the original folder, and changes no access controls', async () => {
   assert.equal(routerString('$x"\\\n'), '"\\$x\\"\\\\\\n"');
   assert.equal(routerString('→'), '"\\E2\\86\\92"');
@@ -408,7 +418,7 @@ test('a bundle sign-in during welcome time ends the welcome and signs in once mo
     assert.doesNotMatch(page, /<form|<script|synthetic/);
   }
   const plain = render(pages['logout.html'], { 'login-by': 'https' });
-  assert.match(plain, /Reconnect my bundle/); assert.doesNotMatch(plain, /<form|<script/);
+  assert.match(plain, /Reconnect my bundle/); assert.doesNotMatch(plain, /<form|synthetic/);
   for (const name of ['alogin.html', 'logout.html']) {
     const response = {}; render(pages[name], bundle, response);
     assert.equal(response.headers['Cache-Control'], 'no-store', name + ' can hold sign-in details');

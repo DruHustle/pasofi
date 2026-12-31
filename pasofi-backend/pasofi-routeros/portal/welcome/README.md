@@ -44,6 +44,9 @@ again if it is not. It does this before the free minutes start, because they wou
 the end of the bundle. The status page asks the router's `/api` when the customer comes
 back to it, and leads the same way 35 seconds after a countdown ends. There is no note
 in a fresh sign-in window or after a refused sign-in; then the page shows its own links.
+Disconnect takes the note away on `logout.html`, because that customer chose to stop. The
+website cannot reach the note: after its own Disconnect, the first Reconnect link within an
+hour waits for a tap, in the same browser and on the same address only.
 
 ### Connecting a bundle during welcome time
 

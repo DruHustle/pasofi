@@ -37,7 +37,7 @@ type Credential = { username: string; password: string; expiresAt: string; login
 // the earlier connection's confirmed end; the ledger still decides when that is.
 // "added" follows a bundle that was added just now on a phone at a hotspot.
 type Automatic = { customerId: string; kind: 'reconnect' | 'move' | 'added'; added?: boolean; via: string | null; nasId: string | null; deadline: number };
-/** `added`: a bundle was added just now, so the balance may still learn of it. */
+/** `added`: a bundle was added or used up just now, so the balance may still show what was before. */
 export type ConnectRequest = { nas: string | null; added: boolean };
 export const automaticReconnectWaitMs = 45_000, moveWaitMs = 180_000;
 // The hotspot named by the router page this phone opened most recently, when the

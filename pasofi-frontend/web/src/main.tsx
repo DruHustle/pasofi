@@ -109,6 +109,8 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   const [requestedBundleId, setRequestedBundleId] = useState<string | null>(locationBundleId);
   const [printedVoucher, setPrintedVoucher] = useState(initialPrintedVoucher);
   const [reconnect, setReconnect] = useState(initialReconnect);
+  // The next bundle was chosen in the pop-up, so the Wi-Fi screen connects by itself where it can.
+  const [startConnect, setStartConnect] = useState(false);
   const [purchase, setPurchase] = useState<Product | 'access' | null>(null);
   const [customerSession, setCustomerSession] = useState<CustomerSessionStatus | null>(null);
   const [notice, setNotice] = useState(accountDeletedOnLoad ? accountDeletedNotice : ''), [offline, setOffline] = useState(!navigator.onLine);
@@ -220,6 +222,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   }
   function openCustomer(tab: CustomerTab = 'access', button?: HTMLButtonElement, bundle: Product | null = null) {
     if (bundle) clearAgentCheckout();
+    setStartConnect(false);
     if (button) opener.current = button; setNotice(''); setPurchase(null); setCheckoutBundle(bundle); setCustomerTab(tab); setWorkspace('customer');
     setLocation(customerView[tab], bundle?.id); focusScreen();
   }
@@ -258,7 +261,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     }
   }
   // Not while they already buy, pay or redeem, and not in the staff workspace.
-  const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)), workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere);
+  const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)) || workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere);
   // The Connect screen itself offers the bundle that is ready.
   const usedUp = bundleEnd.ended && !(bundleEnd.ended.nextReady && workspace === 'customer' && customerTab === 'wifi') ? bundleEnd.ended : null;
   const customerNavigate = (tab: CustomerTab, bundleId?: string) => {
@@ -297,7 +300,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }} startConnect={startConnect} onStartConnect={() => setStartConnect(false)}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -330,7 +333,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       </ScreenBoundary>
       <footer className="pf-footer"><div><strong>PasoFi</strong><p>An Onesa Mobile product</p></div><AppDownloads /><div className="pf-footer-tools">{workspace !== 'staff' && <StaffFooterEntry open={button => openUtility('staff', button)}/>}{demoEnabled && <button onClick={event => openDemo('access', event.currentTarget)}>My demo access</button>}<a href="#terms" onClick={event => { event.preventDefault(); navigate('terms'); }}>Service terms</a><a href="#privacy" onClick={event => { event.preventDefault(); navigate('privacy'); }}>Privacy</a></div></footer>
     </main>
-    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => navigate('bundles')} redeem={capabilities?.vouchers ? () => openCustomer('voucher') : undefined} connect={capabilities ? () => openCustomer('wifi') : undefined}/>}
+    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => navigate('bundles')} redeem={capabilities?.vouchers ? () => openCustomer('voucher') : undefined} connect={capabilities ? () => { openCustomer('wifi'); setStartConnect(true); } : undefined}/>}
   </div>;
 }
 document.documentElement.classList.toggle('pasofi-hotspot', hotspotPortal);

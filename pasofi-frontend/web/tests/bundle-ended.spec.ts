@@ -3,23 +3,26 @@ import { createServer, type ViteDevServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { accountActivity } from './customer-contract-fixture';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as entitlementId } from './usage-fixture';
+import { voucherField } from './voucher-field';
 
 const ended = (over: Record<string, unknown> = {}) => ({ id: entitlementId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: false, ...over });
 type End = { running: boolean; ended: ReturnType<typeof ended> | null };
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-/** What the service answers can change during a test; `asked` counts how often it was asked. */
-async function service(page: Page, end: End | number, { known = true, vouchers = true, used = '0' } = {}) {
-  const state = { end, asked: 0, used };
+/** What the service answers can change during a test, also to a refusal; `asked` counts how often it was asked. */
+async function service(page: Page, end: End | number, { known = true, vouchers = true } = {}) {
+  const state = { end: typeof end === 'number' ? { running: true, ended: null } as End : end, refused: typeof end === 'number' ? end : 0, asked: 0 };
+  // The balance and the pop-up come from one ledger, so they agree.
+  const balance = () => state.end.running ? usageSnapshot('0') : state.end.ended?.nextReady ? usageSnapshot('0', { queuedBytes: '5000000000' }) : usageSnapshot('5000000000');
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v2/', '/api/');
-    if (path === '/api/ended-bundle') { state.asked++; return typeof state.end === 'number' ? json(route, { error: 'refused' }, state.end) : json(route, { customerId, ...state.end }); }
+    if (path === '/api/ended-bundle') { state.asked++; return state.refused ? json(route, { error: 'refused' }, state.refused) : json(route, { customerId, ...state.end }); }
     if (path === '/api/capabilities') return json(route, { demo: false, paymentMode: 'live', paymentCheckout: true, vouchers, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false });
     if (path === '/api/bundles') return json(route, { products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }], candidate: false });
     if (path === '/api/sites') return json(route, { sites: [] });
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/session') return json(route, { customerId, guest: false, email: 'customer@example.test' });
-    if (path === '/api/usage') return json(route, url.searchParams.get('view') === 'activity' ? accountActivity(customerId) : usageSnapshot(state.used));
+    if (path === '/api/usage') return json(route, url.searchParams.get('view') === 'activity' ? accountActivity(customerId) : balance());
     if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
     if (path === '/api/orders') return json(route, { customerId, orders: [] });
     if (path === '/api/network/sites') return json(route, { accessPoints: [] });
@@ -82,7 +85,7 @@ test('an open page notices within half a minute, and the usage screen at once', 
   // The next bundle runs while Usage is open, then its data is gone.
   state.end = { running: true, ended: null };
   await page.goto('/#usage'); await page.clock.runFor(10_000); await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  state.end = { running: false, ended: ended({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }) }; state.used = '5000000000';
+  state.end = { running: false, ended: ended({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }) };
   await page.clock.runFor(11_000); await expect(popUp(page)).toBeVisible();
 });
 
@@ -95,17 +98,76 @@ test('a waiting bundle is offered instead of buying, except where the screen alr
   await expect(page).toHaveURL(/#wifi$/); await expect(popUp(page)).toBeHidden();
 });
 
-test('it never interrupts buying or redeeming, and says nothing about what was just replaced', async ({ page }) => {
+for (const at of ['the hotspot', 'no hotspot'] as const) test(`its Connect button ${at === 'the hotspot' ? 'connects by itself where the router’s page was opened a moment ago' : 'opens the Wi-Fi page elsewhere, and nothing more'}`, async ({ page }) => {
+  await service(page, { running: false, ended: ended({ nextReady: true }) });
+  const point = { nasId: '11111111-1111-4111-8111-111111111111', siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: 'https://login.pasofi.mobile.onesa.eu/login' };
+  const asked: unknown[] = [];
+  await page.route('https://login.pasofi.mobile.onesa.eu/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><h1>You are online</h1>' }));
+  await page.route('**/api/network/sites', route => json(route, { accessPoints: [point] }));
+  await page.route('**/api/network/credentials', route => { asked.push(route.request().postDataJSON().nasId); return json(route, { siteId: point.siteId, nasId: point.nasId, username: 'private-user', password: 'private-password', expiresAt: new Date(Date.now() + 86400_000).toISOString(), loginUrl: point.loginUrl, accessContractVersion: 1 }); });
+  if (at === 'the hotspot') await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotLinked.v1', JSON.stringify({ nas, at: Date.now() })), point.nasId);
+  await page.goto('/#history'); await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+  if (at === 'the hotspot') { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 }); expect(asked).toEqual([point.nasId]); return; }
+  await expect(page).toHaveURL(/#wifi$/); await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  await page.waitForTimeout(1_000); expect(asked).toEqual([]); await expect(page.locator('.network-automatic, .feedback')).toHaveCount(0);
+});
+
+test('an end held back while the customer connects is not told once the next bundle runs', async ({ page }) => {
+  const state = await service(page, { running: false, ended: ended({ nextReady: true }) });
+  await page.goto('/#wifi'); await settled(page, state); await expect(popUp(page)).toBeHidden();
+  const now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString(); state.end = { running: true, ended: null };
+  await page.route('**/api/usage*', route => json(route, { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }));
+  await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+  // Nothing asks the service on the way to Home, so only the balance can have taken the news back.
+  const asked = state.asked; await page.evaluate(() => { location.hash = 'home'; }); await expect(page.locator('.connection-state')).toHaveCount(0);
+  await expect(popUp(page)).toBeHidden(); expect(state.asked).toBe(asked);
+});
+
+test('it never interrupts buying or redeeming; only a redeemed voucher makes it old news', async ({ page }) => {
   const state = await service(page, { running: false, ended: ended() });
   for (const screen of ['voucher', 'checkout?bundle=flex', 'receipt?bundle=flex']) { await page.goto(`/#${screen}`); await page.reload(); await page.waitForTimeout(300); await expect(popUp(page)).toBeHidden(); }
   expect(state.asked).toBe(0);
   // Left without redeeming: it is still true.
   await page.goto('/#voucher'); await page.goto('/#home'); await expect(popUp(page)).toBeVisible();
-  // Redeemed: the customer knows, on this and every later visit.
-  await page.goto('/#voucher'); await expect(popUp(page)).toBeHidden(); const before = state.asked;
+  // The same with an older bundle that waits: only looking at a voucher or at prices is no reason for silence.
   state.end = { running: false, ended: ended({ nextReady: true }) };
-  await page.goto('/#home'); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden();
-  await page.reload(); await settled(page, state, before + 2); await expect(popUp(page)).toBeHidden();
+  for (const screen of ['voucher', 'checkout?bundle=flex', 'receipt?bundle=flex']) { await page.goto(`/#${screen}`); await expect(popUp(page)).toBeHidden(); await page.goto('/#home'); await expect(popUp(page)).toContainText('Your next bundle is ready.'); }
+  // Redeemed: the customer knows, on this and every later visit, also when the service gave no answer at first.
+  await page.goto('/#voucher'); await expect(popUp(page)).toBeHidden(); let before = state.asked; state.refused = 503;
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await settled(page, state, before + 1);
+  state.refused = 0; await page.goto('/#home');
+  for (const _ of [1, 2]) { before = state.asked; await page.reload(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden(); }
+  // The end of the redeemed bundle is news again.
+  state.end = { running: false, ended: ended({ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', nextReady: true }) };
+  await page.reload(); await expect(popUp(page)).toBeVisible();
+});
+
+test('a voucher redeemed while a bundle runs is for later: the end of the running one is still told', async ({ page }) => {
+  const state = await service(page, { running: true, ended: null });
+  // The balance shows the running bundle, and the page is closed before the check has an answer.
+  await page.goto('/#voucher'); state.refused = 503;
+  await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Not connected');
+  await page.goto('about:blank'); state.refused = 0; state.end = { running: false, ended: ended({ nextReady: true }) };
+  await page.goto('/'); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+});
+
+/** Enlarges every text, as a phone set to large text does, and names what is then cut or lies over its neighbour. */
+const spoiltAt = (page: Page, scale: number) => popUp(page).evaluate((dialog, scale) => {
+  const parts = [dialog, ...dialog.querySelectorAll<HTMLElement>('*')], sizes = parts.map(part => parseFloat(getComputedStyle(part).fontSize));
+  parts.forEach((part, index) => { part.style.fontSize = `${sizes[index] * scale}px`; });
+  const blocks = [...dialog.children] as HTMLElement[], boxes = blocks.map(block => block.getBoundingClientRect());
+  return [...[dialog, ...blocks].filter(block => block.scrollWidth > block.clientWidth), ...blocks.filter((block, index) => block.scrollHeight > block.clientHeight || index > 0 && boxes[index].top < boxes[index - 1].bottom)].map(block => block.textContent);
+}, scale);
+for (const [width, height, scale] of [[360, 640, 1.5], [360, 640, 2], [320, 568, 2]]) test(`text at ${scale * 100} percent on a ${width} pixel wide phone is neither cut nor covered`, async ({ page }, info) => {
+  await service(page, { running: false, ended: ended({ reason: 'time', allowance_type: 'time_only', byte_limit: null, validity_seconds: 1800 }) }); await page.goto('/');
+  await page.setViewportSize({ width, height });
+  await expect(popUp(page)).toContainText('The time is over for Unlimited data · 30 minutes.');
+  expect(await spoiltAt(page, scale)).toEqual([]);
+  await page.screenshot({ path: info.outputPath(`used-up-${width}-${scale}.png`) });
+  const box = (await popUp(page).boundingBox())!; expect(box.y).toBeGreaterThanOrEqual(0); expect(box.y + box.height).toBeLessThanOrEqual(height);
+  const close = popUp(page).getByRole('button', { name: 'Close' }); await close.scrollIntoViewIfNeeded(); await expect(close).toBeInViewport({ ratio: 1 });
 });
 
 test('visitors and staff are never asked about, and a refusal stays silent', async ({ page, browser }) => {
