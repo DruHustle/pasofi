@@ -691,6 +691,21 @@ for (const start of ['History', 'Usage'] as const) test(`a bundle added while ${
   await page.clock.runFor(20_000); expect(state.reads).toBe(before + 1);
 });
 
+for (const screen of ['usage', 'wifi']) test(`the notice about a failed opening goes with the first good balance (${screen})`, async ({ page }) => {
+  let down = true; await page.clock.install();
+  await mock(page, async (route, path) => {
+    if (down && ['/api/access', '/api/usage', '/api/network', '/api/orders'].includes(path)) { await json(route, { error: 'unavailable' }, 502); return true; }
+    if (path === '/api/usage') { await json(route, usageSnapshot('0')); return true; }
+    return false;
+  });
+  await page.goto('/#' + screen);
+  const notice = page.getByText('PasoFi could not be reached. Trying again…', { exact: true }); await expect(notice).toBeVisible();
+  await expect(page.getByText(/A request may still have completed/)).toHaveCount(0);
+  down = false; await page.clock.runFor(11_000);
+  await expect(notice).toHaveCount(0);
+  if (screen === 'usage') await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
+});
+
 test('Usage offers to refresh the balance only after an update has failed', async ({ page }) => {
   let fails = false; await page.clock.install();
   await mock(page, async (route, path) => {

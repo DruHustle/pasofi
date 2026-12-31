@@ -26,7 +26,8 @@ import './premium.css';
 import AppDownloads from './AppDownloads';
 import { loadScreen } from './update-reload';
 import AccountMenu from './AccountMenu';
-import StaffEntry, { StaffFooterEntry } from './StaffEntry';
+import StaffEntry, { StaffFooterEntry, StaffHelpEntry } from './StaffEntry';
+import { useStaffHere } from './staff-here';
 import StaffHereBar from './StaffHereBar';
 import WhatsAppLink from './WhatsAppLink';
 import HelpChat from './HelpChat';
@@ -162,6 +163,23 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       .finally(() => { if (current()) setCapabilitiesChecking(false); });
     return () => controller.abort();
   }, [capabilityAttempt]);
+  // A failed check repeats by itself: when the connection or the customer is back, and now and then while the
+  // page is seen. It does so quietly, so the page keeps saying what is wrong until a good answer is here.
+  useEffect(() => {
+    if (!capabilitiesError) return;
+    const controller = new AbortController(); let asking = false;
+    const again = () => {
+      if (asking || document.hidden) return;
+      asking = true;
+      apiRead<Capabilities>('/api/capabilities', controller.signal).then(value => {
+        if (controller.signal.aborted || typeof value.demo !== 'boolean') return;
+        setCapabilities(value); setCapabilitiesError(false); refreshCatalogue();
+      }).catch(() => { /* The page still says so. */ }).finally(() => { asking = false; });
+    };
+    const timer = setInterval(again, 30_000);
+    addEventListener('online', again); document.addEventListener('visibilitychange', again);
+    return () => { controller.abort(); clearInterval(timer); removeEventListener('online', again); document.removeEventListener('visibilitychange', again); };
+  }, [capabilitiesError]);
   useEffect(() => onSessionChange(change => {
     stopStorefrontReplay();
     setCustomerSession(change === 'signed_out' ? 'signed-out' : null);
@@ -269,6 +287,8 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     setLocation(customerView[tab], bundleId ?? checkoutBundle?.id ?? requestedBundleId, customerTab === tab);
   };
   const visibleArticles = view === 'help' ? withPolicyHelp(articles ?? []).filter(article => helpQuery.trim().toLocaleLowerCase().split(/\s+/).every(word => `${article.question} ${article.answer}`.toLocaleLowerCase().includes(word))) : [];
+  // Staff look here too, and search for themselves. Signed in, they have the bar at the top.
+  const staffHelp = useStaffHere()?.state !== 'signed-in' && (!helpQuery.trim() || /staff|agent|admin/i.test(helpQuery));
   // Every screen belongs to exactly one main destination, so the highlighted
   // tab always matches what the customer is looking at.
   const activeNav: View = navArea[view] ?? view;
@@ -286,13 +306,21 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : 'Purchases and connection status cannot be confirmed. Retry to check availability.';
   const serviceDetail = capabilities === null ? capabilitiesError ? unavailableServiceDetail : 'Checking purchases and connection options…' : capabilities.demo ? 'Candidate bundles · purchases and connections are not yet available' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'Your account shows confirmed purchases and connection status' : 'Purchases and connections are not yet available';
 
-  // Staff find their way in also while the service check takes long or fails.
-  const accountStaffEntry = view === 'account' && !capabilities && <StaffEntry late={!capabilitiesError} open={button => openUtility('staff', button)}/>;
+  // Staff find their way in also while Account loads slowly or has failed. One clock for the whole visit: neither
+  // another press nor a new check takes the entry away again. Only a signed-in customer goes without it.
+  const [accountSlow, setAccountSlow] = useState(false);
+  useEffect(() => {
+    if (view !== 'account' || capabilitiesError) { setAccountSlow(view === 'account'); return; }
+    const timer = setTimeout(() => setAccountSlow(true), 2_500);
+    return () => clearTimeout(timer);
+  }, [view, capabilitiesError]);
+  const staffEntryDue = accountSlow && customerSession !== 'member';
+  const accountStaffEntry = view === 'account' && customerSession !== 'member' && <StaffEntry open={button => openUtility('staff', button)}/>;
   const tabHeading = view === 'account' ? 'Your account' : view === 'history' ? 'History' : null;
   const pendingWorkspace = tabHeading ? <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
     <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{tabHeading}</h2></div></div>
     <p role="status">Loading…</p>
-    {accountStaffEntry}
+    {staffEntryDue && accountStaffEntry}
   </section> : <div className="pf-workspace-loading" role="status"><span/><span/><span/>Loading your workspace…</div>;
   // Keep the capability placeholder outside Suspense so only one loading panel is mounted.
   const workspaceContent = workspace === 'staff'
@@ -300,7 +328,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }} startConnect={startConnect} onStartConnect={() => setStartConnect(false)}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} staffEntryDue={staffEntryDue} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }} startConnect={startConnect} onStartConnect={() => setStartConnect(false)}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -312,7 +340,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       {!hotspotPortal && offline && <div className="connection-notice" role="status">You appear to be offline. Reconnect before checking an order.</div>}
       {notice && <div className="connection-notice" role="status">{notice}</div>}
       {showServiceStatus && <div className="demo pf-service-status" role="status" aria-live="polite" data-status={capabilitiesError ? 'unavailable' : !capabilities ? 'checking' : capabilities.demo ? 'demo' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'available' : 'preparation'}><span className="pf-status-dot"/><span><strong>{serviceLabel}</strong><span className="pf-service-detail">{serviceDetail}</span></span>{capabilitiesError && <button onClick={refreshCapabilities}>Retry service status</button>}</div>}
-      <ScreenBoundary screen={`${view}:${workspace ?? ''}:${purchase ? 'purchase' : ''}:${catalogueAttempt}`} onBrowse={() => navigate('bundles', undefined, { resetCatalogue: true })}>
+      <ScreenBoundary screen={`${view}:${workspace ?? ''}:${purchase ? 'purchase' : ''}:${catalogueAttempt}`} onBrowse={() => navigate('bundles', undefined, { resetCatalogue: true })} staffEntry={accountStaffEntry}>
       {showWelcome && view === 'connect' && <>
         <div className="pf-page-intro"><h1 tabIndex={-1}>Connect to PasoFi</h1></div>
         <OnesaCustomerSignIn prominent/>
@@ -327,7 +355,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
         : workspace && (tabHeading && !capabilitiesError ? pendingWorkspace : <div className="pf-empty" role="status"><h2 tabIndex={-1}>Let’s check your service.</h2><p>{capabilitiesError ? 'Account tools are temporarily unavailable. Please retry the service status.' : 'Checking which account features are available…'}</p>{capabilitiesError && <><button className="pf-button pf-button-secondary" onClick={refreshCapabilities}>Retry account connection</button>{accountOwnsSignIn && <OnesaCustomerSignIn/>}</>}{accountStaffEntry}</div>)}
       {showCatalogue && (view === 'home' ? <Home capabilities={capabilities} browse={button => navigate('bundles', button)} account={openCustomer}><BundleCatalogue compact seeAll={button => navigate('bundles', button)} bundles={bundles} demo={demoEnabled} capabilities={capabilities} checkingAvailability={checkingAvailability} error={catalogueError} retry={refreshCatalogue} refreshAvailability={refreshAvailability} choose={chooseBundle} redeemVoucher={button => openCustomer('voucher', button)} help={() => navigate('help')}/></Home>
         : <BundleCatalogue compact={view !== 'bundles'} headingLevel={view === 'bundles' ? 1 : 2} bundles={bundles} demo={demoEnabled} capabilities={capabilities} checkingAvailability={checkingAvailability} error={catalogueError} retry={refreshCatalogue} refreshAvailability={refreshAvailability} choose={chooseBundle} redeemVoucher={button => openCustomer('voucher', button)} help={() => navigate('help')} accountEntry={showBundleSignIn && <OnesaCustomerSignIn prominent/>}/>)}
-      {!workspace && !purchase && view === 'help' && <section className="pf-help" aria-labelledby="help-heading"><div className="pf-page-intro"><div><span className="pf-eyebrow">A LITTLE GUIDANCE</span><h1 id="help-heading" tabIndex={-1}>Here to help.</h1><p>Quick answers. More time for your day.</p></div><span className="pf-help-illustration"><Icon name="help"/></span></div><div className="pf-help-layout"><div className="pf-help-main"><HelpChat contact={<WhatsAppLink label="Chat on WhatsApp" className="pf-button pf-button-secondary"/>}/><label className="pf-search" htmlFor="help-query"><Icon name="search"/><span className="pf-sr-only">Find a quick answer</span><input id="help-query" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)}/></label><p className="pf-private-note">Search reviewed answers. Never enter a voucher code or password here.</p><div className="pf-faq">{helpError && <div className="pf-empty"><p role="status">Help is temporarily unavailable.</p><p>Policy and iPhone Wi-Fi answers are available below.</p><button className="pf-button pf-button-secondary" onClick={() => setHelpAttempt(value => value + 1)}>Retry help</button></div>}{!helpError && articles === null && <p role="status">Loading more help…</p>}{visibleArticles.length === 0 ? <p className="pf-empty" role="status">No reviewed answer matches that search. Try a shorter phrase or clear the search to see all answers.</p> : visibleArticles.map(a => <details key={a.question}><summary>{a.question}<Icon name="plus"/></summary><p>{a.answer}</p>{a.id === 'recovery-key' && <button className="pf-button pf-button-secondary" onClick={() => navigate('recover')}>Use a recovery key</button>}</details>)}</div></div><aside className="pf-support-card"><span className="pf-empty-icon"><Icon name="shield"/></span><h2>Your account, in your hands.</h2><p>Call customer support on <a href="tel:+263715092221">+263 715 092 221</a>. Keep your password and voucher codes private.</p><p>Forgot your password? Open Account and choose Forgot password.</p><button className="pf-button pf-button-secondary" onClick={() => navigate('account')}>Open Account <Icon name="arrow"/></button><p className="pf-private-note">For a cash-sale query, ask the agent at your PasoFi location to review your receipt.</p><PolicyNotice/></aside></div></section>}
+      {!workspace && !purchase && view === 'help' && <section className="pf-help" aria-labelledby="help-heading"><div className="pf-page-intro"><div><span className="pf-eyebrow">A LITTLE GUIDANCE</span><h1 id="help-heading" tabIndex={-1}>Here to help.</h1><p>Quick answers. More time for your day.</p></div><span className="pf-help-illustration"><Icon name="help"/></span></div><div className="pf-help-layout"><div className="pf-help-main"><HelpChat contact={<WhatsAppLink label="Chat on WhatsApp" className="pf-button pf-button-secondary"/>}/><label className="pf-search" htmlFor="help-query"><Icon name="search"/><span className="pf-sr-only">Find a quick answer</span><input id="help-query" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)}/></label><p className="pf-private-note">Search reviewed answers. Never enter a voucher code or password here.</p><div className="pf-faq">{staffHelp && <StaffHelpEntry open={button => openUtility('staff', button)}/>}{helpError && <div className="pf-empty"><p role="status">Help is temporarily unavailable.</p><p>Policy and iPhone Wi-Fi answers are available below.</p><button className="pf-button pf-button-secondary" onClick={() => setHelpAttempt(value => value + 1)}>Retry help</button></div>}{!helpError && articles === null && <p role="status">Loading more help…</p>}{visibleArticles.length === 0 ? !staffHelp && <p className="pf-empty" role="status">No reviewed answer matches that search. Try a shorter phrase or clear the search to see all answers.</p> : visibleArticles.map(a => <details key={a.question}><summary>{a.question}<Icon name="plus"/></summary><p>{a.answer}</p>{a.id === 'recovery-key' && <button className="pf-button pf-button-secondary" onClick={() => navigate('recover')}>Use a recovery key</button>}</details>)}</div></div><aside className="pf-support-card"><span className="pf-empty-icon"><Icon name="shield"/></span><h2>Your account, in your hands.</h2><p>Call customer support on <a href="tel:+263715092221">+263 715 092 221</a>. Keep your password and voucher codes private.</p><p>Forgot your password? Open Account and choose Forgot password.</p><button className="pf-button pf-button-secondary" onClick={() => navigate('account')}>Open Account <Icon name="arrow"/></button><p className="pf-private-note">For a cash-sale query, ask the agent at your PasoFi location to review your receipt.</p><PolicyNotice/></aside></div></section>}
       {!workspace && !purchase && view === 'recover' && <Suspense fallback={<div className="pf-empty" role="status">Loading…</div>}><div className="customer-workspace"><UseRecoveryKey opened={() => openCustomer('recovery')} close={() => navigate('help')}/></div></Suspense>}
       {!workspace && !purchase && (view === 'terms' || view === 'privacy') && <Policies kind={view}/>}
       </ScreenBoundary>

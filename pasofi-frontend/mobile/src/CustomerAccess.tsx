@@ -139,11 +139,14 @@ const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
 const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales_not_ready', 'cash_site_not_accepted'].includes(error.code);
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, startConnect = false, onStartConnect }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; startConnect?: boolean; onStartConnect?: () => void }) {
+// Opening a page only reads, so there is no earlier request to check. Usage and Connect read again by themselves.
+const openingUnanswered = (repeats: boolean) => `PasoFi could not be reached. ${repeats ? 'Trying again…' : 'Check your connection and try again.'}`;
+
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, staffEntryDue, startConnect = false, onStartConnect }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; staffEntryDue?: boolean; startConnect?: boolean; onStartConnect?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
-  function customerMessage(error: unknown, fallback?: string) {
+  function customerMessage(error: unknown, fallback?: string, options?: { readOnly?: boolean }) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
-    return messageFor(error, fallback);
+    return messageFor(error, fallback, options);
   }
   const [tab, setTab] = useState<CustomerTab>(selectedBundle ? capabilities.staffSales && capabilities.receiptPairing ? 'receipt' : 'purchase' : initialTab), [owner, setOwner] = useState<string | null>(null);
   const [sessionProfile, setSessionProfile] = useState<CustomerSession | null>(null);
@@ -182,7 +185,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const onlineCheckout = tab === 'purchase';
   const showPurchaseOptions = !upgradeRequired && (onlineCheckout || (tab === 'receipt' && (agentPurchaseAvailable || referencePending)));
   const [bundleListUnavailable, setBundleListUnavailable] = useState(false);
-  const pairingRevision = useRef(0), pairingOpenUntil = useRef(0), missedCheck = useRef('');
+  const pairingRevision = useRef(0), pairingOpenUntil = useRef(0), missedCheck = useRef(''), missedOpening = useRef('');
   const [methodsAnswer, setMethodsAnswer] = useState<MethodsAnswer | null>(null), [methodCode, setMethodCode] = useState(''), [cardWallet, setCardWallet] = useState<Wallet | null>(null);
   const [methodsAttempt, setMethodsAttempt] = useState(0);
   const [order, setOrder] = useState<Order | null>(null), [payment, setPayment] = useState<PaymentStatus | null>(null), [redirectUrl, setRedirectUrl] = useState('');
@@ -323,6 +326,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   function mergeUsage(snapshot: UsageSnapshot) {
     if (snapshot.customerId !== ownerRef.current || !live.current) return;
     const revision = generation.current, before = missing.current; lastUsage.current = snapshot; confirmedAt.current = performance.now();
+    // A good balance is here, so what went wrong while the page opened is over.
+    if (missedOpening.current) { const shown = missedOpening.current; missedOpening.current = ''; setMessage(current => current === shown ? '' : current); }
     setAccess(previous => previous.map(item => withUsage(item, snapshot)));
     // A list read under way brings the new bundle itself; the next balance looks again.
     if (loading || readingList.current) return;
@@ -382,7 +387,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     await loadAccess(id, revision, more);
   }
   useEffect(() => {
-    live.current = true; const revision = generation.current, picked = selectedBundle?.id ?? requestedBundleId;
+    live.current = true; const revision = generation.current, picked = selectedBundle?.id ?? requestedBundleId; let codeAsked = false;
     (async () => {
       try {
         const id = await identity(false, true); if (!isCurrent(revision)) return;
@@ -401,6 +406,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
             setReferencePending(true); setCodeBundleId(draft.bundleId);
             if (!picked) setBundleId(draft.bundleId);
             if (draft.siteId || agentCashPairingAvailable) {
+              codeAsked = true;
               const answer = await createReference(id, draft, revision).catch(error => {
                 if (picked && picked !== draft.bundleId && codeNeverIssued(error)) return null;
                 const refusal = cashRefusal(error);
@@ -408,6 +414,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
                 if (isCurrent(revision)) showProblem(noteWaiting(refusal));
                 return null;
               });
+              codeAsked = false;
               if (answer === 'waiting' && reopened && initialTab === 'access' && isCurrent(revision) && !orderRecord.current) { setBundleId(draft.bundleId); selectTab('receipt', draft.bundleId); }
             } else setMessage(noteWaiting('Your cash reference is saved. Try again when private cash pairing is available.'));
           } else {
@@ -424,7 +431,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         }
         await refreshAccess();
       }
-      catch (error) { if (!(error instanceof ApiError && error.status === 401) && isCurrent(revision)) showProblem(customerMessage(error)); }
+      catch (error) {
+        if ((error instanceof ApiError && error.status === 401) || !isCurrent(revision)) return;
+        if (codeAsked) showProblem(customerMessage(error));
+        else showProblem(missedOpening.current = customerMessage(error, openingUnanswered(!!ownerRef.current && ['access', 'wifi'].includes(messageTab.current)), { readOnly: true }));
+      }
       finally { if (isCurrent(revision)) setLoading(false); }
     })();
     const timer = setInterval(() => setNow(Date.now()), 5_000);
@@ -1216,7 +1227,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
       {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign up or sign in">{authEntry}<p>If you bought something in this {usesNativeCustomerApi ? 'app' : 'browser'}, sign up to keep it.</p></section>}
       {/* Agents look for their sign-in where everyone signs in. */}
-      {!loading && (!owner || guest) && !leaving && <StaffEntry />}
+      {(!loading || staffEntryDue) && (!owner || guest) && !leaving && <StaffEntry />}
       {/* Without an account there is nothing to sign out of. */}
       {owner && !guest && <>
         <button className="secondary customer-account-signout" disabled={busy} onClick={() => void logout()}>Sign out</button>

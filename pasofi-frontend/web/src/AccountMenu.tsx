@@ -3,7 +3,7 @@ import { ApiError, hotspotPortal } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
 import { followOnesaLogout } from './onesa-browser-logout';
-import { signOutStaffIfSignedIn } from './staff-sign-out';
+import { signOutStaffIfSignedIn, StaffRequestOpenError } from './staff-sign-out';
 import { roleNames, useStaffHere } from './staff-here';
 import { accountEntryAvailability, currentCustomerScreen, screenChanged, startProductSignIn } from './registration';
 import { signInProblem } from './signin-reachability';
@@ -139,7 +139,10 @@ export default function AccountMenu({ session, onSession, current, open, help, s
       const staff = await signOutStaffIfSignedIn();
       const result = await signOutCustomer();
       onSession('signed-out'); close(false); signedOut(); if (!followOnesaLogout(result)) followOnesaLogout(staff);
-    } catch { setError('Sign-out could not be confirmed. Check your connection and try again.'); }
+    } catch (problem) {
+      if (problem instanceof StaffRequestOpenError) { setEmail(knownEmail.current); setError(problem.message); }
+      else setError('Sign-out could not be confirmed. Check your connection and try again.');
+    }
     finally { setBusy(''); }
   }
   const go = (run: (button: HTMLButtonElement) => void) => (button: HTMLButtonElement) => { close(false); run(trigger.current ?? button); };
