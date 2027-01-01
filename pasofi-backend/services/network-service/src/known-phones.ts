@@ -46,13 +46,17 @@ export async function rememberPhone(pool:Pool,phone:Buffer,credential:{id:string
   // Two phones and two customers can change places at the same moment.
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('known-phones',0))");
   await client.query('UPDATE radius_credentials SET phone_hash=$2 WHERE id=$1',[credential.id,phone]);
-  await client.query('DELETE FROM known_phones WHERE customer_id=$1 AND phone_hash<>$2',[credential.customerId,phone]);
+  await forgetOtherPhones(client,phone,credential.customerId);
   await client.query(`INSERT INTO known_phones(phone_hash,customer_id,site_id,access_contract_version) VALUES($1,$2,$3,$4)
    ON CONFLICT(phone_hash) DO UPDATE SET customer_id=EXCLUDED.customer_id,site_id=EXCLUDED.site_id,access_contract_version=EXCLUDED.access_contract_version,connected_at=now()`,
    [phone,credential.customerId,credential.siteId,credential.version]);
   await client.query('COMMIT');
  } catch(error) { await client.query('ROLLBACK').catch(()=>{});throw error; }
  finally { client.release(); }
+}
+/** Where phones are not remembered a sign-in still ends this for the customer's other phones, at every site. */
+export async function forgetOtherPhones(pool:Pick<Pool,'query'>,phone:Buffer,customerId:string) {
+ await pool.query('DELETE FROM known_phones WHERE customer_id=$1 AND phone_hash<>$2',[customerId,phone]);
 }
 export async function findPhone(pool:Pool,phone:Buffer):Promise<{customerId:string;version:AccessContractVersion}|null> {
  const row=(await pool.query(`SELECT customer_id,access_contract_version FROM known_phones WHERE phone_hash=$1 AND connected_at>now()-${keepFor}`,[phone])).rows[0];

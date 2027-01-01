@@ -6,7 +6,7 @@ import type { Pool } from 'pg';
 import type { SecureContextOptions } from 'node:tls';
 import type {AccessContractVersion} from './credentials.js';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
-import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,earlierSignIns,findPhone,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
+import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,earlierSignIns,findPhone,forgetOtherPhones,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
 
 type Attr={value?:unknown};
 export type RadiusInput=Record<string,Attr>;
@@ -162,7 +162,12 @@ export function buildRadiusApp(options:Options) {
  }
  // Runs beside the answer, so it can neither delay nor fail the sign-in.
  function remember(nas:Nas,phone:Buffer|null,credential:{id:string;customerId:string;version:AccessContractVersion}) {
-  if(knownPhones==='off')return;
+  if(knownPhones==='off') {
+   // Another site may still know the customer's old phone. One at a time, so that a
+   // slow database costs the sign-ins one of their connections at most.
+   if(phone)alone('forget',()=>forgetOtherPhones(options.pool,phone,credential.customerId)).catch(()=>tally.add(nas.id,'not forgotten'));
+   return;
+  }
   (phone?rememberPhone(options.pool,phone,{...credential,siteId:nas.site_id}):Promise.reject(new RadiusInvalid()))
    .then(()=>tally.add(nas.id,'remembered'),()=>tally.add(nas.id,'not remembered'));
  }

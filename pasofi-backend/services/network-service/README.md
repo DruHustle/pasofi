@@ -54,15 +54,20 @@ reads it; `Session-Timeout` is only the end of this connection.
 `PASOFI_KNOWN_PHONES` lets a phone that signed in with a bundle come back online
 without a page: `off` (default), `learn` (remember phones, let none in by
 address) or `on`. Any other value stops the listener from starting. Only the
-RADIUS listener reads it, and a change needs its restart.
+RADIUS listeners read it, each site's its own (the table below). A change works
+only after that listener is recreated; a restart keeps the old value.
 
 After an ordinary Access-Accept the listener stores a hash of the Wi-Fi address
 that the router reported, different per site, with the customer. The key comes
 from `INTERNAL_NETWORK_SECRET`, so both processes need the same one, and a new
 secret forgets every phone. The address itself is never stored or logged. A phone
-belongs to its latest customer and a customer has one phone, the latest. Phones
-are deleted after 30 days without a connection, hourly, by the process that runs
-the reconciliation worker.
+belongs to its latest customer and a customer has one phone, the latest. That
+holds for all sites together, and the same phone at another site counts as another
+phone. So a listener that is switched off stores nothing, but an ordinary sign-in
+there still deletes what other sites know about the customer. It does so beside
+the answer; `not forgotten` in the log counts the times it failed. Phones are
+deleted after 30 days without a connection, hourly, by the process that runs the
+reconciliation worker.
 
 RouterOS asks with the address as `User-Name`, either plain or, from the
 router's page, as `again-<address>` (by itself) and `start-<address>` (a person
@@ -113,7 +118,7 @@ connections among them; 32 and 40 questions at once took it about a second.
 
 Apply migration `010_known_phones.sql` first: the new code reads its columns in
 every process. Then release `prepaid-access` and `network`, then the listeners.
-Turn the switch on only when `network` runs this version. An older worker looks
+Turn a switch on only when `network` runs this version. An older worker looks
 for the sign-in's random user name, which the router never shows for a phone by
 address, and reports a connected phone as absent.
 

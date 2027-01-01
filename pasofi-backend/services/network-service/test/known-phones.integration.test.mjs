@@ -1,8 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {addressLimits,addressQuestion,addressTally,forgetOldPhones,knownPhonesMode,oneAtATime,phoneHasher,wifiAddress} from '../dist/known-phones.js';
+import {issueRadiusCredential} from '../dist/credentials.js';
 import {madeUpAddress,networkUrl,prepaidDb,site} from './known-phones-fixture.mjs';
 
 const at=(name,work,options)=>test(name,{skip:!networkUrl||!prepaidDb,timeout:60000},async t=>{const s=await site(options);try{await work(s,t);}finally{await s.close();}});
@@ -105,6 +106,44 @@ at('a phone has one customer and a customer one phone: the latest',async s=>{
  assert.equal(await phone.back(),'PF:none','the bundle went to the other phone');
  assert.ok((await second.back()).reply);
  assert.equal(await ben.used(),18);assert.equal(await anna.used(),2);
+});
+
+// Site by site is how this is switched on, so one site may know a phone while the other remembers none.
+at('a site that is off remembers nobody, but ends what another site knew about the old phone',async s=>{
+ const two=await site({switchedTo:'off'}),held=await s.network.connect();
+ try{
+  const there=person=>({...person,credential:()=>issueRadiusCredential(two.network,{customerId:person.id,nasId:two.nasId,requestKey:randomUUID()},{version:1,key:randomBytes(32)})});
+  const phones=async person=>(await s.network.query('SELECT site_id FROM known_phones WHERE customer_id=$1',[person.id])).rows.map(row=>row.site_id);
+  const until=async(done,what)=>{for(const end=Date.now()+5000;!await done();){assert.ok(Date.now()<end,what);await new Promise(resolve=>setTimeout(resolve,20));}};
+  // Signed in here and gone again, with the phone remembered and the connection settled.
+  const was=async(phone,who)=>{await (await phone.signIn(who)).stop(1,1);await until(async()=>(await phones(who)).includes(s.siteId),'not remembered');await s.round();};
+  const person=await s.customer(),old=s.phone(),other=await s.customer(),bystander=s.phone();
+  await was(old,person);await was(bystander,other);
+  const session=await two.phone().signIn(there(person));
+  await until(async()=>!(await phones(person)).length,'the old phone is still known');
+  assert.equal(await session.stop(2,2),204);await two.round();
+  assert.equal(await old.back(),'PF:none');assert.deepEqual(await phones(other),[s.siteId]);assert.ok((await bystander.back()).reply);
+  assert.equal((await s.network.query('SELECT 1 FROM radius_credentials WHERE nas_id=$1 AND phone_hash IS NOT NULL',[two.nasId])).rowCount,0);
+  // The same phone here again, and it is known again.
+  await was(old,person);assert.ok((await old.back()).reply);
+
+  // A table that answers late delays nobody. There are more sign-ins than the listener has connections.
+  const waiting=[];for(let i=0;i<5;i++){const one=await s.customer();await was(s.phone(),one);waiting.push(one);}
+  await held.query('BEGIN');await held.query('SELECT 1 FROM known_phones WHERE customer_id=ANY($1::uuid[]) FOR UPDATE',[waiting.map(one=>one.id)]);
+  for(const one of waiting){
+   let timer;const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('the sign-in waited')),5000);});
+   assert.ok((await Promise.race([two.phone().signIn(there(one)),late]).finally(()=>clearTimeout(timer))).reply);
+  }
+  for(const one of waiting)assert.deepEqual(await phones(one),[s.siteId]);
+  await held.query('COMMIT');
+  await until(async()=>!(await Promise.all(waiting.map(phones))).flat().length,'the old phones are still known');
+  await two.flush();assert.deepEqual(two.lines,[],'nothing to report');
+
+  // Nor does a failure fail one. It shows in the log, without a name.
+  await two.listen({pool:new Proxy(two.network,{get:(pool,key)=>key==='query'?(text,values)=>/known_phones/.test(text)?Promise.reject(Error('no such table')):pool.query(text,values):Reflect.get(pool,key,pool)})});
+  const last=await s.customer();assert.ok((await two.phone().signIn(there(last))).reply);
+  await two.flush();assert.deepEqual(two.lines,[`network-radius: sign-ins by Wi-Fi address in the last minute, router ${two.nasId}: not forgotten 1`]);
+ }finally{await held.query('ROLLBACK').catch(()=>{});held.release();await two.close();}
 });
 
 at('Disconnect on the router page stays, and a tap ends it',async s=>{
