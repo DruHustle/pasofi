@@ -232,6 +232,10 @@ export class OnesaStaff {
     }
     const lifetime = this.staffFlow ? staffIdle : days ? days * 86400 : 8 * 3600;
     const id = randomUUID(), expires = Math.floor(Date.now() / 1000) + lifetime;
+    // A session that outlives its renewal has ended with it, for example by a password
+    // reset. That must stay known once the renewal is gone.
+    await db.query(`WITH r AS (SELECT id,expires_at FROM onesa_session_renewals WHERE expires_at<now()-interval '10 minutes' FOR UPDATE)
+      UPDATE customer_onesa_sessions s SET revoked_at=r.expires_at FROM r WHERE r.id=s.renewal_id AND s.revoked_at IS NULL AND r.expires_at<s.expires_at`);
     // A staff credential without a session is not left to run for months. A day
     // spares one that another sign-in has stored but not yet attached.
     await db.query(`DELETE FROM onesa_session_renewals r WHERE expires_at<now()-interval '10 minutes'
