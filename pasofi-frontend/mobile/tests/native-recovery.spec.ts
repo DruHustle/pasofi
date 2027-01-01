@@ -1890,6 +1890,22 @@ test('the warning that a checkout can no longer be cancelled goes as soon as its
   state.paid = true; state.status = fulfilled; await pass(page, 30);
   await expect(page.locator('.feedback-success')).toHaveText(paymentAdded); await expect(warning).toHaveCount(0);
 });
+for (const late of [false, true]) test(`a checkout that cannot be cancelled because it is paid ${late ? 'a moment later' : 'already'} goes on by itself`, async ({ page, appURL }) => {
+  await page.route('https://js.stripe.com/**', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
+  const { state, respond } = paying(({ path }) => path !== `/api/orders/${orderId}/expire-unused` ? null : (late || pays(), reply({ error: 'payment_in_progress' }, 409)));
+  function pays() { state.paid = true; state.status = fulfilled; }
+  // The form of the card is open, so nobody asks about this payment yet.
+  const requests = await nativeApp(page, request => request.path === `/api/orders/${orderId}/checkout` ? reply({ attemptId, state: 'pending', redirectUrl: null, simulation: false, stripe: { provider: 'stripe', clientSecret: 'pi_SyntheticPayment123_secret_SYNTHETIC', publishableKey: ['pk', 'live', 'SYNTHETIC'].join('_'), testMode: false, merchantCountryCode: 'GB', merchantDisplayName: 'PasoFi', applePayMerchantId: null, googlePay: false } }) : respond(request), { nearby: true }), received = await routerPage(page);
+  const cancel = page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true });
+  await openCheckout(page, appURL); await pay(page).click(); await cancel.click();
+  if (late) {
+    await expect(page.getByText('This payment has already started, so it cannot be cancelled.', { exact: false })).toBeVisible(); await expect(page.getByText('Confirming your payment.', { exact: false })).toBeVisible();
+    await expect(cancel).toHaveCount(0); await expect(page.getByRole('button', { name: 'Continue saved checkout', exact: true })).toHaveCount(0); await expect(page.getByText('Enter your card', { exact: false })).toHaveCount(0);
+    pays();
+  }
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 }); expect(received).toHaveLength(1);
+  expect(sent(requests, 'POST', `/api/orders/${orderId}/checkout`)).toHaveLength(1);
+});
 
 // What is said while a balance is on its way, and while the line is gone.
 const cannotConfirm = (page: Page) => page.getByText('We can’t confirm your balance right now', { exact: false });
