@@ -10,7 +10,7 @@
 :if ([:len $p] != 1) do={ :error ($stop . "expected one HotSpot profile for the PasoFi login name") }
 :put ("Before: " . $name . ", free time " . [/ip hotspot profile get $p trial-uptime-limit] . ", " . [:len [/tool netwatch find where comment~"^PasoFi free time:"]] . " tests")
 /tool netwatch remove [find where comment~"^PasoFi free time:"]
-/ip hotspot profile set $p trial-uptime-limit=10m
+:if ([/ip hotspot profile get $p trial-uptime-limit] != 10m) do={ /ip hotspot profile set $p trial-uptime-limit=10m }
 :if ([/ip hotspot profile get $p trial-uptime-limit] != 10m or [:len [/tool netwatch find where comment~"^PasoFi free time:"]] != 0) do={ :error "Not finished: a value reads back differently" }
 :put ("Done: free time at " . $pasofiRouter . " is 10 minutes again")
 }
