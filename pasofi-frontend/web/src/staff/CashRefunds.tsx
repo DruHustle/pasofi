@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { type Staff, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import ActionResult from './ActionResult';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useSignInText, verifyStaff } from './staff-session';
+import './cash-lists.css';
 
 type Refund = { id: string; saleId: string; agentId?: string; siteName: string; bundleId: string; amountMinor: number; currency: string; reason: string; state: 'requested' | 'approved' | 'rejected' | 'paying' | 'paid'; requestedAt: string; decisionNote: string | null; auditHead: string; events: { sequence: number; state: string; actorId: string; recordedAt: string; hash: string }[] };
 // `about` says in words what was asked, so a request without an answer is never a riddle later.

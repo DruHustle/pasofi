@@ -3,8 +3,9 @@ import { api, ApiError, unanswered } from '../api';
 import { type Staff, type Site, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import { useKeepAsking } from '../keep-asking';
 import { forgottenShift, shortDay } from './labels';
-import { lastSellingSite, sellingSiteId } from './selling-site';
+import { lastSellingSite, pausedSales, pausedSiteId, sellingSiteId, siteNameOf } from './selling-site';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useSignInText, verifyStaff } from './staff-session';
+import './cash-lists.css';
 
 type RefundOption = { siteId: string; siteName: string; currency: string };
 export type Shift = { id: string; refundOnly?: boolean; agentId: string; siteId: string; currency: string; openingMinor: string; openedAt: string; closedAt: string | null; countedMinor: string | null; expectedMinor: string; differenceMinor: string | null; closeNote: string | null; saleCount: string; salesMinor: string; commissionMinor: string; refundsMinor: string; commissionReversedMinor: string };
@@ -42,7 +43,8 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const everRead = useRef(false), [unread, setUnread] = useState(false);
   const live = useRef(false), readRevision = useRef(0), writing = useRef(false), formHeading = useRef<HTMLHeadingElement>(null);
   const owner = `staff:${staff.staffId}`, agentView = staff.role === 'agent';
-  const siteId = sellingSiteId(sites, sharedSiteId ?? ownSiteId, undefined, undefined, agentView ? lastSellingSite(staff.staffId) : '');
+  const whereabouts = [sites, sharedSiteId ?? ownSiteId, undefined, undefined, agentView ? lastSellingSite(staff.staffId) : ''] as const;
+  const siteId = sellingSiteId(...whereabouts), pausedSite = everRead.current ? pausedSiteId(...whereabouts) : '';
   function clearOnAccessLoss(error: unknown) {
     if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return;
     setShifts([]); setRefundOptions([]); setNextCursor(null); setCanFilter(false); setClosing(null); setConfirmed(false);
@@ -74,7 +76,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const reportOpen = (list: Shift[]) => onShifts?.(list.filter(shift => !shift.closedAt && !shift.refundOnly && shift.agentId === staff.staffId));
   async function showPage(openOnly: boolean, before: string | null = null) {
     const previousFilter = activeOnly;
-    setActiveOnly(openOnly); setBusy(true);
+    setActiveOnly(openOnly); setBusy(true); setMessage('');
     try { await refresh(openOnly, before); }
     catch (error) { if (live.current) { setActiveOnly(previousFilter); setMessage(messageFor(error)); } }
     finally { if (live.current) setBusy(false); }
@@ -96,7 +98,9 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   useEffect(() => {
     const previous = shown.current; shown.current = { active, salesVersion };
     if ((active && !previous.active) || salesVersion !== previous.salesVersion) {
-      if (!writing.current) void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
+      if (writing.current) return;
+      // What was said about the shifts before, such as a refund that had to come first, may be settled by now.
+      setMessage(''); void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
     }
   }, [active, salesVersion]);
   useEffect(() => { if (openRequest) { setShowOpening(true); setClosing(null); setRefund(null); setConfirmed(false); } }, [openRequest]);
@@ -153,7 +157,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   }
   const hasOpenShift = shifts.some(shift => !shift.closedAt);
   const showForm = !!(draft || closing || refund || showOpening || !hasOpenShift || refundOptions.length);
-  const siteName = (id: string) => sites.find(site => site.id === id)?.name ?? id;
+  const siteName = (id: string) => siteNameOf(sites, id) ?? id;
   const savedShift = draft && 'countedMinor' in draft.body ? shifts.find(shift => draft.path === `/api/staff/cash-shifts/${shift.id}/close`) : undefined;
   const difference = closing ? countedDifference(counted, closing) : null, shownMessage = useSignInText(message);
   return <section className="workspace-card"><div className="workspace-section-head">{agentView ? <p>Open a shift before you take cash. Count the cash and close it at the end of the day.</p>
@@ -172,6 +176,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
           <label>Note<textarea required minLength={10} maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label></>
           : <>{refund ? <p>{refund.siteName} · {refund.currency} · Refunds only</p> : <>
             <label>Site<select required value={siteId} onChange={event => { setOwnSiteId(event.target.value); onSite?.(event.target.value); }}><option value="">Choose a site</option>{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
+            {pausedSite && <p className="notice">{pausedSales(sites, pausedSite)}</p>}
             {currencies.length > 1 && <label>Currency<select required value={currency} onChange={event => setCurrency(event.target.value)}>{currencies.map(value => <option key={value}>{value}</option>)}</select></label>}</>}
             <label>Cash in your box now<input required inputMode="decimal" placeholder="0.00" value={opening} onChange={event => setOpening(event.target.value)} /><small>Type 0 if it is empty.</small></label></>}</fieldset>}
       <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I have not changed the cash since then.' : 'I have counted the cash and confirm this amount.'}</label>

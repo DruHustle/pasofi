@@ -26,14 +26,24 @@ export const saleKinds: Record<string, string> = { card: 'Printed card', paper: 
 export const saleKind = (sale: { delivery: string; cardSerial?: string }) => sale.cardSerial ? `Card ${sale.cardSerial}` : saleKinds[sale.delivery] ?? sale.delivery;
 export const sentBySms = (delivery: string) => delivery === 'sms' || delivery === 'both';
 
-/** The way back for a customer whose phone has lost the bundle. The website itself says when a code cannot do it. */
-const codeAgain = 'Bundle lost but not used up? The customer can enter the same code again on the PasoFi website, or sign in if they have an account.';
 const voucherStates: Record<string, string> = {
-  valid: 'Not used yet.', redeemed: `Used: the customer has added it to their phone or account. ${codeAgain}`,
+  valid: 'Not used yet.', redeemed: 'Used: the customer has added it to their phone or account.',
   voided_refund_due: 'Cancelled for a refund. The cash has not been returned yet.', refunded: 'Refunded.', revoked: 'Replaced or cancelled. It can no longer be used.',
 };
-/** What the voucher on a receipt can still do. */
-export const voucherState = (voucher: { state: string; code?: string | null }) => (voucherStates[voucher.state] ?? 'This voucher can no longer be used.') + (voucher.state === 'valid' && voucher.code ? ' Give this only to the customer for this sale.' : '');
+/** The customer showed a code of their own, so they have never seen the code of this voucher on paper. */
+const boughtByCode = (delivery: string) => delivery === 'receipt' || delivery === 'both';
+/**
+ * What the voucher on a receipt can still do, in short paragraphs. For a used one: the way back for a phone that has lost the bundle.
+ * The website itself says when a code cannot do it. A connection that needs a review is not helped by any code: only an administrator settles it.
+ */
+export function voucherAdvice({ sale, voucher }: { sale: { delivery: string }; voucher: { state: string; code?: string | null } }, admin = false): string[] {
+  const state = voucherStates[voucher.state] ?? 'This voucher can no longer be used.';
+  if (voucher.state === 'valid' && voucher.code) return [`${state} Give this only to the customer for this sale.`];
+  if (voucher.state !== 'redeemed') return [state];
+  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Give the customer the code above. It brings the bundle back. With an account, they only sign in.'
+    : 'The customer can enter the same code again on the PasoFi website, or sign in if they have an account.'}`,
+    `If the customer’s page says “Connection needs review”, ${admin ? 'settle that session under Wi-Fi sessions.' : 'ask an administrator. The code can’t help then.'}`];
+}
 
 /** Agents may take cash at this site. The Online location never takes any. */
 export const siteTakesCash = (site: Site, demo = false) => demo || site.cashSalesApproved === true;

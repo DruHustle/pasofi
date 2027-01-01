@@ -106,6 +106,15 @@ test('help retains a local policy and complaint route when help articles fail', 
   await expect(notice.getByRole('link', { name: '+263 715 092 221', exact: true })).toHaveAttribute('href', 'tel:+263715092221');
 });
 
+test('Help tells customers who showed an agent their own code where the voucher code is', async ({ page }) => {
+  await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
+  await page.goto('/#help');
+  await page.getByLabel('Find a quick answer').fill('usage page');
+  const faq = page.locator('.pf-faq');
+  await faq.getByText('I lost the connection, or my bundle is gone from my phone. How do I get it back?', { exact: true }).click();
+  await expect(faq.getByText('If an agent used a code from your phone to sell you the bundle, your voucher code is on your Usage page, and the agent can show it to you from your receipt.', { exact: false })).toBeVisible();
+});
+
 test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page }) => {
   await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
   await page.goto('/#help');

@@ -4,6 +4,8 @@
 .purchase-search-row { display: flex; gap: 8px; }
 .workspace .purchase-search input { flex: 1 1 0; width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border: 1px solid #9bb5a8; border-radius: 10px; background: #fff; color: #173a31; font: inherit; font-size: 16px; }
 .workspace .purchase-search-row button { flex: none; min-width: 84px; min-height: 48px; }
+/* On a phone, or with large letters, a whole invoice number needs the full width: the button goes below it. */
+@media (max-width: 30em) { .purchase-search-row { flex-direction: column; } .workspace .purchase-search input { flex: none; } }
 .purchase-search small { color: #526b60; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .workspace .purchase-search .feedback { margin: 6px 0 0; }
 .purchase-search .text-button { justify-self: start; min-height: 44px; }
@@ -13,6 +15,9 @@
 .sale-list small { overflow-wrap: anywhere; }
 /* A thumb needs the same room on an invoice as on every other button of a sale. */
 .sale-list .invoice-action button, .sale-detail .invoice-action button, .sale-opened .invoice-action button, .agent-workspace .invoice-action button { min-height: 44px; }
+/* A used code is only read out to the person who bought it. */
+.workspace .private-receipt .used-code-button { display: block; margin: 0 0 16px; }
+.workspace .used-code-note { margin: 8px 0 14px; }
 /* All sixteen characters of a voucher code stay readable on a small phone. */
 @media (max-width: 380px) {
   .sale-detail > td { padding-inline: 2px; }

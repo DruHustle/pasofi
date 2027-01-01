@@ -187,6 +187,21 @@ test('a refund starts from its sale and a refused request never blocks the next 
   await expect(reference).toBeEnabled(); await expect(page.getByText('One refund step has no answer yet')).toHaveCount(0);
 });
 
+test('what the service said about a refund is gone when the shift page is shown or read again', async ({ page }) => {
+  await agentPage(page, (route, path) => path === `/api/staff/cash-shifts/${shiftId}/close` ? answer(route, { error: 'refund_payout_pending' }, 409) : false, { shifts: [shift(goromonzi.id)] });
+  const old = page.getByText('A cash refund is reserved against this shift. Complete its cash return before closing the shift.', { exact: true });
+  const tryToClose = async () => {
+    await page.getByRole('button', { name: 'Count and close' }).click(); await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('15.00');
+    await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check(); await page.getByRole('button', { name: 'Confirm counted cash and close' }).click(); await expect(old).toBeVisible();
+  };
+  await openAgentSection(page, 'Cash shifts'); await tryToClose();
+  // The agent returns the cash under Refunds and comes back.
+  await openAgentSection(page, 'Refunds'); await expect(old).toBeHidden(); await openAgentSection(page, 'Cash shifts');
+  await expect(page.getByRole('button', { name: 'Count and close' })).toBeEnabled(); await expect(old).toHaveCount(0);
+  // Or the list is read again on the spot.
+  await tryToClose(); await page.getByRole('button', { name: 'Refresh shifts' }).click(); await expect(old).toHaveCount(0);
+});
+
 test('failed cash lists say so instead of claiming there are no records', async ({ page }) => {
   await agentPage(page, (route, path) => /cash-(shifts|refunds)$/.test(path) ? answer(route, { error: 'service_unavailable' }, 503) : false);
   await openAgentSection(page, 'Cash shifts');

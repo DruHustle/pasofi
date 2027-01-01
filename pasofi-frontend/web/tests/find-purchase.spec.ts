@@ -300,7 +300,7 @@ test('an agent opens the sale of a card they already sold', async ({ page }) => 
   await expect(page.locator('.card-scan-actions .feedback')).toHaveCount(2); await openSale.click();
   await expect(page.locator('.private-receipt')).toContainText(`Card ${serial}`);
   // Only here is it known that the card was used, so only here the way back is named.
-  await expect(page.locator('.private-receipt')).toContainText('Used: the customer has added it to their phone or account. Bundle lost but not used up? The customer can enter the same code again on the PasoFi website, or sign in if they have an account.');
+  await expect(page.locator('.private-receipt')).toContainText('Used: the customer has added it to their phone or account.'); await expect(page.locator('.private-receipt')).toContainText('The customer can enter the same code again on the PasoFi website, or sign in if they have an account.');
   // A new code starts afresh.
   await codeEntry(page).fill('ABCD'); await expect(openSale).toHaveCount(0);
 });
@@ -321,6 +321,18 @@ test('an invoice offers its email status to staff only once it is known to have 
   await expect(list.nth(0).getByRole('button', { name: /status/i })).toHaveCount(0); await expect(list.nth(1).getByRole('button', { name: 'Invoice email status for PFI-0000000124' })).toHaveText('Invoice email status');
   await page.getByRole('button', { name: 'Agents’ cash sales', exact: true }).click(); await page.getByRole('button', { name: 'View receipt' }).first().click();
   await expect(page.locator('.private-receipt .invoice-action')).toBeVisible(); await expect(page.locator('.private-receipt').getByRole('button', { name: /status/i })).toHaveCount(0);
+});
+
+for (const width of [390, 375, 320]) test(`a whole invoice number can be read in the search on a phone of ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 740 }); await open(page, agent); await openAgentSection(page, 'Recent sales');
+  const button = searchBox(page).getByRole('button', { name: 'Find', exact: true }); await field(page).fill('PFI-00000001234567');
+  expect(await field(page).evaluate((input: HTMLInputElement) => input.scrollWidth - input.clientWidth)).toBe(0);
+  const above = (await field(page).boundingBox())!, below = (await button.boundingBox())!; expect(below.y).toBeGreaterThanOrEqual(above.y + above.height); expect(Math.abs(below.width - above.width)).toBeLessThan(2); expect(below.height).toBeGreaterThanOrEqual(44);
+  expect(await noSidewaysScroll(page)).toBe(0);
+});
+test('on a wide screen Find stands beside the field', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 }); await open(page, admin); await openSales(page);
+  const input = (await field(page).boundingBox())!, button = (await searchBox(page).getByRole('button', { name: 'Find', exact: true }).boundingBox())!; expect(button.x).toBeGreaterThan(input.x + input.width); expect(Math.abs(button.y - input.y)).toBeLessThan(6);
 });
 
 for (const width of [360, 320]) test(`the search, its results and the card check fit a ${width} px phone`, async ({ page }) => {

@@ -237,6 +237,18 @@ test('cash shifts mark a wrong count and a shift that was never closed', async (
   await expect(page.getByText('USD ', { exact: false })).toHaveCount(0);
 });
 
+for (const width of [1280, 390, 320]) test(`the ticks above the cash lists stand apart and can be tapped at ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await open(page, (route, path) => path === '/api/staff/cash-shifts' ? answer(route, { shifts: [shift()], currencies: ['USD'], nextCursor: null }) : path === '/api/staff/cash-refunds' ? answer(route, { refunds: [refund()], nextCursor: null }) : false);
+  if (width > 800) await go(page, 'Cash and refunds'); else await openMenu(page, 'Cash and refunds');
+  const ticks = page.locator('.workspace-card > .check-label'); await expect(ticks).toHaveCount(2);
+  for (const tick of await ticks.all()) {
+    const { gap, height } = await tick.evaluate(label => ({ gap: label.getBoundingClientRect().top - label.previousElementSibling!.getBoundingClientRect().bottom, height: label.getBoundingClientRect().height }));
+    expect(gap).toBeGreaterThanOrEqual(12); expect(height).toBeGreaterThanOrEqual(44);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('an agent opens a receipt inside its own row, and a refunded sale offers no second refund', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, (route, path) => {
