@@ -323,6 +323,18 @@ test('an invoice offers its email status to staff only once it is known to have 
   await expect(page.locator('.private-receipt .invoice-action')).toBeVisible(); await expect(page.locator('.private-receipt').getByRole('button', { name: /status/i })).toHaveCount(0);
 });
 
+for (const width of [390, 375, 320]) test(`a whole invoice number can be read in the search on a phone of ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 740 }); await open(page, agent); await openAgentSection(page, 'Recent sales');
+  const button = searchBox(page).getByRole('button', { name: 'Find', exact: true }); await field(page).fill('PFI-00000001234567');
+  expect(await field(page).evaluate((input: HTMLInputElement) => input.scrollWidth - input.clientWidth)).toBe(0);
+  const above = (await field(page).boundingBox())!, below = (await button.boundingBox())!; expect(below.y).toBeGreaterThanOrEqual(above.y + above.height); expect(Math.abs(below.width - above.width)).toBeLessThan(2); expect(below.height).toBeGreaterThanOrEqual(44);
+  expect(await noSidewaysScroll(page)).toBe(0);
+});
+test('on a wide screen Find stands beside the field', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 }); await open(page, admin); await openSales(page);
+  const input = (await field(page).boundingBox())!, button = (await searchBox(page).getByRole('button', { name: 'Find', exact: true }).boundingBox())!; expect(button.x).toBeGreaterThan(input.x + input.width); expect(Math.abs(button.y - input.y)).toBeLessThan(6);
+});
+
 for (const width of [360, 320]) test(`the search, its results and the card check fit a ${width} px phone`, async ({ page }) => {
   const long = { ...agent, displayName: 'Tendaishe-Mukudzei Chikwanhamutasa-Nyamupinga' };
   await page.setViewportSize({ width, height: 740 });

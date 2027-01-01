@@ -94,6 +94,12 @@ async function apply(page: Page) {
   await page.getByRole('button', { name: 'Apply reviewed change', exact: true }).click();
 }
 
+for (const available of [true, false]) test(`the page is called Routers once, ${available ? 'with' : 'without'} router management`, async ({ page }) => {
+  await mock(page, available ? undefined : async (route, path) => { if (path !== '/api/capabilities') return false; await json(route, { ...capabilities, routerFleet: false }); return true; }); await open(page);
+  await expect(page.getByRole('region', { name: 'Routers', exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: /^Refresh routers|^Checking…/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Routers' })).toHaveCount(1); await expect(page.getByText('Site routers and their configuration changes.')).toBeVisible();
+});
+
 for (const width of [320, 390, 768, 1280]) test(`router selection and review fit a ${width}px viewport`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 }); await mock(page); await open(page);
   await expect(page.getByRole('button', { name: 'Manage Market router at Market Square' })).toContainText('Not checked');

@@ -12,7 +12,8 @@
 .router-fleet .secondary { background: #fff; border: 1px solid #b7cae6; color: var(--router-ink); }
 .router-fleet button:disabled { opacity: .58; cursor: not-allowed; }
 .router-fleet-heading,.router-detail-heading,.router-change-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.router-fleet-heading > div,.router-detail-heading > div { min-width: 0; }
+.router-fleet-heading { justify-content: flex-end; margin-bottom: 12px; }
+.router-detail-heading > div { min-width: 0; }
 .router-fleet-heading > button,.router-detail-heading > button { flex: 0 0 auto; }
 .router-fleet-toolbar { display: grid; grid-template-columns: minmax(0,1fr) minmax(100px,.7fr); gap: 8px; margin: 14px 0 8px; }
 .router-fleet label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; line-height: 1.5; min-width: 0; }

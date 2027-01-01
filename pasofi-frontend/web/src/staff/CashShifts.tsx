@@ -5,6 +5,7 @@ import { useKeepAsking } from '../keep-asking';
 import { forgottenShift, shortDay } from './labels';
 import { lastSellingSite, pausedSales, pausedSiteId, sellingSiteId, siteNameOf } from './selling-site';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useSignInText, verifyStaff } from './staff-session';
+import './cash-lists.css';
 
 type RefundOption = { siteId: string; siteName: string; currency: string };
 export type Shift = { id: string; refundOnly?: boolean; agentId: string; siteId: string; currency: string; openingMinor: string; openedAt: string; closedAt: string | null; countedMinor: string | null; expectedMinor: string; differenceMinor: string | null; closeNote: string | null; saleCount: string; salesMinor: string; commissionMinor: string; refundsMinor: string; commissionReversedMinor: string };

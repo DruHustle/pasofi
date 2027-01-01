@@ -1,0 +1,3 @@
+/* The tick above the list of shifts or refunds: apart from the field or button before it, and easy to hit with a thumb. */
+.workspace-card > .check-label { align-items: center; min-height: 44px; margin-top: 16px; }
+.workspace-card > .check-label input { margin-top: 0; }
