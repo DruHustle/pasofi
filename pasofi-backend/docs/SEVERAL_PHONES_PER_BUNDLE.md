@@ -19,6 +19,7 @@ new sales, and a bundle that is already sold keeps its number or gets the higher
 
 - **One ledger.** All connections of a bundle are charged to the same bundle under one lock per customer.
   Nobody can use more than what was bought, apart from what a router still lets through between two reports.
+  When the data is used up, all phones are cut off, also when a review in Network reviews used up the rest.
 - **A phone** is recognised by a keyed hash of customer and Wi-Fi address, which the network service sends. No
   address is stored here. Both keys, for the phone and for the browser window, are deleted 30 days after the
   connection ended.
@@ -28,6 +29,9 @@ new sales, and a bundle that is already sold keeps its number or gets the higher
   that came online last goes offline. With a bundle for one phone everything stays as it was.
 - **Each browser window sees its own connection**, never another phone's name, address, site or data. It only
   learns how many phones are online. It can take the customer's other phones offline, all at once.
+- **The history in an account** shows a window, for a bundle for several phones, only its own earlier connections.
+  Those from before `learn` have no key and stay visible in every window of the account. Those from the time of
+  `learn` become visible there again when their keys are deleted after 30 days.
 - **A contradiction in the counters** holds up that one connection. It waits for a review, its place counts as
   taken, and the other phones stay online.
 
@@ -38,7 +42,7 @@ new sales, and a bundle that is already sold keeps its number or gets the higher
 | Value | Effect |
 | --- | --- |
 | `off`, or not set | One phone per customer, as before. The keys are neither stored nor used. |
-| `learn` | Stores which phone and which window a connection belongs to. Nothing else changes. |
+| `learn` | Stores which phone and which window a connection belongs to. Customers see no difference, apart from one limit: the network service already counts requests for sign-in details by window, ten a minute each and fifty per customer instead of ten per customer. |
 | `on` | As many phones as the bundle allows, the number in every answer, and the rules above. |
 
 The administrators' bundle list and the voucher card batches show the number with every value, so that it can be
@@ -93,4 +97,4 @@ UPDATE access_grants g SET disconnect_requested_at=now()
 - [The health check](../infra/operations/README.md) reports `account_holds` and `grants_contradictory` at once. A phone that is
   just leaving is no alarm; one that stays `uncertain` for 15 minutes is.
 - Network reviews show how many other phones of the customer stay online. They are no obstacle to settling the one
-  that waits.
+  that waits. If the settled amount uses up the bundle, they go offline.

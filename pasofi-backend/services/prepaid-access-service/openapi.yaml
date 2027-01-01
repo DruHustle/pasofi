@@ -1061,7 +1061,7 @@ paths:
     post:
       security: [{StaffSession: []}]
       summary: Settle bounded verified final usage with an immutable operator audit
-      description: Requires current MFA administrator, exact origin, expected review version, fresh independent absence/fencing, no other live grant (the other phones of a bundle for several phones are no obstacle) and final counters that include all evidence without exceeding the reservation. Never estimates unknown usage.
+      description: Requires current MFA administrator, exact origin, expected review version, fresh independent absence/fencing, no other live grant (the other phones of a bundle for several phones are no obstacle) and final counters that include all evidence without exceeding the reservation. Never estimates unknown usage. If that uses up a bundle, its other phones are asked to end.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
