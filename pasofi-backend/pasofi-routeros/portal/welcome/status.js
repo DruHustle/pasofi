@@ -7,6 +7,10 @@ const g=id=>document.getElementById(id),dialog=g('expiry'),duration=dialog&&dial
 // page, which names the reason or connects again. Free time takes the note away.
 const paid=!!dialog&&!remaining;
 try{if(paid)localStorage.setItem('paid','1');else localStorage.removeItem('paid');}catch(e){}
+// PasoFi's website sends a phone here to learn which hotspot it is, and marks the address.
+// The link "I already have a bundle" names it. With a bundle online there is no such link.
+const own=g('bundle');
+if(own&&location.hash==='#connect'){g('connection-title').textContent='Connecting your bundle.';message.textContent='This takes a moment.';location.replace(own.href);}
 // Data left in the same units as PasoFi's own pages. PasoFi's answer to the sign-in names the bundle's end.
 const data=g('data'),ends=g('ends'),until=ends&&/^PF:ends=(.+)/.exec(ends.dataset.text),date=until&&new Date(until[1]);
 if(data&&data.dataset.bytes>0)data.textContent=(Math.floor(data.dataset.bytes/1e6)/1e3).toFixed(3)+' GB';

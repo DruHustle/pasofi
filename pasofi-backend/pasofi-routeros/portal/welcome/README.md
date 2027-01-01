@@ -22,18 +22,37 @@ answer is the text of the refusal, which RouterOS puts into the page:
 | `PF:paused` | "Your bundle is waiting." **Connect** sends `start-<address>`. |
 | `PF:wait` | "Reconnecting your bundle. This can take a minute." Asked again every 6 seconds, at most 8 times, then "Not connected yet." with **Try again**. |
 | `PF:review` | "Please call PasoFi." |
-| `PF:none`, any other text, or a silent server | As before: free time starts, or the page for used-up free time. |
+| `PF:none`, a text that is not named here or below, or a silent server | As before: free time starts, or the page for used-up free time. |
 
 The router sends this text only from PasoFi's own server. An older server refuses without
 a reason, so these pages work with it, and the [known phones
 settings](../known-phones/README.md) can come before or after them. With those settings a
 known phone is usually online before it opens any page; this page is for the rest.
 
-If the router answers with a page that is not ours, it has just forgotten the phone because
-the line came back. `login.js` treats that like `PF:wait`.
+**When the router is busy.** While one sign-in of a phone is with PasoFi, RouterOS answers every
+other one at once with "already authorizing, retry later": the page was loaded twice, or is open
+in two windows. For a second or two after a connection by address has ended it says
+"configuration error (IP … does not have to log in)". And when it has just forgotten the phone,
+because the line came back, it answers with a page that is not ours. None of these is an
+answer from PasoFi. So `login.js` keeps the text on the screen and asks again after 2 seconds.
+`flogin.html` is the same page, so a sign-in that ended there with one of these texts asks
+again too.
+
+**Once PasoFi said `PF:wait`,** it knows the phone. Then a silent moment on a weak line, or a
+refusal without PasoFi's own words, counts as "wait" as well, and the customer is never told to
+wait for tomorrow. All repeats together are at most 8.
 
 Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
-accepted one, so the page cannot run in circles when a connection does not hold.
+accepted one, so the page cannot run in circles when a connection does not hold. One
+exception: `alogin.html` ended a running connection for a sign-in from the website, and that
+sign-in was then refused. The page asks once with `start-<address>`, so that the phone does
+not stay offline.
+
+**Sent here by the website.** PasoFi's website sometimes does not know at which hotspot a phone is,
+for example after a voucher was opened with the camera. It then opens `/status#connect`. On that
+mark `status.js` (free time is running) and `login.js` (no connection) follow the link **I
+already have a bundle**, which names this hotspot, before they ask or start anything. A
+phone that is online with a bundle just sees its status page.
 
 `login.html` names no number of free minutes as a promise, because RouterOS offers none
 there and the [free time can follow the line](../free-time/README.md): "Free time depends on
@@ -57,7 +76,7 @@ these links in Safari during welcome time, and Safari then preselects this
 hotspot. See [iPhone Wi-Fi flows](../../../../docs/IPHONE_WIFI.md).
 
 `status.html` displays the remaining free time reported by RouterOS. Its
-countdown is the static `status.js`, served from the same portal folder; the
+countdown is `status.js`, served from the same portal folder; the
 page passes it the time left in the expiry dialog's `data-left` attribute, which
 keeps every page under the 4,000-byte RouterOS write limit. In the last minute
 of free time the page says so once. For a bundle the page shows the data left in
@@ -109,6 +128,8 @@ RouterOS passes to these pages. When `alogin.html` sees an empty `login-by` and 
 the real sign-in, without the copies, so it cannot loop. RouterOS escapes both
 values, both pages are `no-store`, and each step has a button for a browser
 without JavaScript. An ordinary visit, first sign-in or log out is unchanged.
+After a connection by address (`login-by` is `mac`) `logout.html` waits three seconds first,
+because RouterOS refuses every sign-in of that phone for up to 1.5 seconds.
 
 **I already have a bundle** on the status page opens the customer portal and
 leaves the free time running, so that signing in never waits for the router.
@@ -264,7 +285,8 @@ under 20% with at least 7.5 MB free.
    and read it back. The same command with the old folder is the undo.
 
 For the release with `login.js` (January 2027), steps 2 and 3 are needed for
-`pasofi.css`, `status.js`, `login.html`, `flogin.html`, `status.html` and `alogin.html`.
+`pasofi.css`, `status.js`, `login.html`, `flogin.html`, `status.html`, `alogin.html` and
+`logout.html`.
 `login.js` is new: there is no old copy to rename, so upload it and give it its name in the
 new folder. **Do not switch without it:** the first page would then start the free time no
 more by itself. The other files only name the stylesheet with its new mark, and can stay.
@@ -293,6 +315,9 @@ part again. After a power cut, copied files can be short: part 2 names them one
 at a time. Remove the named file and import part 1 again.
 
 The files are new mode-0600 files; existing files are not overwritten.
+
+`login.js` and `status.js` are served without the lines that hold only a comment. That keeps
+them under 4,000 bytes, and phones load less.
 
 Browsers keep a router's styles and scripts for a year. Each page therefore names them with
 a mark of their contents (`/login.js?v=1a2b3c4d`), which the router ignores and the generator
