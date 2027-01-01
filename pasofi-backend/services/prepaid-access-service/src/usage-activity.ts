@@ -9,7 +9,8 @@ export type UsageIdentity={customerId:string;guest:boolean};
 // This is deliberately separate from the current allowance contract. A guest
 // activity response contains no historical totals, closed sessions or bundle
 // history, even when that guest owns older purchases or recovers its cookie.
-// A connection of another phone on a shared bundle is never shown, neither now nor in the history.
+// A connection of another phone on a shared bundle is never shown, neither now nor in the history. While the
+// switch is on that includes those from before, as far as their keys tell whose they were.
 const phone=phoneSql('$1','$6','$7');
 export async function readUsageActivity(pool:Pool,identity:UsageIdentity,limit=25,offset=0,window?:string){
  const result=await boundedRead(pool,client=>client.query(`WITH c AS MATERIALIZED (SELECT statement_timestamp() AS as_of),
@@ -22,7 +23,8 @@ export async function readUsageActivity(pool:Pool,identity:UsageIdentity,limit=2
     FROM access_grants g CROSS JOIN c CROSS JOIN this_phone t LEFT JOIN sales_locations s ON s.id=g.site_id
     WHERE g.customer_id=$1 AND (NOT $2::boolean OR g.state<>'closed')
      AND (g.state='closed' OR NOT t.apart OR g.id=t.own)
-     AND (NOT g.shared OR g.state<>'closed' OR (SELECT b.phones FROM purchase_entitlements b WHERE b.id=g.entitlement_id)=1 OR ${phone.mine('g')})
+     AND (g.state<>'closed' OR NOT (g.shared OR $7::boolean AND (g.window_key IS NOT NULL OR g.phone_key IS NOT NULL))
+      OR (SELECT b.phones FROM purchase_entitlements b WHERE b.id=g.entitlement_id)=1 OR ${phone.mineByKey('g')})
    ), page AS MATERIALIZED (SELECT * FROM sessions ORDER BY issued_at DESC,id DESC LIMIT $3 OFFSET $4)
    SELECT CASE WHEN $2::boolean THEN jsonb_build_object(
      'customerId',$1::text,'asOf',c.as_of,'scope','session',

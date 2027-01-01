@@ -48,6 +48,22 @@ withService('no answer names another phone: neither its connection nor its site,
  }
 });
 
+withService('the history of an account holds no connection of another phone, also from before the switch was on and after its keys are deleted',async s=>{
+ await s.buy(3);const mine=s.window({guest:false}),other=s.window({guest:false}),visitor=s.window({guest:false});
+ const earlier=async(mode,name,who)=>withSwitch(mode,async()=>{const connection=await s.join(name,{windowKey:who?.windowKey});await s.packet(connection,'start');await s.packet(connection,'stop',4444n);await s.router(connection,true,{fenced:0});return connection.grant.id;});
+ const before=await earlier('off','a'),learnt=await earlier('learn','a',mine),others=await earlier('learn','b',other),shared=await earlier('on','b',other);
+ // c came back by its address and had been joined before the windows were known.
+ const byAddress=await earlier('learn','c'),sharedByAddress=await earlier('on','c');
+ const shown=async who=>(await s.activity(who)).sessions.map(session=>session.grantId).sort(),are=(...ids)=>ids.sort();
+ assert.deepEqual(await shown(mine),are(before,learnt));assert.deepEqual(await shown(other),are(before,others,shared));
+ assert.deepEqual(await shown(visitor),[before],'from before any key was stored nobody can tell, so it stays as it was');
+ // Until the switch is on, everything reads as before.
+ await withSwitch('learn',async()=>assert.deepEqual(await shown(visitor),are(before,learnt,others,byAddress)));
+ // 30 days later the keys are gone, and with them the way to tell whose connection it was.
+ await s.pool.query('UPDATE access_grants SET phone_key=NULL,window_key=NULL WHERE id=ANY($1::uuid[])',[[shared,sharedByAddress]]);
+ for(const who of [mine,other,visitor])assert.ok(!(await shown(who)).some(id=>id===shared||id===sharedByAddress),'not shown to everybody then');
+});
+
 withService('without the switch, and for a bundle for one phone, everything reads as before',async s=>{
  const old=await withSwitch('off',async()=>{
   await s.buy(1);const a=await online(s,'a'),answers=[];

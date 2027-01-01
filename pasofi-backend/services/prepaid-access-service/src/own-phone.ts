@@ -35,9 +35,12 @@ export function phoneSql(customer:string,window:string,on:string){
  const windowKey=`decode(${window}::text,'hex')`;
  /** The phone that this window was last online on. It may have come back with another window since. */
  const phone=`(SELECT l.phone_key FROM access_grants l WHERE l.customer_id=${customer} AND l.window_key=${windowKey} ORDER BY l.issued_at DESC,l.id DESC LIMIT 1)`;
- const mine=(g:string)=>`COALESCE(${g}.window_key=${windowKey} OR ${g}.phone_key=${phone} OR ${g}.window_key IS NULL AND NOT EXISTS(SELECT 1 FROM access_grants other WHERE other.customer_id=${customer} AND other.state<>'closed' AND other.id<>${g}.id),false)`;
+ const known=(g:string)=>`${g}.window_key=${windowKey} OR ${g}.phone_key=${phone}`;
+ const mine=(g:string)=>`COALESCE(${known(g)} OR ${g}.window_key IS NULL AND NOT EXISTS(SELECT 1 FROM access_grants other WHERE other.customer_id=${customer} AND other.state<>'closed' AND other.id<>${g}.id),false)`;
  return {
   mine,
+  /** The same for the history, where no connection is the only open one: the keys have to say so. */
+  mineByKey:(g:string)=>`COALESCE(${known(g)},false)`,
   /** The id of this window's own open connection, or null. */
   own:`(SELECT n.id FROM access_grants n WHERE n.customer_id=${customer} AND n.state<>'closed' AND ${mine('n')} ORDER BY COALESCE(n.window_key=${windowKey},false) DESC,n.issued_at DESC,n.id DESC LIMIT 1)`,
   /**
