@@ -20,7 +20,7 @@ paths:
       summary: Read currently published catalogue versions
       responses:
         '200':
-          description: Catalogue; byte limits are decimal strings
+          description: Catalogue; byte limits are decimal strings. Each product has phones while several phones per bundle are switched on
         '503':
           description: Catalogue unavailable
   /v1/orders:
@@ -38,7 +38,7 @@ paths:
             pattern: '^[A-Za-z0-9_-]{16,128}$'
       responses:
         '200':
-          description: Resolved customerId and orders array. Without requestKey, up to 100 entries and no lookupKey property. With requestKey, at most one order and lookupKey echoes the validated exact key. Clients must match the owner, lookup key and expected bundle before restoring a saved checkout.
+          description: Resolved customerId and orders array. Each order has phones, the number it was quoted with, while several phones per bundle are switched on. Without requestKey, up to 100 entries and no lookupKey property. With requestKey, at most one order and lookupKey echoes the validated exact key. Clients must match the owner, lookup key and expected bundle before restoring a saved checkout.
         '400':
           description: Invalid request key query
         '401':
@@ -119,7 +119,12 @@ paths:
             default: 0
       responses:
         '200':
-          description: Resolved customerId, up to limit entitlements, hasMore, and the next offset or null. Clients must match the owner before displaying history. Cache-Control is no-store.
+          description: >-
+            Resolved customerId, up to limit entitlements, hasMore, and the next offset or null. Clients must match the owner before
+            displaying history. Cache-Control is no-store. While several phones per bundle are switched on, each entry has phones
+            (1 to 5). Unfinished entries of a guest that came from a code and allow more than one phone also have voucher_code, the
+            16 characters that bring the customer's next phone to all of them: always the code of the newest such bundle, because an
+            older one is refused then. It is left out while the guest also has a bundle or a payment that did not come from a code.
         '400':
           description: Invalid pagination parameters
         '401':
@@ -128,7 +133,7 @@ paths:
     get:
       security: [{CustomerSession: []}]
       summary: Read one authoritative snapshot of all owned current allowance and received usage
-      description: No-store; totals are independent of access-history pagination and selected rows. Exhausted current bundles remain included. Byte values are exact decimal strings. Poll at most every five seconds while visible/online; RADIUS accounting is requested every 60 seconds and is stale after 90 seconds. A held reservation is not an extra debit and recent accounting is not instantaneous router telemetry.
+      description: No-store; totals are independent of access-history pagination and selected rows. Exhausted current bundles remain included. Byte values are exact decimal strings. A bundle for several phones shows only this browser's own connection as session; the other phones are only counted, in phones. Poll at most every five seconds while visible/online; RADIUS accounting is requested every 60 seconds and is stale after 90 seconds. A held reservation is not an extra debit and recent accounting is not instantaneous router telemetry.
       parameters:
         - in: query
           name: entitlementIds
@@ -142,7 +147,7 @@ paths:
               schema: {$ref: '#/components/schemas/UsageSnapshot'}
         '400': {description: Invalid UUID selection or more than 100 IDs}
         '401': {description: No valid customer session; stop polling and clear private data}
-        '429': {description: Customer-scoped quota exceeded; observe Retry-After}
+        '429': {description: Quota exceeded; observe Retry-After. 60 a minute per customer, and 60 per browser with 300 per customer while several phones per bundle are switched on}
         '503': {description: Identity or usage storage unavailable; do not replace the last verified snapshot with zero}
   /v1/capabilities:
     get:
@@ -471,7 +476,7 @@ paths:
       security: [{StaffSession: []}]
       summary: List all catalogue versions including drafts as an administrator
       responses:
-        '200': {description: 'products with id, price_minor, currency, byte_limit string, validity_seconds, published; configured currencies; publicationGuardVersion: 1 advertises transactional guarded withdrawals. Automated catalogue revisions must require this version before their first write.'}
+        '200': {description: 'products with id, price_minor, currency, byte_limit string, validity_seconds, published and phones; configured currencies; publicationGuardVersion: 1 advertises transactional guarded withdrawals. Automated catalogue revisions must require this version before their first write.'}
     post:
       security: [{StaffSession: []}]
       summary: Create immutable catalogue terms with an audit reason
@@ -489,9 +494,11 @@ paths:
                 byteLimit: {type: string, pattern: '^[0-9]{1,19}$'}
                 validitySeconds: {type: integer, minimum: 60, maximum: 31536000}
                 published: {type: boolean}
+                phones: {$ref: '#/components/schemas/PhonesPerBundle'}
                 reason: {$ref: '#/components/schemas/Reason'}
       responses:
         '201': {description: Product version and audit created}
+        '400': {description: invalid_phones when the number is not a whole one from 1 to 5; 1 when it is left out}
         '200': {description: Existing identical terms recovered}
         '409': {description: Existing version terms are immutable}
   /v1/admin/bundles/{id}:
@@ -499,8 +506,14 @@ paths:
       - {in: path, name: id, required: true, schema: {type: string}}
     patch:
       security: [{StaffSession: []}]
-      summary: Publish or withdraw a version with an audit reason
-      description: A withdrawal may require other bundle versions to remain published. The target and all required versions are locked in deterministic ID order; prerequisite validation, withdrawal and audit commit in the same transaction. Missing or unpublished prerequisites return 409 without withdrawing the target or writing an audit entry. An omitted guard preserves the existing manual publication workflow.
+      summary: Publish or withdraw a version, or change how many phones it allows, with an audit reason
+      description: >-
+        Either published or phones, never both. A new number of phones counts for new sales; a bundle that is already sold keeps
+        its number or gets the higher one, and the change is audited as bundle.phones with the numbers before and after.
+        A withdrawal may require other bundle versions to remain published. The target and all required versions are locked in
+        deterministic ID order; prerequisite validation, withdrawal and audit commit in the same transaction. Missing or
+        unpublished prerequisites return 409 without withdrawing the target or writing an audit entry. An omitted guard
+        preserves the existing manual publication workflow.
       requestBody:
         required: true
         content:
@@ -508,9 +521,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [published, reason]
+              required: [reason]
+              oneOf:
+                - {required: [published]}
+                - {required: [phones]}
               properties:
                 published: {type: boolean}
+                phones: {$ref: '#/components/schemas/PhonesPerBundle'}
                 reason: {$ref: '#/components/schemas/Reason'}
                 requiredPublishedBundleIds:
                   type: array
@@ -520,8 +537,8 @@ paths:
                   items: {type: string, pattern: '^[a-z][a-z0-9-]{0,39}$'}
                   description: Optional only when published is false. Every ID must differ from the target and identify a currently published bundle. The guard is checked under row locks in the withdrawal transaction.
       responses:
-        '200': {description: Product id/publication state and durable audit}
-        '400': {description: Invalid publication/reason or invalid_publication_guard}
+        '200': {description: 'product with id, published and phones, and a durable audit'}
+        '400': {description: 'Invalid publication/reason, invalid_publication_guard, invalid_phones, or phones_and_reason_required when a number of phones comes with anything but its reason'}
         '404': {description: Target bundle not found}
         '409': {description: required_bundles_not_published; target and audit remain unchanged}
   /v1/admin/inventory/allocations:
@@ -611,7 +628,7 @@ paths:
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': {description: 'sales array, hasMore and nullable nextOffset; agent owns sales, support sees assigned sites, admin sees all. A sale made with a voucher card has cardSerial, the number printed on the card'}
+        '200': {description: 'sales array, hasMore and nullable nextOffset; agent owns sales, support sees assigned sites, admin sees all. A sale made with a voucher card has cardSerial, the number printed on the card. While several phones per bundle are switched on, each sale has phones and, when it allows more than one, phonesOnline: how many of them reported in the last 90 seconds'}
         '403': {description: Role not allowed}
     post:
       security: [{StaffSession: []}]
@@ -926,7 +943,8 @@ paths:
             invalid_or_used including ownership mismatch. Only with reopen also voucher_used_up (ended more than a day ago),
             voucher_expired, voucher_in_account, voucher_signed_in (a signed-in customer entered a guest's code),
             voucher_window_in_use (this browser's guest still has a bundle, a payment or a cash code of its own),
-            voucher_needs_help (the guest also has a bundle that was not paid with a code) and
+            voucher_needs_help (the guest also has a bundle that was not paid with a code; with newerCode true, the guest has used
+            a newer code, and that one opens the same bundles) and
             voucher_open_limit (opened twenty times within a day).
         '429': {description: Request rate exceeded}
         '503': {description: 'identity_unavailable: the voucher was not redeemed, send it again'}
@@ -957,8 +975,11 @@ paths:
     get:
       security: [{CustomerSession: []}]
       summary: Read this customer's current reservation and observed connection state
+      description: >-
+        With a bundle for one phone, the customer's only connection. With a bundle for several phones, the connection of this
+        browser; another phone's connection is never shown, only counted in phones.
       responses:
-        '200': {description: 'nullable session with id, siteId, nasId (null for legacy grants), state, accountedAt, deadline, chargedBytes, disconnectRequested and connected'}
+        '200': {description: 'nullable session with id, siteId, nasId (null for legacy grants), state, accountedAt, deadline, chargedBytes, disconnectRequested and connected; phones (PhonesInUse) where it applies'}
   /v1/network/credentials:
     post:
       security: [{CustomerSession: []}]
@@ -967,6 +988,9 @@ paths:
         Authenticated customer and allowed origin required. New clients send the exact site/NAS pair.
         A pending grant permits only its original owned credential replay while its own entitlement,
         deadline and state remain eligible, without hold, fencing, accounting or disconnect evidence.
+        A bundle for several phones gives sign-in details also while other phones use it, and when all its
+        places are taken: the hotspot page then offers to move the bundle. Only this browser's own pending
+        sign-in is given out again.
         The server derives private replay authority from the locked grant; public extra fields are rejected.
         No new credential, grant, accounting-session ID or extended deadline is created by pending replay.
         Keep the original browser key after uncertainty or session_pending_or_active. Only explicit
@@ -1007,16 +1031,18 @@ paths:
               properties:
                 grantId: {type: string, format: uuid}
                 move: {type: boolean, default: false, description: True when the customer moves the connection to another phone; the phone may then come back online by itself later}
+                others: {type: boolean, default: false, description: 'Only with a bundle for several phones: takes the customer''s other phones offline and leaves this one. grantId is this browser''s own connection. The other phones do not come back by themselves. Not together with move'}
       responses:
         '202': {description: state disconnect_pending}
         '200': {description: state closed}
-        '404': {description: Grant not owned by this customer}
+        '400': {description: move and others together}
+        '404': {description: 'Grant not owned by this customer or, with a bundle for several phones, not this browser''s own'}
   /v1/admin/network/connections:
     get:
       security: [{StaffSession: []}]
       summary: List open sessions reported by hotspot accounting for MFA-verified administrators
       responses:
-        '200': {description: 'Up to 100 connections with grant ID, location, accounting timestamps, charged byte count and accounting freshness, plus a truncated flag'}
+        '200': {description: 'Up to 100 connections with grant ID, location, accounting timestamps, charged byte count and accounting freshness, plus a truncated flag. While several phones per bundle are switched on also phonesAllowed and phonesOnline, how many phones of that bundle reported in the last 90 seconds'}
         '401': {description: Staff session required}
         '403': {description: Administrator role required}
         '503': {description: Connection data unavailable}
@@ -1028,14 +1054,14 @@ paths:
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': {description: 'reviews with grant/customer/site/NAS IDs, the purchase (bundleId, purchasedAt, nullable invoiceNumber and cardSerial), version string, cumulative counter maxima including late evidence, charged/reserved byte strings, absence/fencing dates, anomaly, reason and customerOpenSessions; hasMore/nextOffset. The sessions of one customer stand together in the order in which they can be settled, the one that carries the account hold last. customerOpenSessions is an integer of at least 1: how many sessions of this customer are not settled yet, this one included'}
+        '200': {description: 'reviews with grant/customer/site/NAS IDs, the purchase (bundleId, purchasedAt, nullable invoiceNumber and cardSerial), version string, cumulative counter maxima including late evidence, charged/reserved byte strings, absence/fencing dates, anomaly, reason and customerOpenSessions; hasMore/nextOffset. The sessions of one customer stand together in the order in which they can be settled, the one that carries the account hold last. customerOpenSessions is an integer of at least 1: how many sessions of this customer are not settled yet, this one included. While several phones per bundle are switched on also otherPhonesOnline: how many other phones of the customer stay online meanwhile'}
   /v1/admin/network/reviews/{id}/resolve:
     parameters:
       - {$ref: '#/components/parameters/Id'}
     post:
       security: [{StaffSession: []}]
       summary: Settle bounded verified final usage with an immutable operator audit
-      description: Requires current MFA administrator, exact origin, expected review version, fresh independent absence/fencing, no other live grant and final counters that include all evidence without exceeding the reservation. Never estimates unknown usage.
+      description: Requires current MFA administrator, exact origin, expected review version, fresh independent absence/fencing, no other live grant (the other phones of a bundle for several phones are no obstacle) and final counters that include all evidence without exceeding the reservation. Never estimates unknown usage.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -1351,6 +1377,20 @@ components:
               siteName: {type: string}
               name: {type: string, description: Registered NAS client name}
               loginUrl: {type: string, format: uri, description: Clean registered HTTPS URL ending exactly in /login}
+    PhonesPerBundle:
+      type: integer
+      minimum: 1
+      maximum: 5
+      description: How many phones may be online with this bundle at the same time. Part of the terms a bundle is sold with. Responses for customers and sales have it only while several phones per bundle are switched on (PASOFI_PHONES_PER_BUNDLE=on).
+    PhonesInUse:
+      type: object
+      required: [allowed, inUse, thisPhone]
+      description: Left out when the bundle allows one phone and no later one allows more, and while several phones per bundle are not switched on.
+      properties:
+        allowed: {type: integer, minimum: 1, maximum: 5, description: Of the running bundle or, when none runs, of the next one}
+        inUse: {type: integer, minimum: 0, description: Connections of that bundle that take a place}
+        thisPhone: {type: boolean, description: One of them belongs to this browser}
+        next: {type: integer, minimum: 2, maximum: 5, description: Only while a bundle runs and the next one allows more phones}
     NetworkCredential:
       type: object
       required: [username, password, expiresAt, loginUrl, siteId, nasId]
@@ -1394,6 +1434,7 @@ components:
             allowanceType: {type: string, enum: [metered, time_only]}
             byteLimit: {type: [string, 'null'], pattern: '^[1-9][0-9]*$'}
             validitySeconds: {type: integer, minimum: 1}
+            phones: {$ref: '#/components/schemas/PhonesPerBundle'}
     UsageBytes: {type: string, pattern: '^(0|[1-9][0-9]*)$', description: Exact nonnegative decimal byte count; aggregate can exceed the signed 64-bit range.}
     StockRequest:
       type: object
@@ -1454,6 +1495,7 @@ components:
         reservationOutstandingBytes: {$ref: '#/components/schemas/UsageBytes'}
         lastAccountingAt: {type: [string, 'null'], format: date-time}
         connectivity: {type: string, enum: [none, pending, recent_accounting, stale, uncertain, held]}
+        phones: {$ref: '#/components/schemas/PhonesInUse'}
         hold:
           type: object
           properties:
