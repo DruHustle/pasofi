@@ -16,7 +16,7 @@ The enabled NAS registry supplies `accessPoints: [{nasId,siteId,siteName,name,lo
 
 Credential requests take `customerId`, `siteId`, a UUID `requestKey`, and optional `nasId`. New clients send the exact site/NAS pair. A legacy request without `nasId` can replay its original owned credential; a new request requires one enabled NAS at that site, otherwise `nas_selection_required`. Under the credential/registry locks, the service validates the selected pair and registered URL. Responses contain `siteId` and `nasId` with the credential and URL. Reusing a key for another NAS is an idempotency conflict.
 
-New issuance creates a two-minute NAS-bound random username/password, stores a SHA-256 verifier and AES-256-GCM delivery copy, and is limited to ten credentials per customer per minute. Replays preserve the original secret and expiry. Disabled NAS entries, mismatched retries, expired/revoked credentials and unavailable encryption keys are rejected.
+New issuance creates a two-minute NAS-bound random username/password, stores a SHA-256 verifier and AES-256-GCM delivery copy, and is limited to ten credentials per customer per minute. When prepaid-access also names the browser window (`windowKey`), the limit is ten per window and fifty per customer, because several people can share a bundle. Replays preserve the original secret and expiry. Disabled NAS entries, mismatched retries, expired/revoked credentials and unavailable encryption keys are rejected.
 
 For an eligible existing pending reservation, prepaid-access sends the private `replayCredentialId` with the distinct `network:credentials:replay` scope. This is the credential ID stored in the locked grant's `request_key`, not the browser's request key. The network service must find that exact credential for the authenticated customer and original browser key; a missing or different credential is rejected before any insertion. The replay field and replay scope must appear together; either mismatched combination is denied before SQL. Older network versions reject this new scope even if their request validator removes the new field, so a mixed deployment cannot turn a replay-only request into issuance. This internal replay authority never appears in the public request schema. It creates no grant, accounting-session ID or extended deadline.
 
@@ -47,7 +47,29 @@ for real FreeRADIUS coverage.
 
 An Access-Accept carries the end of the bundle as `Reply-Message`
 `PF:ends=YYYY-MM-DDTHH:MM:SSZ` once the ledger sends it. The router's status page
-reads it; `Session-Timeout` is only the end of this connection.
+reads it; `Session-Timeout` is only the end of this connection. For a bundle that
+several phones may use at once the number follows: `PF:ends=…Z;phones=3`.
+
+## Several phones on one bundle
+
+The ledger counts how many phones may use a bundle at once and decides who gets a
+place. Its switch is `PASOFI_PHONES_PER_BUNDLE` in prepaid-access; this service has
+none. It always sends what the ledger needs, and a ledger that does not know the
+fields ignores them:
+
+| Field | What it is | Sent with |
+| --- | --- | --- |
+| `phoneKey` | HMAC-SHA256 over customer and Wi-Fi address, key derived from `INTERNAL_NETWORK_SECRET`. The same phone has the same key at every site, and another one for another customer | every sign-in whose router names the address |
+| `windowKey` | Which browser window the phone was joined with. Prepaid-access makes it and sends it with the request for sign-in details; it is stored with them, goes to the known phone, and from there back to the ledger | sign-ins for which one is stored |
+| `take` | The person asks for the place of another phone | `take-<address>` |
+
+Both keys are 64 hex characters, never appear in an answer or a log, and are
+deleted with the phone after 30 days. A new `INTERNAL_NETWORK_SECRET` gives every phone
+a new key: then a phone counts as another one until its old connection has ended.
+
+Put the migration `011_phones_per_bundle.sql` first. Then this service and both
+listeners, then prepaid-access with its switch off. Before an older version of this
+service runs again, the ledger's switch must no longer be `on`.
 
 ## Known phones
 
@@ -63,17 +85,28 @@ After an ordinary Access-Accept the listener stores a hash of the Wi-Fi address
 that the router reported, different per site, with the customer. The key comes
 from `INTERNAL_NETWORK_SECRET`, so both processes need the same one, and a new
 secret forgets every phone. The address itself is never stored or logged. A phone
-belongs to its latest customer and a customer has one phone, the latest. That
-holds for all sites together, and the same phone at another site counts as another
-phone. So a listener that is switched off stores nothing, but an ordinary sign-in
-there still deletes what other sites know about the customer. It does so beside
-the answer; `not forgotten` in the log counts the times it failed. Phones are
+belongs to its latest customer. How many phones a customer has depends on the
+bundle, whose number the ledger names with each accepted sign-in:
+
+| The ledger's answer | Known phones of this customer |
+| --- | --- |
+| no number, or one phone | the latest one. That holds for all sites together, and the same phone at another site counts as another phone |
+| more than one phone | the latest ten at each site. Ten, because a phone can change its address |
+
+With a number in the answer, this phone is also forgotten for other customers at
+every site, so a phone that was sold or lent does not come back with its former
+owner's bundle. A sign-in with valid details that the ledger refuses with `phones`
+or `wait` makes the phone known too and forgets no other one: the router's page goes
+on with its address. So a listener that is switched off stores nothing, but after an
+ordinary sign-in it still deletes by these rules what other sites know. It does so
+beside the answer; `not forgotten` in the log counts the times it failed. Phones are
 deleted after 30 days without a connection, hourly, by the process that runs the
 reconciliation worker.
 
 RouterOS asks with the address as `User-Name`, either plain or, from the
-router's page, as `again-<address>` (by itself) and `start-<address>` (a person
-pressed a button). The name must equal `Calling-Station-Id`; the password is
+router's page, as `again-<address>` (by itself), `start-<address>` (a person
+pressed a button) and `take-<address>` (that person wants the place of another
+phone). The name must equal `Calling-Station-Id`; the password is
 ignored. The listener asks the ledger's `/internal/v1/radius/rejoin` and answers
 with an accept or with HTTP 401 and a `Reply-Message`:
 
@@ -83,13 +116,21 @@ with an accept or with HTTP 401 and a `Reply-Message`:
 | `PF:used-up` | The bundle ended and no other one is waiting |
 | `PF:next` | The bundle ended and another one that works at this site waits; only `start-` begins it |
 | `PF:paused` | The customer pressed Disconnect; only `start-` or an ordinary sign-in ends that |
+| `PF:phones=3` | As many phones as the bundle allows are online, here three. `take-` asks for the place of the one that came online last |
+| `PF:code` | The next bundle was bought after this phone joined with an earlier code, so it needs its own code or a sign-in |
 | `PF:review` | The account is under review |
 | `PF:none` | Unknown phone, no open account session, or no bundle for this site |
 | none | The switch is off, or the names differ. The router's page takes this for "no bundle" |
 
+`take-` is always refused, mostly with `PF:wait`; the page then signs in with
+`start-`. So no router ever lists a session under that name. A ledger from before
+this question would take it for `start-`: the listener answers `PF:wait` then too,
+and the worker ends the unused connection. An ordinary sign-in gets the same words
+as soon as the ledger names a reason.
+
 A refusal must stay an HTTP 401: FreeRADIUS turned a 200 with `Auth-Type` Reject
-into an accept. Limits per listener: 600 questions a minute per router from known
-phones, which is room for about 70 phones that wait after a power cut, and ten
+into an accept. Limits per listener: 1,500 questions a minute per router from known
+phones, which is room for about 180 phones that wait after a power cut, and ten
 accepted questions in ten minutes per phone. Beyond either limit a known phone gets
 `PF:wait` and the ledger is not asked; the log counts it as `too many`. When there were questions, the log has one
 line a minute per NAS with the number of each outcome:
@@ -99,7 +140,8 @@ network-radius: sign-ins by Wi-Fi address in the last minute, router <NAS id>: a
 ```
 
 `wait` many times for the same NAS can mean that one address is online twice.
-`remembered` counts phones stored after an ordinary sign-in.
+`remembered` counts phones stored after an ordinary sign-in, `remembered, phones`
+and `remembered, wait` those stored after a refused one.
 
 Earlier sign-ins of a phone end only when a new one is accepted, never with a
 refused question: the phone can still be online. An ordinary sign-in from a known
@@ -126,7 +168,7 @@ address, and reports a connected phone as absent.
 
 ## Disconnect and reconciliation
 
-The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It polls prepaid-access for up to 50 pending grants, revokes the corresponding credential first, queries the configured RouterOS active HotSpot session by exact generated username, deletes matching session IDs, then queries again. A phone that came back by address is listed under its address, so the worker reads the whole list once and compares hashes. The old and the new session of one phone look the same there; once a newer sign-in of that phone has been accepted, the worker neither deletes nor reports anything for the older one. A successful DELETE alone is never proof of absence. When the first query already shows no session, that answer is the proof, because the credential was revoked before it was asked. The same holds for a quiet connection whose credential had been revoked earlier, for example by a restart notice: a slow router is asked once. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
+The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It asks prepaid-access for up to 200 pending grants (an older ledger gives 50), of which the ledger names the urgent ones first. For each router it then revokes the credentials of the connections that have to end, reads the router's whole list of active HotSpot sessions once, deletes their session IDs, and reads the list once more: that second answer is the evidence for all of them. So a pass costs a slow router two lists and one request per session that is ended, however many phones wait. An ordinary sign-in is found by its exact generated username. A phone that came back by address is listed under its address, so the worker compares hashes. The old and the new session of one phone look the same there; once a newer sign-in of that phone has been accepted, the worker neither deletes nor reports anything for the older one. A successful DELETE alone is never proof of absence. When the first list already shows no session, that answer is the proof, because the credential was revoked before it was asked, and it is sent before any removal starts. The same holds for a quiet connection whose credential had been revoked earlier, for example by a restart notice: a slow router is asked once. A quiet connection that is still listed is left alone. Removals stop after 150 seconds, or after one without an answer; the rest follows in the next pass. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
 
 A pass starts every ten seconds. Each router has at most one pass running, so a slow or unreachable router delays only its own site. When the ledger refuses the evidence for one grant, the worker logs that grant once and continues with the next. A private CA can be supplied per router.
 
