@@ -47,9 +47,9 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
   /** Tells the customer apart by what they can show: the printed card or the invoice of their bundle. */
   const purchase = (review: Review) => !review.bundleId ? '' : [bundleName(review.bundleId), review.purchasedAt ? `bought ${shortTime(review.purchasedAt)}` : '',
     review.cardSerial ? `card ${review.cardSerial}` : review.invoiceNumber ? `invoice ${review.invoiceNumber}` : ''].filter(Boolean).join(', ');
-  /** One customer's sessions stand together, and the last of them can only be settled last. */
-  const comesLater = (review: Review) => (review.customerOpenSessions ?? 1) > 1 && reviews.find(item => item.customerId === review.customerId)?.id !== review.id;
-  const otherSessions = (review: Review) => { const count = (review.customerOpenSessions ?? 1) - 1; return count > 0 && <small>{count === 1 ? '1 other session' : `${count} other sessions`} of this customer {count === 1 ? 'is' : 'are'} open.{comesLater(review) && ' Review the one above first.'}</small>; };
+  /** One customer's sessions stand together. The service settles the last of them only after the ones above it: how many those are. */
+  const before = (review: Review) => { const same = reviews.filter(item => item.customerId === review.customerId); return (review.customerOpenSessions ?? 1) > 1 && same[same.length - 1]?.id === review.id ? same.length - 1 : 0; };
+  const otherSessions = (review: Review) => { const count = (review.customerOpenSessions ?? 1) - 1; return count > 0 && <small>{count === 1 ? '1 other session' : `${count} other sessions`} of this customer {count === 1 ? 'is' : 'are'} open.{before(review) > 0 && ` Review the ${before(review) === 1 ? 'one' : 'others'} above first.`}</small>; };
   const references = (review: Review) => <>{review.cardSerial && review.invoiceNumber ? `Invoice ${review.invoiceNumber}. ` : ''}Session {review.id}, record version {review.version}.</>;
   async function reload(more = false) {
     await verify();
@@ -113,7 +113,7 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
     {offset !== null && <button className="secondary" disabled={busy} onClick={() => load(true)}>Load more network reviews</button>}
     {selected && <form className="form-grid network-review-form" onSubmit={resolve}><h4 ref={heading} tabIndex={-1}>Confirm final usage at {siteName(selected.siteId)}</h4>
       <p>This customer cannot connect. Last recorded use: {used(BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh))}.{purchase(selected) && <small>{purchase(selected)}</small>}</p>
-      {comesLater(selected) && <p className="notice">Another session of this customer has to be reviewed first. It is above this one in the list.</p>}
+      {before(selected) > 0 && <p className="notice">This customer’s other {before(selected) === 1 ? 'session has' : 'sessions have'} to be reviewed first. {before(selected) === 1 ? 'It is' : 'They are'} above this one in the list.</p>}
       <details className="session-details"><summary>Session details</summary><p>Why it’s here: {reasons[selected.reason] ?? selected.reason.replace(/_/g, ' ')}. {references(selected)}</p></details>
       <p>Router counters: bytes-in and Acct-Input are the customer's upload. bytes-out and Acct-Output are their download.</p>
       {selected.reservedBytes !== null && BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh) > BigInt(selected.reservedBytes) &&
