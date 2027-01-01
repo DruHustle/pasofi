@@ -2,7 +2,7 @@
 // why if it cannot go online. The question is an ordinary sign-in in the background; its
 // answer is the router's next page. build-install.mjs leaves out the lines with a comment.
 (function(){
-var d=document,root=d.documentElement,tries=0,known;
+var d=document,root=d.documentElement,tries=0,known,timer,x;
 // "already authorizing, retry later": another window of this phone is asking just now.
 // "configuration error (… does not have to log in)": a connection ended a second ago.
 // These are no answers, so they are never a reason to start free time or to give up.
@@ -18,10 +18,10 @@ function check(){say('Checking for your bundle…','This takes a moment.','busy'
 function plain(){title.innerHTML=was[0];text.innerHTML=was[1];main.className=''}
 function begin(){plain();text.textContent='We’re getting you online. No password to enter.';free.submit()}
 function add(to,id,html){var box=q('#'+id)||to.appendChild(d.createElement('div'));box.id=id;box.innerHTML=html;return box}
-// One answer with one button. The rest of the page is one tap away.
-function offer(a,b,label,go){
+// One answer with one button, which asks with the word. The rest of the page is one tap away.
+function offer(a,b,label,word){
 var box=add(q('.card'),'one','<a class="button" href="'+q('footer a').href+'">'+label+'</a><a class="button secondary" href="#">Other ways to connect</a>');
-if(go)box.firstChild.onclick=function(){go();return false};
+if(word)box.firstChild.onclick=function(){check();ask(word);return false};
 box.lastChild.onclick=function(){plain();return false};
 say(a,b,'one')}
 function usedUp(){
@@ -30,49 +30,58 @@ var pop=add(d.body,'pop','<div role="dialog" aria-modal="true" aria-labelledby="
 q('#up').focus();
 b[b.length-1].onclick=function(){pop.remove()};
 if(free)b[0].onclick=function(){pop.remove();begin()}}
+// While "Not connected yet" stands there without an answer from PasoFi, the page goes on asking in
+// the background, and its text and buttons stay.
+function rest(){clearTimeout(timer);timer=setTimeout(function(){if(main.className==='one')ask('again')},15000)}
 function answer(word,said){
 // "invalid username or password" is a refusal without a reason, for example from an older server.
 // Everything else that is not PasoFi's own word comes from the router alone, such as "RADIUS
 // server is not responding": PasoFi cannot be reached, so nobody knows whether there is a bundle.
-var busy=routerBusy.test(said),told=/^(PF:|invalid)/.test(said);
+var busy=routerBusy.test(said),told=/^(PF:|invalid)/.test(said),paid;
+// Nobody waits for this answer, so only PasoFi's own word changes the page, and not while the
+// customer reads or fills in the rest of it.
+if(main.className!=='busy'&&!(told&&main.className))return rest();
 if(said==='PF:wait')known=1;
 // After "wait" PasoFi knows this phone. Then a silent moment or a refusal without PasoFi's
 // own words does not mean that there is no bundle.
 var hold=busy||said==='PF:wait'||known&&said.indexOf('PF:');
 if(hold&&tries++<8){if(known)say('Reconnecting your bundle.','This can take a minute.','busy');setTimeout(ask,busy?2000:6000,word);return}
 tries=0;
-var start=function(){ask('start')},paid;
 try{paid=told&&localStorage.paid;if(told)delete localStorage.paid}catch(e){}
 if(said==='PF:used-up')usedUp();
-else if(said==='PF:next')offer('Your next bundle is ready.','Start it when you want to go online.','Start my next bundle',start);
-else if(said==='PF:paused')offer('Your bundle is waiting.','Tap Connect to go online.','Connect',start);
+else if(said==='PF:next')offer('Your next bundle is ready.','Start it when you want to go online.','Start my next bundle','start');
+else if(said==='PF:paused')offer('Your bundle is waiting.','Tap Connect to go online.','Connect','start');
 else if(said==='PF:review')offer('Please call PasoFi.','We will look at your bundle with you.','Call PasoFi');
-else if(hold||word==='start'||!told&&!free)offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',function(){ask(word)});
+else if(hold||word==='start'||!told&&!free){offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',word);if(hold||!told)rest()}
 // No bundle known here. status.js leaves a note on a phone with a bundle. PasoFi's website is as
 // far away as PasoFi itself, so the note leads there only after an answer.
 else if(paid){plain();location=link}
 else if(free)begin();else plain()}
 function ask(word){
-if(!tries)check();
-var x=new XMLHttpRequest();
+// One question at a time: after a tap nobody needs the answer to the quiet one before it.
+if(x)x.abort();
+x=new XMLHttpRequest();
 x.open('POST','/login');x.timeout=20000;x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 x.ontimeout=function(){answer(word,'')};
-x.onerror=function(){known?answer(word,''):plain()};
+// The router drops every connection of a phone at the moment when it forgets the phone. That is no
+// answer, and a moment later it listens again.
+x.onerror=function(){answer(word,'already')};
 x.onload=function(){
 var said=/data-error="([^"]+)"/.exec(x.responseText);
 // When the line is back, the router forgets waiting phones, and answers with a page that is
-// not ours. That is no answer either.
+// not ours. That is no answer either. A phone that is online by now, because the router asked
+// for it or another window connected, gets "Connected" at once and keeps its connection.
 if(x.responseText.indexOf('Connected</title>')<0)return answer(word,said?said[1]:'already');
 try{sessionStorage.on=Date.now()}catch(e){}
 location.replace('/status')};
-x.send('username='+word+'-'+main.getAttribute('data-mac')+'&password=')}
-var error=main.getAttribute('data-error'),to,on;
+x.send('username='+word+'-'+main.dataset.mac+'&password=')}
+var error=main.dataset.error,to,on;
 try{to=sessionStorage.to;delete sessionStorage.to;on=sessionStorage.on}catch(e){}
 // PasoFi's website sent this phone here to learn which hotspot it is. Our link names it.
 if(location.hash==='#connect'){check();location.replace(link)}
 // Never by itself after a refused sign-in, nor again at once if a connection did not hold.
 // But if the router was busy, nobody has refused anything. And if alogin.html ended a running
 // connection for that sign-in (to), this phone must not stay offline: it asks for its bundle.
-else if(error?to||routerBusy.test(error):!(Date.now()-on<15000))ask(error&&to?'start':'again');
+else if(error?to||routerBusy.test(error):!(Date.now()-on<15000)){check();ask(error&&to?'start':'again')}
 });
 })();
