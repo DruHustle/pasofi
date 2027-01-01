@@ -13,7 +13,7 @@ import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
 import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, keepMutation, messageFor, money, mutationIntent, refused, staffDate } from '../business';
 import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherAdvice } from './labels';
-import { lastSellingSite, rememberSellingSite, sellingSiteId } from './selling-site';
+import { lastSellingSite, pausedSales, pausedSiteId, rememberSellingSite, rememberSiteNames, sellingSiteId } from './selling-site';
 import { isFirstTry, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import PrinterCenter from './PrinterCenter';
 import ReceiptCode, { codeReadable } from './ReceiptCode';
@@ -146,8 +146,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const finishSale = () => { if (isSavedMutation(owner, 'sale', savedKey.current)) finishMutation(owner, 'sale'); };
   const siteAllowsCash = (site: Site) => siteTakesCash(site, capabilities?.demo === true);
   const openShiftSites = (openShifts ?? []).map(shift => shift.siteId);
-  const siteId = pending && savedPayload.current ? savedPayload.current.siteId
-    : sellingSiteId(sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined, openShiftSites, lastSellingSite(staff.staffId));
+  const whereabouts = [sites, selectedSiteId, capabilities?.staffSales ? siteAllowsCash : undefined, openShiftSites, lastSellingSite(staff.staffId)] as const;
+  const siteId = pending && savedPayload.current ? savedPayload.current.siteId : sellingSiteId(...whereabouts);
   // The default site can change when shifts load. The cash tick and any looked-up reference belong to one site.
   useEffect(() => { if (!savedPayload.current) { setConfirmed(false); setCashReference(null); } }, [siteId]);
   // One site choice for selling, payment links and shifts.
@@ -157,8 +157,10 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   }
   const siteCashApproved = sites.some(site => site.id === siteId && site.enabled !== false && siteAllowsCash(site));
   const nowhereOpen = ready && !sites.some(site => site.enabled !== false && siteAllowsCash(site));
+  // The site this agent sells at takes no new sales any more, so they say where they are now.
+  const pausedSite = ready && !pending && !nowhereOpen ? pausedSiteId(...whereabouts) : '';
   // With several sites, the default is only certain once the agent's open shifts are known.
-  const shiftDecidesSite = sites.length > 1 && !selectedSiteId && checkingShift;
+  const shiftDecidesSite = (sites.length > 1 || !!pausedSite) && !selectedSiteId && checkingShift;
   // An agent may scan and fill in a sale first and say where they are afterwards.
   const cashPaused = !siteCashApproved && (!!siteId || nowhereOpen);
   useEffect(() => {
@@ -204,7 +206,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       const [locations, catalogue, inventory] = await Promise.all([ask(() => api<{ sites: Site[] }>('/api/staff/sites')),
         ask(() => api<{ products: Product[] }>('/api/bundles')), ask(() => api<{ inventory: Stock[] }>('/api/staff/inventory')), verified]);
       if (!current()) return;
-      setSites(locations.sites); setProducts(catalogue.products); showStock(inventory.inventory); setLoadedFor(contract); setLoadProblem(''); setEnded(false); heldSale.current = null;
+      setSites(locations.sites); rememberSiteNames(locations.sites); setProducts(catalogue.products); showStock(inventory.inventory); setLoadedFor(contract); setLoadProblem(''); setEnded(false); heldSale.current = null;
       const saved = savedRequest(staff.staffId, 'sale');
       // Another copy of this page has settled it meanwhile.
       if (!saved && !savedPayload.current) setPending(false);
@@ -627,6 +629,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {/* 2. Where: remembered from the last sale. Agents may sell at any active site; the one shown here is recorded. */}
         {codeWaiting && <p className="notice">The customer’s code is ready. Choose where you’re selling to check it.</p>}
         <label>Selling at<select ref={siteSelect} required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => chooseSite(event.target.value)}><option value="">Choose where you are</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
+        {!!capabilities?.staffSales && pausedSite && !shiftDecidesSite && <p className="notice">{pausedSales(sites, pausedSite)}</p>}
         {!!capabilities?.staffSales && !pending && cashPaused && <p className="notice">{nowhereOpen ? 'Cash sales are paused at every site.' : 'Cash sales are paused at this site. Choose another one.'}</p>}
         {!!capabilities?.staffSales && !pending && siteCashApproved && openShifts && (shiftAtSite
           ? <p className="shift-state">Shift open</p>

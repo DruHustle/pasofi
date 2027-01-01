@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
-import { lastSellingSite, sellingSiteId } from './selling-site';
+import { lastSellingSite, pausedSales, pausedSiteId, sellingSiteId } from './selling-site';
 import { verifyStaff } from './staff-session';
 
 type Stock = { bundleId: string; quantity: number };
@@ -80,7 +80,8 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   const shownKey = 'pasofi.agent-link:' + staff.staffId;
   function rememberShown(id: string | null) { try { if (id) sessionStorage.setItem(shownKey, id); else sessionStorage.removeItem(shownKey); } catch { /* It is still in the list. */ } }
   const active = (expected: string) => mounted.current && ownerRef.current === expected;
-  const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(sites, selectedSiteId, undefined, openShiftSites, lastSellingSite(staff.staffId));
+  const whereabouts = [sites, selectedSiteId, undefined, openShiftSites, lastSellingSite(staff.staffId)] as const;
+  const siteId = pending && savedDraft.current ? savedDraft.current.siteId : sellingSiteId(...whereabouts), pausedSite = pending || !selling ? '' : pausedSiteId(...whereabouts);
   // Card payments start at one dollar; a cheaper bundle would only be refused.
   const cashOnly = (item: Product) => capabilities?.paymentMode === 'production' && item.currency === 'USD' && item.price_minor < 100;
   const product = products.find(item => item.id === bundleId);
@@ -215,6 +216,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
     {!current && <form className="form-grid" onSubmit={create} aria-label="Create customer payment link">
       <fieldset disabled={busy || pending || !selling}>
         <label>Selling at<select required value={siteId} onChange={event => onSite(event.target.value)}><option value="">Choose where you are</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
+        {pausedSite && <p className="notice">{pausedSales(sites, pausedSite)}</p>}
         <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id} disabled={cashOnly(item)}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{cashOnly(item) ? ' · cash only' : ''}</option>)}</select></label>
         {product && <div className="summary-tile"><small>The customer pays</small><strong>{money(product.price_minor, product.currency)}</strong><span>{bundleTerms(product, product.validity_seconds)} · {available} in stock</span></div>}
       </fieldset>
