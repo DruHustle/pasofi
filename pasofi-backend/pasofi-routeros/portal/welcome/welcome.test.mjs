@@ -43,13 +43,13 @@ test('the legacy captive fallback keeps voucher redemption visible on the dedica
   assert.match(page, /href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#voucher"[^>]*>Redeem voucher<\/a>/);
   assert.doesNotMatch(page, /http-equiv="refresh"|<script/);
 });
-const loginScript = await read('login.js');
+const loginScript = await read('login.js'), placeScript = await read('place.js');
 const phoneAddress = 'AA:BB:CC:DD:EE:FF';
 const unescaped = text => text.replaceAll('&amp;', '&');
-// Runs login.js on a rendered login.html with just the parts of a browser it uses. `answers`
+// Runs place.js and login.js on a rendered login.html with just the parts of a browser it uses. `answers`
 // are the router's pages for the sign-ins it sends, in turn: a reason, true for connected,
 // null for a lost router, 'timeout' for one that answers nothing, false for RouterOS's own page instead of ours. The pages themselves were tried in real browsers, see README.md.
-function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', paid]] : []), session = new Map(), storage = true, now = 1e9, hash = '' } = {}) {
+function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', paid]] : []), session = new Map(), storage = true, now = 1e9, hash = '', place = true } = {}) {
   const done = { sent: [], submitted: 0, left: [], waits: [], notes, session };
   const element = (html = '', attributes = {}) => ({
     innerHTML: html, className: '', attributes, added: {},
@@ -79,13 +79,16 @@ function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', 
     XMLHttpRequest: class { open(method, url) { assert.deepEqual([method, url], ['POST', '/login']); } setRequestHeader(name, value) { assert.deepEqual([name, value], ['Content-Type', 'application/x-www-form-urlencoded']); }
       send(data) { done.sent.push(data); done.answer = said => { if (said === null) return this.onerror(); if (said === 'timeout') return this.ontimeout(); this.responseText = said === true ? '<title>PasoFi · Connected</title>' : said === false ? '<title>Internet hotspot - Log in</title>' : `<title>PasoFi · Welcome</title><main data-error="${said}">`; this.onload(); }; if (answers.length) done.answer(answers.shift()); } },
   };
-  vm.runInNewContext(served(loginScript), browser);
+  browser.window = browser; vm.createContext(browser);
+  for (const script of place ? [placeScript, loginScript] : [loginScript]) vm.runInContext(served(script), browser);
   Object.assign(done, { goes: () => browser.location, hidden: root.className === 'js', main, title: () => known.h1.textContent, text: () => known['.hero p'].textContent, one: () => main.className === 'one' ? card.added[''].parts : null, pop: () => body.added[''] });
   listeners.DOMContentLoaded();
   assert.equal(root.className, '', 'the page is shown again at once');
   return done;
 }
-const again = `username=again-${phoneAddress}&password=`, tapped = `username=start-${phoneAddress}&password=`;
+const again = `username=again-${phoneAddress}&password=`, tapped = `username=start-${phoneAddress}&password=`, taken = `username=take-${phoneAddress}&password=`;
+// Phones that wait together do not ask together: each waits between six and nine seconds.
+const aWhile = wait => wait >= 6000 && wait < 9000;
 const firstVisit = async (trial, options, site = {}) => firstPage(render((await buildPages(site))['login.html'], { trial, mac: phoneAddress }), options);
 test('the first page asks once whether the phone has a bundle, and free time waits for the answer', async () => {
   const asked = await firstVisit('yes');
@@ -168,7 +171,7 @@ test('an old connection that is still closing is waited for, eight times at most
   const page = await firstVisit('yes', { answers: ['PF:wait'], paid: '1' });
   for (let tries = 1; tries <= 8; tries++) {
     assert.equal(page.title(), 'Reconnecting your bundle.'); assert.equal(page.main.className, 'busy');
-    assert.equal(page.waits.length, tries); assert.equal(page.waits.at(-1).wait, 6000); assert.equal(page.sent.length, tries);
+    assert.equal(page.waits.length, tries); assert.ok(aWhile(page.waits.at(-1).wait)); assert.equal(page.sent.length, tries);
     page.waits.at(-1).run(); page.answer('PF:wait');
   }
   assert.deepEqual([page.sent.length, page.waits.length, page.submitted, page.left], [9, 8, 0, []]);
@@ -211,10 +214,11 @@ test('a page loaded twice, or open in two windows, asks again instead of giving 
 });
 test('once PasoFi said wait, only its own words end the waiting', async () => {
   // A silent moment on a weak line, a refusal without a reason, no answer at all, a router that is busy.
-  for (const trial of ['yes', 'no']) for (const [said, wait] of [['RADIUS server is not responding', 6000], ['invalid username or password', 6000], [null, 6000], [busy, 2000], [false, 2000]]) {
+  for (const trial of ['yes', 'no']) for (const [said, wait] of [['RADIUS server is not responding', null], ['invalid username or password', null], [null, null], [busy, 2000], [false, 2000]]) {
     const page = await firstVisit(trial, { answers: ['PF:wait', said], paid: '1' }); page.waits[0].run();
     assert.equal(page.title(), 'Reconnecting your bundle.'); assert.equal(page.main.className, 'busy');
-    assert.deepEqual([page.submitted, page.waits.length, page.waits[1].wait, page.left], [0, 2, wait, []], String(said));
+    assert.deepEqual([page.submitted, page.waits.length, page.left], [0, 2, []], String(said));
+    assert.ok(wait ? page.waits[1].wait === wait : aWhile(page.waits[1].wait));
     page.waits[1].run(); page.answer(true); assert.deepEqual(page.left, ['/status']);
     const limit = await firstVisit(trial, { answers: ['PF:wait', ...Array(8).fill(said)] }); for (let tries = 0; tries < 8; tries++) limit.waits[tries].run();
     assert.deepEqual([limit.sent.length, limit.waits.length, limit.submitted], [9, 8, 0]);
@@ -258,7 +262,7 @@ test('after a paid connection the first page leads once to PasoFi if the router 
 });
 test('nothing is sent by itself after a refused sign-in, nor right after a connection that did not hold', async () => {
   const pages = await buildPages();
-  for (const error of ['failed', 'PF:wait', 'PF:used-up', 'RADIUS server is not responding']) {
+  for (const error of ['failed', 'invalid username or password', 'RADIUS server is not responding']) {
     const page = firstPage(render(pages['flogin.html'], { trial: 'yes', mac: phoneAddress, error }));
     assert.deepEqual([page.sent, page.submitted, page.left, page.waits.length, page.main.className], [[], 0, [], 0, '']);
   }
@@ -267,18 +271,74 @@ test('nothing is sent by itself after a refused sign-in, nor right after a conne
   assert.equal((await firstVisit('yes', { session, now: 1e9 + 14_000 })).sent.length, 0);
   assert.equal((await firstVisit('yes', { session, now: 1e9 + 16_000 })).sent.length, 1);
 });
+test('a bundle in use on as many phones as it allows: this phone can take a place', async () => {
+  for (const [said, title, text] of [
+    ['PF:phones=1', 'Your bundle is in use on another phone.', 'Move it here, and the other phone goes offline.'],
+    ['PF:phones=3', 'Your bundle is in use on 3 phones.', 'Move it here, and the phone that came online last goes offline.'],
+  ]) for (const trial of ['yes', 'no']) {
+    const page = await firstVisit(trial, { answers: [said], paid: '1' });
+    assert.deepEqual([page.title(), page.text(), page.one().map(part => part.text)], [title, text, ['Move my Wi-Fi to this phone', 'Other ways to connect']]);
+    assert.deepEqual([page.sent, page.submitted, page.left, page.waits.length, page.notes.size], [[again], 0, [], 0, 0], 'nothing by itself');
+    // The question for the place is never an accepted sign-in. The sign-in follows when the other phone has had time to end.
+    assert.equal(page.one()[0].onclick(), false); page.answer('PF:wait');
+    assert.deepEqual([page.sent, page.title(), aWhile(page.waits[0].wait)], [[again, taken], 'Reconnecting your bundle.', true]);
+    page.waits[0].run(); assert.deepEqual(page.sent, [again, taken, tapped]);
+    page.answer('PF:wait'); page.waits[1].run(); page.answer(true);
+    assert.deepEqual([page.sent, page.left, page.submitted], [[again, taken, tapped, tapped], ['/status'], 0]);
+  }
+  const taking = async (...answers) => { const page = await firstVisit('yes', { answers: ['PF:phones=3', ...answers] }); page.one()[0].onclick(); return page; };
+  // The router was busy, so nobody has asked for the place yet. Anything else without PasoFi's words goes on as a sign-in.
+  const again2 = await taking(busy, 'PF:wait'); assert.equal(again2.waits[0].wait, 2000); again2.waits[0].run(); assert.deepEqual(again2.sent, [again, taken, taken]);
+  for (const said of [null, 'timeout', 'RADIUS server is not responding', 'invalid username or password']) {
+    const page = await taking(said, true); assert.ok(aWhile(page.waits[0].wait), String(said)); page.waits[0].run(); assert.deepEqual([page.sent, page.left], [[again, taken, tapped], ['/status']]);
+  }
+  // Somebody else was quicker, or the bundle ended meanwhile: the page says so.
+  const late = await taking('PF:wait', 'PF:phones=3'); late.waits[0].run(); assert.equal(late.title(), 'Your bundle is in use on 3 phones.');
+  const over = await taking('PF:used-up'); assert.ok(over.pop());
+  const none = await taking('PF:none'); assert.deepEqual([none.title(), none.submitted], ['Not connected yet.', 0]);
+  none.one()[0].onclick(); assert.deepEqual(none.sent, [again, taken, taken]);
+  const other = await firstVisit('yes', { answers: ['PF:phones=2'] }); other.one()[1].onclick(); assert.deepEqual([other.title(), other.main.className], ['Your firstminutes are on us.', '']);
+  // PasoFi knows a phone that it told the number, so a silent moment does not mean that there is no bundle.
+  const silent = await firstVisit('yes', { answers: ['PF:wait', 'PF:phones=2'] }); silent.waits[0].run(); assert.equal(silent.title(), 'Your bundle is in use on 2 phones.');
+});
+test('a bundle that needs its own code leads to PasoFi’s page', async () => {
+  const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c', page = await firstVisit('yes', { answers: ['PF:code'] }, { nasId });
+  assert.deepEqual([page.title(), page.text()], ['Your next bundle is ready.', 'Sign in, or enter the code of that bundle.']);
+  assert.deepEqual(page.one().map(part => part.text), ['Open PasoFi', 'Other ways to connect']);
+  assert.deepEqual([page.submitted, page.waits.length], [0, 0]);
+  assert.equal(page.one()[0].onclick(), false); assert.equal(page.goes(), `https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${nasId}`);
+});
+test('a sign-in from PasoFi’s pages that comes back with PasoFi’s words is answered without another question', async () => {
+  const pages = await buildPages(), refused = (error, options, trial = 'yes') => firstPage(render(pages['flogin.html'], { trial, mac: phoneAddress, error }), options);
+  for (const trial of ['yes', 'no']) {
+    const full = refused('PF:phones=2', {}, trial); assert.deepEqual([full.sent, full.title(), full.submitted], [[], 'Your bundle is in use on 2 phones.', 0]);
+    full.one()[0].onclick(); full.answer('PF:wait'); full.waits[0].run(); assert.deepEqual(full.sent, [taken, tapped]);
+    // The person has just pressed Connect, so the page goes on as a tap.
+    const wait = refused('PF:wait', {}, trial); assert.deepEqual([wait.sent, wait.title(), aWhile(wait.waits[0].wait)], [[], 'Reconnecting your bundle.', true]);
+    wait.waits[0].run(); assert.deepEqual(wait.sent, [tapped]); wait.answer(true); assert.deepEqual(wait.left, ['/status']);
+    assert.ok(refused('PF:used-up', {}, trial).pop());
+    const unknown = refused('PF:none', {}, trial); assert.deepEqual([unknown.sent, unknown.submitted, unknown.title()], [[], 0, 'Not connected yet.']);
+  }
+  // The same when alogin.html ended a running connection for that sign-in.
+  const moved = refused('PF:wait', { session: new Map([['to', '/status']]) }); moved.waits[0].run(); assert.deepEqual([moved.sent, moved.session.has('to')], [[tapped], false]);
+});
+test('without place.js the first page works as before', async () => {
+  for (const [said, title] of [['PF:paused', 'Your bundle is waiting.'], ['PF:wait', 'Reconnecting your bundle.']]) assert.equal((await firstVisit('yes', { answers: [said], place: false })).title(), title);
+  assert.equal((await firstVisit('yes', { answers: ['PF:none'], place: false })).submitted, 1);
+  assert.deepEqual((await firstVisit('no', { answers: ['PF:phones=3'], place: false })).left, []);
+});
 test('the scripts and styles suit old phones, load nothing from outside and hold no router tokens', async () => {
-  for (const source of [loginScript, statusScript]) {
+  for (const source of [loginScript, placeScript, statusScript]) {
     assert.doesNotMatch(source, /\$|https?:|<\/?script/);
     assert.doesNotMatch(source, /\?\.[a-z(\[]|\?\?|\*\*|catch\s*\{|replaceAll|\.at\(|\.flat|matchAll|AbortController|AbortSignal|async |await |globalThis/);
   }
   // Older still: the page every phone sees first needs nothing newer than ES5.
-  assert.doesNotMatch(loginScript, /=>|`|\b(?:const|let|class|Promise|fetch)\b(?!=)/);
+  for (const source of [loginScript, placeScript]) assert.doesNotMatch(source, /=>|`|\b(?:const|let|class|Promise|fetch)\b(?!=)/);
   const css = await read('pasofi.css');
   assert.doesNotMatch(css, /@import|url\(|inset:|:is\(|:where\(|:has\(|@layer|@container/);
   // One unknown selector in a list makes an old browser skip the whole rule.
   for (const [rule] of css.matchAll(/[^{}]*::backdrop[^{}]*\{/g)) assert.doesNotMatch(rule, /,/);
-  for (const page of Object.values(await buildPages())) assert.doesNotMatch(page, /<(?:img|iframe|script|link)[^>]+(?:src|href)="(?!\/(?:pasofi\.css|login\.js|status\.js)\?v=[0-9a-f]{8}")/);
+  for (const page of Object.values(await buildPages())) assert.doesNotMatch(page, /<(?:img|iframe|script|link)[^>]+(?:src|href)="(?!\/(?:pasofi\.css|place\.js|login\.js|status\.js)\?v=[0-9a-f]{8}")/);
 });
 test('the first page works without its script, and names no number of free minutes as a promise', async () => {
   const source = await read('login.html');
@@ -289,7 +349,7 @@ test('the first page works without its script, and names no number of free minut
   assert.match(eligible, /Free time depends on how busy the network is: 2 to 10 minutes per device every 24 hours\. No payment or account needed\./);
   assert.match(eligible, /id="welcome" action="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/login" method="post"/);
   assert.match(eligible, /<main data-mac="AA:BB:CC:DD:EE:FF" data-error="">/);
-  assert.match(eligible, /<script src="\/login\.js"><\/script><\/head>/); assert.equal(source.match(/<script/g).length, 1);
+  assert.match(eligible, /<script src="\/place\.js"><\/script><script src="\/login\.js"><\/script><\/head>/); assert.equal(source.match(/<script/g).length, 2);
   const used = render(source, { trial: 'no' });
   assert.doesNotMatch(used, /Start my free time|id="welcome"/);
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(used, new RegExp(label));
@@ -308,7 +368,7 @@ test('a device that has used its free time is told so, and the policy script gra
   // K0's trial user profile carried its own 5-minute session limit on 25 Dec 2026.
   assert.match(policy, /user profile set \$trial rate-limit="1M\/3M" session-timeout=10m/);
   assert.match(policy, /\$trial session-timeout\] != 10m/);
-  for (const name of ['login.html', 'login.js', 'status.html', 'status.js', 'alogin.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute|free 10 minutes|welcome time/i, name);
+  for (const name of ['login.html', 'place.js', 'login.js', 'status.html', 'status.js', 'alogin.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute|free 10 minutes|welcome time/i, name);
 });
 test('one first button signs in, signs up or reconnects, and carries no device address or credential', async () => {
   const source = await read('login.html');
@@ -322,7 +382,7 @@ test('one first button signs in, signs up or reconnects, and carries no device a
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
     // Under the button: one bundle works on every device. Below: the same button reconnects,
     // also for a customer who bought without an account and so has nothing to sign in with.
-    assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. One device can be online at a time\.<\/p>/);
+    assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. Each bundle says how many at once\.<\/p>/);
     assert.match(page, /Had a bundle\? Tap Sign in or sign up to see what is left\. A bundle bought on this phone needs no account\. To buy a voucher, ask your local PasoFi agent\./);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     assert.doesNotMatch(page, /http-equiv="refresh"/);
@@ -502,13 +562,13 @@ test('default welcome output preserves the existing templates byte for byte', as
   const fallback = { 'fstatus.html': 'rlogin.html', 'flogout.html': 'rlogin.html', 'flogin.html': 'login.html' };
   const file = async name => name.endsWith('.js') ? served(await read(name)) : read(name);
   const mark = async name => createHash('sha256').update(await file(name)).digest('hex').slice(0, 8);
-  const marks = Object.fromEntries(await Promise.all(['pasofi.css', 'login.js', 'status.js'].map(async name => [name, await mark(name)])));
+  const marks = Object.fromEntries(await Promise.all(['pasofi.css', 'place.js', 'login.js', 'status.js'].map(async name => [name, await mark(name)])));
   // Browsers keep styles and scripts for a year, so only a new address brings a changed file.
-  const marked = text => text.replace(/="\/(pasofi\.css|login\.js|status\.js)"/g, (_, name) => `="/${name}?v=${marks[name]}"`);
+  const marked = text => text.replace(/="\/(pasofi\.css|place\.js|login\.js|status\.js)"/g, (_, name) => `="/${name}?v=${marks[name]}"`);
   for (const [name, content] of Object.entries(pages)) assert.equal(content, marked(await file(fallback[name] ?? name)), name);
   // Only whole lines are left out, and no line of a page's text begins like a comment.
-  for (const name of ['login.js', 'status.js']) { assert.doesNotMatch(pages[name], /^\s*\/\//m); assert.doesNotMatch(await read(name), /`/); }
-  for (const name of ['login.html', 'flogin.html']) assert.match(pages[name], /href="\/pasofi\.css\?v=[0-9a-f]{8}"><script src="\/login\.js\?v=[0-9a-f]{8}">/);
+  for (const name of ['place.js', 'login.js', 'status.js']) { assert.doesNotMatch(pages[name], /^\s*\/\//m); assert.doesNotMatch(await read(name), /`/); }
+  for (const name of ['login.html', 'flogin.html']) assert.match(pages[name], /href="\/pasofi\.css\?v=[0-9a-f]{8}"><script src="\/place\.js\?v=[0-9a-f]{8}"><\/script><script src="\/login\.js\?v=[0-9a-f]{8}">/);
   assert.match(pages['status.html'], /<script src="\/status\.js\?v=[0-9a-f]{8}"><\/script><\/body>/);
 });
 
@@ -641,8 +701,9 @@ test('logout leads with Reconnect and each site’s pages name their hotspot', a
     const links = [...pages[name].matchAll(/href="([^"]*reconnect=1[^"]*)"/g)].map(match => match[1]);
     assert.ok(links.length, name);
     for (const link of links) assert.equal(link, `https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.goromonzi-site.pasofi.mobile.onesa.eu&amp;nas=${nasId}`);
-    assert.ok(Buffer.byteLength(pages[name]) <= 4000, `${name} fits the router upload limit with the longest label`);
   }
+  // buildPages refuses more than 4,000 bytes, the router upload limit. This is the longest label and name in use.
+  for (const [name, page] of Object.entries(pages)) assert.ok(Buffer.byteLength(page) < 4000, `${name} has ${Buffer.byteLength(page)} bytes`);
   // Every customer-app link names the hotspot, so Safari (where an iPhone opens
   // these links during welcome time) can preselect it later.
   for (const [name, page] of Object.entries(pages)) {
@@ -700,16 +761,23 @@ test('the page PasoFi asked for is shown after the sign-in, and no other address
 test('the status page shows a bundle’s data left and end, in PasoFi’s own units', async () => {
   const template = await read('status.html'), shown = vars => {
     const page = render(template, { 'login-by': 'mac', 'session-time-left-secs': '', ...vars });
-    const data = { dataset: { bytes: /id="data" data-bytes="([^"]*)"/.exec(page)[1] }, textContent: /id="data"[^>]*>([^<]*)</.exec(page)[1] };
+    const data = { dataset: { bytes: /id="data" data-bytes="([^"]*)"/.exec(page)[1] }, innerHTML: /id="data"[^>]*>([^<]*)</.exec(page)[1],
+      get textContent() { return this.innerHTML; }, set textContent(text) { this.innerHTML = text; } };
+    const button = { href: unescaped(/<a class="button" href="([^"]+)"/.exec(page)[1]) };
     const ends = { dataset: { text: /id="ends" data-text="([^"]*)" hidden/.exec(page)[1] }, hidden: true, lastElementChild: {} };
     vm.runInNewContext(statusScript, { Date: class extends Date { toLocaleString(locale, options) { return super.toLocaleString(locale, { ...options, timeZone: 'Africa/Harare' }); } },
-      document: { getElementById: id => ({ data, ends })[id] ?? null, addEventListener() {} }, window: { addEventListener() {} } });
+      document: { getElementById: id => ({ data, ends })[id] ?? null, addEventListener() {}, querySelector: selector => (assert.equal(selector, 'a.button'), button) }, window: { addEventListener() {} } });
     return [data.textContent, ends.hidden ? null : ends.lastElementChild.textContent];
   };
   assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', 'remain-bytes-total-nice': '1811.9 MiB', radius18: 'PF:ends=2027-01-07T16:40:00Z' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   assert.deepEqual(shown({ 'remain-bytes-total-nice': 'unlimited', radius18: 'PF:ends=2027-01-07T16:40:00Z' }), ['unlimited', 'Thu 7 Jan, 18:40']);
   // A sign-in from before the server sent the end, a router that does not know the word, and nonsense.
   for (const radius18 of ['', '$(radius18)', 'PF:ends=soon', 'Welcome']) assert.deepEqual(shown({ 'remain-bytes-total': '190000000', radius18 }), ['0.190 GB', null], radius18);
+  // Several phones share this bundle, so the router's number is only this phone's part. PasoFi knows what is left.
+  const shared = '<a href="https://hotspot.pasofi.mobile.onesa.eu/connect#usage">See in PasoFi</a>';
+  for (const data of [{ 'remain-bytes-total': '1899998120' }, { 'remain-bytes-total-nice': 'unlimited' }]) assert.deepEqual(shown({ ...data, radius18: 'PF:ends=2027-01-07T16:40:00Z;phones=3' }), [shared, 'Thu 7 Jan, 18:40']);
+  assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;phones=1' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
+  assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;later=5' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   const paid = render(template, { 'login-by': 'mac' }), free = render(template, { 'login-by': 'trial' });
   assert.match(paid, /Your bundle is active\. To see this page again, open login\.pasofi\.mobile\.onesa\.eu on PasoFi Wi-Fi\./);
   assert.doesNotMatch(paid, /You can close this page/);

@@ -12,8 +12,10 @@ try{if(paid)localStorage.setItem('paid','1');else localStorage.removeItem('paid'
 const own=g('bundle');
 if(own&&location.hash==='#connect'){g('connection-title').textContent='Connecting your bundle.';message.textContent='This takes a moment.';location.replace(own.href);}
 // Data left in the same units as PasoFi's own pages. PasoFi's answer to the sign-in names the bundle's end.
-const data=g('data'),ends=g('ends'),until=ends&&/^PF:ends=(.+)/.exec(ends.dataset.text),date=until&&new Date(until[1]);
-if(data&&data.dataset.bytes>0)data.textContent=(Math.floor(data.dataset.bytes/1e6)/1e3).toFixed(3)+' GB';
+const data=g('data'),ends=g('ends'),until=ends&&/^PF:ends=([^;]+)(?:;phones=(\d))?/.exec(ends.dataset.text),date=until&&new Date(until[1]);
+// Several phones use the same data, and this router knows only what this phone has used.
+if(until&&until[2]>1)data.innerHTML='<a href="'+document.querySelector('a.button').href.split('#')[0]+'#usage">See in PasoFi</a>';
+else if(data&&data.dataset.bytes>0)data.textContent=(Math.floor(data.dataset.bytes/1e6)/1e3).toFixed(3)+' GB';
 if(date&&date>0){ends.lastElementChild.textContent=date.toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});ends.hidden=false;}
 // Data runs out without a countdown: ask the router once when the customer comes back here.
 if(paid)document.addEventListener('visibilitychange',()=>{if(!document.hidden)fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.captive===true)location.replace('/login');}).catch(()=>{});});
