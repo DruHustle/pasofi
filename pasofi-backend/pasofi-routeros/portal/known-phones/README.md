@@ -39,13 +39,37 @@ restart keeps the old value.
 | Kuwadzana (K0) | `PASOFI_KNOWN_PHONES` | `radius-api` |
 | Goromonzi (G0) | `PASOFI_RADIUS_SITE02_KNOWN_PHONES` | `radius-api-site02` |
 
+**Change it only in a quiet hour.** The listener is away for a few seconds while it is
+recreated. Nobody who is online is cut off, but a correct sign-in in that moment is refused; the
+second try works. A phone that drops out in that very second does not come back by itself,
+because the router asks only once about it. It is online again when its sign-in page is opened.
+
 **In an emergency set both to `off`.** From then on nobody new gets in by address. Phones that
 are already online that way stay until their connection ends, at most a day.
+
+## The order at a site
+
+1. The server and the website of the release.
+2. `learn`, **for some days**. PasoFi remembers a phone only at an ordinary sign-in while
+   the switch is `learn` or `on`. A customer who signed in before that is unknown at the first
+   dropout and gets the page with the free time. A few days cover most running bundles.
+3. The router settings below and the new pages.
+4. `on`, after the same days of `learn`, in a quiet hour.
+
+Customers who are still unknown then lose nothing: **I already have a bundle** on the page, or the code of
+their voucher, brings the bundle back. After that one sign-in the phone is known.
+
+Do steps 3 and 4 in a quiet hour and tell the agents beforehand:
+
+- If an English page "Internet hotspot" appears, go back and sign in again
+  ([why](#good-to-know)). The settings make the router forget its waiting phones, so this can
+  happen in the first two minutes after the import.
+- If something is refused, try once more after a few seconds.
 
 ## Before you start
 
 1. The server and the website of this release are live, and [this site's
-   switch](#the-switch-on-the-server) is `learn` or `on`. With an older server nothing breaks: every question is refused.
+   switch](#the-switch-on-the-server) has been on `learn` [for some days](#the-order-at-a-site). With an older server nothing breaks: every question is refused.
 2. The [new pages](../welcome/README.md) are in their new folder on this router. They are
    switched on **after** these settings.
 3. `/radius print` shows `timeout=3s` for the PasoFi entry. PasoFi holds a refusal back for
@@ -136,7 +160,7 @@ PasoFi's first page asks again by itself. A customer who signs in on the website
 second sees RouterOS's own page instead: go back and tap Connect once more. There are two
 such moments:
 
-- three times in the first two minutes after the line was away, and
+- three times in the first two minutes after the line was away or these settings were installed, and
 - in the first second after the server ended a connection, for example with **Move my Wi-Fi to
   this phone** on the phone that is online itself. On the virtual router a sign-in up to 0.8
   seconds after that end met the page 4 times out of 4, and from 1 second on never. The website

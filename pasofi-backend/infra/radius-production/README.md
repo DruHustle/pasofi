@@ -238,8 +238,9 @@ bypass to make a failed login appear successful.
 The one exception is the sign-in by Wi-Fi address for phones that already signed
 in with a bundle, described under [Known phones](../../services/network-service/README.md#known-phones).
 It is off by default: set `PASOFI_KNOWN_PHONES` for the first site and
-`PASOFI_RADIUS_SITE02_KNOWN_PHONES` for the second to `learn` or `on` and recreate
-`radius-api` or `radius-api-site02`. RouterOS sends a CHAP pair with these
+`PASOFI_RADIUS_SITE02_KNOWN_PHONES` for the second to `learn`, and some days later to `on`, and
+recreate `radius-api` or `radius-api-site02` each time, in a quiet hour: see [the order at a
+site](../../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site). RouterOS sends a CHAP pair with these
 questions. It proves nothing and is not checked; `default.conf` removes its raw
 octets, which are not valid JSON, before the request leaves FreeRADIUS. The router
 must keep `require-message-auth`, and its own report of the address is the proof.

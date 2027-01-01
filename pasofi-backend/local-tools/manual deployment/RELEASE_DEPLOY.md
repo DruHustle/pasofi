@@ -120,6 +120,26 @@ with HTTP 200 and no redirect or login. Verify normal installed-app resolution,
 sign-in and one-use receipt handoff on signed devices. The build leaves all
 print capability flags unchanged. Test the NT-1809 and NT-1809DD separately.
 
+## Choose a quiet hour and tell the agents
+
+Each service runs once, so it is away for a few seconds while it is replaced. Nobody who is
+online is cut off, but in some steps others are refused:
+
+| While this is replaced | Refused for a few seconds |
+| --- | --- |
+| `identity` with the internal gateway | Signing in, buying and redeeming |
+| `prepaid-access` | Buying, redeeming and cash sales |
+| Web and the public gateway | Every page and every request |
+| A RADIUS listener, for example for the switch below | New connections to the Wi-Fi at that site |
+
+Nothing is sold or redeemed twice by trying again. Tell the agents the time beforehand,
+and ask them to **try once more** after an error. A cash sale that says "Not confirmed yet" must not be paid for
+again: the second try finishes the same sale.
+
+Coming back online without a page is switched on separately, [in this
+order](../../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site): `learn` runs for some days at a
+site before its router settings and `on` follow, each in a quiet hour.
+
 ## What apply does
 
 1. Repeats preflight and creates a private release/rollback record on the server.

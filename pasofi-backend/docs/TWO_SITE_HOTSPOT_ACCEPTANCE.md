@@ -15,7 +15,7 @@ Run only with the owner's authorization and a qualified private router/RADIUS tr
 
 ### Coming back online, at both sites
 
-After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and the [known phones settings](../pasofi-routeros/portal/known-phones/README.md) are installed at a site, and [that site's switch on the server](../pasofi-routeros/portal/known-phones/README.md#the-switch-on-the-server) is `on`. One Android phone (a Xiaomi if possible) and one iPhone, mobile data off, a small bundle each. Write down what happened at each site; one site does not stand for the other.
+After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and the [known phones settings](../pasofi-routeros/portal/known-phones/README.md) are installed at a site, and [that site's switch on the server](../pasofi-routeros/portal/known-phones/README.md#the-switch-on-the-server) is `on`, after [some days of `learn`](../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site). One Android phone (a Xiaomi if possible) and one iPhone, mobile data off, a small bundle each. Write down what happened at each site; one site does not stand for the other.
 
 | # | What to do | What passes |
 | --- | --- | --- |
