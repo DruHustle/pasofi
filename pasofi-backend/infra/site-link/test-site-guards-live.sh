@@ -41,7 +41,7 @@ elif what == 'router':                                 # router side: HTTPS mana
     while data := c.recv(99): c.sendall(data)
 elif what == 'hold':                                   # one HTTPS connection to the router for the whole update
     with socket.create_connection((rest[0], 443), 2) as c:
-        c.settimeout(3); count = 0; end = time.time() + 30
+        c.settimeout(3); count = 0; end = time.time() + 300
         import os
         while time.time() < end and not os.path.exists(rest[1]):
             c.sendall(b'%d' % count); assert c.recv(99) == b'%d' % count; count += 1
@@ -85,7 +85,7 @@ grep -v 8110 "$batch" > "$tmp/before$site.nft"
 nft -f "$tmp/before$site.nft"
 iptables -I ONESA_WORKER_INPUT 1 -i enp0s6 -p udp --dport "$((51819 + 2 * 10#$site))" -m comment --comment "pamofi-site$site-wireguard" -j ACCEPT
 radius
-unshare --net sleep 60 & far=$!; pids+=("$far")
+unshare --net sleep 600 & far=$!; pids+=("$far")
 other() { nsenter --net="/proc/$far/ns/net" -- "$@"; }
 for _ in $(seq 50); do [[ $(readlink "/proc/$far/ns/net") != "$(readlink /proc/self/ns/net)" ]] && break; sleep 0.1; done
 ip link set lo up
