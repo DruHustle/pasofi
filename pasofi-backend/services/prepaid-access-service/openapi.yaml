@@ -1005,6 +1005,7 @@ paths:
               required: [grantId]
               properties:
                 grantId: {type: string, format: uuid}
+                move: {type: boolean, default: false, description: True when the customer moves the connection to another phone; the phone may then come back online by itself later}
       responses:
         '202': {description: state disconnect_pending}
         '200': {description: state closed}

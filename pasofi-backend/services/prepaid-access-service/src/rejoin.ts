@@ -1,6 +1,5 @@
-import {randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
-import {GrantError,issueGrantWithin,selectNetworkEntitlement,stopAgrees,transaction,type AccessContractVersion} from './grants.js';
+import {GrantError,closeStopped,issueGrantWithin,requireNetworkAllowance,selectNetworkEntitlement,stopAgrees,transaction,type AccessContractVersion} from './grants.js';
 
 /** Why a phone that asks by its Wi-Fi address is not let in. The router's pages know these words. */
 export type Refusal='used-up'|'next'|'paused'|'wait'|'none'|'review';
@@ -48,19 +47,22 @@ async function decide(client:PoolClient,ask:Rejoin):Promise<{grant:Grant}|{refus
     await client.query('UPDATE access_grants SET rejoin_asked_at=clock_timestamp() WHERE id=ANY($1::uuid[])',[ours.filter(grant=>!ended.includes(grant)).map(grant=>grant.id)]);
     return {refused:'wait'};
   }
-  // The router itself reported the end, with counters that agree, and the same
-  // phone stands at its door again. There is nothing left to ask the router.
-  for(const grant of ended) {
-    await client.query("UPDATE access_grants SET state='closed',closed_at=now(),absent_verified_at=clock_timestamp(),credential_fenced_at=COALESCE(credential_fenced_at,now()) WHERE id=$1",[grant.id]);
-    await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'closed',now(),$3)",[randomUUID(),grant.id,JSON.stringify({settlement:'rejoined'})]);
-  }
+  await closeStopped(client,ended);
   const bundle=(await selectNetworkEntitlement(client,ask.customerId,ask.siteId)).rows[0];
   if(!bundle) return {refused:await justUsedUp(client,ask.customerId)?'used-up':'none'};
+  // Neither "next" nor "paused" may offer a button that cannot work here.
+  requireNetworkAllowance(bundle.allowance_type,ask.contractVersion,ask.siteId);
   if(!ask.tap) {
     // A phone in a pocket must not start the clock of a new bundle.
     if(!(await client.query('SELECT 1 FROM purchase_entitlements WHERE id=$1 AND activated_at IS NOT NULL',[bundle.id])).rowCount) return {refused:'next'};
-    const latest=await client.query('SELECT customer_ended_at FROM access_grants WHERE customer_id=$1 ORDER BY issued_at DESC LIMIT 1',[ask.customerId]);
-    if(latest.rows[0]?.customer_ended_at) return {refused:'paused'};
+    const latest=(await client.query(`SELECT customer_ended_at IS NOT NULL AS paused,
+        stop_received_at>disconnect_requested_at AND stop_received_at>statement_timestamp()-interval '2 minutes' AND (reserved_bytes IS NULL OR charged_bytes<reserved_bytes) AS moved
+      FROM access_grants WHERE customer_id=$1 ORDER BY issued_at DESC LIMIT 1`,[ask.customerId])).rows[0];
+    if(latest?.paused) return {refused:'paused'};
+    // This phone was still online when its connection was ended on request, as "Move my
+    // Wi-Fi to this phone" does. The router asks about it a second later, long before
+    // the other phone can sign in, so it has to let that one go first.
+    if(latest?.moved) return {refused:'wait'};
   }
   return accept();
 }

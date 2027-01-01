@@ -16,9 +16,10 @@ const signedIn=async()=>true;
 async function customer(){
  const pool=new pg.Pool({connectionString:url,max:6}),id=randomUUID(),site=randomUUID(),nas=randomUUID(),orders=[],keys=[];
  const buy=async({bytes=100000,seconds=604800,bundle='mini'}={})=>{
-  const order=randomUUID(),entitlement=randomUUID();orders.push(order);
-  await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,$4,50,'USD',$5,$6,'payment_confirmed',now()+interval '15 minutes')",[order,id,randomUUID(),bundle,bytes,seconds]);
-  await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES($1,$2,$3,$4,$5,$6,now()+interval '30 days')",[entitlement,order,id,bundle,bytes,seconds]);
+  // No bytes: a bundle without a data limit.
+  const order=randomUUID(),entitlement=randomUUID(),mode=bytes===null?'time_only':'metered';orders.push(order);
+  await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,allowance_type) VALUES($1,$2,$3,$4,50,'USD',$5,$6,'payment_confirmed',now()+interval '15 minutes',$7)",[order,id,randomUUID(),bundle,bytes,seconds,mode]);
+  await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by,allowance_type) VALUES($1,$2,$3,$4,$5,$6,now()+interval '30 days',$7)",[entitlement,order,id,bundle,bytes,seconds,mode]);
   return entitlement;
  };
  const event=(grant,sessionId)=>({grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId});
@@ -154,6 +155,53 @@ withCustomer('a waiting bundle starts only when somebody presses the button',asy
  assert.equal(next.grant.reserved_bytes,'7000');
 });
 
+withCustomer('a next bundle is offered only to a phone that can start it at this site',async c=>{
+ const saved=Object.fromEntries(['PAMOFI_TIME_ONLY_NETWORK_ENABLED','PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON'].map(key=>[key,process.env[key]]));
+ Object.assign(process.env,{PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:JSON.stringify([c.site])});
+ try{
+  await c.buy({bytes:1000});const first=await c.connect();await c.packet(first,'stop',500n,500n);
+  await c.buy({bytes:null});
+  // Remembered from an app that knows no bundle without a data limit: no button that cannot work.
+  for(const tap of [false,true])assert.equal(await c.ask({tap,contractVersion:1}),'none');
+  assert.equal(await c.ask({contractVersion:2}),'next');
+  process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([randomUUID()]);
+  for(const tap of [false,true])assert.equal(await c.ask({tap,contractVersion:2}),'none');
+  process.env.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON=JSON.stringify([c.site]);
+  const next=await c.ask({tap:true,contractVersion:2});assert.equal(next.grant.allowance_type,'time_only');
+  await c.packet(next,'start');await c.packet(next,'stop',5n,5n,{customerEnded:true});
+  assert.equal(await c.ask({contractVersion:2}),'paused');assert.equal(await c.ask({contractVersion:1}),'none');
+ }finally{for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}}
+});
+
+// The website fetched the details while the phone was offline. Then the phone came back by
+// its address, and the router ended that connection in favour of these details.
+withCustomer('an ordinary sign-in right after the connection by address goes on, and ends the pause',async c=>{
+ const bundle=await c.buy(),ordinary=(priorKeys,key=randomUUID(),sessionId=`s-${randomUUID()}`)=>issueGrant(c.pool,c.id,c.site,c.nas,key,sessionId,1,priorKeys).then(grant=>{c.keys.push(key);return {key,grant,event:{grantId:grant.id,siteId:c.site,nasId:c.nas,generation:grant.generation,sessionId}};});
+ const waits=keys=>assert.rejects(ordinary(keys),{code:'session_pending_or_active'});
+ const back=await c.ask({tap:true});await c.packet(back,'start');await c.packet(back,'interim',100n,100n);
+ await c.pool.query("UPDATE access_grants SET issued_at=now()-interval '10 minutes' WHERE id=$1",[back.grant.id]);
+ await waits([...c.keys]);// The connection is still there.
+ await c.packet(back,'stop',200n,200n,{customerEnded:true});
+ await waits(undefined);await waits([]);await waits([randomUUID()]);// Another phone, or an older network service.
+ assert.equal((await c.row(back)).state,'uncertain');
+ const key=randomUUID(),sessionId='the-same-question',next=await ordinary([...c.keys],key,sessionId);
+ assert.equal(next.grant.reserved_bytes,'99600');
+ assert.equal((await ordinary([...c.keys],key,sessionId)).grant.id,next.grant.id,'the router repeats its question');
+ const old=await c.row(back);assert.equal(old.state,'closed');assert.ok(old.absent_verified_at);assert.ok(old.credential_fenced_at);
+ assert.equal((await c.packet(back,'stop',200n,200n,{customerEnded:true})).state,'closed');
+ assert.equal((await c.router(back,true)).state,'closed');assert.equal((await c.router(back,false,{ago:1000})).state,'closed');
+ await c.packet(next,'start');await c.packet(next,'stop',10n,10n);
+ assert.ok((await c.ask()).grant,'the phone comes back by itself again');
+ assert.equal(await c.open(),1);assert.equal(await c.consumed(bundle),420);assert.equal(await c.held(),null);
+});
+
+withCustomer('an ordinary sign-in never settles contradictory counters',async c=>{
+ await c.buy();const first=await c.connect();
+ await c.packet(first,'interim',500n,500n);await c.packet(first,'stop',400n,400n);
+ await assert.rejects(issueGrant(c.pool,c.id,c.site,c.nas,randomUUID(),'another',1,[...c.keys]),{code:'session_pending_or_active'});
+ assert.equal((await c.row(first)).state,'uncertain');assert.equal(await c.open(),1);
+});
+
 withCustomer('a customer who disconnected on the router page stays offline until somebody presses Connect',async c=>{
  await c.buy();const first=await c.connect();
  await c.packet(first,'stop',1n,1n,{customerEnded:true});
@@ -256,6 +304,7 @@ test('the route speaks contract 1 and asks the identity service itself',{skip},a
   // An ordinary sign-in is told the same end, before and after the bundle started.
   const grants=await post('/internal/v1/radius/grants',{customerId:c.id,siteId:c.site,nasId:c.nas,requestKey:yes.requestKey,sessionId:yes.sessionId},'radius:grant');
   assert.deepEqual(grants,[200,answer]);
+  for(const priorKeys of [['x'],'x',Array.from({length:51},()=>randomUUID())])assert.equal((await post('/internal/v1/radius/grants',{customerId:c.id,siteId:c.site,nasId:c.nas,requestKey:yes.requestKey,sessionId:yes.sessionId,priorKeys},'radius:grant'))[0],400);
   const packet=extra=>post('/internal/v1/radius/accounting',{grantId:answer.grantId,siteId:c.site,nasId:c.nas,generation:answer.generation,sessionId:yes.sessionId,...extra},'radius:account');
   assert.equal((await packet({kind:'start',clientUpload:'0',clientDownload:'0'}))[0],200);
   assert.equal((await packet({kind:'stop',clientUpload:'5',clientDownload:'6',customerEnded:true}))[0],200);
@@ -274,21 +323,48 @@ test('the route speaks contract 1 and asks the identity service itself',{skip},a
  }
 });
 
-test('Disconnect on the website keeps the phone offline as well',{skip},async()=>{
+test('Disconnect on the website keeps the phone offline as well, Move my Wi-Fi does not',{skip},async()=>{
  const identitySecret='test_rejoin_identity_secret_32_bytes_long',c=await customer();
  const identity=createServer((_request,reply)=>{reply.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({customerId:c.id}));});
  await new Promise(resolve=>identity.listen(0,'127.0.0.1',resolve));
  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',PUBLIC_ORIGIN:'http://localhost:5173',INTERNAL_IDENTITY_SECRET:identitySecret,IDENTITY_URL:`http://127.0.0.1:${identity.address().port}`,PAMOFI_PAYMENTS_ENABLED:'false'};
  const saved=Object.fromEntries([...Object.keys(env),'PUBLIC_ORIGIN_ALIASES'].map(key=>[key,process.env[key]]));Object.assign(process.env,env);delete process.env.PUBLIC_ORIGIN_ALIASES;
  const app=buildApp();
+ const disconnect=async(connection,extra)=>{const reply=await app.inject({method:'POST',url:'/v1/network/disconnect',headers:{origin:'http://localhost:5173',cookie:'x=y'},payload:{grantId:connection.grant.id,...extra}});return [reply.statusCode,reply.json()];};
  try{
-  await c.buy();const first=await c.connect();
-  const reply=await app.inject({method:'POST',url:'/v1/network/disconnect',headers:{origin:'http://localhost:5173',cookie:'x=y'},payload:{grantId:first.grant.id}});
-  assert.equal(reply.statusCode,202);
+  const bundle=await c.buy(),first=await c.connect();
+  assert.deepEqual(await disconnect(first),[202,{state:'disconnect_pending'}]);
   assert.equal(await c.ask(),'wait');
   // The router ends the session because we asked it to, so the Stop says nothing of the customer.
   await c.packet(first,'stop',1n,1n);
-  assert.equal(await c.ask(),'paused');assert.ok((await c.ask({tap:true})).grant);
+  assert.equal(await c.ask(),'paused');const second=await c.ask({tap:true});assert.ok(second.grant);
+  // After a power cut the earlier connection is over, but nobody has said so yet.
+  await c.packet(second,'start');await c.packet(second,'interim',5n,5n);
+  await c.pool.query("UPDATE access_grants SET issued_at=issued_at-interval '10 minutes',last_accounting_at=last_accounting_at-interval '5 minutes' WHERE customer_id=$1",[c.id]);
+  assert.deepEqual(await disconnect(second,{move:true}),[202,{state:'disconnect_pending'}]);
+  const row=await c.row(second);assert.ok(row.disconnect_requested_at);assert.equal(row.customer_ended_at,null);
+  assert.equal((await c.router(second,true)).closed,true);
+  const third=await c.ask();assert.ok(third.grant,'the phone the customer holds is back without a tap');
+  // Now the phone is online while the customer moves the Wi-Fi to another one. The router
+  // asks about it a second after its session ended, and the other phone is not in yet.
+  await c.packet(third,'start');await c.packet(third,'interim',5n,5n);
+  await disconnect(third,{move:true});await c.packet(third,'stop',5n,5n);
+  assert.equal(await c.ask(),'wait');
+  assert.equal((await c.row(third)).state,'closed','the way is free for the other phone');
+  const other=await issueGrant(c.pool,c.id,c.site,c.nas,randomUUID(),'the-other-phone');
+  assert.equal(await c.ask(),'wait');assert.equal(await c.open(),1);
+  // If the other phone never came, nothing keeps this one out after two minutes, and a tap never waits.
+  await c.pool.query('DELETE FROM access_grants WHERE id=$1',[other.id]);
+  assert.equal(await c.ask(),'wait');
+  await c.pool.query("UPDATE access_grants SET disconnect_requested_at=disconnect_requested_at-interval '2 minutes',stop_received_at=stop_received_at-interval '2 minutes' WHERE id=$1",[third.grant.id]);
+  const fourth=await c.ask();assert.ok(fourth.grant);
+  await c.packet(fourth,'start');await disconnect(fourth,{move:true});await c.packet(fourth,'stop',1n,1n);
+  assert.equal(await c.ask(),'wait');const fifth=await c.ask({tap:true});assert.ok(fifth.grant);
+  // Only true is a move, and a wish to be offline outlasts it.
+  await c.packet(fifth,'start');assert.equal((await disconnect(fifth,{move:'later'}))[0],400);
+  await disconnect(fifth,{move:false});await disconnect(fifth,{move:true});
+  await c.packet(fifth,'stop',1n,1n);assert.equal(await c.ask(),'paused');
+  assert.equal(await c.consumed(bundle),26);assert.equal(await c.held(),null);
  }finally{
   await app.close();await c.close();await new Promise(resolve=>identity.close(resolve));
   for(const [key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}

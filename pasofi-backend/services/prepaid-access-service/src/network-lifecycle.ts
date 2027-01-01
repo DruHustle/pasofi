@@ -109,7 +109,7 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
       return await prepareCredential(customerId,request.body,version);
     }catch(error){return error instanceof CredentialBoundaryError||error instanceof GrantError?reply.code(error.code==='upgrade_required'?426:409).send({error:error.code}):reply.code(503).send({error:'network_unavailable'});}
   });
-  app.post<{Body:{grantId:string}}>('/v1/network/disconnect',{schema:{body:{type:'object',additionalProperties:false,required:['grantId'],properties:{grantId:uuid}}}},async(request,reply)=>{
+  app.post<{Body:{grantId:string;move?:boolean}}>('/v1/network/disconnect',{schema:{body:{type:'object',additionalProperties:false,required:['grantId'],properties:{grantId:uuid,move:{type:'boolean'}}}}},async(request,reply)=>{
     // Always allow an authenticated customer to request termination of their
     // own grant, including while issuance is paused or its upstream is down.
     // The response remains pending until independent router reconciliation.
@@ -120,7 +120,8 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
       const rows=await pool.query(`UPDATE access_grants SET state=CASE WHEN state='closed' THEN 'closed' ELSE 'uncertain' END,
         disconnect_requested_at=COALESCE(disconnect_requested_at,now()),
         -- The customer wants to be offline, so their phone must not come back by itself.
-        customer_ended_at=COALESCE(customer_ended_at,now()) WHERE id=$1 AND customer_id=$2 RETURNING state`,[request.body.grantId,customerId]);
+        -- Not so with "Move my Wi-Fi to this phone": there they want to be online.
+        customer_ended_at=CASE WHEN $3 THEN customer_ended_at ELSE COALESCE(customer_ended_at,now()) END WHERE id=$1 AND customer_id=$2 RETURNING state`,[request.body.grantId,customerId,request.body.move===true]);
       if(!rows.rowCount)return reply.code(404).send({error:'not_found'});
       return reply.code(rows.rows[0].state==='closed'?200:202).send({state:rows.rows[0].state==='closed'?'closed':'disconnect_pending'});
     }catch{return reply.code(503).send({error:'network_unavailable'});}

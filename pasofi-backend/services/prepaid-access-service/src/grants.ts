@@ -93,11 +93,12 @@ export async function networkAccessEligible(client:PoolClient, customerId:string
     [entitlementId,customerId,grantId,credentialExpiresAt,version]);
   return result.rowCount===1;
 }
-export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1) {
-  return transaction(pool, client => issueGrantWithin(client,customerId,siteId,nasId,requestKey,sessionId,version));
+/** `priorKeys`: the request keys of the same phone's earlier sign-ins at this router. */
+export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1,priorKeys:string[]=[]) {
+  return transaction(pool, client => issueGrantWithin(client,customerId,siteId,nasId,requestKey,sessionId,version,priorKeys));
 }
 /** The same inside the caller's transaction, which must end when this throws. */
-export async function issueGrantWithin(client:PoolClient, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion) {
+export async function issueGrantWithin(client:PoolClient, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion,priorKeys:string[]=[]) {
   if(typeof sessionId!=='string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(sessionId)) throw new GrantError('invalid_session');
   if(version!==1&&version!==2)throw new GrantError('invalid_access_contract');
   try {
@@ -119,8 +120,11 @@ export async function issueGrantWithin(client:PoolClient, customerId:string, sit
       if(!await networkAccessEligible(client,customerId,grant.entitlement_id,grant.id,null,version)) throw new GrantError('grant_not_replayable');
       return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version,ends_at:grant.ends_at};
     }
-    const existing=await client.query("SELECT id FROM access_grants WHERE customer_id=$1 AND state <> 'closed'",[customerId]);
-    if(existing.rowCount) throw new GrantError('session_pending_or_active');
+    const existing=(await client.query("SELECT * FROM access_grants WHERE customer_id=$1 AND state <> 'closed' FOR UPDATE",[customerId])).rows;
+    // The phone may have come back by its address while the website already held
+    // these sign-in details. The router ends that connection before it uses them.
+    if(!existing.every(grant=>priorKeys.includes(grant.request_key) && stopAgrees(grant))) throw new GrantError('session_pending_or_active');
+    await closeStopped(client,existing);
     const chosen=await selectNetworkEntitlement(client,customerId,siteId);
     if(!chosen.rowCount) throw new GrantError('no_usable_entitlement');
     requireNetworkAllowance(chosen.rows[0].allowance_type,version,siteId);
@@ -321,6 +325,17 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
 export function stopAgrees(g:QueryResultRow):boolean {
   return Boolean(g.accounting_started_at && g.stop_received_at && !g.accounting_anomaly &&
     BigInt(g.stop_upload)===BigInt(g.upload_high) && BigInt(g.stop_download)===BigInt(g.download_high));
+}
+
+/**
+ * Closes connections of one phone without asking the router: it has reported their
+ * end itself (stopAgrees), and the same phone stands at its door again.
+ */
+export async function closeStopped(client:PoolClient,grants:QueryResultRow[]) {
+  for(const grant of grants) {
+    await client.query("UPDATE access_grants SET state='closed',closed_at=now(),absent_verified_at=clock_timestamp(),credential_fenced_at=COALESCE(credential_fenced_at,now()) WHERE id=$1",[grant.id]);
+    await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'closed',now(),$3)",[randomUUID(),grant.id,JSON.stringify({settlement:'rejoined'})]);
+  }
 }
 
 // A session that ended a moment ago may still have its Stop on the way, however

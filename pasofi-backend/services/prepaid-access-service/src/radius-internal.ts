@@ -11,7 +11,8 @@ const uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 const id={type:'string',pattern:uuid};
 const session={type:'string',pattern:'^[A-Za-z0-9._:-]{1,128}$'};
 const counter={type:'string',pattern:'^(0|[1-9][0-9]{0,19})$'};
-type GrantBody={customerId:string;siteId:string;nasId:string;requestKey:string;sessionId:string};
+const priorKeys={type:'array',maxItems:50,items:id};
+type GrantBody={customerId:string;siteId:string;nasId:string;requestKey:string;sessionId:string;priorKeys?:string[]};
 // clientUpload/clientDownload follow RFC 2866 from the customer's side. A body
 // with upload/download comes from a network service released before the
 // direction fix, which put Acct-Output (octets sent to the customer) under
@@ -42,12 +43,12 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
   } catch { await reply.code(401).send({error:'unauthorized'});return false; }
   return true;
  }
- for(const version of [1,2] as const)app.post<{Body:GrantBody}>(`/internal/v${version}/radius/grants`,{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','nasId','requestKey','sessionId'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session}}}},async(request,reply)=>{
+ for(const version of [1,2] as const)app.post<{Body:GrantBody}>(`/internal/v${version}/radius/grants`,{schema:{body:{type:'object',additionalProperties:false,required:['customerId','siteId','nasId','requestKey','sessionId'],properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session,priorKeys}}}},async(request,reply)=>{
   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')return reply.code(404).send({error:'not_found'});
   if(!await authorize(request,reply,version===2?'radius:grant:v2':'radius:grant'))return;
   const b=request.body;
   try {
-   return grantAnswer(await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId,version),version);
+   return grantAnswer(await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId,version,b.priorKeys),version);
   } catch(error) {
    if(error instanceof GrantError) return reply.code(409).send({error:error.code});
    return reply.code(503).send({error:'unavailable'});
@@ -55,7 +56,7 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
  });
  app.post<{Body:Rejoin}>('/internal/v1/radius/rejoin',{schema:{body:{type:'object',additionalProperties:false,
   required:['customerId','siteId','nasId','requestKey','sessionId','tap','contractVersion','priorKeys'],
-  properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session,tap:{type:'boolean'},contractVersion:{type:'integer',enum:[1,2]},priorKeys:{type:'array',maxItems:50,items:id}}}}},async(request,reply)=>{
+  properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session,tap:{type:'boolean'},contractVersion:{type:'integer',enum:[1,2]},priorKeys}}}},async(request,reply)=>{
   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')return reply.code(404).send({error:'not_found'});
   if(!await authorize(request,reply,'radius:rejoin'))return;
   try {
