@@ -83,6 +83,16 @@ refused login falls back to the visible **Connect to Wi-Fi** button. If an older
 connection still holds the bundle, the portal offers **Move my Wi-Fi to this
 phone** and never disconnects automatically.
 
+The service lists one running connection per customer and does not say which
+phone it is on. The website and the app therefore say **Connected** only for a
+connection that began with sign-in details prepared in that browser or app. They
+say **Your bundle is in use on another phone** when it was already running as a
+voucher code opened the guest there, or when the router had sent the phone to
+sign in and the connection went on without it. In every other case, such as a
+phone that came back by itself, they say **Your bundle is in use**, and that
+there is nothing to do if the phone is online
+(`pasofi-frontend/web/src/this-phone.ts`, and the same file in the app).
+
 The phone's captive sign-in window can drop its cookies when it closes. Buying
 and redeeming start without a warning; once a guest there has a bundle, the
 portal shows **Keep your bundle if this window closes.** with **Sign up** under
