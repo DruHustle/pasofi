@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError } from './api';
+import { api, ApiError, readPatiently } from './api';
+import { useKeepAsking } from './keep-asking';
 import { currentSession } from './session';
 import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
@@ -108,34 +109,41 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => { live.current = false; ++generation.current; clearInterval(timer); };
   }, [customerId, capabilities.networkAccess]);
-  useEffect(() => {
-    const revision = generation.current, controller = new AbortController();
+  // Only the latest request for the hotspots counts.
+  const sitesRequest = useRef<AbortController | null>(null);
+  async function readSites(quick = true) {
+    sitesRequest.current?.abort();
+    const revision = generation.current, controller = sitesRequest.current = new AbortController();
     const current = () => !controller.signal.aborted && isCurrent(revision);
+    try {
+      const result = await readPatiently(() => api<{ accessPoints: NetworkPoint[] }>('/api/network/sites', { signal: controller.signal }), () => !quick || !current());
+      // An older site's deduplicated list cannot identify the physical router.
+      if (!Array.isArray(result.accessPoints) || new Set(result.accessPoints.map(site => site?.nasId)).size !== result.accessPoints.length || !result.accessPoints.every(site => {
+        if (!site || typeof site.nasId !== 'string' || !uuid.test(site.nasId) || typeof site.siteId !== 'string' || !uuid.test(site.siteId) || typeof site.siteName !== 'string' || !site.siteName || typeof site.name !== 'string' || !site.name || typeof site.loginUrl !== 'string') return false;
+        const url = new URL(site.loginUrl); return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/login';
+      })) throw Error('invalid_hotspot_locations');
+      if (current()) {
+        const saved = request.current;
+        const removed = !!saved && !result.accessPoints.some(site => site.nasId === saved.nasId && site.siteId === saved.siteId);
+        // A router link for another hotspot means the phone has moved since this
+        // sign-in was prepared; the router it is on now would refuse it.
+        const linked = linkedHotspot();
+        const moved = !!saved && (!!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked)
+          || !retrying.current && movedSince(saved, result.accessPoints));
+        if (removed || moved) clearRequest();
+        const hinted = hintedPoint(result.accessPoints);
+        setSites(result.accessPoints); setSitesError(false); setHintedNas(hinted?.nasId ?? null);
+        setNasId(value => !removed && !moved && result.accessPoints.some(site => site.nasId === value) ? value : hinted ? hinted.nasId : result.accessPoints.length === 1 ? result.accessPoints[0].nasId : '');
+      }
+    } catch (error) { if (current()) { setSitesError(true); throw error; } }
+    finally { if (current()) setSitesLoading(false); }
+  }
+  useEffect(() => {
     setSitesError(false); setSitesLoading(capabilities.networkAccess);
-    if (capabilities.networkAccess) {
-      api<{ accessPoints: NetworkPoint[] }>('/api/network/sites', { signal: controller.signal }).then(result => {
-        // An older site's deduplicated list cannot identify the physical router.
-        if (!Array.isArray(result.accessPoints) || new Set(result.accessPoints.map(site => site?.nasId)).size !== result.accessPoints.length || !result.accessPoints.every(site => {
-          if (!site || typeof site.nasId !== 'string' || !uuid.test(site.nasId) || typeof site.siteId !== 'string' || !uuid.test(site.siteId) || typeof site.siteName !== 'string' || !site.siteName || typeof site.name !== 'string' || !site.name || typeof site.loginUrl !== 'string') return false;
-          const url = new URL(site.loginUrl); return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/login';
-        })) throw Error('invalid_hotspot_locations');
-        if (current()) {
-          const saved = request.current;
-          const removed = !!saved && !result.accessPoints.some(site => site.nasId === saved.nasId && site.siteId === saved.siteId);
-          // A router link for another hotspot means the phone has moved since this
-          // sign-in was prepared; the router it is on now would refuse it.
-          const linked = linkedHotspot();
-          const moved = !!saved && (!!linked && saved.nasId.toLowerCase() !== linked && result.accessPoints.some(site => site.nasId.toLowerCase() === linked)
-            || !retrying.current && movedSince(saved, result.accessPoints));
-          if (removed || moved) clearRequest();
-          const hinted = hintedPoint(result.accessPoints);
-          setSites(result.accessPoints); setHintedNas(hinted?.nasId ?? null);
-          setNasId(value => !removed && !moved && result.accessPoints.some(site => site.nasId === value) ? value : hinted ? hinted.nasId : result.accessPoints.length === 1 ? result.accessPoints[0].nasId : '');
-        }
-      }).catch(() => { if (current()) setSitesError(true); }).finally(() => { if (current()) setSitesLoading(false); });
-    }
-    return () => controller.abort();
+    if (capabilities.networkAccess) void readSites().catch(() => { /* Asked again by itself. */ });
+    return () => sitesRequest.current?.abort();
   }, [customerId, capabilities.networkAccess, sitesAttempt]);
+  useKeepAsking(sitesError, readSites);
   useEffect(() => { if (credentials && hasEnded(credentials.shownUntil)) { setCredentials(null); clearRequest(); } }, [now, credentials]);
   useEffect(() => { if (!credentials) setMessage(value => [signingInMessage, readyMessage, readyManuallyMessage].includes(value) ? '' : value); }, [credentials]);
   useLayoutEffect(() => {
@@ -282,7 +290,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (!active || busy || credentials || sitesLoading) return;
     if (active.kind === 'reconnect' && linkWaits && !usage?.hold.active) { handledReconnect.current = null; setAutomatic(null); return; }
     const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (active.kind === 'reconnect') reconnectUsed(); if (text) setMessage(text); };
-    if (!capabilities.networkAccess || sitesError || sites.length === 0) return stop('');
+    if (!capabilities.networkAccess || !sitesError && sites.length === 0) return stop('');
     if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : active.kind === 'added' && session && !retryPending ? signedInElsewhere : '');
     if (!fresh) return;
     // A bundle added just now may not be in this balance yet, and the connection it follows may still be closing.
@@ -298,6 +306,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       if (active.reachable === undefined) return;
       if (!active.reachable) return stop('Choose Connect to Wi-Fi to finish. If that doesn’t work, join PasoFi Wi-Fi, turn off mobile data and try again.');
     }
+    // The hotspots are asked for again by themselves; the attempt goes on with them or ends at its deadline.
+    if (sitesError) return;
     // A link that names a hotspot must never fall back to another site: its
     // credentials would be refused by the router this phone is actually on.
     if (active.nasId && !sites.some(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase())) return stop('This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.');
@@ -341,7 +351,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {canMove && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p><button className="secondary" disabled={busy || refreshing} onClick={() => void disconnect(true)}>Move my Wi-Fi to this phone</button></div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}
-    {capabilities.networkAccess && !credentials && sitesError && <div className="notice"><p role="alert">Hotspot locations could not be loaded. Try again to choose where to connect.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
+    {capabilities.networkAccess && !credentials && sitesError && !active && <div className="notice"><p role="alert">Hotspot locations could not be loaded. Try again to choose where to connect.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
     {capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length === 0 && <div className="notice"><p role="status">No hotspot locations are available yet. Ask your PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setSitesAttempt(value => value + 1)}>Refresh locations</button></div>}
     {capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length > 0 && (!session || retryPending) && <form className="form-grid" onSubmit={prepare}>
       {sites.length === 1 ? <p>You are connecting at <strong>{sites[0].siteName}</strong>.</p> : <><label>Where are you?<select required value={nasId} onChange={event => { setNasId(event.target.value); setCredentials(null); clearRequest(); }} disabled={busy || !!session}><option value="">Select a hotspot</option>{sites.map(site => <option value={site.nasId} key={site.nasId}>{sites.filter(other => other.siteId === site.siteId).length > 1 ? `${site.siteName} · ${site.name}` : site.siteName}</option>)}</select></label>{!!hintedNas && nasId === hintedNas && <small className="network-hotspot-hint">Chosen from the PasoFi Wi-Fi this phone joined. Change it if you have moved.</small>}</>}
