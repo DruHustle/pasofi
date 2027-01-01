@@ -4,6 +4,7 @@ import java.text.NumberFormat;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Currency;
 import java.util.Date;
@@ -22,6 +23,7 @@ import org.json.JSONTokener;
  */
 final class ReceiptClaim {
     static final String VOUCHER_LINK = "https://hotspot.pasofi.mobile.onesa.eu/connect#voucher?code=";
+    private static final String REDEEM = "Scan on PasoFi Wi-Fi to redeem";
     private static final Pattern UUID = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
     private static final Pattern CURRENCY = Pattern.compile("^[A-Z]{3}$");
     private static final Pattern VOUCHER = Pattern.compile("^[A-HJ-NP-Z2-9]{16}$");
@@ -33,13 +35,16 @@ final class ReceiptClaim {
         final int copies;
         final boolean reprint;
         final int copyHeight;
+        /** Under the QR code: how the voucher is used. */
+        final List<String> notes;
 
-        Printable(List<String> rows, String voucherCode, int copies, boolean reprint, int copyHeight) {
+        Printable(List<String> rows, String voucherCode, int copies, boolean reprint, int copyHeight, String... notes) {
             this.rows = Collections.unmodifiableList(rows);
             this.voucherCode = voucherCode;
             this.copies = copies;
             this.reprint = reprint;
             this.copyHeight = copyHeight;
+            this.notes = Collections.unmodifiableList(Arrays.asList(notes));
         }
 
         String qrPayload() { return voucherCode == null ? null : VOUCHER_LINK + voucherCode; }
@@ -86,16 +91,20 @@ final class ReceiptClaim {
                 || !CURRENCY.matcher(currency).matches()) throw invalid();
             String code = string(voucher, "code").toUpperCase(Locale.ROOT).replaceAll("[\\s-]", "");
             if (!VOUCHER.matcher(code).matches()) throw invalid();
+            long phones = severalPhones(sale);
+            boolean demo = bool(sale, "simulation");
             List<String> rows = new ArrayList<>();
             rows.add("PasoFi");
             rows.add(bounded(string(sale, "siteName")));
-            rows.add(bounded(string(sale, "bundleId")) + " · " + duration(validity));
-            rows.add("Cash paid " + amount(price, currency, locale));
+            rows.add(bounded(string(sale, "bundleId")) + " · " + duration(validity) + (phones > 0 ? " · " + phones + " phones at once" : ""));
+            // The line for several phones takes the room of the demo mark, so five copies still fit one raster.
+            rows.add("Cash paid " + amount(price, currency, locale) + (demo && phones > 0 ? " · Demo receipt" : ""));
             rows.add("Sale " + saleId);
             rows.add("Sold " + dateLabel(string(sale, "soldAt"), locale, zone));
             rows.add("Start by " + dateLabel(string(sale, "startBy"), locale, zone));
-            if (bool(sale, "simulation")) rows.add("Demo receipt");
-            return new Printable(rows, code, copies, reprint, 480);
+            if (demo && phones == 0) rows.add("Demo receipt");
+            return phones > 0 ? new Printable(rows, code, copies, reprint, 480, REDEEM, "Enter the same code on each phone.")
+                : new Printable(rows, code, copies, reprint, 480, REDEEM);
         } catch (JSONException | ClassCastException | NullPointerException error) {
             throw invalid();
         }
@@ -126,6 +135,13 @@ final class ReceiptClaim {
         Object value = parent.opt(key);
         if (!(value instanceof Integer) && !(value instanceof Long)) throw invalid();
         return ((Number) value).longValue();
+    }
+
+    /** Only a service with several phones per bundle sends the number. No receipt is refused because of it. */
+    private static long severalPhones(JSONObject sale) {
+        Object value = sale.opt("phones");
+        long phones = value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : 0;
+        return phones > 1 && phones <= 5 ? phones : 0;
     }
 
     private static boolean bool(JSONObject parent, String key) {
