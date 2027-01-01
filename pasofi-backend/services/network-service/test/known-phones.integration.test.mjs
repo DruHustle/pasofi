@@ -179,10 +179,10 @@ at('every reason of the ledger reaches the router, and nothing else does',async 
  await new Promise(resolve=>ledger.listen(0,'127.0.0.1',resolve));
  try{
   await s.listen({prepaidUrl:`http://127.0.0.1:${ledger.address().port}`});
-  assert.deepEqual((await phone.ask()).reply,{status:503,body:{error:'unavailable'}});
+  assert.equal(await phone.back(),'PF:wait');
   status=404;body='{"error":"not_found"}';assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
   status=409;for(body of ['{"error":"refused","reason":"PF:ends"}','{"error":"refused"}','{"error":"other","reason":"next"}','nonsense'])assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
-  status=200;body='{}';assert.deepEqual((await phone.ask()).reply,{status:503,body:{error:'unavailable'}});
+  status=200;body='{}';assert.equal(await phone.back(),'PF:wait');
  }finally{ledger.closeAllConnections();await new Promise(resolve=>ledger.close(resolve));}
  await s.flush();assert.match(s.lines.at(-1),/unavailable 2, not supported by the ledger 1, refused 4$/);
 });
@@ -215,6 +215,24 @@ at('a phone that was let in ten times is told to wait, never that it has no bund
  assert.equal((await person.grants()).length,11,'nothing was opened for them');
  assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited');
  await s.flush();assert.match(s.lines.at(-1),/accepted 10, too many 3$/);
+});
+
+at('while the ledger is away a known phone is told to wait, and it is back as soon as the ledger is',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ const kept=()=>s.network.query('SELECT count(*)::int AS n FROM radius_credentials WHERE by_address AND nas_id=$1 AND phone_hash IS NOT NULL AND revoked_at IS NULL',[s.nasId]).then(result=>result.rows[0].n);
+ // Nobody listens there, as while prepaid-access is being replaced.
+ await s.listen({prepaidUrl:'http://127.0.0.1:1'});
+ for(const [asked,word] of ['','again-','start-'].entries()){
+  assert.deepEqual((await phone.ask(word)).reply,{status:401,body:{error:'rejected','reply:Reply-Message':'PF:wait'}});
+  assert.equal(await kept(),asked+1,'an answer may have been lost, so the record stays');
+ }
+ // Nobody waits for a bundle that does not exist, and a sign-in with a password is no question by address.
+ assert.equal(await s.phone().back(),'PF:none');
+ const details=await person.credential();
+ assert.deepEqual(await s.post('/radius/authorize',s.access(phone.address,details.username,details.password,s.sessionNumber())),{status:503,body:{error:'unavailable'}});
+ await s.flush();assert.match(s.lines.at(-1),/unavailable 3, unknown phone 1$/);
+ await s.listen();assert.ok((await phone.back()).reply);
+ assert.equal((await person.grants()).length,2);assert.equal(await person.open(),1);assert.equal(await person.held(),null);
 });
 
 at('after a power cut twenty waiting phones are all back within a minute',async s=>{

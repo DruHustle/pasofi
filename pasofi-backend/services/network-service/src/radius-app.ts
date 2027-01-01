@@ -153,6 +153,10 @@ export function buildRadiusApp(options:Options) {
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||!await acceptAddressSignIn(options.pool,signIn.id,nas,phone))throw new RadiusInvalid();
    limits.accepted(key);
    return answer;
+  }).catch(error=>{
+   // The phone is known, but a service did not answer, for example while it is being
+   // replaced. Without a reason the page would say: wait for tomorrow or buy.
+   throw error instanceof RadiusInvalid?error:new RadiusRefused('wait','unavailable');
   });
  }
  // The phone behind an ordinary sign-in, or null when the router names none.
