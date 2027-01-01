@@ -69,8 +69,8 @@ sudo journalctl -u pasofi-free-time.service -o cat -n 30        # with -f it goe
 |---|---|
 | `{"site": "K0", "listening": …}` | It has started. One line for each site. |
 | `{"site": "K0", "mbit": 5.1, … "counts": true}` | One measurement: 5.1 Mbit/s. `waiting_ms` is the extra time behind other people's packets; on a crowded line it is long and `mbit` small. |
-| `… "spoiled": true, "counts": false` | A packet was lost early. Measured again a minute later, twice at most. |
-| `… "bytes": 0, … "counts": false` | The line broke during the test. |
+| `… "spoiled": true, "counts": false` | A packet was lost early, or nothing arrived at all (`"bytes": 0`): the line broke just then, or it is very full. Measured again a minute later, twice at most. The third one counts. |
+| `{"site": "K0", "mbit": 0.0, "bytes": 5792, … "waiting_ms": 931, … "counts": true}` | The line is very full: next to nothing arrived in the two seconds. That counts, as a slow line. |
 | `{"site": "K0", "minutes": 5, "before": 7, …}` | From now on the answer is 5. |
 | `{"site": "K0", "error": …}` | The router ended the connection during a test. Now and then is normal. |
 | Nothing for K0 | Its router does not ask: the script there is off, or the tunnel or a guard is closed. |
@@ -115,7 +115,8 @@ python3 -m unittest discover -s pasofi-backend/infra/free-time -p 'test_*.py' -v
 ```
 
 They read the speed from made-up arrivals for every number from 2 to 10, and check repeats, the
-middle value, old measurements, small swings and the 15 minutes between two changes. On Linux
-they also start the real program with both listeners: its own router is measured and answered,
-the other site's router and every other address get nothing. `test-service.sh` runs on GitHub
-and starts the installed service under systemd with all its limits.
+middle value, old measurements, small swings, the 15 minutes between two changes, and lines so
+full that next to nothing arrives. On Linux they also start the real program with both listeners:
+its own router is measured and answered, the other site's router and every other address get
+nothing. `test-service.sh` runs on GitHub and starts the installed service under systemd with all
+its limits.

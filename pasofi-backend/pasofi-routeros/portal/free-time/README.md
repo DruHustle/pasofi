@@ -257,8 +257,9 @@ times.
 | 10 Mbit/s shared fairly with 1 download | 5 by the rule | 4.8 to 6.0; really 4.7 |
 
 The table was measured with the first finished version of the service. The version in this folder
-differs in its two listeners, not in how it measures. It was run through the whole table once
-more, on a computer that was very busy with other work:
+has two listeners and also counts a test on a line so full that next to nothing arrives; the rest
+of the measuring is the same. It was run through the whole table once more, on a computer that was
+very busy with other work:
 
 - 1, 2, 3, 5, 7, 10 and 20 Mbit/s gave the same minutes. 4 gave 4, 4, 5 and 6 gave 6, 7, 7.
 - **8 and 9 Mbit/s came out too low, 2 to 4 minutes.** Measured in turn afterwards, both versions
@@ -272,6 +273,9 @@ The other checks:
 
 - Nothing changed while the line was dead for 150 seconds, the server half stopped, or something
   else answered: pages, other codes, silence, endless data.
+- A line that fell from 20 to 2 Mbit/s with 20 downloads at once: 10 became 2 minutes within what
+  stands for half an hour. In each test 0 to 11 KB arrived. Before such tests counted, the
+  service had no opinion there, and the router stayed at 10.
 - With the real times: 10 to 5 minutes after 11 minutes. From 5 to 8 Mbit/s: 7 minutes after
   about 15, then 8. Value and entry survived a power cut.
 - `speed-server-access.rsc`: without any rule at the router, with today's rules of the site tunnel,

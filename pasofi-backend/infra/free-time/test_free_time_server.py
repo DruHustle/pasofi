@@ -11,10 +11,13 @@ import pathlib
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
+import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPT = HERE / 'free-time-server.py'
@@ -156,6 +159,65 @@ class SiteTest(Quiet):
         for wrong in ('{"mbits":2}', '{"every":600,"Hold":1}'):
             with self.assertRaisesRegex(SystemExit, 'RULES has no'):
                 half.rules(wrong)
+
+
+class CrowdedLineTest(Quiet):
+    """One test after the other, with what Linux reported about each: bytes that arrived, and the delay."""
+    def setUp(self):
+        super().setUp()
+        self.site, self.now = half.Site('K0', '10.77.254.2'), 1000.0
+
+    def measured(self, *reports, gap=300):
+        for samples, delay, again in reports:
+            self.now += gap
+            with mock.patch.object(half, 'measure', return_value=(samples, delay, again, 13680)), \
+                 mock.patch.object(half.time, 'monotonic', return_value=self.now):
+                half.test(None, self.site, R)
+        return self.site.answer(self.now, R)
+
+    FAST = (line(20, 0.1), 0.18, 0)
+    NOTHING = [(0.0, 0)]
+
+    def test_a_full_line_that_lets_almost_nothing_through_is_a_slow_line(self):
+        self.assertEqual(self.measured(*[self.FAST] * 5), 10)
+        # Seen on 2 Mbit/s with 20 downloads and a queue of one second: nothing to 9 KB in the two seconds.
+        full = [([(0.0, 0), (1.3, 1448)], 1.174, 2), ([(0.0, 0), (1.25, 1448), (1.31, 8688)], 1.143, 2), ([(0.0, 0), (1.2, 5792)], 1.151, 2)]
+        self.assertEqual([self.measured(one) for one in full], [10, 10, 2])
+        self.assertEqual([(x['bytes'], x['counts']) for x in self.lines() if 'mbit' in x][-3:], [(1448, True), (8688, True), (5792, True)])
+
+    def test_a_short_queue_makes_a_full_line_no_faster(self):
+        # Seen on 2 Mbit/s with 40 downloads and a queue of 0.1 s: most packets are lost, but hardly one waits.
+        self.assertEqual(self.measured(*[self.FAST] * 5), 10)
+        self.assertEqual(self.measured(*[([(0.0, 0), (0.28, 1448), (0.6, 2896)], 0.276, 4)] * 3), 2)
+
+    def test_a_service_that_started_on_the_full_line_says_2_and_not_nothing(self):
+        # It does not know the empty line yet, so it cannot know that 1.2 seconds are a long way.
+        self.assertEqual(self.measured(*[([(0.0, 0), (1.2, 1448), (1.26, 6840)], 1.2, 2)] * 3), 2)
+
+    def test_a_line_that_broke_is_measured_again_and_changes_nothing(self):
+        self.assertEqual(self.measured(*[self.FAST] * 5), 10)
+        for _ in range(4):
+            self.assertTrue(self.site.due(self.now + 300, R))
+            self.assertEqual(self.measured((self.NOTHING, 0.19, 1)), 10)
+            self.assertTrue(self.site.due(self.now + 60, R))        # the next question, not the one in five minutes
+            self.assertEqual(self.measured(self.FAST, gap=60), 10)
+        self.assertEqual({x['counts'] for x in self.lines() if x.get('bytes') == 0}, {False})
+
+    def test_a_line_that_lets_nothing_through_three_times_is_a_slow_line(self):
+        # Seen on 1 Mbit/s with 20 downloads and a queue of 30 ms: in half of the tests every packet was lost.
+        self.assertEqual(self.measured(*[self.FAST] * 5), 10)
+        nothing = (self.NOTHING, 0.229, 1)
+        self.assertEqual([self.measured(nothing, gap=gap) for gap in (300, 60, 60) * 3], [10] * 8 + [2])
+        self.assertEqual([x['counts'] for x in self.lines() if x.get('bytes') == 0], [False, False, True] * 3)
+
+    def test_an_unknown_delay_is_not_taken_for_an_empty_line(self):
+        # When the first answer had to be sent again, Linux may not know the delay and says 0.
+        def connection(rtt):
+            info = bytearray(232)
+            struct.pack_into('=I', info, 68, rtt)
+            return types.SimpleNamespace(getsockopt=lambda *_: bytes(info))
+        with mock.patch.object(half.socket, 'TCP_INFO', 11, create=True):
+            self.assertEqual([half.look(connection(rtt)).delay for rtt in (180_000, 0)], [0.18, 1.0])
 
 
 @linux

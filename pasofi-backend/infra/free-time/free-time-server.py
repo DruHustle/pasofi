@@ -36,7 +36,8 @@ def look(c):
     """What Linux knows about a connection: struct tcp_info of linux/tcp.h. Bytes, seconds, packets sent again."""
     b = c.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 232)
     delivered, size, rtt, again, unacked, sacked, unsent = (struct.unpack_from('=I', b, o)[0] for o in (192, 16, 68, 100, 24, 28, 144))
-    return Look(delivered * size, rtt / 1e6, again, size, (unacked - sacked) * size, unsent)   # delivered: also what came after a lost packet
+    # delivered: also what came after a lost packet. An rtt of 0 is unknown: the handshake took more than a second.
+    return Look(delivered * size, (rtt or 1e6) / 1e6, again, size, (unacked - sacked) * size, unsent)
 
 def measure(c, shortest, r):
     """Send the filler, never faster than `pace`, and write down when how much of it has arrived."""
@@ -101,13 +102,12 @@ class Site:
 def test(c, site, r):
     samples, delay, again, most = measure(c, min(site.delays, default=9.0), r); site.delays.append(delay)
     waiting = max(0.0, delay - min(site.delays) - r['usual']); v = speed(samples, waiting, r)
-    # A packet lost early keeps TCP small. Then the test shows what TCP sent, not what the line can give.
-    spoiled = again > 0 and v < r['high'] * r['mbit'] and v * 1e6 / 8 * (r['stretch'][0] + waiting) > 0.75 * most
-    n, t, counts = samples[-1][1], samples[-1][0], False
-    if n >= 10_000:                                # almost nothing arrived: the line broke, no measurement
-        with site.lock: counts = site.add(time.monotonic(), v, spoiled, r)
+    # A packet lost early keeps TCP small. Then the test shows what TCP sent, not what the line can give. And when
+    # nothing at all arrived, the line may have broken just then. Next to nothing is a full line, and that counts.
+    spoiled = not samples[-1][1] or again > 0 and v < r['high'] * r['mbit'] and v * 1e6 / 8 * (r['stretch'][0] + waiting) > 0.75 * most
+    with site.lock: counts = site.add(time.monotonic(), v, spoiled, r)
     # The health check pasofi-site-health@free-time looks for "site" and "counts": true in this line.
-    say(site=site.name, mbit=round(v, 1), bytes=n, seconds=round(t, 2), delay_ms=int(delay * 1000), waiting_ms=int(waiting * 1000), again=again, spoiled=spoiled, counts=counts)
+    say(site=site.name, mbit=round(v, 1), bytes=samples[-1][1], seconds=round(samples[-1][0], 2), delay_ms=int(delay * 1000), waiting_ms=int(waiting * 1000), again=again, spoiled=spoiled, counts=counts)
 
 def serve(c, site, r):
     filler = False
