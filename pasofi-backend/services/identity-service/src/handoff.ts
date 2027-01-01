@@ -70,8 +70,11 @@ export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.
       }
       // Lock the source first, matching creation/logout order. Read the source
       // hash without accepting it, then recheck every condition under the locks.
-      const lookup = await client.query('SELECT source_session_hash FROM customer_handoffs WHERE code_hash=$1', [opaqueHash(request.body.handoffCode)]);
+      const lookup = await client.query('SELECT source_session_hash,customer_id FROM customer_handoffs WHERE code_hash=$1', [opaqueHash(request.body.handoffCode)]);
       if (!lookup.rowCount) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'invalid_handoff' }); }
+      // The next browser's session is a new window of this guest. When a payment or a voucher ends the
+      // guest's other windows at this moment, it either ends too or is never made.
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['onesa-guest-link:' + lookup.rows[0].customer_id]);
       const source = await client.query('SELECT customer_id,opened_by_voucher FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() FOR UPDATE', [lookup.rows[0].source_session_hash]);
       const handoff = await client.query('SELECT customer_id FROM customer_handoffs WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE', [opaqueHash(request.body.handoffCode)]);
       if (!source.rowCount || !handoff.rowCount || source.rows[0].customer_id !== handoff.rows[0].customer_id) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'invalid_handoff' }); }

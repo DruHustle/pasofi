@@ -169,6 +169,55 @@ test('of two windows that pay at once one goes on, and a code entered just then 
   } finally { await f.cleanup(); }
 });
 
+test('a window that moves to another browser while the guest pays ends too', { skip: !url }, async () => {
+  const f = await setup(), hold = await f.pool.connect(), pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const waiting = async count => { for (const end = Date.now() + 5000; (await f.pool.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'")).rows[0].n < count;) { assert.ok(Date.now() < end, 'nobody waits'); await pause(20); } };
+  const move = handoffCode => f.app.inject({ method: 'POST', url: '/v1/handoff/redeem', headers: { origin }, payload: { handoffCode } });
+  try {
+    const owner = await f.guest();
+    for (const first of ['moving', 'paying']) {
+      const window = await f.opened(owner.id);
+      const { handoffCode } = (await f.app.inject({ method: 'POST', url: '/v1/handoff', headers: { origin, cookie: window }, payload: {} })).json();
+      // Stretches the moment: moving waits for the code's row, paying for the row of the window.
+      await hold.query('BEGIN');
+      await hold.query(first === 'moving' ? 'SELECT 1 FROM customer_handoffs WHERE customer_id=$1 FOR UPDATE' : 'SELECT 1 FROM customer_sessions WHERE customer_id=$1 AND opened_by_voucher FOR UPDATE', [owner.id]);
+      const start = { moving: () => move(handoffCode), paying: () => f.endOthers(owner.cookie) };
+      const one = start[first](); await waiting(1);
+      const two = start[first === 'moving' ? 'paying' : 'moving'](); await waiting(2);
+      await hold.query('COMMIT');
+      const [moved, ended] = first === 'moving' ? [await one, await two] : [await two, await one];
+      assert.deepEqual([moved.statusCode, ended], first === 'moving' ? [200, { ended: 2 }] : [401, { ended: 1 }], first);
+      assert.equal(await f.who(window), 401);
+      if (moved.statusCode === 200) assert.equal(await f.who(pair(moved.headers['set-cookie'])), 401, 'the window after the handoff');
+      assert.deepEqual(await f.who(owner.cookie), { customerId: owner.id, guest: true });
+    }
+  } finally { await hold.query('ROLLBACK').catch(() => undefined); hold.release(); await f.cleanup(); }
+});
+
+test('everything that ends, opens or moves the windows of one guest at once comes to an end', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    for (let round = 0; round < 4; round++) {
+      const owner = await f.guest(), windows = [await f.opened(owner.id), await f.opened(owner.id)], codes = [];
+      for (const cookie of [owner.cookie, ...windows]) codes.push((await f.app.inject({ method: 'POST', url: '/v1/handoff', headers: { origin, cookie }, payload: {} })).json().handoffCode);
+      const late = [await f.guest(), await f.guest()];
+      let timer;
+      const answers = await Promise.race([new Promise((_, reject) => { timer = setTimeout(() => reject(Error('still waiting')), 20_000); }), Promise.all([
+        ...codes.flatMap(handoffCode => [0, 1].map(() => f.app.inject({ method: 'POST', url: '/v1/handoff/redeem', headers: { origin }, payload: { handoffCode } }))),
+        ...[owner.cookie, owner.cookie, ...windows].map(async cookie => ({ statusCode: (await f.endOthers(cookie))[0] ?? 200 })),
+        ...late.map(guest => f.open(owner.id, guest.cookie)),
+        ...windows.map(cookie => f.app.inject({ method: 'POST', url: '/v1/handoff', headers: { origin, cookie }, payload: {} })),
+        f.app.inject({ method: 'DELETE', url: '/v1/session', headers: { origin, cookie: windows[0] } }),
+      ])]).finally(() => clearTimeout(timer));
+      // 503 would be a broken deadlock.
+      for (const answer of answers) assert.ok([200, 201, 204, 401].includes(answer.statusCode), String(answer.statusCode));
+      // The guest's own window is always there, and the next payment still ends whatever was opened last.
+      await f.endOthers(owner.cookie);
+      assert.deepEqual(new Set((await f.rows(owner.id)).filter(row => !row.ended).map(row => row.opened_by_voucher)), new Set([false]));
+    }
+  } finally { await f.cleanup(); }
+});
+
 test('a signed-in customer who pays ends nothing', { skip: !url }, async () => {
   const f = await setup();
   try {
