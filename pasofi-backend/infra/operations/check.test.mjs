@@ -57,6 +57,8 @@ test('fresh uncertain grants and inventory counts are context, stale work is a p
  for(const name of ['grants_uncertain','nas_enabled','router_control_entries','router_reconciler_enabled'])assert.ok(informationalCounters.has(name));
  assert.deepEqual(queueProblems('prepaid-access',{grants_uncertain:3,grants_uncertain_stale:0,payment_reviews_unresolved:2,paid_unfulfilled:1}),
   ['prepaid-access:payment_reviews_unresolved:2','prepaid-access:critical_paid_unfulfilled:1']);
+ // One of several connections waits for a review: reported at once, without the customer having a hold.
+ assert.deepEqual(queueProblems('prepaid-access',{grants_uncertain:3,grants_uncertain_stale:0,grants_contradictory:1}),['prepaid-access:grants_contradictory:1']);
  assert.deepEqual(queueProblems('network',{nas_enabled:2,router_control_entries:1,router_reconciler_enabled:1,nas_enabled_without_router_control:1}),['network:nas_enabled_without_router_control:1']);
 });
 
