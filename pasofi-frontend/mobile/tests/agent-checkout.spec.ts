@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { usageSnapshot } from './usage-fixture';
 
 const mobile = true;
+/** A confirmed payment leads to the success sign, as cash does. This service has no Wi-Fi sign-in, so the balance stands below it. */
+const paid = (page: Page) => page.locator('.feedback-success', { hasText: 'ayment received. Your bundle is ready; its time starts when you first connect.' });
 const apiOrigin = 'https://api.pamofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', otherCustomer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
@@ -134,10 +136,10 @@ test('agent offer is read-only on entry, private in the address, and fixes the S
   expect(f.calls.checkouts).toHaveLength(1); expect(f.calls.checkouts[0].body).toEqual({ siteId, methodCode: 'STRIPE_CARD' });
   await expect(page.getByText('Agent checkout · ' + source.siteName)).toBeVisible();
   await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
+  await expect(paid(page)).toHaveCount(0);
   f.state.verified = true;
   await confirmPayment(page);
-  await expect(page.getByText('Ready to connect', { exact: true })).toBeVisible();
+  await expect(paid(page)).toBeVisible(); await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code);
   expect(f.calls.checkouts).toHaveLength(1);
 });
@@ -181,7 +183,7 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     f.state.statusSource = wrong; f.state.verified = true;
     await confirmPayment(page);
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
-    await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
+    await expect(paid(page)).toHaveCount(0);
   }
   const saved = await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`), customerId);
   expect(saved).toContain(offerId); expect(saved).not.toContain(otherOffer);
@@ -289,11 +291,16 @@ for (const platform of ['ios', 'android']) test(`${platform} agent checkout uses
   await page.evaluate(() => { (window as any).agentWalletOutcome = 'completed'; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
   await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
+  await expect(paid(page)).toHaveCount(0);
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))).not.toContain('pi_SyntheticAgent123_secret_SYNTHETIC');
+  // The app starts again before the payment is decided. It is still being confirmed, so nothing offers to pay or cancel it.
+  await page.reload();
+  await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Continue saved checkout' })).toHaveCount(0);
+  expect(f.calls.checkouts).toHaveLength(1);
   f.state.verified = true; await confirmPayment(page);
-  await expect(page.getByText('Ready to connect', { exact: true })).toBeVisible();
+  await expect(paid(page)).toBeVisible(); await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
 });
 
 

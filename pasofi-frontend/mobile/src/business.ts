@@ -111,7 +111,7 @@ export function messageFor(error: unknown, ownText?: string, options: { readOnly
     invalid_phone: 'Check the customer phone number and use the supported international format.',
     card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
     invalid_or_used: 'This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.',
-    voucher_expired: 'This voucher has expired. It had to be started within 30 days.',
+    voucher_expired: 'This voucher has expired. It had to be started within 30 days.', bundle_expired: 'This bundle has expired. It had to be started within 30 days.',
     voucher_used_up: 'This bundle is used up.',
     voucher_in_account: 'This voucher is in a PasoFi account. Sign in to use it.',
     voucher_signed_in: 'This voucher was used without an account. To get its bundle back, sign out and enter the code again.',

@@ -442,3 +442,5 @@
 
 /* On a phone the chosen entry above the button already names the data, the days and the price. */
 @media(max-width:760px){.customer-workspace .customer-order-summary.has-bundle{display:none}}
+/* The one sentence about a bundle that was never started, where the time left would stand. */
+.customer-workspace .premium-usage .usage-validity>div dd.usage-never-started{grid-column:1/-1;grid-row:auto;margin-top:2px;font-size:16px;font-weight:500;letter-spacing:0;line-height:1.5;text-align:left}
