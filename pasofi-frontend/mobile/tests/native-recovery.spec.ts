@@ -78,7 +78,7 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
       nativeCallback: (_plugin: string, _method: string, options: { eventName?: string } | undefined, callback: () => void) => { if (options?.eventName === 'backButton') runtime.pressBack = callback; if (options?.eventName === 'browserFinished') runtime.closeBrowser = callback; return String(++listener); },
       nativePromise: async (plugin: string, method: string, input: Record<string, any>) => {
         if (plugin === 'App') return method === 'getLaunchUrl' && launchUrl ? { url: launchUrl } : undefined;
-        if (plugin === 'PasoFiHotspot') { runtime.askedNearby = (runtime.askedNearby ?? 0) + 1; if (nearby === 'silent') return new Promise(() => {}); if (nearby === 'broken') throw failure('unavailable'); return { nearby, ...(hotspot && { nas: hotspot }) }; }
+        if (plugin === 'PasoFiHotspot') { runtime.askedNearby = (runtime.askedNearby ?? 0) + 1; if (nearby === 'silent') return new Promise(() => {}); if (nearby === 'broken') throw failure('unavailable'); return { nearby: nearby && await runtime.__nearby?.() !== false, ...(hotspot && { nas: hotspot }) }; }
         if (plugin === 'Browser' && method !== 'open') return undefined;
         if (plugin === 'Browser') { (runtime.browserPages ??= []).push(input.url); if (runtime.browserFails) throw failure('unavailable'); return undefined; }
         if (plugin === 'PasoFiRouterLogin') { (runtime.sheets ??= []).push(input.username); if (runtime.sheetFails) throw failure('not_opened'); return { loaded: true }; }
@@ -1904,6 +1904,84 @@ for (const [who, options] of [['a guest with a bundle', { who: former }], ['a si
   await nativeApp(page, returning(options).respond);
   await page.goto(appURL); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).first().click();
   await expect(page.locator('.connection-state')).toHaveText('Not connected'); await expect(offer(page)).toHaveCount(0);
+});
+test('moving Wi-Fi says only what is true when the hotspots cannot be loaded', async ({ page, appURL }) => {
+  await page.clock.install();
+  const state = { open: true, moving: false, lost: false }, earlierOne = closing();
+  const requests = await nativeApp(page, ({ path }) => {
+    if (path === '/api/network/disconnect') { state.moving = true; return reply({ status: 'disconnecting' }); }
+    if (path === '/api/network/sites') return reply({ error: 'request_failed' }, 503);
+    if (path.startsWith('/api/usage') && !path.includes('activity')) return state.lost ? reply({ error: 'request_failed' }, 503)
+      : reply(state.open ? { ...earlierOne, asOf: new Date().toISOString(), session: { ...earlierOne.session, disconnectRequested: state.moving } } : usageSnapshot('0'));
+    return null;
+  }, { nearby: true });
+  await page.goto(appURL); await openAccount(page); await openWifi(page); await pass(page, 5);
+  await page.getByRole('button', { name: 'Move my Wi-Fi to this phone' }).click();
+  const moving = page.getByText('Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.', { exact: true });
+  await expect(moving).toBeVisible(); await pass(page, 10); await expect(moving).toBeVisible();
+  // Moving is not the same as staying offline, so the service is told.
+  expect(sent(requests, 'POST', '/api/network/disconnect').map(({ data }) => JSON.parse(data!))).toEqual([{ grantId: attemptId, move: true }]);
+  // The earlier connection has ended, so nothing is being ended any more.
+  state.open = false; await pass(page, 20); await expect(moving).toHaveCount(0);
+  // Nothing answers from now on. What is known to have ended must not be called open when the time is over.
+  state.lost = true; await pass(page, 240);
+  await expect(page.locator('.network-automatic')).toHaveCount(0); await expect(page.getByText('hasn’t closed yet', { exact: false })).toHaveCount(0);
+  expect(asked(requests)).toBe(0);
+});
+test('Disconnect alone asks the service to end the connection, not to move it', async ({ page, appURL }) => {
+  const requests = await hotspots(page, appURL, { startedMinutesAgo: 5 });
+  await openAccount(page); await openWifi(page);
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await expect(page.locator('.connection-state')).toHaveText('Not connected');
+  expect(sent(requests, 'POST', '/api/network/disconnect').map(({ data }) => JSON.parse(data!))).toEqual([{ grantId: attemptId }]);
+});
+// Many phones switch the screen off long before the wait is over, and then the app stands still.
+const screenOff = (page: Page, off: boolean) => page.evaluate(hidden => { Object.defineProperty(document, 'hidden', { configurable: true, value: hidden }); Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }, off);
+async function lockedWhileWaiting(page: Page, appURL: string) {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(), state = { open: true, nearby: true };
+  await page.exposeFunction('__nearby', () => state.nearby);
+  const requests = await nativeApp(page, sent => state.open && sent.path === '/api/usage' ? reply(closing()) : answers(sent), { nearby: true }), received = await routerPage(page);
+  await scanVoucher(page, appURL); await pass(page, 20); await expect(page.getByText('Reconnecting. This can take up to 2 minutes. Keep PasoFi open.')).toBeVisible();
+  await screenOff(page, true);
+  return { state, requests, received };
+}
+test('a phone that locked itself during the wait connects when it is unlocked', async ({ page, appURL }) => {
+  const { state, requests, received } = await lockedWhileWaiting(page, appURL);
+  // Some phones let an app in the background run for a moment now and then. Nothing starts while nobody looks.
+  state.open = false; await page.clock.fastForward(180_000); await pass(page, 40); expect(asked(requests)).toBe(0);
+  await screenOff(page, false);
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
+  expect(asked(requests)).toBe(1); expect(received).toHaveLength(1);
+});
+for (const [what, minutes, open, nearby] of [['the earlier connection is still open', 3, true, true], ['hours have passed', 180, false, true], ['it has left PasoFi Wi-Fi', 3, false, false]] as const) test(`an unlocked phone does not connect by itself when ${what}`, async ({ page, appURL }) => {
+  const { state, requests } = await lockedWhileWaiting(page, appURL);
+  state.open = open; state.nearby = nearby; await page.clock.fastForward(minutes * 60_000); await screenOff(page, false); await pass(page, 40);
+  expect(asked(requests)).toBe(0); await expect(page.locator('.network-automatic')).toHaveCount(0);
+  if (open) { await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeEnabled(); return; }
+  await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled();
+});
+test('while the earlier connection is open no button to connect is named, because there is none', async ({ page, appURL }) => {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(); let open = true;
+  await nativeApp(page, sent => open && sent.path === '/api/usage' ? reply(closing()) : answers(sent), { nearby: true });
+  await scanVoucher(page, appURL); await pass(page, 5);
+  await page.locator('.network-automatic').getByRole('button').click();
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: true })).toBeVisible(); await expect(connect(page)).toHaveCount(0);
+  open = false; await pass(page, 30); await expect(connect(page)).toBeEnabled();
+});
+for (const cancelled of [true, false]) test(`a prepared sign-in without an answer: the button and the text use the same words ${cancelled ? 'after Cancel' : 'when the time is over'}`, async ({ page, appURL }) => {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(); let pending = false;
+  const requests = await nativeApp(page, sent => {
+    // The service has prepared the sign-in, but its answer never arrives.
+    if (sent.path === '/api/network/credentials') { pending = true; return reply({ error: 'request_failed' }, 503); }
+    return pending && sent.path === '/api/usage' ? reply({ ...closing(), connectivity: 'pending', session: { ...closing().session, state: 'pending', lastAccountingAt: null, accountingStale: false } }) : answers(sent);
+  }, { nearby: true });
+  await scanVoucher(page, appURL); await expect.poll(() => asked(requests)).toBeGreaterThan(0); await pass(page, cancelled ? 2 : 170);
+  const now = page.getByRole('button', { name: 'Connect now', exact: true }), again = page.getByRole('button', { name: 'Retry connection', exact: true });
+  if (!cancelled) { await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(now).toBeEnabled(); await expect(again).toHaveCount(0); return; }
+  await page.locator('.network-automatic').getByRole('button').click();
+  await expect(page.getByText('Automatic sign-in cancelled. Choose Retry connection when you are ready.', { exact: true })).toBeVisible(); await expect(again).toBeEnabled(); await expect(now).toHaveCount(0);
 });
 test('a camera that is not allowed leaves the code field, and Back closes the camera first', async ({ page, appURL }) => {
   await cameraShowing(page, null, 'NotAllowedError');
