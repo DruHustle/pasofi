@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, hotspotPortal, readPatiently, unanswered } from './api';
 import { useKeepAsking } from './keep-asking';
-import { leavingPage } from './page-leaving';
+import { leavingPage, onStay } from './page-leaving';
 import { currentSession } from './session';
 import { clearNetworkRequest, justPrepared, networkRequestLifetimeMs, readNetworkRequest, saveNetworkRequest, type NetworkRequest } from './network-request';
 import { type Capabilities, localDate, messageFor } from './business';
@@ -175,6 +175,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     // another verified preparation before showing its password again.
     if (!canShowCredentials || grantEnded) { setCredentials(null); setShowPassword(false); }
   }, [customerId, session?.grantId, signInBlocked, canShowCredentials]);
+  useEffect(() => onStay(() => { setNotYet(true); setMessage(value => value === signingInMessage ? joinFirst : value); }), []);
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
     const selected = sites.find(site => site.nasId === nasId);
@@ -378,7 +379,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (active.kind === 'added' && !active.nasId && (active.reach !== 'yes' || !saved && sites.length > 1)) return stop();
     const site = (active.nasId ? sites.find(point => point.nasId.toLowerCase() === active.nasId?.toLowerCase()) : undefined) ?? saved ?? (byHost.length === 1 ? byHost[0] : undefined)
       ?? hintedPoint(sites) ?? (sites.length === 1 ? sites[0] : undefined) ?? sites.find(point => point.nasId === nasId);
-    if (!site) { setChoosing(true); return stop('Choose your PasoFi hotspot, then tap Connect now.'); }
+    // The page then names the one step that is left.
+    if (!site) { setChoosing(true); return stop(); }
     setAutomatic(null); setNasId(site.nasId);
     submitOnReady.current = autoSubmit && formOrigins.includes(new URL(site.loginUrl).origin);
     promptOnReady.current = !submitOnReady.current; byItself.current = active.kind !== 'move';

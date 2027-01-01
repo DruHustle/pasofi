@@ -275,6 +275,30 @@ test('a balance request that stops because the phone goes to the router is not c
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('a router page that never answers does not leave Safari with a page that cannot read anything', async ({ page }) => {
+  // On mobile data the way to the router's page hangs, and Safari refuses every request of this page until it ends.
+  const phone = await paidPhone(page, { bundle: waiting() }), told = await watchFor(page, [noBalance]);
+  await page.addInitScript(() => {
+    let going = false; const ask = window.fetch.bind(window), stop = window.stop.bind(window);
+    addEventListener('submit', event => { going ||= (event.target as HTMLFormElement).action.endsWith('/login'); }); window.stop = () => { going = false; stop(); };
+    window.fetch = (...request) => going ? Promise.reject(new TypeError('Load failed')) : ask(...request);
+  });
+  let asked = 0; await page.route(routerLogin, () => { asked++; });
+  await page.goto(`/connect#wifi?${atFarm}`); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect.poll(() => asked).toBe(1); await page.waitForTimeout(1_000); const before = phone.asked.filter(path => path === '/api/usage').length;
+  await expect.poll(() => phone.asked.filter(path => path === '/api/usage').length, { timeout: 16_000 }).toBeGreaterThan(before);
+  await expect(page.getByRole('button', { name: 'Connect now →' })).toBeEnabled(); await expect(page.getByText('Not connected', { exact: true })).toBeVisible(); expect(told).toEqual([]);
+  // What is missing is the Wi-Fi, so that is said instead of a sign-in that goes nowhere.
+  await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Signing you in to PasoFi Wi-Fi…', { exact: true })).toHaveCount(0);
+});
+
+test('a router link that names no hotspot leaves one step, and it is said once', async ({ page }) => {
+  const phone = await paidPhone(page, { bundle: waiting() });
+  await page.goto('/connect#wifi?reconnect=1');
+  await expect(page.getByText('One more step: choose your hotspot, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/choose your (?:PasoFi )?hotspot/i)).toHaveCount(1); expect(phone.credentials).toEqual([]);
+});
+
 test('a balance that really could not be read is still said', async ({ page }) => {
   await paidPhone(page, { bundle: waiting(), before: (path, route) => { if (path !== '/api/usage') return false; void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true; } });
   await page.goto('/#wifi'); await expect(page.getByText(noBalance, { exact: false })).toBeVisible({ timeout: 15_000 });
