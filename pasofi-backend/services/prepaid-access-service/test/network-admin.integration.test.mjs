@@ -197,3 +197,41 @@ test('a session to review names the bundle, the purchase time and its invoice wh
   assert.equal((await read()).invoiceNumber,number);
  }finally{await app.close();await cleanupInvoiceEvidence(f.pool,{customerIds:[f.customer]});await f.cleanup();}
 });
+test('one customer’s sessions to review stand together, the one with the hold last, and say how many are left',{skip:!url},async()=>{
+ const f=await fixture(),other=await fixture(),single=await fixture(),actor=randomUUID(),app=Fastify();
+ registerNetworkAdmin(app,f.pool,async()=>({staffId:actor}));
+ // Two later sessions of the first customer, whose usage was never confirmed either.
+ const later=[randomUUID(),randomUUID()];
+ const read=async()=>{
+  const ours=[f,other,single].map(one=>one.customer),rows=[];let offset=0;
+  while(offset!==null){const page=(await app.inject({url:`/v1/admin/network/reviews?limit=100&offset=${offset}`})).json();rows.push(...page.reviews);offset=page.nextOffset;}
+  return rows.filter(row=>ours.includes(row.customerId));
+ };
+ const settle=async(id,upload,download,key=randomUUID())=>{
+  await f.pool.query('UPDATE access_grants SET absent_verified_at=clock_timestamp(),credential_fenced_at=issued_at WHERE id=$1',[id]);
+  const version=(await f.pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[id])).rows[0].version;
+  const response=await app.inject({method:'POST',url:`/v1/admin/network/reviews/${id}/resolve`,headers:{'idempotency-key':key},payload:{...evidence(version),finalUpload:upload,finalDownload:download}});
+  return {status:response.statusCode,...response.json()};
+ };
+ try{
+  // The hold belongs to the customer's oldest session. Sorted by time alone it would come first.
+  for(const [index,id] of later.entries())await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,reserved_bytes,state,issued_at,deadline,octet_labels_reversed,allowance_type,access_contract_version)
+   SELECT $2,customer_id,entitlement_id,site_id,nas_id,$3,1000,'uncertain',issued_at+make_interval(mins=>$4),deadline,octet_labels_reversed,allowance_type,access_contract_version FROM access_grants WHERE id=$1`,[f.grant.id,id,randomUUID(),index+2]);
+  await f.pool.query("UPDATE access_grants SET issued_at=issued_at-interval '20 minutes' WHERE customer_id=$1",[f.customer]);
+  // Somebody else's session lies between them in time.
+  await f.pool.query("UPDATE access_grants SET issued_at=issued_at-interval '19 minutes' WHERE id=$1",[other.grant.id]);
+  await f.pool.query("INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'counter_review') ON CONFLICT(customer_id) DO UPDATE SET grant_id=EXCLUDED.grant_id",[f.customer,f.grant.id]);
+  const order=[...later,f.grant.id,other.grant.id,single.grant.id];
+  assert.deepEqual((await read()).map(row=>row.id),order);
+  assert.deepEqual((await read()).map(row=>row.customerOpenSessions),[3,3,3,1,1]);
+  // The order of the list is the order that the service accepts.
+  assert.deepEqual([await settle(f.grant.id,'120','240')].map(({status,error})=>[status,error]),[[409,'another_session_unresolved']]);
+  const key=randomUUID(),first=await settle(order[0],'0','0',key);
+  assert.deepEqual([first.status,first.state,first.customerOpenSessions],[200,'closed',2]);
+  assert.deepEqual((await read()).map(row=>[row.id,row.customerOpenSessions]),[[order[1],2],[order[2],2],[order[3],1],[order[4],1]]);
+  assert.equal((await settle(order[1],'0','0')).customerOpenSessions,1);
+  const last=await settle(order[2],'120','240');
+  assert.deepEqual([last.status,last.customerOpenSessions],[200,0]);
+  assert.deepEqual((await read()).map(row=>row.id),order.slice(3));
+ }finally{await app.close();await f.cleanup();await other.cleanup();await single.cleanup();}
+});

@@ -1028,7 +1028,7 @@ paths:
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Offset'}
       responses:
-        '200': {description: 'reviews with grant/customer/site/NAS IDs, the purchase (bundleId, purchasedAt, nullable invoiceNumber and cardSerial), version string, cumulative counter maxima including late evidence, charged/reserved byte strings, absence/fencing dates, anomaly and reason; hasMore/nextOffset'}
+        '200': {description: 'reviews with grant/customer/site/NAS IDs, the purchase (bundleId, purchasedAt, nullable invoiceNumber and cardSerial), version string, cumulative counter maxima including late evidence, charged/reserved byte strings, absence/fencing dates, anomaly, reason and customerOpenSessions; hasMore/nextOffset. The sessions of one customer stand together in the order in which they can be settled, the one that carries the account hold last. customerOpenSessions is an integer of at least 1: how many sessions of this customer are not settled yet, this one included'}
   /v1/admin/network/reviews/{id}/resolve:
     parameters:
       - {$ref: '#/components/parameters/Id'}
@@ -1053,7 +1053,7 @@ paths:
                 reason: {$ref: '#/components/schemas/Reason'}
                 evidenceReference: {$ref: '#/components/schemas/Reason'}
       responses:
-        '200': {description: 'state closed, grantId, chargedBytes, additionalBytes, version and replayed; only this hold is cleared'}
+        '200': {description: 'state closed, grantId, chargedBytes, additionalBytes, version, replayed and customerOpenSessions; only this hold is cleared. customerOpenSessions is an integer: how many sessions of this customer are still not settled. At 0 the customer can connect again'}
         '409': {description: Stale review, idempotency conflict, insufficient evidence, another unresolved session or unbounded final usage}
   /v1/customer/invoices:
     get:
