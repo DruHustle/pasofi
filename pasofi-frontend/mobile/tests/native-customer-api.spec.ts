@@ -200,6 +200,18 @@ test.describe('agent receipts access', () => {
       }
     }
   });
+
+  test('Help says so when the staff page could not be opened', async ({ page, staffBaseURL }) => {
+    let fails = true; const opened: string[] = [];
+    await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false }) : reply({ products: [] }),
+      { platform: 'android', availability: { origin: staffOrigin }, openDirections: async url => { if (fails) throw new Error('unavailable'); opened.push(url); } });
+    await page.goto(staffBaseURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    const link = page.getByRole('button', { name: /Staff sign-in/ }), problem = page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Please try again.' });
+    await link.click(); await expect(problem).toBeVisible();
+    expect((await problem.boundingBox())!.y).toBeGreaterThan((await link.boundingBox())!.y);
+    fails = false; await link.click(); await expect.poll(() => opened).toEqual([`${staffOrigin}/admin`]); await expect(problem).toHaveCount(0);
+  });
 });
 
 test('agent receipts access does not send an alternate native build to production', async ({ page, configuredBaseURL }) => {

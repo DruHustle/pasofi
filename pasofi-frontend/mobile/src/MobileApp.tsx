@@ -24,7 +24,7 @@ import { closeScanner } from './CodeScanner';
 import BundleEnded, { closeBundleEnded } from './BundleEnded';
 import { useBundleEnd } from './bundle-end';
 import { customerHere } from './session';
-import { openStaffWorkspace } from './staff-here';
+import { StaffHelpEntry } from './StaffEntry';
 import StaffHereBar from './StaffHereBar';
 import '@fontsource-variable/plus-jakarta-sans';
 import './mobile.css';
@@ -256,11 +256,7 @@ export default function MobileApp() {
         <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
         {Capacitor.isNativePlatform() && mobileApiOrigin === staffOrigin &&
-          <button type="button" className="mobile-help-link" onClick={() => void openStaffWorkspace().catch(() => {})}>
-            <span className="mobile-help-icon"><Icon name="voucher" /></span>
-            <span><strong>Staff sign-in</strong><small>For PasoFi agents and administrators</small></span>
-            <Icon name="arrow" />
-          </button>}
+          <StaffHelpEntry />}
         <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a voucher code or password.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p>{'id' in item && item.id === 'recovery-key' && mobileApiConfigured && <button className="secondary" onClick={() => openAccount('recovery', { recovering: true })}>Use a recovery key</button>}</details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
       </section>}
