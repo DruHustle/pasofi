@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { jwtVerify } from 'jose';
-import { GrantError, issueGrant, recordAccounting, reconcileGrant, markNasRestart, type AbsenceEvidence } from './grants.js';
+import { GrantError, issueGrant, recordAccounting, reconcileGrant, markNasRestart, type AbsenceEvidence, type AccessContractVersion } from './grants.js';
+import { customerStanding } from './customer-standing.js';
+import { rejoin, type Rejoin } from './rejoin.js';
 
 // Private service boundary. Production enablement requires explicit recorded
 // router qualification; the public gateway must never route internal paths.
@@ -14,11 +16,17 @@ type GrantBody={customerId:string;siteId:string;nasId:string;requestKey:string;s
 // with upload/download comes from a network service released before the
 // direction fix, which put Acct-Output (octets sent to the customer) under
 // upload. Exactly one pair is accepted.
-type AccountingBody={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;kind:'start'|'interim'|'stop'}
+type AccountingBody={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;kind:'start'|'interim'|'stop';customerEnded?:boolean}
  &({clientUpload:string;clientDownload:string;upload?:never;download?:never}|{upload:string;download:string;clientUpload?:never;clientDownload?:never});
 export function customerCounters(body:AccountingBody) {
  return body.clientUpload!==undefined?{upload:BigInt(body.clientUpload),download:BigInt(body.clientDownload)}
   :{upload:BigInt(body.download!),download:BigInt(body.upload!)};
+}
+
+function grantAnswer(g:Awaited<ReturnType<typeof issueGrant>>,version:AccessContractVersion) {
+ return {grantId:g.id,generation:g.generation,reservedBytes:g.reserved_bytes,issuedAt:g.issued_at.toISOString(),deadline:g.deadline.toISOString(),
+  // The end of the bundle. The deadline is the end of this connection.
+  endsAt:g.ends_at.toISOString(),...(version===2?{contractVersion:2,allowanceType:g.allowance_type}:{})};
 }
 
 export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:boolean) {
@@ -39,17 +47,26 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
   if(!await authorize(request,reply,version===2?'radius:grant:v2':'radius:grant'))return;
   const b=request.body;
   try {
-   const g=await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId,version);
-   return {grantId:g.id,generation:g.generation,reservedBytes:g.reserved_bytes,issuedAt:g.issued_at.toISOString(),deadline:g.deadline.toISOString(),...(version===2?{contractVersion:2,allowanceType:g.allowance_type}:{})};
+   return grantAnswer(await issueGrant(pool!,b.customerId,b.siteId,b.nasId,b.requestKey,b.sessionId,version),version);
   } catch(error) {
    if(error instanceof GrantError) return reply.code(409).send({error:error.code});
    return reply.code(503).send({error:'unavailable'});
   }
  });
- app.post<{Body:AccountingBody}>('/internal/v1/radius/accounting',{schema:{body:{type:'object',additionalProperties:false,required:['grantId','siteId','nasId','generation','sessionId','kind'],oneOf:[{required:['clientUpload','clientDownload']},{required:['upload','download']}],properties:{grantId:id,siteId:id,nasId:id,generation:id,sessionId:session,kind:{type:'string',enum:['start','interim','stop']},clientUpload:counter,clientDownload:counter,upload:counter,download:counter}}}},async(request,reply)=>{
+ app.post<{Body:Rejoin}>('/internal/v1/radius/rejoin',{schema:{body:{type:'object',additionalProperties:false,
+  required:['customerId','siteId','nasId','requestKey','sessionId','tap','contractVersion','priorKeys'],
+  properties:{customerId:id,siteId:id,nasId:id,requestKey:id,sessionId:session,tap:{type:'boolean'},contractVersion:{type:'integer',enum:[1,2]},priorKeys:{type:'array',maxItems:50,items:id}}}}},async(request,reply)=>{
+  if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')return reply.code(404).send({error:'not_found'});
+  if(!await authorize(request,reply,'radius:rejoin'))return;
+  try {
+   const answer=await rejoin(pool!,request.body,customerStanding);
+   return 'refused' in answer?reply.code(409).send({error:'refused',reason:answer.refused}):grantAnswer(answer.grant,request.body.contractVersion);
+  } catch { return reply.code(503).send({error:'unavailable'}); }
+ });
+ app.post<{Body:AccountingBody}>('/internal/v1/radius/accounting',{schema:{body:{type:'object',additionalProperties:false,required:['grantId','siteId','nasId','generation','sessionId','kind'],oneOf:[{required:['clientUpload','clientDownload']},{required:['upload','download']}],properties:{grantId:id,siteId:id,nasId:id,generation:id,sessionId:session,kind:{type:'string',enum:['start','interim','stop']},customerEnded:{type:'boolean'},clientUpload:counter,clientDownload:counter,upload:counter,download:counter}}}},async(request,reply)=>{
   if(!await authorize(request,reply,'radius:account'))return;
   const b=request.body;
-  try { return await recordAccounting(pool!,{grantId:b.grantId,siteId:b.siteId,nasId:b.nasId,generation:b.generation,sessionId:b.sessionId,kind:b.kind,...customerCounters(b)}); }
+  try { return await recordAccounting(pool!,{grantId:b.grantId,siteId:b.siteId,nasId:b.nasId,generation:b.generation,sessionId:b.sessionId,kind:b.kind,customerEnded:b.customerEnded,...customerCounters(b)}); }
   catch(error) {
    if(error instanceof GrantError) return reply.code(409).send({error:error.code});
    return reply.code(503).send({error:'unavailable'});
@@ -61,7 +78,10 @@ export function registerRadiusInternal(app:FastifyInstance,pool:Pool|null,demo:b
    // Include previously exhausted metered grants recorded before cutoff requests were persisted.
    const rows=await pool!.query(`UPDATE access_grants SET reconcile_attempted_at=now() WHERE id IN (
      SELECT id FROM access_grants WHERE (state<>'closed' AND (disconnect_requested_at IS NOT NULL OR stop_received_at IS NOT NULL OR
-       charged_bytes>=reserved_bytes OR accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) OR id IN (SELECT grant_id FROM network_account_holds)
+       charged_bytes>=reserved_bytes OR accounting_anomaly OR deadline<=now() OR COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes' OR
+       -- Its router restarted, or its phone asks to come back. A connection that is
+       -- only seconds old may not be in the router's list yet, so it waits.
+       (GREATEST(restart_seen_at,rejoin_asked_at)>COALESCE(last_accounting_at,issued_at) AND COALESCE(last_accounting_at,issued_at)<now()-interval '15 seconds'))) OR id IN (SELECT grant_id FROM network_account_holds)
      ORDER BY reconcile_attempted_at NULLS FIRST,issued_at LIMIT 50 FOR UPDATE SKIP LOCKED)
      RETURNING id AS "grantId",site_id AS "siteId",nas_id AS "nasId",generation,accounting_session_id AS "sessionId",request_key AS "credentialId",issued_at AS "issuedAt",
        -- Selected only because accounting went quiet: the router is asked first

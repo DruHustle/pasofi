@@ -25,6 +25,19 @@ test('a pending grant without Accounting-Start enters reconciliation after the s
     await pool.query("UPDATE access_grants SET disconnect_requested_at=now(),reconcile_attempted_at=NULL WHERE id=$1",[grant.id]);
     assert.equal((await pending()).json().grants.find(row=>row.grantId===grant.id).staleOnly,false);
     await pool.query("UPDATE access_grants SET disconnect_requested_at=NULL WHERE id=$1",[grant.id]);
+    // A restart of the router, or the phone's own question, brings a connection
+    // forward, but not one that is only seconds old. The router is asked first.
+    for(const mark of ['restart_seen_at','rejoin_asked_at']) {
+      const mine=async()=>(await pending()).json().grants.find(row=>row.grantId===grant.id);
+      await pool.query(`UPDATE access_grants SET issued_at=now()-interval '5 seconds',reconcile_attempted_at=NULL,${mark}=now() WHERE id=$1`,[grant.id]);
+      assert.equal(await mine(),undefined);
+      await pool.query("UPDATE access_grants SET issued_at=now()-interval '16 seconds' WHERE id=$1",[grant.id]);
+      assert.equal((await mine()).staleOnly,true);
+      // Accounting after the mark shows that the connection is alive.
+      await pool.query(`UPDATE access_grants SET ${mark}=now()-interval '17 seconds' WHERE id=$1`,[grant.id]);
+      assert.equal(await mine(),undefined);
+      await pool.query(`UPDATE access_grants SET ${mark}=NULL WHERE id=$1`,[grant.id]);
+    }
     const row=(await pool.query('SELECT state,last_accounting_at,reserved_bytes::text,deadline>now() AS current FROM access_grants WHERE id=$1',[grant.id])).rows[0];
     assert.equal(row.state,'pending');assert.equal(row.last_accounting_at,null);assert.equal(row.reserved_bytes,'5000');assert.equal(row.current,true);
   } finally {

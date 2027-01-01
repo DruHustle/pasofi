@@ -118,7 +118,9 @@ export function registerCustomerNetwork(app:FastifyInstance,pool:Pool|null,demo:
     try {
       const customerId=await customer(request);if(!customerId)return reply.code(401).send({error:'unauthorized'});
       const rows=await pool.query(`UPDATE access_grants SET state=CASE WHEN state='closed' THEN 'closed' ELSE 'uncertain' END,
-        disconnect_requested_at=COALESCE(disconnect_requested_at,now()) WHERE id=$1 AND customer_id=$2 RETURNING state`,[request.body.grantId,customerId]);
+        disconnect_requested_at=COALESCE(disconnect_requested_at,now()),
+        -- The customer wants to be offline, so their phone must not come back by itself.
+        customer_ended_at=COALESCE(customer_ended_at,now()) WHERE id=$1 AND customer_id=$2 RETURNING state`,[request.body.grantId,customerId]);
       if(!rows.rowCount)return reply.code(404).send({error:'not_found'});
       return reply.code(rows.rows[0].state==='closed'?200:202).send({state:rows.rows[0].state==='closed'?'closed':'disconnect_pending'});
     }catch{return reply.code(503).send({error:'network_unavailable'});}

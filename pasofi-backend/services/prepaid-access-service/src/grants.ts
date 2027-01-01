@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
 import {rowCounters} from './accounting.js';
 
@@ -17,6 +17,11 @@ export const quotaOverrunToleranceBytes = 64n*1024n*1024n;
 // at its last recorded counters once the credential has been fenced and the
 // router has reported the session absent for this long without any accounting.
 export const settlementQuietMs = 120_000;
+// The same, when something newer than the last accounting says the session is
+// over: its router reported a restart, or its own phone asked to come back.
+// RouterOS sends a Stop three times, 3 s apart, then gives up. So the router must
+// have reported the session absent for this long before its Stop counts as lost.
+export const endedQuietMs = 15_000;
 // Inbound EcoCash vouchers currently originate only from simulated credits.
 // Their redeemed entitlements cannot authorize a router session, even on replay.
 const networkSource = `NOT EXISTS (SELECT 1 FROM issued_vouchers v
@@ -59,7 +64,7 @@ export function requireNetworkAllowance(allowanceType:unknown,version:AccessCont
     if(!timeOnlyNetworkSiteEnabled(siteId))throw new GrantError('time_only_unavailable');
   }
 }
-async function transaction<T>(pool:Pool, work:(client:PoolClient)=>Promise<T>):Promise<T> {
+export async function transaction<T>(pool:Pool, work:(client:PoolClient)=>Promise<T>):Promise<T> {
   const client = await pool.connect();
   try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
   catch (error) { await client.query('ROLLBACK'); throw error; }
@@ -89,14 +94,19 @@ export async function networkAccessEligible(client:PoolClient, customerId:string
   return result.rowCount===1;
 }
 export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1) {
+  return transaction(pool, client => issueGrantWithin(client,customerId,siteId,nasId,requestKey,sessionId,version));
+}
+/** The same inside the caller's transaction, which must end when this throws. */
+export async function issueGrantWithin(client:PoolClient, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion) {
   if(typeof sessionId!=='string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(sessionId)) throw new GrantError('invalid_session');
   if(version!==1&&version!==2)throw new GrantError('invalid_access_contract');
-  try { return await transaction(pool, async client => {
+  try {
     // Serialize even when there is no entitlement row yet; row locks alone cannot
     // protect against two first grants for the same customer.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[customerId]);
     if((await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[customerId])).rowCount) throw new GrantError('accounting_review_required');
-    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,g.reserved_bytes::text,g.issued_at,g.deadline,g.entitlement_id,g.allowance_type,g.access_contract_version
+    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,g.reserved_bytes::text,g.issued_at,g.deadline,g.entitlement_id,g.allowance_type,g.access_contract_version,
+        COALESCE(e.activated_at,g.issued_at)+make_interval(secs=>e.validity_seconds) AS ends_at
       FROM access_grants g JOIN purchase_entitlements e ON e.id=g.entitlement_id
       WHERE g.customer_id=$1 AND g.request_key=$2 FOR UPDATE OF g FOR SHARE OF e`,[customerId,requestKey]);
     if(replay.rowCount) {
@@ -107,7 +117,7 @@ export async function issueGrant(pool:Pool, customerId:string, siteId:string, na
       // An Access-Request retry can recover a lost initial reply. Once accounting
       // starts, sending the original byte limit again could reset the NAS quota.
       if(!await networkAccessEligible(client,customerId,grant.entitlement_id,grant.id,null,version)) throw new GrantError('grant_not_replayable');
-      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version};
+      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version,ends_at:grant.ends_at};
     }
     const existing=await client.query("SELECT id FROM access_grants WHERE customer_id=$1 AND state <> 'closed'",[customerId]);
     if(existing.rowCount) throw new GrantError('session_pending_or_active');
@@ -125,16 +135,19 @@ export async function issueGrant(pool:Pool, customerId:string, siteId:string, na
         LEAST(COALESCE(e.activated_at,statement_timestamp())+make_interval(secs=>e.validity_seconds),
           statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9
       FROM purchase_entitlements e WHERE e.id=$2 AND ${networkSource} AND ${canStartSession}
-      RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version`,
+      RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version,
+        (SELECT COALESCE(e.activated_at,issued_at)+make_interval(secs=>e.validity_seconds) FROM purchase_entitlements e WHERE e.id=entitlement_id) AS ends_at`,
       [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version]);
     if(!result.rowCount) throw new GrantError('no_usable_entitlement');
     return result.rows[0];
-  }); } catch(error) {
+  } catch(error) {
     if(typeof error==='object' && error!==null && 'constraint' in error && error.constraint==='one_live_grant_per_nas_session') throw new GrantError('nas_session_in_use');
     throw error;
   }
 }
-export type TrustedAccounting = { grantId:string; siteId:string; nasId:string; generation:string; sessionId:string; upload:bigint; download:bigint; kind:'start'|'interim'|'stop' };
+export type TrustedAccounting = { grantId:string; siteId:string; nasId:string; generation:string; sessionId:string; upload:bigint; download:bigint; kind:'start'|'interim'|'stop';
+  /** The router's own Disconnect button ended this session. */
+  customerEnded?:boolean };
 export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
   const maximum=(1n<<64n)-1n;
   if(typeof event.sessionId!=='string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(event.sessionId)) throw new GrantError('invalid_session');
@@ -150,6 +163,9 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     const grant=rows.rows[0];
     if(grant.site_id!==event.siteId || grant.nas_id!==event.nasId || grant.generation!==event.generation) throw new GrantError('grant_context_mismatch');
     if(!grant.accounting_session_id || grant.accounting_session_id!==event.sessionId) throw new GrantError('session_mismatch');
+    // Kept on every path below: a Stop that arrives after an early close still
+    // says that the customer wanted to be offline.
+    if(event.kind==='stop' && event.customerEnded) await client.query('UPDATE access_grants SET customer_ended_at=COALESCE(customer_ended_at,now()) WHERE id=$1',[grant.id]);
     // Compare and store in this grant's own labels so an open session keeps
     // monotonic per-direction high-water marks across the direction fix.
     if(typeof grant.octet_labels_reversed!=='boolean') throw new Error('grant_direction_labels_missing');
@@ -278,8 +294,7 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
         WHERE id=$1`,[g.id,evidence.credentialRevokedAt,evidence.observedAt]);
       return {state:'closed',closed:true};
     }
-    const stopped=evidence.absent && g.accounting_started_at && g.stop_received_at && !g.accounting_anomaly &&
-      observed>=g.stop_received_at.getTime() && BigInt(g.stop_upload)===BigInt(g.upload_high) && BigInt(g.stop_download)===BigInt(g.download_high);
+    const stopped=evidence.absent && stopAgrees(g) && observed>=g.stop_received_at.getTime();
     // Without a Stop, settle at the recorded high-water counters only when the
     // fenced credential cannot start a new session, the router reports the
     // session absent, and no accounting has arrived for the quiet period, so no
@@ -287,8 +302,11 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
     // account holds always stay with an operator.
     const lastEvidence=Math.max(g.issued_at.getTime(),g.last_accounting_at?.getTime()??0);
     const held=(await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[g.customer_id])).rowCount!==0;
+    const quiet=(ms:number)=>revoked<=observed-ms && lastEvidence<=observed-ms;
+    const overdue=Math.max(g.restart_seen_at?.getTime()??0,g.rejoin_asked_at?.getTime()??0)>lastEvidence;
     const settled=!stopped && evidence.absent && !g.stop_received_at && !g.accounting_anomaly && !held &&
-      revoked>=g.issued_at.getTime() && revoked<=observed-settlementQuietMs && lastEvidence<=observed-settlementQuietMs;
+      revoked>=g.issued_at.getTime() && (quiet(settlementQuietMs) ||
+        overdue && quiet(endedQuietMs) && await absentFor(client,g.id,observed,endedQuietMs));
     const complete=Boolean(stopped||settled);
     await client.query(`UPDATE access_grants SET credential_fenced_at=$2,absent_verified_at=CASE WHEN $3 THEN $4::timestamptz ELSE NULL END,
       state=CASE WHEN $5 THEN 'closed' ELSE 'uncertain' END,closed_at=CASE WHEN $5 THEN now() ELSE NULL END WHERE id=$1`,
@@ -299,9 +317,27 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
   });
 }
 
+/** The session's own Stop has arrived and nothing recorded before or after contradicts it. */
+export function stopAgrees(g:QueryResultRow):boolean {
+  return Boolean(g.accounting_started_at && g.stop_received_at && !g.accounting_anomaly &&
+    BigInt(g.stop_upload)===BigInt(g.upload_high) && BigInt(g.stop_download)===BigInt(g.download_high));
+}
+
+// A session that ended a moment ago may still have its Stop on the way, however
+// long ago its last Interim was. Only an earlier absence, with no sighting of the
+// session since, shows that it has been over for the whole time.
+async function absentFor(client:PoolClient,grantId:string,observed:number,ms:number) {
+  return (await client.query(`SELECT 1 FROM grant_reconciliation_events a WHERE a.grant_id=$1 AND a.kind='absent' AND a.observed_at<=$2::timestamptz
+    AND NOT EXISTS(SELECT 1 FROM grant_reconciliation_events p WHERE p.grant_id=a.grant_id AND p.kind='present' AND p.observed_at>=a.observed_at) LIMIT 1`,
+    [grantId,new Date(observed-ms)])).rowCount!==0;
+}
+
+// RouterOS can deliver Accounting-On late, even after people have signed in again,
+// and the packet does not say when the restart was. So it only marks the open
+// connections. Clean-up asks the router and leaves the sessions that are there.
 export async function markNasRestart(pool:Pool,siteId:string,nasId:string) {
   return transaction(pool,async client=>{
-    const rows=await client.query("UPDATE access_grants SET state='uncertain',disconnect_requested_at=COALESCE(disconnect_requested_at,now()) WHERE site_id=$1 AND nas_id=$2 AND state<>'closed' RETURNING id",[siteId,nasId]);
+    const rows=await client.query("UPDATE access_grants SET restart_seen_at=clock_timestamp() WHERE site_id=$1 AND nas_id=$2 AND state<>'closed' RETURNING id",[siteId,nasId]);
     for(const row of rows.rows)await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at) VALUES($1,$2,'nas_restart',now())",[randomUUID(),row.id]);
     return {affected:rows.rowCount};
   });
