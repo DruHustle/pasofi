@@ -49,6 +49,8 @@ services:
       PUBLIC_ORIGIN: http://localhost:5173
       IDENTITY_URL: http://identity:3000
       INTERNAL_IDENTITY_SECRET: DEMO_ONLY_insecure_local_service_secret_123456789
+      # off | learn (remember each connection's phone, change nothing) | on
+      PASOFI_PHONES_PER_BUNDLE: ${PASOFI_PHONES_PER_BUNDLE:-off}
     depends_on:
       postgres:
         condition: service_healthy

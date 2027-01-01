@@ -67,6 +67,8 @@ services:
       NODE_ENV: production
       PUBLIC_ORIGIN: https://pamofi.vercel.app
       INTERNAL_IDENTITY_SECRET: ${INTERNAL_IDENTITY_SECRET:?required}
+      # off | learn (remember each connection's phone, change nothing) | on
+      PASOFI_PHONES_PER_BUNDLE: ${PASOFI_PHONES_PER_BUNDLE:-off}
     depends_on:
       postgres: {condition: service_healthy}
   network:
