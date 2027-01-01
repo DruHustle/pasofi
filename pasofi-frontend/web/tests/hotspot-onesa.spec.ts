@@ -414,16 +414,14 @@ test('the saved hotspot waits while the list of hotspots cannot be loaded, and c
   await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded. Try again to choose where to connect.');
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(await pending(page)).toContain(nasId);
-  // It asks again only when the customer does.
+  // The button asks at once, and the page goes on asking by itself.
   const before = asked;
   await page.getByRole('button', { name: 'Retry locations', exact: true }).click();
-  await expect.poll(() => asked).toBe(before + 1);
+  await expect.poll(() => asked).toBeGreaterThan(before);
   await expect(page.getByRole('alert')).toBeVisible();
-  await page.waitForTimeout(500);
-  expect(asked).toBe(before + 1);
   expect(await pending(page)).toContain(nasId);
   down = false;
-  await page.getByRole('button', { name: 'Retry locations', exact: true }).click();
+  await page.evaluate(() => dispatchEvent(new Event('online')));
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(calls.credentials).toHaveLength(1);
   await page.unrouteAll({ behavior: 'ignoreErrors' });

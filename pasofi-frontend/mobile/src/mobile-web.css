@@ -221,4 +221,5 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .staff-entry{margin:18px 0}
 .mobile-customer>.staff-entry{margin:18px 20px}
 .mobile-app .staff-entry p{margin:0;color:#405d69;font-size:14px;line-height:1.5}
+.mobile-app .mobile-help-link+p{margin:0 0 14px;color:#405d69;font-size:14px;line-height:1.5}
 .staff-entry button{min-height:44px;margin:0;padding:10px 4px;border:0;background:none;color:#003a99;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px}

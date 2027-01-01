@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot, usageCustomerId, usageEntitlementId } from './usage-fixture';
@@ -238,6 +238,33 @@ for (const refusal of [{ status: 409, error: 'sms_delivery_disabled', text: 'SMS
     await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
     expect(await savedSale(page)).toBeNull();
   });
+
+test('a sale without an answer survives a sign-out in another tab, and only for the same agent', async ({ page }) => {
+  await agentSale(page, () => ({ status: 504, error: 'request_failed' }));
+  await page.getByLabel('Customer delivery').selectOption('paper');
+  await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
+  await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
+  await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
+  const before = await savedSale(page), draft = `pamofi.operation:staff:${agent.staffId}:note`; expect(before).not.toBeNull();
+  await page.evaluate(key => sessionStorage.setItem(key, '{}'), draft);
+  const announce = (message: unknown) => page.evaluate(value => { const channel = new BroadcastChannel('pamofi.staff-session'); channel.postMessage(value); channel.close(); }, message);
+  await announce({ kind: 'signed_out' });
+  await expect(page.getByText('The staff account changed in another tab.', { exact: false })).toBeVisible();
+  expect(await savedSale(page)).toBe(before); expect(await page.evaluate(key => sessionStorage.getItem(key), draft)).toBeNull();
+  // Signed in again, the same agent is reminded of it.
+  await page.reload(); await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
+  await announce({ kind: 'signed_in', staffId: customerId });
+  await expect.poll(() => savedSale(page)).toBeNull();
+});
+
+test('browsers can read the rule of every field that has one', () => {
+  const files = readdirSync(new URL('../src/', import.meta.url), { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.tsx'));
+  const rules = files.flatMap(name => [...readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8').matchAll(/ pattern="([^"]+)"/g)].map(match => match[1]));
+  expect(rules.length).toBeGreaterThan(4);
+  // Browsers read them this way; a rule they cannot read is ignored without a word.
+  for (const rule of rules) expect(() => new RegExp(rule, 'v'), rule).not.toThrow();
+  expect(rules.find(rule => rule.startsWith('[a-z][a-z0-9'))).toBe('[a-z][a-z0-9\\-]{0,39}');
+});
 
 test('an SMS outage on a retried sale keeps it saved, since the first try may still finish', async ({ page }) => {
   let reply = { status: 504, error: 'request_failed' };

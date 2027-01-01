@@ -7,7 +7,7 @@ import UseRecoveryKey from './UseRecoveryKey';
 import RegistrationLink from './RegistrationLink';
 import OnesaSignIn from './OnesaSignIn';
 import { keepGuestPurchases, leaveGuestPurchases, watchNativeReturn } from './native-oidc-ui';
-import { accountKnown, onSessionChange } from './session';
+import { accountKnown, memberHere, onSessionChange } from './session';
 import Icon from './Icon';
 import StaffEntry from './StaffEntry';
 import './customer.css';
@@ -121,12 +121,13 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     return () => { accountBack.current = () => false; };
   });
   // Staff find their way in also while Account loads slowly or has failed. One clock for the whole visit:
-  // neither another press nor a new check takes the entry away again.
+  // neither another press nor a new check takes the entry away again. A customer the app has already
+  // found signed in gets none, because it would only go again with the next answer.
   const onAccount = screen === 'account' && activeTab === 'recovery', openingFailed = !capabilities && !loading;
   const [accountSlow, setAccountSlow] = useState(false);
   useEffect(() => {
     if (!onAccount || openingFailed) { setAccountSlow(onAccount); return; }
-    const timer = setTimeout(() => setAccountSlow(true), 2_500);
+    const timer = setTimeout(() => { if (!memberHere()) setAccountSlow(true); }, 2_500);
     return () => clearTimeout(timer);
   }, [onAccount, openingFailed]);
   // The heading the opened screen will show, so it does not change once loaded.

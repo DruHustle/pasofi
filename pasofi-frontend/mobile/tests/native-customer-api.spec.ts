@@ -200,6 +200,18 @@ test.describe('agent receipts access', () => {
       }
     }
   });
+
+  test('Help says so when the staff page could not be opened', async ({ page, staffBaseURL }) => {
+    let fails = true; const opened: string[] = [];
+    await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false }) : reply({ products: [] }),
+      { platform: 'android', availability: { origin: staffOrigin }, openDirections: async url => { if (fails) throw new Error('unavailable'); opened.push(url); } });
+    await page.goto(staffBaseURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    const link = page.getByRole('button', { name: /Staff sign-in/ }), problem = page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Please try again.' });
+    await link.click(); await expect(problem).toBeVisible();
+    expect((await problem.boundingBox())!.y).toBeGreaterThan((await link.boundingBox())!.y);
+    fails = false; await link.click(); await expect.poll(() => opened).toEqual([`${staffOrigin}/admin`]); await expect(problem).toHaveCount(0);
+  });
 });
 
 test('agent receipts access does not send an alternate native build to production', async ({ page, configuredBaseURL }) => {
@@ -3220,6 +3232,17 @@ test.describe('a used-up bundle', () => {
     state.end = { running: true, ended: null };
     await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
     await page.getByRole('button', { name: 'PasoFi home' }).click(); await expect(page.locator('.connection-state')).toHaveCount(0); await expect(popUp(page)).toBeHidden();
+  });
+
+  for (const platform of ['ios', 'android'] as const) test(`${platform} on the Connect screen is told of a bundle that ran out there, though the next one is ready`, async ({ page, configuredBaseURL }) => {
+    await page.clock.install();
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform }); await settled(page, state);
+    await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+    await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(popUp(page)).toBeHidden();
+    state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.clock.runFor(31_000); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+    await expect(popUp(page)).toBeHidden(); await expect(page.locator('.connection-state')).not.toHaveText('Connected');
   });
 
   test('looking at vouchers changes nothing; a guest who redeems one is not told about the last bundle', async ({ page, configuredBaseURL }) => {

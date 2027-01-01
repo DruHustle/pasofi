@@ -85,16 +85,20 @@ const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
  * moment. Only reads belong here: a repeated read changes nothing on the server.
  * A clear answer (any 4xx) is final and is never repeated.
  */
-export async function apiRead<T>(path: string, signal: AbortSignal): Promise<T> {
+export function apiRead<T>(path: string, signal: AbortSignal): Promise<T> {
+  return readPatiently(() => api<T>(path, { signal }), () => signal.aborted);
+}
+/** The same for a read that does more than ask, for example one that checks who the answer belongs to. */
+export async function readPatiently<T>(read: () => Promise<T>, unwanted: () => boolean): Promise<T> {
   const started = Date.now();
   for (let attempt = 0; ; attempt++) {
-    try { return await api<T>(path, { signal }); }
+    try { return await read(); }
     catch (error) {
       const wait = readRetryDelaysMs[attempt];
       const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
-      if (signal.aborted || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      if (unwanted() || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
       await new Promise(resolve => setTimeout(resolve, wait));
-      if (signal.aborted) throw error;
+      if (unwanted()) throw error;
     }
   }
 }

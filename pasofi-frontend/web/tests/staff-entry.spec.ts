@@ -171,9 +171,15 @@ test('staff find their sign-in in Help, also by searching for themselves', async
   expect((await row.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const search = page.getByLabel('Find a quick answer');
-  for (const word of ['staff', 'Agent', 'admin', 'staff login', 'administrator']) {
+  const nothing = page.getByText(/No reviewed answer matches/);
+  for (const word of ['staff', 'admin', 'staff login', 'administrator']) {
     await search.fill(word); await expect(row, word).toBeVisible();
-    await expect(page.getByText(/No reviewed answer matches/), word).toHaveCount(0);
+    await expect(nothing, word).toHaveCount(0);
+  }
+  for (const word of ['login', 'log in', 'sign in']) { await search.fill(word); await expect(row, word).toBeVisible(); }
+  // A customer who looks for an agent is also told that no answer matches.
+  for (const word of ['agents near me', 'nearest agent', 'agent phone number']) {
+    await search.fill(word); await expect(row, word).toBeVisible(); await expect(nothing, word).toBeVisible();
   }
   // Someone who looks for anything else is not shown it.
   await search.fill('bundle'); await expect(main.getByText('When does my bundle start?')).toBeVisible(); await expect(row).toHaveCount(0);
@@ -190,6 +196,26 @@ test('signed-in staff are not offered a second sign-in in Help', async ({ page }
   await expect(page.getByRole('region', { name: 'PasoFi staff', exact: true })).toContainText('Signed in as Agent One');
   await expect(page.getByText('When does my bundle start?')).toBeVisible();
   await expect(page.getByRole('main').getByRole('button', { name: /Staff sign-in/ })).toHaveCount(0);
+});
+
+test('staff whose sign-in is still being checked are not shown a sign-in row in Help that goes again', async ({ page }) => {
+  await open(page, 'nobody', true);
+  await page.addInitScript(() => localStorage.setItem('pasofi.staffHere', '1'));
+  const check = await hold(page, '/api/staff/session');
+  await page.goto('/#help');
+  await expect(page.getByText('When does my bundle start?')).toBeVisible(); await expect.poll(check.asked).toBeGreaterThan(0);
+  const row = page.getByRole('main').getByRole('button', { name: 'Staff sign-in For PasoFi agents and administrators', exact: true });
+  await expect(row).toHaveCount(0);
+  check.release();
+  await expect(page.getByRole('region', { name: 'PasoFi staff', exact: true })).toContainText('Signed in as Agent One'); await expect(row).toHaveCount(0);
+});
+
+test('staff whose sign-in has ended find the row in Help', async ({ page }) => {
+  await open(page, 'nobody');
+  await page.addInitScript(() => localStorage.setItem('pasofi.staffHere', '1'));
+  await page.goto('/#help');
+  await expect(page.getByRole('region', { name: 'PasoFi staff', exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Staff sign-in For PasoFi agents and administrators', exact: true })).toBeVisible();
 });
 
 // The live website answers an address it does not know with 404.html; the test server opens the start page instead.

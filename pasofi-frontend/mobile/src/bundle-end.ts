@@ -1,7 +1,7 @@
 // Tells a customer once that their bundle is used up, on whichever screen is open.
 // The service decides from its own records: a connection that merely ended is not a
 // bundle that ended. The app and the website keep identical copies of this file.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, apiRead } from './api';
 
 export type EndedBundle = { id: string; reason: 'data' | 'time'; allowance_type: 'metered' | 'time_only'; byte_limit: string | null; validity_seconds: number; nextReady: boolean };
@@ -20,6 +20,7 @@ function validBundleEnd(value: unknown): value is BundleEnd {
 // Noted by every balance that is read, so that only a phone with a running bundle keeps asking.
 const inUseKey = 'pasofi.bundleInUse.v1', toldKey = 'pasofi.bundleEnded.v1', redeemedKey = 'pasofi.bundleRedeemed.v1', changed = 'pasofi:bundle-end', outdated = 'pasofi:bundle-end-outdated';
 const memory = new Map<string, string>();
+let lastRunning = -Infinity;
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return memory.get(key) ?? null; } };
 function write(key: string, value: string | null) {
   if (value === null) memory.delete(key); else memory.set(key, value);
@@ -30,7 +31,7 @@ function write(key: string, value: string | null) {
  * the end of an earlier one is no news, and a voucher redeemed meanwhile was for later.
  */
 export function noteBundleInUse(running: boolean) {
-  if (running) { if (read(inUseKey) !== '1') write(inUseKey, '1'); write(redeemedKey, null); dispatchEvent(new Event(outdated)); }
+  if (running) { lastRunning = performance.now(); if (read(inUseKey) !== '1') write(inUseKey, '1'); write(redeemedKey, null); dispatchEvent(new Event(outdated)); }
   else if (read(inUseKey) === '1') dispatchEvent(new Event(changed));
 }
 /**
@@ -47,8 +48,11 @@ const checkEveryMs = 30_000, checkAgainMs = 8_000;
 /**
  * `quiet` while the customer buys, pays or redeems, and at any other time to say nothing.
  * `customerHere` says whether this phone may hold a customer at all, so a visitor is never asked about.
+ * `connecting` while the Connect screen is open: it offers a waiting bundle itself, so there the pop-up
+ * only tells of a bundle that was still running on that screen.
  */
-export function useBundleEnd(quiet: boolean, customerHere: () => boolean) {
+export function useBundleEnd(quiet: boolean, customerHere: () => boolean, connecting: boolean) {
+  const opened = useMemo(() => performance.now(), [connecting]);
   const [ended, setEnded] = useState<EndedBundle | null>(null), hushed = useRef(quiet), here = useRef(customerHere); hushed.current = quiet; here.current = customerHere;
   const check = useRef(() => {}), stop = useRef(() => {});
   useEffect(() => {
@@ -60,6 +64,7 @@ export function useBundleEnd(quiet: boolean, customerHere: () => boolean) {
         const answer = await apiRead<unknown>('/api/ended-bundle', request.signal);
         if (request.signal.aborted || hushed.current || !validBundleEnd(answer)) return;
         const { ended: end, running } = answer;
+        if (running) lastRunning = performance.now();
         if (end?.nextReady && read(redeemedKey) === '1') write(toldKey, end.id);
         write(redeemedKey, null);
         const news = end && end.id !== read(toldKey) ? end : null;
@@ -87,5 +92,5 @@ export function useBundleEnd(quiet: boolean, customerHere: () => boolean) {
   // What was known before a purchase is out of date after it, so it is asked again.
   useEffect(() => { if (quiet) stop.current(); else check.current(); }, [quiet]);
   const close = useCallback(() => setEnded(open => { if (open) { write(toldKey, open.id); write(inUseKey, null); } return null; }), []);
-  return { ended: quiet ? null : ended, close };
+  return { ended: quiet || (connecting && ended?.nextReady && lastRunning < opened) ? null : ended, close };
 }

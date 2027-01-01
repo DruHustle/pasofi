@@ -98,6 +98,18 @@ test('a waiting bundle is offered instead of buying, except where the screen alr
   await expect(page).toHaveURL(/#wifi$/); await expect(popUp(page)).toBeHidden();
 });
 
+test('on the Connect screen it tells of a bundle that ran out there, though the next one is ready', async ({ page }) => {
+  await page.clock.install();
+  const state = await service(page, { running: true, ended: null });
+  await page.goto('/#wifi'); await settled(page, state); await expect(popUp(page)).toBeHidden();
+  state.end = { running: false, ended: ended({ nextReady: true }) };
+  await page.clock.runFor(31_000); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+  await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+  await expect(popUp(page)).toBeHidden(); await expect(page).toHaveURL(/#wifi$/);
+  await expect(page.locator('.connection-state')).toHaveText('Not connected');
+  await page.clock.runFor(61_000); await expect(popUp(page)).toBeHidden();
+});
+
 for (const at of ['the hotspot', 'no hotspot'] as const) test(`its Connect button ${at === 'the hotspot' ? 'connects by itself where the router’s page was opened a moment ago' : 'opens the Wi-Fi page elsewhere, and nothing more'}`, async ({ page }) => {
   await service(page, { running: false, ended: ended({ nextReady: true }) });
   const point = { nasId: '11111111-1111-4111-8111-111111111111', siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: 'https://login.pasofi.mobile.onesa.eu/login' };
