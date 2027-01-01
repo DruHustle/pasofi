@@ -80,7 +80,8 @@ counts down exactly.
 
 When no trial is offered, this device has used its free time, so `login.html`
 says "You have used up your free minutes for today. Wait for tomorrow or buy
-a bundle to continue." and leads with **Sign in or sign up**. It
+a bundle to continue." and leads with **Sign in or sign up**. After a refused sign-in the second sentence is
+left out: the refusal says nothing about the bundle, for example while a service is being replaced. The button
 opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
 where a new customer can create an account and a customer with a bundle is
 reconnected after signing in. Both need the gateway to pass the sign-in page

@@ -341,7 +341,8 @@ test('the first page works without its script, and names no number of free minut
   const used = render(source, { trial: 'no' });
   assert.doesNotMatch(used, /Start my free time|id="welcome"/);
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(used, new RegExp(label));
-  for (const trial of ['yes', 'no']) assert.match(render(source, { trial, error: 'failed' }), /<p class="note" role="alert">We couldn’t connect you\./);
+  // A refused sign-in says nothing about the bundle, for example while a service is being replaced. So nobody is told to buy.
+  for (const trial of ['yes', 'no']) { const failed = render(source, { trial, error: 'failed' }); assert.match(failed, /<p class="note" role="alert">We couldn’t connect you\./); assert.doesNotMatch(failed, /Wait for tomorrow|buy a bundle/); }
   assert.doesNotMatch(source, /\$\((?:link-orig|username|password|session-id|var)\)/);
 });
 test('a device that has used its free time is told so, and the policy script grants the time the pages promise', async () => {
