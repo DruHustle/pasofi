@@ -19,10 +19,10 @@ so each router first only writes to its log what it would do.
 | `free-time-on.rsc` | The same file with one word changed: now the free time changes too. |
 | `free-time-off.rsc` | Removes the measuring. Ten minutes for everybody again. |
 
-The scripts add two Netwatch entries and change one value, `trial-uptime-limit` of the guest
+The scripts add three Netwatch entries and change one value, `trial-uptime-limit` of the guest
 HotSpot profile. They cut nobody off: a guest keeps the time he started with. The free-time
-user profile keeps its ten minutes as the upper limit, and its speed. Measuring sends 20
-small packets every 30 seconds, about 7 MB a day.
+user profile keeps its ten minutes as the upper limit, and its speed. Measuring sends 30
+small packets every 30 seconds, about 10 MB a day.
 
 The pages name no number before the free time starts, because RouterOS offers none there.
 They say "2 to 10 minutes", and count down exactly once it runs.
@@ -56,7 +56,8 @@ and wait for a CPU load under 20% and at least 7.5 MB of free memory before each
    /tool netwatch print stats where comment~"PasoFi free time"
    ```
 
-   Every line names the new free time, the average answer time and the loss. If it says two
+   Every line names the new free time, the average answer time and the loss. "over 1000 ms,
+   loss 100 percent" means that answers came, but all of them later than a second. If it says two
    minutes on a quiet morning, or never on a full evening, change the numbers at the top of
    **both** files and begin again with step 1.
 3. New posters up. Then upload `free-time-on.rsc` and run:
@@ -98,24 +99,38 @@ It ends with `Done: free time at K0 is 10 minutes again`.
   so a card purchase with a bank's confirmation has to finish in them. Vouchers and signing
   in work after the free time too. Try a card purchase at two minutes before
   `free-time-on.rsc` stays on.
-- After a restart the router keeps the last free time. The first new decision comes after the
-  waiting time above.
-- With no internet nothing changes. When the line is so full that no answer comes back in
-  time, but data still arrives, that counts as slow.
+- After a restart the router keeps the last free time, and decides nothing new for ten minutes.
+  Without a battery its clock is late after a power cut, and jumps when the line is back. The
+  waiting times above are read from that clock.
+- **With no internet nothing changes, and that time never counts as slow.** The third entry
+  (`any answer`) is down only while nothing at all comes back. The three slow minutes begin when
+  the line answers again, so new guests do not get two minutes just because an outage has ended.
+- A line can be so full that answers need longer than a second. The other two entries take
+  these for lost. The third one waits ten seconds, so such a line counts as slow.
+- Lost packets alone seldom decide. One test is ten pings, and one good test in between starts
+  the three minutes again. On a full line the slow answers decide.
 
 ## Tested
 
 On 1 January 2027 on a virtual router with RouterOS 7.25.1 and K0's names, with a line that
-was slowed down on purpose. The waiting times were shortened to 20 and 30 seconds; the files
-with the real times were imported once as well:
+was slowed down on purpose.
+
+With the real waiting times:
+
+- Four minutes without any answer, then a slow line for a minute, then a good one: still 10
+  minutes.
+- A line that stays slow (450 ms): 2 minutes after 194 seconds. Fast again (60 ms): 10 minutes
+  after 623 seconds. Answers after 2.5 seconds: 2 minutes after 202 seconds.
+- Slow from the start of the router on: nothing changed until it had run for ten minutes.
+
+With waiting times of 45 and 75 seconds:
 
 - All three scripts, the undo twice, and all refusals: no router named, the other router
-  named, another free time than 2 or 10 minutes, no answer from the address that is asked, a wrong
-  line name. None of the refusals changed anything, and the undo brought every setting back.
+  named, another free time than 2 or 10 minutes, no answer from the address that is asked.
+  None of the refusals changed anything, and the undo brought every setting back.
 - Writing only to the log: one line for each change of the line, and the free time stayed.
 - Answers after 400 ms: 2 minutes. After 90 ms: 10 minutes. After 220 ms: unchanged, from
-  both sides. 15% lost: 2 minutes. No internet: unchanged, tried at 2 and at 10. A line of 200 kbit/s that three
-  phones filled: 2 minutes.
+  both sides. No internet: unchanged, tried at 2 and at 10.
 - At two minutes the page counted down from 2:00, and the connection ended after two minutes
   although the free-time user profile says ten.
 

@@ -20,11 +20,24 @@ test('the trial run is the same script with one word changed, and that word stop
 
 test('two minutes on a slow line, ten on a fast one, and nothing in between or on a dead line', () => {
   for (const text of [':local slowAvg 300ms; :local slowLoss 10; :local slowWait 3m', ':local fastAvg 150ms; :local fastLoss 3; :local fastWait 10m', ':local want 2m; ', ':local want 10m; ']) assert.ok(on.includes(text), text);
-  assert.match(on, /\\\$status=\\"down\\" and \(\\\$\\"loss-percent\\"<1000 or \(\[\/interface monitor-traffic /);
   assert.match(on, /\\\$status=\\"up\\" and \\\$held>=" \. \$fastWait/);
-  assert.equal(on.match(/^\/tool netwatch add /gm).length, 2);
+  assert.equal(on.match(/^\/tool netwatch add /gm).length, 3);
   assert.match(on, /thr-avg=\$slowAvg [^\n]*thr-loss-percent=\$slowLoss test-script=\$slow$/m);
   assert.match(on, /thr-avg=\$fastAvg [^\n]*thr-loss-percent=\$fastLoss test-script=\$fast$/m);
+});
+
+test('time without any answer is never slow time', () => {
+  for (const script of [on, log]) {
+    // The third test is down only when nothing comes back in ten seconds. Every other limit is out of reach.
+    assert.match(script, /^\/tool netwatch add comment="PasoFi free time: any answer" host=\$probe type=icmp interval=\$every packet-count=10 packet-interval=100ms timeout=10s startup-delay=1m thr-avg=11s thr-max=11s thr-stdev=11s thr-jitter=11s thr-loss-percent=99$/m);
+    // The line must answer now, and the waiting time begins with its first answer.
+    assert.match(script, /^:local both ":local line \[\/tool netwatch get \[find where comment=\\"PasoFi free time: any answer\\"\]\]; :local back \(\\\$now-\[:totime \(\\\$line->\\"since\\"\)\]\); :if \(\\\$back<\\\$held\) do=\{:set held \\\$back\}; "$/m);
+    assert.match(script, /^:local slow \(":local want 2m; " \. \$head \. "slow line\\"\] since\]\]\); " \. \$both \. ":if \(\\\$status=\\"down\\" and \(\\\$line->\\"status\\"\)=\\"up\\" and \\\$held>=" \. \$slowWait/m);
+    // The times come from the router's clock. After a power cut it is late, and jumps when the line is back.
+    assert.match(script, /^:local tail \(" and \[\/system resource get uptime\]>=" \. \$fastWait \. "\) do=\{/m);
+    for (const which of ['Slow', 'Fast']) assert.match(script, new RegExp(`\\. \\$now${which} \\. \\$tail\\)$`, 'm'));
+    assert.match(script, /^:local nowSlow \$now; /m); assert.match(script, /:set nowSlow \("\\\$held<" \. \(\$slowWait \+ \$every\)\)/);
+  }
 });
 
 test('all scripts run only at the router the owner named, and check everything first', () => {
@@ -42,7 +55,7 @@ test('undo removes only these tests and gives the ten minutes of the policy back
   assert.match(policy, /trial-uptime-limit=10m/);
   assert.match(off, /^\/ip hotspot profile set \$p trial-uptime-limit=10m$/m);
   for (const script of [on, log, off]) for (const [, which] of commands(script.replaceAll('"^PasoFi free time:"', 'TAG')).matchAll(/netwatch remove \[find where ([^\]]*)\]/g)) assert.equal(which, 'comment~TAG');
-  for (const comment of on.matchAll(/netwatch add comment="([^"]*)"/g)) assert.match(comment[1], /^PasoFi free time: (?:slow|fast) line$/);
+  for (const comment of on.matchAll(/netwatch add comment="([^"]*)"/g)) assert.match(comment[1], /^PasoFi free time: (?:(?:slow|fast) line|any answer)$/);
 });
 
 test('nothing but the tests and the free time is written', () => {
