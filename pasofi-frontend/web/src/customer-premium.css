@@ -226,6 +226,8 @@
 .customer-workspace .premium-usage .usage-validity dt{color:#c1dbce;font-size:12px;grid-column:1}
 .customer-workspace .premium-usage .usage-validity dd{color:#fff;font-size:25px;line-height:1.25;font-weight:600;letter-spacing:-.5px;margin:0;grid-column:2;grid-row:1/3;text-align:right}
 .customer-workspace .premium-usage .usage-validity small{color:#aacabd;font-size:11px;line-height:1.5;grid-column:1}
+/* The one sentence about a bundle that was never started, where the time left would stand. */
+.customer-workspace .premium-usage .usage-validity>div dd.usage-never-started{grid-column:1/-1;grid-row:auto;margin-top:2px;font-size:16px;font-weight:500;letter-spacing:0;line-height:1.5;text-align:left}
 .customer-workspace .premium-usage .usage-allowances{margin:4px 0 10px}
 .customer-workspace .premium-usage .usage-allowances>div{padding-top:12px}
 .customer-workspace .premium-usage .usage-explanation{display:inline-block;vertical-align:top;max-width:100%;margin:0 20px 0 0}

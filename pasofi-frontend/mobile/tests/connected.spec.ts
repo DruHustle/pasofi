@@ -167,11 +167,12 @@ for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
     } else {
       await expect(page.getByText(/^(We have not received this payment yet\.|Confirming your payment\.)/).first()).toBeVisible();
       await expect(assurance).toHaveCount(0);
-      await expect(retry).toBeEnabled();
+      // A payment that may have been taken is neither sent again nor cancelled while it is being confirmed.
+      if (outcome === 'unknown') { await expect(retry).toHaveCount(0); await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0); } else await expect(retry).toBeEnabled();
       await expect(page.getByRole('button', { name: 'Buy another bundle' })).toHaveCount(0);
       expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
     }
-    await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0); await expect(page.locator('.feedback-success')).toHaveCount(0);
     expect(checkoutRequests).toBe(1);
   });
 }
@@ -245,7 +246,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     if(outcome==='failed')await expect(page.getByText('Checking payment',{exact:true})).toBeVisible();
     await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':outcome==='failed'?'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
     if(outcome!=='cancelled')await expect.poll(()=>verifiedStatusCalls,{timeout:10_000}).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
-    await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);expect(checkoutCalls).toBe(1);
+    await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);await expect(page.locator('.feedback-success')).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
     const calls=await page.evaluate(()=>(window as any).paymentBridgeCalls) as {method:string;keys:string[]}[];
     // React StrictMode may replay readiness reads. Only the user's explicit

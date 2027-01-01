@@ -364,21 +364,24 @@ test('a guest whose session could not be checked is still looked for by the serv
 });
 
 // A shop that sells to this guest in any tab. All replies are synthetic.
-const quoted = { bundleId: 'flex', priceMinor: 500, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, siteId: null, siteName: null };
+const quoted = { bundleId: 'flex', priceMinor: 500, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, siteId: null, siteName: null }, largePairingId = 'cccccccc-cccc-4ccc-8ccc-dddddddddddd';
 const selling: Reply = (route, path, method) => {
   const site = { id: siteId, name: 'Synthetic payment site' }, json = (body: object, status = 200) => route.fulfill({ status, json: body });
   if (path === '/api/capabilities') return json({ ...paused, paymentMode: 'sandbox', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, ecocashManualReview: true });
-  if (path === '/api/bundles') return json({ candidate: false, products: [{ ...bundle, price_minor: 500, validity_seconds: 604800 }] });
+  if (path === '/api/bundles') return json({ candidate: false, products: [{ ...bundle, price_minor: 500, validity_seconds: 604800 }, { ...bundle, id: 'large', price_minor: 500, validity_seconds: 604800 }] });
   if (path === '/api/sites') return json({ sites: [site], purchaseContext: purchaseContext([site]) });
   if (path === '/api/network/session') return json({ customerId: guestId, session: null, purchaseContext: purchaseContext([site]) });
   if (path === '/api/payments/methods') return json({ enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 99999999 }] });
   if (path === '/api/vouchers/redeem' && method === 'POST') return json({ entitlementId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', replayed: false });
   if (path === '/api/orders' && method === 'POST') return json({ order: { ...placed({ created_at: hoursFromNow(0), quote_expires_at: hoursFromNow(0.25) }), purchase_mode: 'checkout' } }, 201);
   if (path === `/api/orders/${orderId}/checkout`) return json({ error: 'payment_unavailable' }, 503);
-  if (path.startsWith('/api/receipt-pairings')) return json({ status: path.endsWith('/cancel') ? 'cancelled' : 'pending', pairing: { id: pairingId, code: 'ABCDEFGHJK', expiresAt: hoursFromNow(5 / 60), status: 'pending', quote: quoted } }, path === '/api/receipt-pairings' ? 201 : 200);
+  if (path.startsWith('/api/receipt-pairings')) {
+    const large = path.includes(largePairingId) || path === '/api/receipt-pairings' && route.request().postDataJSON().bundleId === 'large';
+    return json({ status: path.endsWith('/cancel') ? 'cancelled' : 'pending', pairing: { id: large ? largePairingId : pairingId, code: 'ABCDEFGHJK', expiresAt: hoursFromNow(5 / 60), status: 'pending', quote: { ...quoted, bundleId: large ? 'large' : 'flex' } } }, path === '/api/receipt-pairings' ? 201 : 200);
+  }
 };
-async function askForCashCode(tab: Page) {
-  await tab.goto('/#receipt?bundle=flex');
+async function askForCashCode(tab: Page, bundleId = 'flex') {
+  await tab.goto(`/#receipt?bundle=${bundleId}`);
   await tab.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
   await expect(tab.getByRole('button', { name: 'Cancel this code', exact: true })).toBeEnabled();
 }
@@ -397,12 +400,20 @@ test('a cash code shown in another tab is not given up, until it is cancelled th
 
 test('cancelling a code in one tab does not hide the open code of another', async ({ page }) => {
   const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
-  await askForCashCode(first); await askForCashCode(second);
+  await askForCashCode(first); await askForCashCode(second, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
     await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
     expect(await signInAsGuest(page, calls)).toBe(outcome);
   }
+});
+
+test('a second tab shows the open code for the same bundle, and cancelling it there gives it up for both', async ({ page }) => {
+  const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
+  await askForCashCode(first); await second.goto('/#receipt?bundle=flex');
+  await second.getByRole('button', { name: 'Cancel this code', exact: true }).click();
+  await expect(second.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
 
 test('cancelling a code does not hide the open code of a duplicated tab', async ({ page }) => {
@@ -412,7 +423,7 @@ test('cancelling a code does not hide the open code of a duplicated tab', async 
   await expect(first.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
   // Like Duplicate in the browser, this copies the tab's own storage.
   const [second] = await Promise.all([page.context().waitForEvent('page'), first.evaluate(() => { window.open(location.href); })]);
-  await askForCashCode(second); await askForCashCode(first);
+  await askForCashCode(second); await askForCashCode(first, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
     await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
@@ -538,7 +549,7 @@ for (const from of ['Account', 'the account menu'] as const) test(`a sign-in sta
   const answered = page.waitForResponse(response => response.url().endsWith('/onesa/start'));
   start.release(); await answered;
   await page.waitForTimeout(700);
-  await expect(page).toHaveURL(/#bundles$/); await expect(page.locator('.pf-bundle-card')).toHaveCount(1);
+  await expect(page).toHaveURL(/#bundles$/); await expect(page.locator('.pf-bundle-card')).toHaveCount(2);
   expect(await sharedNote(page)).toBeNull();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pasofi-onesa-flow:')))).toEqual([]);
   // Asking again on Account works as usual.
@@ -581,7 +592,7 @@ for (const answer of ['after the sign-in page has opened', 'only after the retur
 // The customer leaves the sign-in page open and does something else in PasoFi meanwhile.
 const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
   ['only looks at bundles, orders and History', [], async tab => {
-    await tab.goto('/#bundles'); await expect(tab.locator('.pf-bundle-card')).toHaveCount(1);
+    await tab.goto('/#bundles'); await expect(tab.locator('.pf-bundle-card')).toHaveCount(2);
     const looked = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/orders');
     await tab.goto('/#usage'); await looked;
     await tab.goto('/#history'); await expect(tab.getByRole('heading', { name: 'History', exact: true })).toBeVisible();

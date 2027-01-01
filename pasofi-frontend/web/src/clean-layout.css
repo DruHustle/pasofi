@@ -244,3 +244,5 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
   .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price action" "data price action"}
   .pf-app .pf-catalogue--preview{--pf-bundle-card-height:196px}
 }
+/* On a wide screen the one button of the waiting bundle keeps the size of a button. */
+@media(min-width:760px){.pf-main .ready-bundle button{flex:0 1 280px}}

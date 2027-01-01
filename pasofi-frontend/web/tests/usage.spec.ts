@@ -373,7 +373,7 @@ for (const [when, minutesAgo, hint, chosen] of [['a moment ago', 0, null, second
   await openWifi(page);
   const choice = page.getByRole('combobox', { name: 'Where are you?' }), connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(choice).toBeEnabled(); await expect(choice).toHaveValue(chosen);
-  if (!chosen) { await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first, then choose the same place below.', { exact: true })).toBeVisible(); await expect(connect).toBeDisabled(); return; }
+  if (!chosen) { await expect(page.getByText('One more step: choose your hotspot, then tap Connect to Wi-Fi.', { exact: true })).toBeVisible(); await expect(connect).toBeDisabled(); return; }
   await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
   expect(state.requests.map(request => request.nasId)).toEqual([chosen]);
 });

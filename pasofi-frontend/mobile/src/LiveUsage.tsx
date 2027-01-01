@@ -17,6 +17,9 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null), [refreshing, setRefreshing] = useState(false), [failed, setFailed] = useState(false);
   // `failed` also covers a balance that only needs checking again, such as after a pause. This one is a read that went wrong.
   const [readFailed, setReadFailed] = useState(false);
+  // A balance request has really failed since the customer last opened or asked for something. A request that
+  // was stopped, or one that is still under way after coming back, is not a failure.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [online, setOnline] = useState(navigator.onLine), [visible, setVisible] = useState(!document.hidden), [clock, setClock] = useState(performance.now());
   const receivedAt = useRef<number | null>(null), generation = useRef(0);
   const latest = useRef({ customerId, active, entitlementIds, onSnapshot, onSessionInvalid, blockedByUpgrade }); latest.current = { customerId, active, entitlementIds, onSnapshot, onSessionInvalid, blockedByUpgrade };
@@ -25,12 +28,12 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   useEffect(() => {
     const owner = customerId, epoch = ++generation.current;
     let requestNumber = 0, controller: AbortController | null = null, inFlight = false, stopped = false, failures = 0, retryAt = 0;
-    receivedAt.current = null; setSnapshot(null); setFailed(false); setReadFailed(false); setRefreshing(false); setUpgradeRequired(false);
+    receivedAt.current = null; setSnapshot(null); setFailed(false); setReadFailed(false); setUnconfirmed(false); setRefreshing(false); setUpgradeRequired(false);
     const current = () => generation.current === epoch && latest.current.customerId === owner && !stopped;
     const pause = () => { ++requestNumber; controller?.abort(); controller = null; inFlight = false; if (current()) setRefreshing(false); };
     const run = async (force = false) => {
       if (!owner || !current() || latest.current.blockedByUpgrade || (!latest.current.active && !force) || !navigator.onLine || document.hidden) return;
-      if (force) { failures = 0; retryAt = 0; }
+      if (force) { failures = 0; retryAt = 0; setUnconfirmed(false); }
       else if (performance.now() < retryAt) return;
       if (inFlight && !force) return;
       // A manual or post-mutation refresh supersedes any read that began before the mutation.
@@ -44,7 +47,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         if (!accepts()) return;
         if (record(result) && typeof result.customerId === 'string' && result.customerId !== owner) throw new ApiError(401, 'session_changed');
         if (!validUsageSnapshot(result, contractVersion)) throw Error('invalid_usage_snapshot');
-        receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); latest.current.onSnapshot(result);
+        receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); setUnconfirmed(false); latest.current.onSnapshot(result);
         noteBundleInUse(BigInt(result.active.remainingBytes) > 0n || !!result.timeOnly?.active.length);
       } catch (error) {
         if (!accepts()) return;
@@ -55,7 +58,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         } else {
           ++failures;
           retryAt = performance.now() + Math.max(Math.min(5_000 * 2 ** Math.min(failures - 1, 4), 60_000), error instanceof ApiError ? error.retryAfterMs ?? (error.status === 429 ? 60_000 : 0) : 0);
-          setReadFailed(true); setFailed(true); // Keep the last good snapshot, explicitly stale, through malformed or failed reads.
+          setReadFailed(true); setUnconfirmed(true); setFailed(true); // Keep the last good snapshot, explicitly stale, through malformed or failed reads.
         }
       } finally {
         if (accepts()) { inFlight = false; controller = null; setRefreshing(false); }
@@ -83,12 +86,12 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   const currentSnapshot = snapshot?.customerId === customerId ? snapshot : null;
   const ageSeconds = receivedAt.current === null ? null : Math.max(0, (clock - receivedAt.current) / 1000);
   const status = upgradeRequired || blockedByUpgrade ? 'upgrade' : !online ? 'offline' : !visible || !active ? 'paused' : failed || (ageSeconds !== null && ageSeconds >= 15) ? 'stale' : currentSnapshot ? 'ready' : 'loading';
-  return { snapshot: currentSnapshot, refreshing, refresh, readFailed, upgradeRequired, status, fresh: status === 'ready', ageSeconds };
+  return { snapshot: currentSnapshot, refreshing, refresh, readFailed, unconfirmed, upgradeRequired, status, fresh: status === 'ready', ageSeconds };
 }
 
 
 /** Data and time only. Connecting has its own screen, buying is on Bundles. */
-export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveUsage> }) {
+export default function LiveUsage({ usage, neverStarted = '' }: { usage: ReturnType<typeof useLiveUsage>; neverStarted?: string }) {
   const { snapshot, refreshing, refresh, readFailed, status, ageSeconds, fresh } = usage;
   const total = snapshot ? BigInt(snapshot.totals.allowanceBytes) : 0n;
   const percent = snapshot && total > 0n ? Number(BigInt(snapshot.totals.usedBytes) * 1000n / total) / 10 : 0;
@@ -115,6 +118,7 @@ export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveU
   // One kind only is already told by the total and the time above.
   const bothKinds = !!snapshot && snapshot.active.bundleCount > 0 && snapshot.queued.bundleCount > 0;
   const showMetered = !!snapshot && !empty && (!hasTimed || snapshot.totals.bundleCount > 0);
+  const expired = !shownExpiry && !queuedOnly && activeCount === 0 ? neverStarted : '';
   const validityTitle = !sessionEntitlement && activeCount > 1 ? 'Shown bundle time' : 'Bundle time left';
   return <section className="workspace-card live-usage premium-usage" aria-labelledby="usage-heading" data-testid="live-usage">
     <div className="usage-card-top"><span className="eyebrow">YOUR DATA</span></div>
@@ -133,7 +137,7 @@ export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveU
       {showMetered && <>{hasTimed && <h4>Fixed bundles · {dataAmount(snapshot.totals.remainingBytes)} remaining</h4>}
       <div className="usage-meter-label"><span><strong data-testid="usage-used">{dataAmount(snapshot.totals.usedBytes)}</strong> used</span><span>of {dataAmount(snapshot.totals.allowanceBytes)}</span></div>
       <progress max={100} value={percent} aria-label="Data allowance used" aria-valuetext={`${dataAmount(snapshot.totals.usedBytes)} used of ${dataAmount(snapshot.totals.allowanceBytes)} (${percent}%)`} /></>}
-      <dl className="usage-validity"><div><dt>{validityTitle}</dt><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts when you first go online' : empty ? 'Your bundles will show here' : 'See individual bundle validity below'}</small></dd></div></dl>
+      <dl className="usage-validity"><div><dt>{validityTitle}</dt>{expired ? <dd className="usage-never-started" data-testid="usage-bundle-time">{expired}</dd> : <><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts when you first go online' : empty ? 'Your bundles will show here' : 'See individual bundle validity below'}</small></dd></>}</div></dl>
       {showMetered && bothKinds && <dl className="usage-breakdown usage-allowances"><div><dt>In use now</dt><dd data-testid="usage-active">{dataAmount(snapshot.active.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.active.bundleCount} {snapshot.active.bundleCount === 1 ? 'bundle' : 'bundles'} in use</small></dd></div><div><dt>Not started yet</dt><dd data-testid="usage-queued">{dataAmount(snapshot.queued.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.queued.bundleCount} {snapshot.queued.bundleCount === 1 ? 'bundle' : 'bundles'} · time not started</small></dd></div></dl>}
       {snapshot.connectivity === 'stale' && <p className="notice">Your newest usage may not be counted yet.</p>}
       <details className="usage-explanation"><summary>Balance details</summary><div className="usage-timestamps"><p>Balance checked <span>{ageSeconds === null ? '—' : elapsedLabel(ageSeconds)}</span> · <time dateTime={snapshot.asOf}>{localDate(snapshot.asOf)}</time></p><p>Usage last counted: {snapshot.lastAccountingAt ? <><time dateTime={snapshot.lastAccountingAt}>{localDate(snapshot.lastAccountingAt)}</time> <span>({elapsedLabel(countedAge!)})</span></> : 'Nothing counted yet'}</p></div><p className="usage-note">Usage is counted about every {snapshot.accounting.expectedIntervalSeconds} seconds while you are online. Unlimited bundles are not part of the data total. A waiting bundle’s time starts when you first go online.</p></details>

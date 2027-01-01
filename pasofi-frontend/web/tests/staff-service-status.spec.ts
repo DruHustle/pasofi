@@ -74,7 +74,7 @@ test('Sign in stays on the staff page when the sign-in check fails, and works on
   expect(state.mutations).toEqual([]);
   recovered = true;
   await signIn.click();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
   expect(state.mutations).toEqual([]);
 });
 
@@ -89,7 +89,7 @@ test('Sign in does not wait for a slow check, and the first press counts', async
   await staff.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
   release();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
   expect(state.mutations).toEqual([]);
 });
 
@@ -189,7 +189,7 @@ test('Sign in is offered while the check of an earlier sign-in hangs, and its la
   await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
   await expect(staff.getByRole('button', { name: 'Retry staff connection' })).toHaveCount(0);
   open();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
 });
 
 test('after a failed check Sign in comes first, and the two buttons do not touch', async ({ page }) => {
