@@ -142,7 +142,11 @@ stand-in for PasoFi's RADIUS server: every answer in the first table, the limit 
 questions, a silent server (free time after 10 seconds), an older server with the note,
 a refused website sign-in, the page wished for with and without free time, wishes for
 five other addresses, no `dst` like the apps, and free time without JavaScript. Also the older
-pages with the known phones settings. Real phones and the real server still need a check
+pages with the known phones settings. And, with these settings: a page loaded twice, two
+windows at once, a server that falls silent or refuses without a reason after `PF:wait`, a
+website sign-in while the page asks and just after the phone came back by its address, the
+same one refused, and `/status#connect` with free time, without a connection and with a
+bundle. Real phones and the real server still need a check
 on site.
 
 Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with

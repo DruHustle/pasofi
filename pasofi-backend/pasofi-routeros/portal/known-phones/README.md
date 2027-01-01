@@ -181,9 +181,14 @@ the RADIUS server, with phones that are made up too:
 
   | Pages | Settings | From joining to free time |
   |---|---|---|
-  | Old | Old | 2.3 to 2.4 s |
+  | Old | Old | 2.3 to 2.7 s |
   | New | Old | 4.4 to 4.8 s |
-  | New | Known phones | 4.4 to 4.6 s |
+  | New | Known phones | 4.4 to 4.8 s |
+
+  In Chromium, which also has to draw the page, 3.0 to 3.7 and 5.2 to 5.9 seconds. Two seconds of
+  this are RouterOS, which holds every refusal back. When PasoFi holds its refusal back for a
+  second at the same time, nothing is added (one run of three took 6.0 s). A new phone whose
+  first page is loaded twice needs about two seconds more.
 
 Not yet on K0 or G0, not with a real phone, and not together with the real server.
 `node --test known-phones.test.mjs` checks the scripts themselves.
