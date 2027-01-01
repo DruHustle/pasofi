@@ -6,7 +6,7 @@ import type { Pool } from 'pg';
 import type { SecureContextOptions } from 'node:tls';
 import type {AccessContractVersion} from './credentials.js';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
-import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,earlierSignIns,findPhone,forgetOtherPhones,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
+import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,bundlePhones,dropAddressSignIn,earlierSignIns,findPhone,forgetPhones,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,phoneKeyMaker,rememberPhone,rememberRefusedPhone,wifiAddress,type AddressQuestion} from './known-phones.js';
 
 type Attr={value?:unknown};
 export type RadiusInput=Record<string,Attr>;
@@ -16,8 +16,13 @@ const session=/^[A-Za-z0-9._:-]{1,128}$/;
 const maximum=(1n<<64n)-1n;
 class RadiusInvalid extends Error {constructor(readonly why='refused'){super();}}
 // A refusal that the router's page can explain to the person.
-const reasons=['used-up','next','paused','wait','none','review'] as const;
-class RadiusRefused extends RadiusInvalid {constructor(readonly reason:typeof reasons[number],why:string=reason){super(why);}}
+const reasons=['used-up','next','paused','wait','none','review','phones','code'] as const;
+class RadiusRefused extends RadiusInvalid {
+ constructor(readonly reason:typeof reasons[number],why:string=reason,private readonly phones?:number){super(why);}
+ get words(){return `PF:${this.reason}${this.phones===undefined?'':`=${this.phones}`}`;}
+}
+// How many phones may use the bundle at once. A ledger that does not count them names none.
+const phonesOf=(answer:Record<string,unknown>)=>typeof answer.phones==='number'&&Number.isInteger(answer.phones)&&answer.phones>=1&&answer.phones<=5?answer.phones:null;
 class LedgerRejectedBody extends Error {}
 function value(body:RadiusInput,name:string):string {
  const attr=body?.[name];
@@ -79,9 +84,9 @@ export function grantRadiusReply(grant:Record<string,unknown>,version:AccessCont
  const prefix=version===2?'pasofi':'pamofi';
  const correlation=Buffer.from(`${prefix}:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
  return {'reply:Class':{value:[`0x${correlation}`],do_xlat:false},'reply:Session-Timeout':remaining,'reply:Acct-Interim-Interval':60,
-   // For the router's status page: the end of the bundle, not of this connection.
-   // A ledger from before this field sends none.
-   ...(typeof grant.endsAt==='string'&&Number.isFinite(Date.parse(grant.endsAt))?{'reply:Reply-Message':`PF:ends=${new Date(grant.endsAt).toISOString().slice(0,19)}Z`}:{}),
+   // For the router's status page: the end of the bundle, not of this connection,
+   // and how many phones share it. A ledger from before these fields sends none.
+   ...(typeof grant.endsAt==='string'&&Number.isFinite(Date.parse(grant.endsAt))?{'reply:Reply-Message':`PF:ends=${new Date(grant.endsAt).toISOString().slice(0,19)}Z${(phonesOf(grant)??1)>1?`;phones=${phonesOf(grant)}`:''}`}:{}),
    ...(bytes===null?{}:{'reply:Mikrotik-Total-Limit':Number(bytes&0xffffffffn),'reply:Mikrotik-Total-Limit-Gigawords':Number(bytes>>32n)})};
 }
 export function buildRadiusApp(options:Options) {
@@ -93,7 +98,7 @@ export function buildRadiusApp(options:Options) {
  if(!/^[a-f0-9]{64}$/.test(normalized)) throw new Error('invalid_radius_client_fingerprint');
  const expectedFingerprint=Buffer.from(normalized,'hex');
  const rateReply=paidRateReply(process.env.PASOFI_PAID_RADIUS_RATE_LIMIT);
- const knownPhones=knownPhonesMode(),phoneHash=phoneHasher(options.networkSecret),limits=addressLimits(),alone=oneAtATime(),tally=addressTally(options.report);
+ const knownPhones=knownPhonesMode(),phoneHash=phoneHasher(options.networkSecret),phoneKey=phoneKeyMaker(options.networkSecret),limits=addressLimits(),alone=oneAtATime(),tally=addressTally(options.report);
  const app=Fastify({logger:false,bodyLimit:16384,https:{...options.tls,requestCert:true,rejectUnauthorized:true}});
  app.addHook('onClose',async()=>tally.flush());
  async function registeredNas(request:import('fastify').FastifyRequest) {
@@ -115,8 +120,9 @@ export function buildRadiusApp(options:Options) {
   const res=await fetch(new URL(path,upstream),{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(2000)});
   if(res.status===409) {
    const refusal=await res.json().catch(()=>null) as Record<string,unknown>|null;
-   const reason=refusal?.error==='refused'?reasons.find(known=>known===refusal.reason):undefined;
-   throw reason?new RadiusRefused(reason):new RadiusInvalid();
+   const reason=refusal?.error==='refused'?reasons.find(known=>known===refusal.reason):undefined,phones=refusal?phonesOf(refusal):null;
+   if(!reason||reason==='phones'&&phones===null)throw new RadiusInvalid();
+   throw reason==='phones'?new RadiusRefused(reason,reason,phones!):new RadiusRefused(reason);
   }
   // A ledger from before the sign-in by address has no such route.
   if(res.status===404&&path.endsWith('/rejoin')) throw new RadiusInvalid('not supported by the ledger');
@@ -128,7 +134,7 @@ export function buildRadiusApp(options:Options) {
  // A phone asks with its Wi-Fi address as the user name: by itself when it joins
  // the network, or from the router's page. The password is ignored, because the
  // router's own report of the address is all the proof there is.
- async function byAddress(nas:Nas,body:RadiusInput,question:{address:string;tap:boolean}):Promise<Record<string,unknown>> {
+ async function byAddress(nas:Nas,body:RadiusInput,question:AddressQuestion):Promise<Record<string,unknown>> {
   if(knownPhones!=='on')throw new RadiusInvalid('switched off');
   const sessionId=value(body,'Acct-Session-Id');
   if(!session.test(sessionId)||wifiAddress(value(body,'Calling-Station-Id'))!==question.address)throw new RadiusInvalid('not from this address');
@@ -140,15 +146,19 @@ export function buildRadiusApp(options:Options) {
   // ask again: a bare refusal would look like no bundle.
   if(!limits.question(nas.id)||!limits.mayAccept(key))throw new RadiusRefused('wait','too many');
   return alone(key,async()=>{
-   const {customerId,version}=known,signIn=await openAddressSignIn(options.pool,{phone,nasId:nas.id,sessionId,customerId,version});
+   const {customerId,version,windowKey}=known,signIn=await openAddressSignIn(options.pool,{phone,nasId:nas.id,sessionId,customerId,version});
    let grant:Record<string,unknown>;
-   try { grant=await ledger('/internal/v1/radius/rejoin','radius:rejoin',{customerId,siteId:nas.site_id,nasId:nas.id,requestKey:signIn.id,sessionId,tap:question.tap,contractVersion:version,priorKeys:signIn.priorKeys}); }
+   try { grant=await ledger('/internal/v1/radius/rejoin','radius:rejoin',{customerId,siteId:nas.site_id,nasId:nas.id,requestKey:signIn.id,sessionId,tap:question.tap,contractVersion:version,priorKeys:signIn.priorKeys,
+    phoneKey:phoneKey(customerId,question.address),...(windowKey?{windowKey}:{}),...(question.take?{take:true}:{})}); }
    catch(error) {
     // A definite refusal opened nothing. After a timeout nobody knows, and behind
     // a repeated question there may be an earlier answer: then keep the record.
     if(error instanceof RadiusInvalid&&!signIn.repeated)await dropAddressSignIn(options.pool,signIn.id);
     throw error;
    }
+   // To ask for a place never opens a connection. A ledger from before this question has
+   // taken it for an ordinary one: the page signs in next, and clean-up ends what is unused.
+   if(question.take)throw new RadiusRefused('wait','place not supported by the ledger');
    const answer=grantRadiusReply(grant,version,nas.site_id);
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||!await acceptAddressSignIn(options.pool,signIn.id,nas,phone))throw new RadiusInvalid();
    limits.accepted(key);
@@ -159,21 +169,30 @@ export function buildRadiusApp(options:Options) {
    throw error instanceof RadiusInvalid?error:new RadiusRefused('wait','unavailable');
   });
  }
+ type Phone={address:string;hash:Buffer};
  // The phone behind an ordinary sign-in, or null when the router names none.
- function signingIn(nas:Nas,body:RadiusInput):Buffer|null {
+ function signingIn(nas:Nas,body:RadiusInput):Phone|null {
   const station=body['Calling-Station-Id']?.value,address=wifiAddress(Array.isArray(station)?station[0]:null);
-  return address?phoneHash(nas.site_id,address):null;
+  return address?{address,hash:phoneHash(nas.site_id,address)}:null;
  }
+ type Credential={id:string;customerId:string;version:AccessContractVersion;windowKey:Buffer|null};
  // Runs beside the answer, so it can neither delay nor fail the sign-in.
- function remember(nas:Nas,phone:Buffer|null,credential:{id:string;customerId:string;version:AccessContractVersion}) {
+ function remember(nas:Nas,phone:Phone|null,credential:Credential,phones:number|null) {
+  const bundle=(known:Phone)=>bundlePhones(options.pool,phones,siteId=>phoneHash(siteId,known.address));
   if(knownPhones==='off') {
    // Another site may still know the customer's old phone. One at a time, so that a
    // slow database costs the sign-ins one of their connections at most.
-   if(phone)alone('forget',()=>forgetOtherPhones(options.pool,phone,credential.customerId)).catch(()=>tally.add(nas.id,'not forgotten'));
+   if(phone)alone('forget',async()=>forgetPhones(options.pool,phone.hash,credential.customerId,await bundle(phone))).catch(()=>tally.add(nas.id,'not forgotten'));
    return;
   }
-  (phone?rememberPhone(options.pool,phone,{...credential,siteId:nas.site_id}):Promise.reject(new RadiusInvalid()))
+  (phone?bundle(phone).then(known=>rememberPhone(options.pool,phone.hash,{...credential,siteId:nas.site_id},known)):Promise.reject(new RadiusInvalid()))
    .then(()=>tally.add(nas.id,'remembered'),()=>tally.add(nas.id,'not remembered'));
+ }
+ // Its sign-in details were valid, but every place is taken. The router's page goes on
+ // with the phone's address, so PasoFi must know the phone by then.
+ function rememberRefused(nas:Nas,phone:Phone|null,credential:Credential,error:unknown) {
+  if(knownPhones==='off'||!phone||!(error instanceof RadiusRefused)||error.reason!=='phones'&&error.reason!=='wait')return;
+  rememberRefusedPhone(options.pool,phone.hash,{...credential,siteId:nas.site_id}).then(()=>tally.add(nas.id,`remembered, ${error.reason}`),()=>tally.add(nas.id,'not remembered'));
  }
  app.post<{Body:RadiusInput}>('/radius/authorize',async(request,reply)=>{
   try {
@@ -191,7 +210,7 @@ export function buildRadiusApp(options:Options) {
    }
    const password=value(body,'User-Password'),sessionId=value(body,'Acct-Session-Id');
    if(!/^[A-Za-z0-9_-]{16,128}$/.test(name) || !/^[A-Za-z0-9_-]{32,128}$/.test(password) || !session.test(sessionId)) throw new RadiusInvalid();
-   const rows=await options.pool.query('SELECT id,customer_id,secret_hash,access_contract_version FROM radius_credentials WHERE username=$1 AND nas_id=$2 AND revoked_at IS NULL AND expires_at>now()',[name,nas.id]);
+   const rows=await options.pool.query('SELECT id,customer_id,secret_hash,access_contract_version,window_key FROM radius_credentials WHERE username=$1 AND nas_id=$2 AND revoked_at IS NULL AND expires_at>now()',[name,nas.id]);
    const actual=createHash('sha256').update(password,'utf8').digest();
    const stored=rows.rowCount===1?rows.rows[0].secret_hash:Buffer.alloc(32);
    if(!Buffer.isBuffer(stored) || stored.length!==32 || !timingSafeEqual(actual,stored) || rows.rowCount!==1) throw new RadiusInvalid();
@@ -200,8 +219,12 @@ export function buildRadiusApp(options:Options) {
    if(version!==1&&version!==2)throw new RadiusInvalid();
    // The phone may have come back by its address a moment ago, and the router has just
    // ended that connection for this sign-in. An older ledger ignores the field.
-   const phone=signingIn(nas,body),priorKeys=phone&&knownPhones==='on'?await earlierSignIns(options.pool,{phone,nasId:nas.id,customerId:credential.customer_id}):[];
-   const grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId,...(priorKeys.length?{priorKeys}:{})});
+   const phone=signingIn(nas,body),priorKeys=phone&&knownPhones==='on'?await earlierSignIns(options.pool,{phone:phone.hash,nasId:nas.id,customerId:credential.customer_id}):[];
+   const details:Credential={id:credential.id,customerId:credential.customer_id,version,windowKey:credential.window_key};
+   let grant:Record<string,unknown>;
+   try { grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId,...(priorKeys.length?{priorKeys}:{}),
+    ...(phone?{phoneKey:phoneKey(details.customerId,phone.address)}:{}),...(details.windowKey?{windowKey:details.windowKey.toString('hex')}:{})}); }
+   catch(error) { rememberRefused(nas,phone,details,error);throw error; }
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    // Revocation, expiry or a NAS registry change can occur while the ledger
    // request is in flight. Recheck the live local authority before emitting
@@ -212,11 +235,11 @@ export function buildRadiusApp(options:Options) {
      [credential.id,credential.customer_id,nas.id,name,actual,nas.site_id,nas.client_name,version]);
    if(live.rowCount!==1)throw new RadiusInvalid();
    const answer=grantRadiusReply(grant,version,nas.site_id);
-   remember(nas,phone,{id:credential.id,customerId:credential.customer_id,version});
+   remember(nas,phone,details,phonesOf(grant));
    return {...answer,...rateReply};
   } catch(error) {
    // Never a 200 that says "reject": FreeRADIUS turned that into an accept.
-   return reply.code(error instanceof RadiusInvalid?401:503).send({error:error instanceof RadiusInvalid?'rejected':'unavailable',...(error instanceof RadiusRefused?{'reply:Reply-Message':`PF:${error.reason}`}:{})});
+   return reply.code(error instanceof RadiusInvalid?401:503).send({error:error instanceof RadiusInvalid?'rejected':'unavailable',...(error instanceof RadiusRefused?{'reply:Reply-Message':error.words}:{})});
   }
  });
  app.post<{Body:RadiusInput}>('/radius/accounting',async(request,reply)=>{

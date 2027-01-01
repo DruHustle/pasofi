@@ -11,6 +11,7 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {sellVoucher} from '../dist/vouchers.js';
 import {loadDeliveryKeys} from '../dist/delivery-crypto.js';
+import {phonesOn} from './fixtures/phones.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 const identitySecret='test_identity_secret_at_least_32_bytes',deliverySecret='test_delivery_secret_at_least_32_bytes';
 const origin='http://localhost:5173';
@@ -971,7 +972,7 @@ test('cash references bind server-priced terms and location, enforce lookup scop
   assert.equal((await f.call('POST','/v1/receipt-pairings',{bundleId:'mini',siteId:f.site,priceMinor:1},'customer')).statusCode,400);
   const payload={bundleId:'mini',siteId:f.site};
   const created=await f.call('POST','/v1/receipt-pairings',payload,'customer',key);assert.equal(created.statusCode,201);
-  const pair=created.json().pairing;assert.equal(pair.status,'pending');assert.deepEqual(pair.quote,{bundleId:'mini',siteId:f.site,siteName:'Test site one',priceMinor:50,currency:'USD',byteLimit:'2000000000',validitySeconds:259200});
+  const pair=created.json().pairing;assert.equal(pair.status,'pending');assert.deepEqual(pair.quote,{bundleId:'mini',siteId:f.site,siteName:'Test site one',priceMinor:50,currency:'USD',byteLimit:'2000000000',validitySeconds:259200,...(phonesOn?{phones:1}:{})});
   const allocation=await f.call('POST','/v1/admin/inventory/allocations',{agentId:f.agent,siteId:f.site,bundleId:'mini',quantity:1,reason:'Verify the assigned cashier can accept this payment'});
   assert.equal(allocation.statusCode,201);
   const lookup=await f.call('POST','/v1/staff/cash-references/lookup',{code:pair.code,siteId:f.site},'agent');assert.equal(lookup.statusCode,200);assert.deepEqual(lookup.json().quote,pair.quote);assert.equal(lookup.json().customerId,undefined);assert.equal(lookup.json().code,undefined);assert.equal(lookup.headers['cache-control'],'no-store');
@@ -1000,7 +1001,7 @@ test('a bundle-only cash reference records the authorizing agent and selling loc
   const create=(who='customer',key=randomUUID())=>f.call('POST','/v1/receipt-pairings',{bundleId:'mini'},who,key);
   const created=await create('customer',requestKey);assert.equal(created.statusCode,201,created.body);
   const {pairing}=created.json();
-  assert.deepEqual(pairing.quote,{bundleId:'mini',siteId:null,siteName:null,priceMinor:50,currency:'USD',byteLimit:'2000000000',validitySeconds:259200});
+  assert.deepEqual(pairing.quote,{bundleId:'mini',siteId:null,siteName:null,priceMinor:50,currency:'USD',byteLimit:'2000000000',validitySeconds:259200,...(phonesOn?{phones:1}:{})});
   await assert.rejects(f.pool.query('UPDATE receipt_pairings SET site_id=$1,site_name=$2 WHERE id=$3',[f.site,'Kuwadzana',pairing.id]),/immutable/);
   const receiptPath=`/v1/receipt-pairings/${pairing.id}`;
   assert.equal((await f.call('GET',receiptPath,undefined,'customer2')).statusCode,404);

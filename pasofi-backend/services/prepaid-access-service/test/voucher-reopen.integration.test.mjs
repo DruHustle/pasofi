@@ -7,6 +7,7 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {loadDeliveryKeys,seal} from '../dist/delivery-crypto.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
+import {phonesOn} from './fixtures/phones.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173',secret='test_identity_secret_at_least_32_bytes';
 const hour=3600,day=24*hour,alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const cookieOf=value=>`pamofi_demo_session=${value}`;
@@ -238,7 +239,10 @@ test('a code never opens more than codes paid for',{skip:!url},async()=>{
   // A bought bundle that is used up, a card payment that failed and another voucher do not stand in the way.
   const {guest,before,voucher}=await f.lost({started:hour});
   await f.cardBundle(guest,{ended:true});await f.cardPayment(guest,'failed');assert.equal((await f.redeem(before,(await f.voucher()).code,{})).statusCode,200);
-  assert.equal((await f.redeem(f.window(),voucher.code)).statusCode,200);
+  const older=await f.redeem(f.window(),voucher.code);
+  // Where several phones may share a bundle, the older code no longer opens the newer one.
+  if(phonesOn){assert.equal(older.statusCode,409);assert.deepEqual(older.json(),{error:'voucher_needs_help',newerCode:true});}
+  else assert.equal(older.statusCode,200);
  }finally{await f.cleanup();}
 });
 
@@ -354,13 +358,14 @@ test('a new voucher keeps its worth when the other windows could not be ended, o
  const f=await setup();
  try{
   const state=async voucher=>(await f.pool.query('SELECT state FROM issued_vouchers WHERE id=$1',[voucher.id])).rows[0].state;
-  const {guest,voucher}=await f.lost({started:hour});
+  // The newest code opens the guest with every setting of the switch for several phones.
+  const first=await f.lost({started:hour}),{guest}=first;let {voucher}=first;
   for(const [way,extra] of [['own',{reopen:true}],['own',{}],['paired',{reopen:true}]]){
    const window=way==='own'?await f.opened(voucher):f.window(),fresh=await f.voucher(way==='paired'?{paired:guest}:{});
    f.state.ending=async()=>false;refused(await f.redeem(window,fresh.code,extra),'identity_unavailable',503);f.state.ending=null;
    assert.deepEqual([await state(fresh),await f.owner(fresh)],['valid',[]],way);
    // The same request works as soon as identity answers, also when the empty window has become the guest's by then.
-   const answer=await f.redeem(window,fresh.code,extra);assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(await f.owner(fresh),[guest]);
+   const answer=await f.redeem(window,fresh.code,extra);assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(await f.owner(fresh),[guest]);voucher=fresh;
   }
   // Of two windows that redeem at once one ends the other, whose code stays good.
   const windows=[await f.opened(voucher),await f.opened(voucher)],codes=[await f.voucher(),await f.voucher()];
@@ -564,11 +569,12 @@ test('a guest reads the code that brings an unfinished bundle back, and the code
   // It stays there once the bundle runs, next to one from a printed card.
   await f.use(paid,{started:hour,used:400});
   const card=await f.voucher();assert.equal((await f.redeem(window,card.code)).statusCode,200);
-  const both=(await f.access(window)).json().entitlements;
-  assert.deepEqual(both.map(item=>item.returnCode),[paid.code,card.code]);
+  // With several phones per bundle both have the newest code, because only that one is taken then.
+  const codes=phonesOn?[card.code,card.code]:[paid.code,card.code],both=(await f.access(window)).json().entitlements;
+  assert.deepEqual(both.map(item=>item.returnCode),codes);
   const opened=await f.opened({code:both[0].returnCode});
   assert.equal(opened.customer,window.customer);
-  assert.deepEqual((await f.access(opened)).json().entitlements.map(item=>item.returnCode),[paid.code,card.code]);
+  assert.deepEqual((await f.access(opened)).json().entitlements.map(item=>item.returnCode),codes);
  }finally{await f.cleanup();}
 });
 
@@ -585,9 +591,9 @@ test('a code goes to the customer who holds the bundle, in this one answer, and 
   }
   // The balance is asked for every five seconds and needs no code.
   const usage=await f.usage(held.before);assert.equal(usage.statusCode,200,usage.body);assert.ok(!usage.body.includes(held.voucher.code.replaceAll('-',''))&&!usage.body.includes(held.voucher.code));
-  // A bundle that was not paid with a code has none.
+  // A bundle that was not paid with a code has none. With several phones per bundle the other one has none then either: its code is refused.
   const mixed=await f.lost({started:hour});await f.cardBundle(mixed.guest);
-  assert.deepEqual((await f.access(mixed.before)).json().entitlements.map(item=>[item.bundle_id,item.returnCode]),[['mini',mixed.voucher.code],['flex',undefined]]);
+  assert.deepEqual((await f.access(mixed.before)).json().entitlements.map(item=>[item.bundle_id,item.returnCode]),[['mini',phonesOn?undefined:mixed.voucher.code],['flex',undefined]]);
   // Over, never started in time, withdrawn or given back: there is nothing left to bring back.
   const gone=[await f.lost({started:hour,used:1000}),await f.lost({started:20*day}),await f.lost({started:null,startBy:-60}),await f.lost({started:hour}),await f.lost({started:hour})];
   await f.pool.query('UPDATE purchase_entitlements SET revoked_at=now() WHERE source_voucher_id=$1',[gone[3].voucher.id]);

@@ -88,9 +88,21 @@ export function siteRateLimit(app:FastifyInstance,limit:SiteLimit){
  };
 }
 
+/** A further limit for all windows of one customer together. It is counted once the customer is known. */
+export function customerLimit(app:FastifyInstance,max:number){
+ const customers=new WeakMap<FastifyRequest,string>();
+ const count=app.createRateLimit({max,timeWindow:'1 minute',keyGenerator:request=>customers.get(request)!});
+ return async(customerId:string,request:FastifyRequest,reply:FastifyReply)=>{
+  customers.set(request,customerId);
+  const all=await count(request);
+  if(!all.isAllowed&&all.isExceeded)reject(reply,all.max,all.ttlInSeconds);
+ };
+}
+/** The cookie that holds a customer's session. Identity issues it. */
+export const customerCookieName=(demo:boolean)=>demo?'pamofi_demo_session':'__Host-pamofi_session';
 /** Per-route limiters keyed by the session cookies identity issues. */
 export function clientRateLimits(app:FastifyInstance,demo:boolean){
- const customerCookie=demo?'pamofi_demo_session':'__Host-pamofi_session';
+ const customerCookie=customerCookieName(demo);
  const staffCookie=demo?'pamofi_demo_staff_session':'__Host-pamofi_staff_session';
  const customerKey=(request:FastifyRequest)=>opaqueKey('customer',cookieValue(request,customerCookie));
  const staffKey=(request:FastifyRequest)=>opaqueKey('staff',cookieValue(request,staffCookie));

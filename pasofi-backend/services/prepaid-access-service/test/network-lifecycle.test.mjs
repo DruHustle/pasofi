@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
+import {phonesOn} from './fixtures/phones.mjs';
 
 const customerId='11111111-1111-4111-8111-111111111111';
 const ownGrant='22222222-2222-4222-8222-222222222222';
@@ -17,6 +18,8 @@ test('pausing new network access preserves authenticated session reads and own-g
   let state='active';
   const pool={async query(sql,params){
     statements.push({sql,params});
+    // With several phones per bundle the service also asks which connection is this window's own.
+    if(phonesOn&&sql.startsWith('SELECT (SELECT n.id')){assert.equal(params[0],customerId);return {rowCount:1,rows:[{own:ownGrant,apart:false,phones:null}]};}
     if(sql.includes('FROM access_grants g')){
       assert.deepEqual(params,[customerId]);
       assert.match(sql,/WHERE g.customer_id=\$1 AND g.state<>'closed'/);

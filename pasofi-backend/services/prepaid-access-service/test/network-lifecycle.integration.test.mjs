@@ -7,6 +7,7 @@ import Fastify from 'fastify';
 import {issueGrant,recordAccounting,reconcileGrant,markNasRestart} from '../dist/grants.js';
 import {resolveNetworkReview} from '../dist/network-admin.js';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
+import {phonesOn} from './fixtures/phones.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 async function fixture(work){
  const pool=new pg.Pool({connectionString:url,max:8}),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),site=randomUUID(),nas=randomUUID();
@@ -117,6 +118,13 @@ test('closed grant rejects later router presence while preserving older absence 
  // A *newer* sighting of that same fenced session contradicts closure,
  // even with zero new bytes, so the customer and newer grant are frozen.
  const sighting={...original,observationId:randomUUID(),absent:false,observedAt:new Date(time+3000).toISOString()};
+ if(phonesOn){
+  // Where several phones may share a bundle only the phone that was seen is cut off again.
+  for(const _ of [1,2])assert.deepEqual(await reconcileGrant(pool,sighting),{state:'uncertain',closed:false,reviewRequired:true});
+  assert.equal((await pool.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[customer])).rowCount,0);
+  assert.deepEqual((await pool.query('SELECT state,accounting_anomaly FROM access_grants WHERE id=ANY($1) ORDER BY state',[[grant.id,next.id]])).rows,[{state:'pending',accounting_anomaly:false},{state:'uncertain',accounting_anomaly:true}]);
+  return;
+ }
  assert.deepEqual(await reconcileGrant(pool,sighting),{state:'uncertain',closed:false,reviewRequired:true});
  assert.deepEqual(await reconcileGrant(pool,sighting),{state:'uncertain',closed:false,reviewRequired:true});
  const hold=await pool.query('SELECT reason FROM network_account_holds WHERE customer_id=$1',[customer]);
@@ -142,7 +150,7 @@ test('a later router sighting reopens its closed grant even when another account
  const pending=await pool.query("SELECT id FROM access_grants WHERE (state<>'closed' AND disconnect_requested_at IS NOT NULL) OR id IN (SELECT grant_id FROM network_account_holds)");
  assert.ok(pending.rows.some(row=>row.id===grant.id),'the reopened grant is visible to the reconciliation worker');
  const uncertain=await pool.query("SELECT id FROM access_grants WHERE customer_id=$1 AND state='uncertain'",[customer]);
- assert.deepEqual(new Set(uncertain.rows.map(row=>row.id)),new Set([grant.id,other.id]),'both independently observed sessions remain fenced and reconcilable');
+ assert.deepEqual(new Set(uncertain.rows.map(row=>row.id)),new Set(phonesOn?[grant.id]:[grant.id,other.id]),'both independently observed sessions remain fenced and reconcilable');
 }));
 test('operator review requires a fresh absence after a closed session is seen again',{skip:!url},async()=>fixture(async({pool,grant,event,evidence})=>{
  await recordAccounting(pool,event);
@@ -183,6 +191,11 @@ test('contradictory traffic after closure fences a newer grant and blocks furthe
  assert.equal((await reconcileGrant(pool,evidence())).closed,true);
  const next=await issueGrant(pool,customer,randomUUID(),randomUUID(),randomUUID(),'next');
  assert.equal((await recordAccounting(pool,{...event,kind:'interim',upload:200n,download:0n})).state,'uncertain');
+ if(phonesOn){
+  // Where several phones may share a bundle the newer connection goes on, and nobody has to settle the account.
+  assert.equal((await pool.query('SELECT state FROM access_grants WHERE id=$1',[next.id])).rows[0].state,'pending');
+  assert.equal((await pool.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[customer])).rowCount,0);return;
+ }
  assert.equal((await pool.query('SELECT state FROM access_grants WHERE id=$1',[next.id])).rows[0].state,'uncertain');
  assert.equal((await pool.query('SELECT count(*)::int n FROM network_account_holds WHERE customer_id=$1',[customer])).rows[0].n,1);
  await assert.rejects(issueGrant(pool,customer,randomUUID(),randomUUID(),randomUUID(),'another'),{code:'accounting_review_required'});

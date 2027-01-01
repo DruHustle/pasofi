@@ -9,7 +9,9 @@ type InvoiceBase={
  payment:{method:string;evidence:'agent_attestation'|'provider_verified'|'wallet_checked';reference:string;provider:string|null};
  currency:string;totalMinor:number;simulation:boolean;notice:string;
 };
-type InvoiceLine={bundleId:string;description:string;quantity:1;validitySeconds:number;unitAmountMinor:number;totalMinor:number};
+type InvoiceLine={bundleId:string;description:string;quantity:1;validitySeconds:number;unitAmountMinor:number;totalMinor:number;
+ // Only on invoices for a bundle that several phones may use at once.
+ phones?:number};
 // Schema 1 remains the exact historical, metered invoice shape. Only new
 // time-only snapshots use schema 2; null never becomes a fabricated byte cap.
 export type InvoiceSnapshot=InvoiceBase&(
@@ -18,18 +20,19 @@ export type InvoiceSnapshot=InvoiceBase&(
 );
 
 function allowanceCaption(snapshot:InvoiceSnapshot){
- const line=snapshot.line;
+ const line=snapshot.line,phones=line.phones===undefined?'':` - ${line.phones} phones at once`;
+ if(line.phones!==undefined&&(!Number.isInteger(line.phones)||line.phones<2||line.phones>5))throw Error('invalid_invoice_allowance');
  if(!Number.isSafeInteger(line.validitySeconds)||line.validitySeconds<1)throw Error('invalid_invoice_allowance');
  if(snapshot.schemaVersion===2){
   if(line.allowanceType!=='time_only'||line.byteLimit!==null)throw Error('invalid_invoice_allowance');
   const seconds=line.validitySeconds;
   const [amount,unit]=seconds%86400===0?[seconds/86400,'day']:seconds%3600===0?[seconds/3600,'hour']:seconds%60===0?[seconds/60,'minute']:[seconds,'second'];
-  return `Unlimited data - ${amount} ${unit}${amount===1?'':'s'} after activation`;
+  return `Unlimited data - ${amount} ${unit}${amount===1?'':'s'} after activation${phones}`;
  }
  if(snapshot.schemaVersion!==1||line.allowanceType!==undefined||typeof line.byteLimit!=='string'||!/^\d+$/.test(line.byteLimit)||BigInt(line.byteLimit)<1n)throw Error('invalid_invoice_allowance');
  const bytes=BigInt(line.byteLimit),fraction=(bytes%1000000000n).toString().padStart(9,'0').replace(/0+$/,'');
  const gigabytes=`${bytes/1000000000n}${fraction?`.${fraction}`:''}`,duration=line.validitySeconds%86400===0?`${line.validitySeconds/86400} days`:`${line.validitySeconds} seconds`;
- return `${gigabytes} GB - ${duration} from first connection`;
+ return `${gigabytes} GB - ${duration} from first connection${phones}`;
 }
 
 // Embedded licensed fonts remove viewer substitution. Replace unsupported values

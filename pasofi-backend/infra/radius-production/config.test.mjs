@@ -31,7 +31,7 @@ test('while nobody answers FreeRADIUS, only the first page gets words with the r
   // Without its own priority a failure ends the section before anything can be said.
   assert.match(authorize,/^  rest \{\n   fail = 1\n  \}\n  if \(ok \|\| updated\) \{\n   update control \{\n    Auth-Type := Accept\n   \}\n  \}\n  elsif \(fail && /m);
   const [,names,words]=authorize.match(/^  elsif \(fail && &User-Name =~ \/(.*)\/\) \{\n   update reply \{\n    &Reply-Message := "([^"]+)"\n   \}\n   reject\n  \}\n  else \{\n   reject\n  \}\n$/m);
-  for(const name of ['again-02:00:00:00:01:0A','start-02:00:00:00:01:0A'])assert.match(name,new RegExp(names));
+  for(const name of ['again-02:00:00:00:01:0A','start-02:00:00:00:01:0A','take-02:00:00:00:01:0A'])assert.match(name,new RegExp(names));
   for(const name of ['02:00:00:00:01:0A','T-02:00:00:00:01:0A','again-02:00:00:00:01:0A:00','again-person','again-02:00:00:00:01:0A\n','x again-02:00:00:00:01:0A'])assert.doesNotMatch(name,new RegExp(names));
   // The page takes these two beginnings for an answer of PasoFi, and the other two for a busy router.
   assert.ok(page.includes('told=/^(PF:|invalid)/')&&page.includes('routerBusy=/^(already|config)/'));

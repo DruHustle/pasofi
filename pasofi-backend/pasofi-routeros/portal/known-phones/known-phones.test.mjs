@@ -38,9 +38,12 @@ test('only phones that are not signed in are forgotten, after a session and when
   // second would break the sign-in and show RouterOS's own page (tried on a virtual router).
   assert.match(logout, /:local a \\\$\\"mac-address\\"; :if \(\\\$cause != \\"user request\\"\) do=\{:delay 1s; \/ip hotspot host remove/);
   assert.match(on, /:foreach u in=\{"default";\$trial\} do=\{ \/ip hotspot user profile set \[find where name=\$u\] on-logout=\$logout \}/);
-  assert.match(on, /up-script=\(\$up \. \$mark \. "\\r\\n" \. \$forget \. "\\r\\n:delay 45s\\r\\n" \. \$forget \. "\\r\\n:delay 75s\\r\\n" \. \$forget\)/);
-  // A second run adds nothing to the Netwatch text.
-  assert.match(on, /:if \(\[:typeof \[:find \$up \$mark\]\] = "nil"\) do=\{ \/tool netwatch set/);
+  // Five connections at a slow router need longer than two minutes to settle: 0, 45, 120, 210 and 300 seconds.
+  assert.match(on, /^:local own \(\$mark \. "\\r\\n" \. \$forget\)$/m);
+  assert.match(on, /^:foreach s in=\{45;75;90;90\} do=\{ :set own \(\$own \. "\\r\\n:delay " \. \$s \. "s\\r\\n" \. \$forget\) \}$/m);
+  // Text from an older version of this script is replaced, and a second run writes nothing.
+  assert.match(on, /^:local want \(\[:pick \$up 0 \[:find \(\$up \. \$mark\) \$mark\]\] \. \$own\)$/m);
+  assert.match(on, /^:if \(\$up != \$want\) do=\{ \/tool netwatch set \$w up-script=\$want \}$/m);
 });
 
 test('undo takes back exactly what was added', () => {

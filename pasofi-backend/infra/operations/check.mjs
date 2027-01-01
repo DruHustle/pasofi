@@ -121,9 +121,11 @@ export const queueQueries={
       AND NOT EXISTS (SELECT 1 FROM purchase_entitlements e WHERE e.id=c.fulfilled_entitlement_id
         AND e.order_id=c.order_id AND e.order_id=a.order_id AND e.customer_id=a.customer_id)) AS paid_unfulfilled,
   (SELECT count(*)::int FROM network_account_holds) AS account_holds,
+  (SELECT count(*)::int FROM access_grants g WHERE g.accounting_anomaly AND g.state<>'closed'
+    AND NOT EXISTS (SELECT 1 FROM network_account_holds h WHERE h.customer_id=g.customer_id)) AS grants_contradictory,
   (SELECT count(*)::int FROM access_grants WHERE state='uncertain') AS grants_uncertain,
   (SELECT count(*)::int FROM access_grants WHERE state='uncertain'
-    AND COALESCE(disconnect_requested_at,issued_at)<now()-make_interval(mins=>$1::int)) AS grants_uncertain_stale,
+    AND COALESCE(disconnect_requested_at,stop_received_at,issued_at)<now()-make_interval(mins=>$1::int)) AS grants_uncertain_stale,
   (SELECT count(*)::int FROM access_grants WHERE state IN ('pending','active')
     AND COALESCE(last_accounting_at,issued_at)<now()-make_interval(mins=>$2::int)) AS grants_accounting_stale,
   (SELECT count(*)::int FROM payment_reviews WHERE resolved_at IS NULL) AS payment_reviews_unresolved`,

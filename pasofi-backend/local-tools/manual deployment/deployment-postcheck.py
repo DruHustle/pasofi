@@ -52,7 +52,7 @@ QUEUE_QUERIES = {
           AND NOT EXISTS (SELECT 1 FROM purchase_entitlements e WHERE e.id=c.fulfilled_entitlement_id
             AND e.order_id=c.order_id AND e.order_id=a.order_id AND e.customer_id=a.customer_id)) AS paid_unfulfilled,
       (SELECT count(*)::int FROM network_account_holds) AS account_holds,
-      (SELECT count(*)::int FROM access_grants WHERE state='uncertain' OR (state IN ('pending','active') AND COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) AS network_review""",
+      (SELECT count(*)::int FROM access_grants WHERE (state='uncertain' AND (accounting_anomaly OR COALESCE(disconnect_requested_at,stop_received_at,issued_at)<now()-interval '15 minutes')) OR (state IN ('pending','active') AND COALESCE(last_accounting_at,issued_at)<now()-interval '3 minutes')) AS network_review""",
     "notification": """SELECT
       (SELECT count(*)::int FROM delivery_jobs WHERE state='unknown') AS sms_ambiguous,
       (SELECT count(*)::int FROM delivery_jobs WHERE state='failed') AS sms_failed,

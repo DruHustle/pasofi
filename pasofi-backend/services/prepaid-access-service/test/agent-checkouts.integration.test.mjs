@@ -164,6 +164,17 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
  }finally{await f.cleanup();}
 });
 
+test('a payment page that an agent hands over keeps the number of phones it was offered with',{skip:!database},async()=>{
+ const f=await fixture({stock:1}),phones=number=>f.pool.query('UPDATE bundle_versions SET phones=$2 WHERE id=$1',[f.bundle,number]);try{
+  await phones(4);const offer=await f.offer();
+  // The offer gets smaller before the customer opens the page, and bigger than that before the payment arrives.
+  await phones(1);const order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
+  await phones(2);f.stripe.succeed(ref);await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
+  const row=(await f.pool.query('SELECT o.phones AS ordered,e.phones AS bought FROM purchase_orders o JOIN purchase_entitlements e ON e.order_id=o.id WHERE o.id=$1',[order.id])).rows[0];
+  assert.deepEqual(row,{ordered:4,bought:4});
+ }finally{await f.cleanup();}
+});
+
 for(const attributed of [false,true])test(`first definite Stripe minimum rejection fails ${attributed?'agent':'direct'} checkout without payment or duplicate stock release`,{skip:!database},async()=>{
  const f=await fixture({stock:1,priceMinor:50,runtimeGrants:attributed&&process.env.PAMOFI_TEST_AGENT_RUNTIME_GRANTS==='1'});try{
   const offer=attributed?await f.offer():null;

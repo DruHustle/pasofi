@@ -764,6 +764,7 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     // A customer who had always been confirmed signs in again after a reset.
     const provider = own('auth0|' + randomBytes(12).toString('hex')), other = own('auth0|' + randomBytes(12).toString('hex'));
     const phone = cookieOf(await signIn(provider),'demo_session'), stranger = cookieOf(await signIn(other),'demo_session');
+    const silent = cookieOf(await signIn(provider),'demo_session');
     await later((await session(phone)).customerId); await later((await session(stranger)).customerId);
     provider.claims[ns+'password_time'] = now();
     const laptop = cookieOf(await signIn(provider),'demo_session');
@@ -772,6 +773,22 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
     assert.equal((await request('GET','session',undefined,laptop)).statusCode,200);
     await renewNow(stranger);
     assert.equal((await request('GET','session',undefined,stranger)).statusCode,200,'other accounts are not affected');
+    // A browser that asked nothing since stays signed out when its renewal is tidied away. One whose time was simply over was not signed out.
+    const stored = async cookie => (await db.query('SELECT renewal_id,revoked_at,expires_at FROM customer_onesa_sessions WHERE token_hash=$1',[createHash('sha256').update(cookie.split('=')[1]).digest()])).rows[0];
+    const old = async (cookie,sessionToo) => {
+      const {renewal_id:id} = await stored(cookie);
+      const end = (await db.query("UPDATE onesa_session_renewals SET expires_at=now()-interval '11 minutes' WHERE id=$1 RETURNING expires_at",[id])).rows[0].expires_at;
+      if (sessionToo) await db.query('UPDATE customer_onesa_sessions s SET expires_at=r.expires_at FROM onesa_session_renewals r WHERE r.id=s.renewal_id AND r.id=$1',[id]);
+      return end;
+    };
+    assert.equal((await stored(silent)).revoked_at,null);
+    const end = await old(silent); await old(stranger,true);
+    await signIn(own('auth0|' + randomBytes(12).toString('hex')));
+    const signedOut = await stored(silent), over = await stored(stranger), still = await stored(laptop);
+    assert.deepEqual([signedOut.renewal_id,signedOut.revoked_at],[null,end]);
+    assert.ok(signedOut.expires_at > new Date());
+    assert.deepEqual([over.renewal_id,over.revoked_at],[null,null]);
+    assert.ok(still.renewal_id && !still.revoked_at);
   });
 
   await t.test('a key that is being made while the owner signs in after a reset ends as well', async () => {
