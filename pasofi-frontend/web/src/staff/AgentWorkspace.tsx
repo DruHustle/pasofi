@@ -11,7 +11,7 @@ import DeliveryStatus from './DeliveryStatus';
 import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
 import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, keepMutation, messageFor, money, mutationIntent, refused, staffDate } from '../business';
-import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherState } from './labels';
+import { bundleLabel, codeAgain, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherState } from './labels';
 import { lastSellingSite, rememberSellingSite, sellingSiteId } from './selling-site';
 import { isFirstTry, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import PrinterCenter from './PrinterCenter';
@@ -257,7 +257,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       await verify(formatVoucherCode(code));
       const result = await lookUpCard(code);
       if (!live.current) return;
-      if (result.state === 'sold') { refuseCode(`Card ${result.serial} is already activated. Don’t take payment for it again.`, capabilities.salesSearch === true ? result.sale?.id : undefined); return; }
+      if (result.state === 'sold') { refuseCode(`Card ${result.serial} is already activated. Don’t take payment for it again. ${codeAgain}`, capabilities.salesSearch === true ? result.sale?.id : undefined); return; }
       if (result.state === 'void') { refuseCode(`Card ${result.serial} was cancelled. Don’t sell it; use another card.`); return; }
       if (!result.published || !await readBundle(result.bundleId)) { refuseCode(`Card ${result.serial} is for a bundle that is no longer on sale. Use another card and ask an administrator to cancel this one.`); return; }
       if (!live.current) return;

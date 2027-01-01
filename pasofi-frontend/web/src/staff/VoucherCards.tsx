@@ -5,7 +5,7 @@ import { formatVoucherCode, normalizePrintedVoucher, voucherCharacters } from '.
 import ActionResult from './ActionResult';
 import CardScanner from './CardScanner';
 import CodeEntry, { lookUpCard } from './CodeEntry';
-import { bundleLabel, shortDay } from './labels';
+import { bundleLabel, codeAgain, shortDay } from './labels';
 import { useOpenedSale } from './OpenedSale';
 import { StaffCapabilities } from './staff-capabilities';
 import { failedMessage, isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
@@ -36,7 +36,7 @@ function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; ver
       await verify(); const card = await lookUpCard(wanted); if (!live.current) return;
       const name = users.find(person => person.staffId === card.sale?.agentId)?.displayName ?? 'an agent';
       const sold = card.sale && ` by ${name} at ${card.sale.siteName} on ${shortDay(card.sale.soldAt)}`;
-      setAnswer({ text: `Card ${card.serial}: ${card.state === 'printed' ? 'Not activated yet' : card.state === 'void' ? 'Cancelled' : `Sold${sold ?? ''}`}.`, saleId: card.sale?.id });
+      setAnswer({ text: `Card ${card.serial}: ${card.state === 'printed' ? 'Not activated yet' : card.state === 'void' ? 'Cancelled' : `Sold${sold ?? ''}`}.${card.state === 'sold' ? ` ${codeAgain}` : ''}`, saleId: card.sale?.id });
     } catch (error) { if (live.current) setAnswer({ text: askAgainMessage(error, 'check the card again') }); }
     finally { if (live.current) setBusy(false); }
   }

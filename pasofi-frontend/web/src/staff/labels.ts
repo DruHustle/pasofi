@@ -26,8 +26,10 @@ export const saleKinds: Record<string, string> = { card: 'Printed card', paper: 
 export const saleKind = (sale: { delivery: string; cardSerial?: string }) => sale.cardSerial ? `Card ${sale.cardSerial}` : saleKinds[sale.delivery] ?? sale.delivery;
 export const sentBySms = (delivery: string) => delivery === 'sms' || delivery === 'both';
 
+/** The way back for a customer whose phone has lost the bundle. The website itself says when a code cannot do it. */
+export const codeAgain = 'Bundle lost but not used up? The customer can enter the same code again on the PasoFi website, or sign in if they have an account.';
 const voucherStates: Record<string, string> = {
-  valid: 'Not used yet.', redeemed: 'Used: the customer has added it to their phone or account.',
+  valid: 'Not used yet.', redeemed: `Used: the customer has added it to their phone or account. ${codeAgain}`,
   voided_refund_due: 'Cancelled for a refund. The cash has not been returned yet.', refunded: 'Refunded.', revoked: 'Replaced or cancelled. It can no longer be used.',
 };
 /** What the voucher on a receipt can still do. */
