@@ -228,7 +228,16 @@ connected yet." without free minutes, and the bundle when PasoFi answered again 
 Later that day, for bundles on several phones: taking a place from the notice to the status page, a
 notice after a refused sign-in, `PF:code`, and the status page with the long and the short answer, in
 Chromium and WebKit 320 pixels wide against made-up answers. The virtual router served
-`place.js` and passed every new word on as it came. Not yet with the real server behind it.
+`place.js` and passed every new word on as it came.
+
+Checked on 2 January 2027 with everything behind it: the same virtual router, FreeRADIUS with the
+production rules, and all services. With `PASOFI_PHONES_PER_BUNDLE=off`: the end of the free time with and
+without a bundle, PasoFi away during a dropout and back later, a paused bundle, a next bundle, a refused
+sign-in, a power cut. With `on`, and bundles for two and three phones: a third phone that reads "in use on 2
+phones" and takes a place in 12 seconds, the phone that lost its place, PasoFi away in the middle of that, free
+time instead, a phone with the code of an older bundle, and a dropout and a power cut with nine phones, which
+all came back by themselves. Once the router dropped `login.js` while a phone joined; since then the page
+loads itself once more.
 
 Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with
 local HotSpot users, in WebKit and Chromium: free time to bundle in about two
