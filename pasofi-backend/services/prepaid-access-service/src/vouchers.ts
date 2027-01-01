@@ -291,6 +291,27 @@ export async function readVoucher(pool:Pool|PoolClient,saleId:string,keys:Delive
  return {id:row.id,code:format(decrypt(row,keys)),state:row.state};
 }
 
+/**
+ * The codes that bring a customer's unfinished bundles back, by bundle. Whoever paid by showing a
+ * ten-character cash code never saw the voucher code behind it, and nobody else may see it: it opens
+ * the window of the guest who holds the bundle. So both the bundle and its voucher have to be this
+ * customer's. A bundle paid by card or EcoCash has no code. A code that cannot be read is left out,
+ * and the list of bundles is there without it.
+ */
+export async function returnCodes(pool:Pool,customerId:string,bundleIds:string[],keys:DeliveryKeys|null):Promise<Map<string,string>>{
+ const codes=new Map<string,string>();
+ if(!keys||!bundleIds.length)return codes;
+ const rows=(await pool.query(`SELECT e.id AS bundle,v.* FROM purchase_entitlements e JOIN issued_vouchers v ON v.id=e.source_voucher_id
+  WHERE e.customer_id=$1 AND e.id=ANY($2::uuid[]) AND v.redeemed_by=$1 AND v.state='redeemed' AND v.sale_id IS NOT NULL
+   AND e.revoked_at IS NULL AND NOT (e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit)
+   AND CASE WHEN e.activated_at IS NULL THEN e.start_by>=now() ELSE e.activated_at+make_interval(secs=>e.validity_seconds)>now() END
+   AND NOT EXISTS(SELECT 1 FROM cash_refunds r WHERE r.sale_id=v.sale_id AND r.state IN ('approved','paying','paid'))`,[customerId,bundleIds])).rows;
+ for(const {bundle,...voucher} of rows){
+  try{codes.set(bundle,format(decrypt(voucher as Parameters<typeof decrypt>[0],keys)));}catch{/* Sealed with a key that is gone. */}
+ }
+ return codes;
+}
+
 // Only the authenticated notification worker can use this lookup. Delivery retries
 // read the already-issued code and always target the payer recorded with the credit.
 export async function readEcoCashDelivery(pool:Pool,creditId:string,keys:DeliveryKeys,demo:boolean){

@@ -120,6 +120,36 @@ paths:
       responses:
         '200':
           description: Resolved customerId, up to limit entitlements, hasMore, and the next offset or null. Clients must match the owner before displaying history. Cache-Control is no-store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customerId, entitlements, hasMore, nextOffset]
+                properties:
+                  customerId: {type: string, format: uuid}
+                  entitlements:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [id, bundle_id]
+                      properties:
+                        id: {type: string, format: uuid}
+                        bundle_id: {type: string}
+                        returnCode:
+                          type: string
+                          pattern: '^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$'
+                          example: ABCD-EFGH-JKLM-NPQR
+                          description: >-
+                            The voucher code of a bundle that was paid with a cash code, a printed card or a
+                            receipt. With reopen on POST /v1/vouchers/redeem it opens the guest who holds the
+                            bundle in another window. Present only in this answer, only for the customer who
+                            holds the bundle, and only while the bundle can still be used. Absent for bundles
+                            paid by card or EcoCash, for a code that cannot be read, and in the answers of
+                            earlier versions. It is a secret like the voucher itself: never log it, store it
+                            or show it to staff.
+                  hasMore: {type: boolean}
+                  nextOffset: {type: [integer, 'null']}
         '400':
           description: Invalid pagination parameters
         '401':

@@ -15,6 +15,8 @@ import {trustedProxyCidrs} from './proxy.js';
 import {clientRateLimits} from './client-rate-limits.js';
 import {databasePoolMax} from './database-pool.js';
 import {registerUsage} from './usage.js';
+import {returnCodes} from './vouchers.js';
+import {loadDeliveryKeys} from './delivery-crypto.js';
 import type {UsageIdentity} from './usage-activity.js';
 import {InvoiceError,invoiceDeliverySchema,normalizeInvoiceDelivery,saveOrderInvoiceIntent,assertOrderInvoiceIntent} from './invoices.js';
 import {AgentCheckoutError,agentCheckoutSourceSchema,parseAgentCheckoutSource,agentCheckoutConfiguration,prepareAgentOrder,claimAgentOrder,assertAgentOrderReplay,withAgentCheckoutSources} from './agent-checkouts.js';
@@ -29,6 +31,7 @@ export function buildApp(demoStripeClient?: Stripe) {
   // process alive so readiness can report the outage and later reconnect.
   pool?.on('error', () => { console.error('Prepaid database connection unavailable'); });
   const demo = process.env.APP_ENV === 'demo' && process.env.NODE_ENV === 'development';
+  const deliveryKeys = loadDeliveryKeys();
   app.register(rateLimit, { global: false });
   // Register routes only after the plugin has installed its onRoute hook.
   // Otherwise route-level rateLimit settings are silently ignored.
@@ -124,8 +127,9 @@ export function buildApp(demoStripeClient?: Stripe) {
           WHEN revoked_at IS NULL AND (allowance_type='time_only' OR consumed_bytes<byte_limit) AND activated_at IS NULL AND start_by>=now() THEN 1
           ELSE 2 END, purchased_at,id
         LIMIT $2 OFFSET $3`,[id,limit+1,offset]);
-      const hasMore=rows.rows.length>limit;
-      return { customerId:id,entitlements:rows.rows.slice(0,limit).map(row=>allowanceRow(row,version)),hasMore,nextOffset:hasMore?offset+limit:null };
+      const hasMore=rows.rows.length>limit,shown=rows.rows.slice(0,limit);
+      const codes=await returnCodes(pool,id,shown.map(row=>row.id),deliveryKeys);
+      return { customerId:id,entitlements:shown.map(row=>({...allowanceRow(row,version),...(codes.has(row.id)?{returnCode:codes.get(row.id)}:{})})),hasMore,nextOffset:hasMore?offset+limit:null };
     } catch(error) { return allowanceFailure(reply,error)??reply.code(503).send({error:'unavailable'}); }
   });
   for(const version of [1,2] as const) app.post<{Body:{bundleId:string;mode?:'demo'|'checkout';invoiceDelivery?:unknown;agentCheckout?:unknown}}>(`/v${version}/orders`, {

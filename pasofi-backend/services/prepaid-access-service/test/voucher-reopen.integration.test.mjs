@@ -5,6 +5,7 @@ import {createServer} from 'node:http';
 import {jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
+import {loadDeliveryKeys,seal} from '../dist/delivery-crypto.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173',secret='test_identity_secret_at_least_32_bytes';
 const hour=3600,day=24*hour,alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -58,11 +59,11 @@ async function setup(){
   /** A browser window with a guest of its own, or one more window of `customer`. */
   window(customer=randomUUID()){const value=randomBytes(32).toString('base64url');sessions.set(value,{customer});if(!customers.includes(customer))customers.push(customer);return {customer,cookie:cookieOf(value)};},
   /** An agent's sale; `paired` sells it for that customer's own cash code. Times are seconds from now. */
-  async voucher({paired=null,startBy=30*day,bundle='mini',timeOnly=false}={}){
+  async voucher({paired=null,startBy=30*day,bundle='mini',timeOnly=false,readable=true}={}){
    const sale=randomUUID(),id=randomUUID(),code=Array.from({length:16},()=>alphabet[randomInt(alphabet.length)]).join('');sales.push(sale);
    await pool.query(`INSERT INTO agent_sales(id,agent_id,site_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,start_by,allowance_type)
     VALUES($1,$2,$3,$4,$5,50,'USD',$6,$7,now()+make_interval(secs=>$8::float8),$9)`,[sale,randomUUID(),randomUUID(),randomUUID(),bundle,timeOnly?null:1000,7*day,startBy,timeOnly?'time_only':'metered']);
-   const [cipher,iv,tag]=sealed();
+   const kept=seal(code,loadDeliveryKeys(),`${sale}:${id}`),[cipher,iv,tag]=readable?[kept.cipher,kept.iv,kept.tag]:sealed();
    await pool.query("INSERT INTO issued_vouchers(id,sale_id,code_hash,code_cipher,code_iv,code_tag,key_id,state) VALUES($1,$2,$3,$4,$5,$6,'v1','valid')",[id,sale,createHash('sha256').update(code).digest(),cipher,iv,tag]);
    if(paired){
     await pool.query("INSERT INTO agent_sale_deliveries(sale_id,channel,key_id,payload_cipher,payload_iv,payload_tag,paired_customer_id) VALUES($1,'receipt','v1',$2,$3,$4,$5)",[sale,cipher,iv,tag,paired]);
@@ -99,6 +100,8 @@ async function setup(){
   async opened(voucher){const answer=await f.redeem(f.window(),voucher.code);assert.equal(answer.statusCode,200,answer.body);return {customer:answer.json().customerId,cookie:answer.headers['set-cookie'].split(';')[0]};},
   lives:who=>{const session=sessions.get(who.cookie.split('=')[1]);return !!session&&!session.ended;},
   redeem:(who,code,extra={reopen:true},{version=1,from=origin}={})=>app.inject({method:'POST',url:`/v${version}/vouchers/redeem`,headers:{origin:from,...(who?{cookie:who.cookie}:{})},payload:{code,...extra}}),
+  access:(who,{version=1,query=''}={})=>app.inject({method:'GET',url:`/v${version}/access${query}`,headers:who?{cookie:who.cookie}:{}}),
+  usage:who=>app.inject({method:'GET',url:'/v1/usage',headers:{cookie:who.cookie}}),
   /** The bundle a code became, used as the customer did. Times are seconds before now. */
   async use(voucher,{started=hour,used=0,last=0,startBy}={}){
    await pool.query(`UPDATE purchase_entitlements SET activated_at=CASE WHEN $2::float8 IS NULL THEN NULL ELSE now()-make_interval(secs=>$2::float8) END,consumed_bytes=$3,
@@ -545,4 +548,55 @@ test('only the customer cookie passes from identity to the browser',{skip:!url},
   }
   setCookie=openedCookie(value);assert.equal((await f.redeem(window,voucher.code)).headers['set-cookie'],setCookie);
  }finally{process.env.IDENTITY_URL=real;await new Promise(resolve=>odd.close(resolve));await f.cleanup();}
+});
+
+test('a guest reads the code that brings an unfinished bundle back, and the code does that',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  // Paid with a ten-character cash code: the website redeems the voucher, and nobody has seen its code.
+  const window=f.window(),paid=await f.voucher({paired:window.customer});
+  assert.equal((await f.redeem(window,paid.code,{})).statusCode,200);
+  for(const version of [1,2]){
+   const answer=await f.access(window,{version});
+   assert.equal(answer.statusCode,200,answer.body);assert.equal(answer.headers['cache-control'],'no-store');
+   assert.deepEqual(answer.json().entitlements.map(item=>item.returnCode),[paid.code]);
+  }
+  // It stays there once the bundle runs, next to one from a printed card.
+  await f.use(paid,{started:hour,used:400});
+  const card=await f.voucher();assert.equal((await f.redeem(window,card.code)).statusCode,200);
+  const both=(await f.access(window)).json().entitlements;
+  assert.deepEqual(both.map(item=>item.returnCode),[paid.code,card.code]);
+  const opened=await f.opened({code:both[0].returnCode});
+  assert.equal(opened.customer,window.customer);
+  assert.deepEqual((await f.access(opened)).json().entitlements.map(item=>item.returnCode),[paid.code,card.code]);
+ }finally{await f.cleanup();}
+});
+
+test('a code goes to the customer who holds the bundle, in this one answer, and only while it is of use',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const held=await f.lost({started:hour,used:400}),other=await f.lost({started:hour}),id=(await f.access(held.before)).json().entitlements[0].id;
+  // Nobody reads the code of another guest, by name or by bundle, and nobody at all without a session.
+  const asked=await f.access(other.before,{query:`?customerId=${held.guest}&entitlementIds=${id}`});
+  assert.deepEqual(asked.json().entitlements.map(item=>item.returnCode),[other.voucher.code]);assert.ok(!asked.body.includes(held.voucher.code));
+  assert.deepEqual((await f.access(f.window())).json().entitlements,[]);
+  for(const who of [null,{cookie:cookieOf(randomBytes(32).toString('base64url'))}]){
+   const answer=await f.access(who);assert.deepEqual([answer.statusCode,answer.json()],[401,{error:'not_authenticated'}]);
+  }
+  // The balance is asked for every five seconds and needs no code.
+  const usage=await f.usage(held.before);assert.equal(usage.statusCode,200,usage.body);assert.ok(!usage.body.includes(held.voucher.code.replaceAll('-',''))&&!usage.body.includes(held.voucher.code));
+  // A bundle that was not paid with a code has none.
+  const mixed=await f.lost({started:hour});await f.cardBundle(mixed.guest);
+  assert.deepEqual((await f.access(mixed.before)).json().entitlements.map(item=>[item.bundle_id,item.returnCode]),[['mini',mixed.voucher.code],['flex',undefined]]);
+  // Over, never started in time, withdrawn or given back: there is nothing left to bring back.
+  const gone=[await f.lost({started:hour,used:1000}),await f.lost({started:20*day}),await f.lost({started:null,startBy:-60}),await f.lost({started:hour}),await f.lost({started:hour})];
+  await f.pool.query('UPDATE purchase_entitlements SET revoked_at=now() WHERE source_voucher_id=$1',[gone[3].voucher.id]);
+  await f.pool.query("INSERT INTO cash_refunds(id,sale_id,requested_by,request_key,reason,state,decided_by,decision_key,decision_note,decided_at) VALUES($1,$2,$3,$4,'Customer asked for it','approved',$5,$6,'Approved for the test',now())",[randomUUID(),gone[4].voucher.sale,randomUUID(),randomUUID(),randomUUID(),randomUUID()]);
+  // A code sealed with a key that is gone cannot be read. The bundles are listed all the same.
+  const sealed=await f.lost({started:hour},{readable:false});
+  for(const {before} of [...gone,sealed]){
+   const answer=await f.access(before);
+   assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(answer.json().entitlements.map(item=>'returnCode' in item),[false]);
+  }
+ }finally{await f.cleanup();}
 });
