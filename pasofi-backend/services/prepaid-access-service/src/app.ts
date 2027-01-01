@@ -1,5 +1,5 @@
 import {withEcoCashManualStates} from './ecocash-manual.js';
-import {allowanceRow,allowanceType,assertAllowanceContract,assertAllowanceSale,assertOwnedAllowanceContract,timeOnlySalesEnabled,allowanceFailure} from './allowances.js';
+import {allowanceType,assertAllowanceContract,assertAllowanceSale,assertOwnedAllowanceContract,timeOnlySalesEnabled,allowanceFailure} from './allowances.js';
 import { publicOrigins } from './public-origins.js';
 import Fastify, { type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
@@ -14,7 +14,8 @@ import {registerCheckout,paymentConfiguration} from './checkout.js';
 import {registerCustomerNetwork} from './network-lifecycle.js';
 import {trustedProxyCidrs} from './proxy.js';
 import {clientRateLimits,customerCookieName} from './client-rate-limits.js';
-import {windowOf} from './own-phone.js';
+import {windowOf,withPhones} from './own-phone.js';
+import {visibleCodes} from './vouchers.js';
 import {databasePoolMax} from './database-pool.js';
 import {registerUsage} from './usage.js';
 import type {UsageIdentity} from './usage-activity.js';
@@ -61,7 +62,7 @@ export function buildApp(demoStripeClient?: Stripe) {
   });
   for(const version of [1,2] as const) app.get(`/v${version}/bundles`, async (_request, reply) => {
     if (!pool) return reply.code(503).send({ error: 'catalogue_unavailable' });
-    try { const result = await pool.query("SELECT id, price_minor, currency, byte_limit::text, validity_seconds, allowance_type FROM bundle_versions WHERE published = true AND (allowance_type='metered' OR $1::boolean) ORDER BY price_minor,id",[version===2&&timeOnlySalesEnabled()]); return { products: result.rows.map(row=>allowanceRow(row,version)), candidate: demo, ...(version===2?{contractVersion:2}:{}) }; }
+    try { const result = await pool.query("SELECT id, price_minor, currency, byte_limit::text, validity_seconds, allowance_type, phones FROM bundle_versions WHERE published = true AND (allowance_type='metered' OR $1::boolean) ORDER BY price_minor,id",[version===2&&timeOnlySalesEnabled()]); return { products: result.rows.map(row=>withPhones(row,version)), candidate: demo, ...(version===2?{contractVersion:2}:{}) }; }
     catch { return reply.code(503).send({ error: 'catalogue_unavailable' }); }
   });
   async function resolvedCustomer(request: FastifyRequest): Promise<{customerId:string;guest?:boolean} | null> {
@@ -100,11 +101,11 @@ export function buildApp(demoStripeClient?: Stripe) {
       if(requestKey!==undefined){
         // Recover only this customer's original quote, even if its bundle or
         // checkout is now unavailable. A lookup never creates or retries payment.
-        const rows=await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 AND idempotency_key=$2 LIMIT 1',[id,requestKey]);
-        return {customerId:id,lookupKey:requestKey,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version))))};
+        const rows=await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 AND idempotency_key=$2 LIMIT 1',[id,requestKey]);
+        return {customerId:id,lookupKey:requestKey,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>withPhones(row,version))))};
       }
-      const rows = await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[id]);
-      return { customerId:id,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>allowanceRow(row,version)))) };
+      const rows = await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[id]);
+      return { customerId:id,orders:await withEcoCashManualStates(pool,await withAgentCheckoutSources(pool,rows.rows.map(row=>withPhones(row,version)))) };
     } catch(error) { return allowanceFailure(reply,error)??reply.code(503).send({error:'unavailable'}); }
   });
   for(const version of [1,2] as const) app.get<{Querystring:{limit:number;offset:number}}>(`/v${version}/access`, {
@@ -115,12 +116,13 @@ export function buildApp(demoStripeClient?: Stripe) {
   }, async (request, reply) => {
     if (!pool) return reply.code(503).send({ error:'unavailable' });
     try {
-      const id = await customer(request); if (!id) return reply.code(401).send({error:'not_authenticated'});
+      const who = await resolvedCustomer(request); if (!who) return reply.code(401).send({error:'not_authenticated'});
+      const id = who.customerId;
       await assertOwnedAllowanceContract(pool,id,version);
       const {limit,offset}=request.query;
       // Keep usable access visible even after a customer has more than a page
       // of old purchases. Active access precedes the FIFO queue; history follows.
-      const rows = await pool.query(`SELECT id,bundle_id,allowance_type,byte_limit::text,consumed_bytes::text,validity_seconds,purchased_at,start_by,activated_at,revoked_at
+      const rows = await pool.query(`SELECT id,bundle_id,allowance_type,byte_limit::text,consumed_bytes::text,validity_seconds,purchased_at,start_by,activated_at,revoked_at,phones
         FROM purchase_entitlements WHERE customer_id=$1
         ORDER BY CASE
           WHEN revoked_at IS NULL AND (allowance_type='time_only' OR consumed_bytes<byte_limit) AND activated_at IS NOT NULL
@@ -129,7 +131,8 @@ export function buildApp(demoStripeClient?: Stripe) {
           ELSE 2 END, purchased_at,id
         LIMIT $2 OFFSET $3`,[id,limit+1,offset]);
       const hasMore=rows.rows.length>limit;
-      return { customerId:id,entitlements:rows.rows.slice(0,limit).map(row=>allowanceRow(row,version)),hasMore,nextOffset:hasMore?offset+limit:null };
+      const codes=await visibleCodes(pool,id,who.guest===true);
+      return { customerId:id,entitlements:rows.rows.slice(0,limit).map(row=>({...withPhones(row,version),...(codes.has(row.id)?{voucher_code:codes.get(row.id)}:{})})),hasMore,nextOffset:hasMore?offset+limit:null };
     } catch(error) { return allowanceFailure(reply,error)??reply.code(503).send({error:'unavailable'}); }
   });
   for(const version of [1,2] as const) app.post<{Body:{bundleId:string;mode?:'demo'|'checkout';invoiceDelivery?:unknown;agentCheckout?:unknown}}>(`/v${version}/orders`, {
@@ -152,13 +155,13 @@ export function buildApp(demoStripeClient?: Stripe) {
       try {
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['order:'+id+':'+key]);
-        const existing=await client.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 AND idempotency_key=$2',[id,key]);
+        const existing=await client.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode FROM purchase_orders WHERE customer_id=$1 AND idempotency_key=$2',[id,key]);
         if(existing.rowCount){
           assertAllowanceContract(existing.rows[0],version);
           if(existing.rows[0].bundle_id!==request.body.bundleId||existing.rows[0].purchase_mode!==(request.body.mode??'demo'))throw new InvoiceError('idempotency_conflict');
           await assertAgentOrderReplay(client,existing.rows[0].id,source);
           await assertOrderInvoiceIntent(client,existing.rows[0].id,invoiceDelivery);
-          const orders=await withAgentCheckoutSources(client,existing.rows.map(row=>allowanceRow(row,version)));
+          const orders=await withAgentCheckoutSources(client,existing.rows.map(row=>withPhones(row,version)));
           await client.query('COMMIT');return {order:orders[0]};
         }
         // A committed customer request remains recoverable after new checkout
@@ -169,12 +172,12 @@ export function buildApp(demoStripeClient?: Stripe) {
         assertAllowanceSale(selected,version);
         const agent=source?await prepareAgentOrder(client,source,request.body.bundleId,agentCheckoutConfiguration(demo,checkout.enabled),request,demo,version):null;
         const created=agent
-          ?await client.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,allowance_type,status,quote_expires_at,purchase_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_payment',now()+interval '15 minutes','checkout') RETURNING id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode",[randomUUID(),id,key,agent.bundle_id,agent.price_minor,agent.currency,agent.byte_limit,agent.validity_seconds,allowanceType(agent)])
-          :await client.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,allowance_type,status,quote_expires_at,purchase_mode) SELECT $1,$2,$3,id,price_minor,currency,byte_limit,validity_seconds,allowance_type,'awaiting_payment',now()+interval '15 minutes',$5 FROM bundle_versions WHERE id=$4 AND published=true RETURNING id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode",[randomUUID(),id,key,request.body.bundleId,request.body.mode??'demo']);
+          ?await client.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,allowance_type,phones,status,quote_expires_at,purchase_mode) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_payment',now()+interval '15 minutes','checkout') RETURNING id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode",[randomUUID(),id,key,agent.bundle_id,agent.price_minor,agent.currency,agent.byte_limit,agent.validity_seconds,allowanceType(agent),agent.phones])
+          :await client.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,allowance_type,status,quote_expires_at,purchase_mode) SELECT $1,$2,$3,id,price_minor,currency,byte_limit,validity_seconds,allowance_type,'awaiting_payment',now()+interval '15 minutes',$5 FROM bundle_versions WHERE id=$4 AND published=true RETURNING id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode",[randomUUID(),id,key,request.body.bundleId,request.body.mode??'demo']);
         if(!created.rowCount){await client.query('ROLLBACK');return reply.code(404).send({error:'bundle_unavailable'});}
         if(agent)await claimAgentOrder(client,agent.id,created.rows[0].id);
         await saveOrderInvoiceIntent(client,created.rows[0].id,invoiceDelivery);
-        const orders=await withAgentCheckoutSources(client,created.rows.map(row=>allowanceRow(row,version)));
+        const orders=await withAgentCheckoutSources(client,created.rows.map(row=>withPhones(row,version)));
         await client.query('COMMIT');return reply.code(201).send({order:orders[0]});
       }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
     }catch(error){

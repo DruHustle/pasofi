@@ -6,6 +6,7 @@ import {jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
+import {phonesOn} from './fixtures/phones.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173',secret='test_identity_secret_at_least_32_bytes';
 const hour=3600,day=24*hour,alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const cookieOf=value=>`pamofi_demo_session=${value}`;
@@ -235,7 +236,10 @@ test('a code never opens more than codes paid for',{skip:!url},async()=>{
   // A bought bundle that is used up, a card payment that failed and another voucher do not stand in the way.
   const {guest,before,voucher}=await f.lost({started:hour});
   await f.cardBundle(guest,{ended:true});await f.cardPayment(guest,'failed');assert.equal((await f.redeem(before,(await f.voucher()).code,{})).statusCode,200);
-  assert.equal((await f.redeem(f.window(),voucher.code)).statusCode,200);
+  const older=await f.redeem(f.window(),voucher.code);
+  // Where several phones may share a bundle, the older code no longer opens the newer one.
+  if(phonesOn){assert.equal(older.statusCode,409);assert.deepEqual(older.json(),{error:'voucher_needs_help',newerCode:true});}
+  else assert.equal(older.statusCode,200);
  }finally{await f.cleanup();}
 });
 
@@ -351,13 +355,14 @@ test('a new voucher keeps its worth when the other windows could not be ended, o
  const f=await setup();
  try{
   const state=async voucher=>(await f.pool.query('SELECT state FROM issued_vouchers WHERE id=$1',[voucher.id])).rows[0].state;
-  const {guest,voucher}=await f.lost({started:hour});
+  // The newest code opens the guest with every setting of the switch for several phones.
+  const first=await f.lost({started:hour}),{guest}=first;let {voucher}=first;
   for(const [way,extra] of [['own',{reopen:true}],['own',{}],['paired',{reopen:true}]]){
    const window=way==='own'?await f.opened(voucher):f.window(),fresh=await f.voucher(way==='paired'?{paired:guest}:{});
    f.state.ending=async()=>false;refused(await f.redeem(window,fresh.code,extra),'identity_unavailable',503);f.state.ending=null;
    assert.deepEqual([await state(fresh),await f.owner(fresh)],['valid',[]],way);
    // The same request works as soon as identity answers, also when the empty window has become the guest's by then.
-   const answer=await f.redeem(window,fresh.code,extra);assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(await f.owner(fresh),[guest]);
+   const answer=await f.redeem(window,fresh.code,extra);assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(await f.owner(fresh),[guest]);voucher=fresh;
   }
   // Of two windows that redeem at once one ends the other, whose code stays good.
   const windows=[await f.opened(voucher),await f.opened(voucher)],codes=[await f.voucher(),await f.voucher()];

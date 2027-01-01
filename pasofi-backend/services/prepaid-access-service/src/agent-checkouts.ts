@@ -6,6 +6,7 @@ import {loadDeliveryKeys,seal,unseal,type DeliveryKeys} from './delivery-crypto.
 import {eligibleMethod} from './payment-provider.js';
 import {stripeMethod,stripeConfiguration,type StripeConfiguration} from './stripe.js';
 import {identityStaff} from './staff-identity.js';
+import {phonesField} from './own-phone.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const tokenPattern=/^[A-Za-z0-9_-]{43}$/;
@@ -42,7 +43,7 @@ function validCode(row:AgentCheckoutRow|undefined,source:AgentCheckoutSource){
 }
 
 export function agentCheckoutQuote(row:AgentCheckoutRow,version:AllowanceContractVersion=1){
- return {bundleId:row.bundle_id,siteId:row.site_id,siteName:row.site_name,priceMinor:row.price_minor,currency:row.currency,...quoteAllowance(row,version),validitySeconds:row.validity_seconds};
+ return {bundleId:row.bundle_id,siteId:row.site_id,siteName:row.site_name,priceMinor:row.price_minor,currency:row.currency,...quoteAllowance(row,version),validitySeconds:row.validity_seconds,...phonesField(row)};
 }
 
 export function agentCheckoutOrderSource(row:AgentCheckoutRow){

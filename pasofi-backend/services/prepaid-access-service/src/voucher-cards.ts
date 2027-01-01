@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {Pool,PoolClient} from 'pg';
 import {assertAllowanceContract,assertAllowanceSale,quoteAllowance,type AllowanceContractVersion} from './allowances.js';
 import {seal,unseal,type DeliveryKeys} from './delivery-crypto.js';
+import {phonesField} from './own-phone.js';
 import {VoucherError,digest,format,newCode,normalized,voucherCodePattern} from './vouchers.js';
 
 // Pre-printed voucher cards. A printed card is a bearer code with no value:
@@ -21,12 +22,14 @@ async function tx<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{
  catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
 
+// Administrators see the number of phones with every setting of the switch, to check it beforehand.
 function batchDto(row:Record<string,any>,version:AllowanceContractVersion){
  return {id:row.id,label:row.label,bundleId:row.bundle_id,agentId:row.agent_id,quantity:row.quantity,reason:row.reason,createdAt:row.created_at,
   createdBy:row.actor_id,priceMinor:row.price_minor,currency:row.currency,validitySeconds:row.validity_seconds,...quoteAllowance(row,version),
-  published:row.published,counts:{printed:Number(row.printed),sold:Number(row.sold),void:Number(row.voided)}};
+  phones:row.sold_with,published:row.published,counts:{printed:Number(row.printed),sold:Number(row.sold),void:Number(row.voided)}};
 }
-const batchColumns=`b.*,v.price_minor,v.currency,v.byte_limit::text,v.validity_seconds,v.allowance_type,v.published,
+// A card that is sold gets the better of the number it was printed with and today's.
+const batchColumns=`b.*,GREATEST(b.phones,v.phones) AS sold_with,v.price_minor,v.currency,v.byte_limit::text,v.validity_seconds,v.allowance_type,v.published,
  count(c.id) FILTER (WHERE c.state='printed') AS printed,count(c.id) FILTER (WHERE c.state='sold') AS sold,
  count(c.id) FILTER (WHERE c.state='void') AS voided`;
 async function readBatch(db:Db,id:string,version:AllowanceContractVersion){
@@ -113,12 +116,12 @@ export async function lookupCard(pool:Pool,raw:string,agentId:string|null,versio
  const code=normalized(raw);
  if(!voucherCodePattern.test(code))return null;
  const row=(await pool.query(`SELECT c.number,c.state,b.label,b.agent_id,b.bundle_id,v.price_minor,v.currency,v.byte_limit::text,v.validity_seconds,v.allowance_type,v.published,
-   s.id AS sale_id,s.agent_id AS seller_id,s.site_id,s.site_name,s.sold_at
+   COALESCE(s.phones,GREATEST(b.phones,v.phones)) AS phones,s.id AS sale_id,s.agent_id AS seller_id,s.site_id,s.site_name,s.sold_at
    FROM voucher_cards c JOIN voucher_card_batches b ON b.id=c.batch_id JOIN bundle_versions v ON v.id=b.bundle_id
    LEFT JOIN agent_sales s ON s.id=c.sale_id WHERE c.code_hash=$1`,[digest(code)])).rows[0];
  if(!row)return null;
  if(agentId&&row.agent_id&&row.agent_id!==agentId)throw new VoucherError('card_other_agent');
  return {serial:cardSerial(row.label,row.number),state:row.state as 'printed'|'sold'|'void',bundleId:row.bundle_id,priceMinor:row.price_minor,
-  currency:row.currency,validitySeconds:row.validity_seconds,...quoteAllowance(row,version),published:row.published,assignedAgentId:row.agent_id,
+  currency:row.currency,validitySeconds:row.validity_seconds,...quoteAllowance(row,version),...phonesField(row),published:row.published,assignedAgentId:row.agent_id,
   ...(row.sale_id&&(agentId===null||row.seller_id===agentId)?{sale:{id:row.sale_id,agentId:row.seller_id,siteId:row.site_id,siteName:row.site_name,soldAt:row.sold_at}}:{})};
 }
