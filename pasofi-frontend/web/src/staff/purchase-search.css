@@ -13,6 +13,9 @@
 .sale-list small { overflow-wrap: anywhere; }
 /* A thumb needs the same room on an invoice as on every other button of a sale. */
 .sale-list .invoice-action button, .sale-detail .invoice-action button, .sale-opened .invoice-action button, .agent-workspace .invoice-action button { min-height: 44px; }
+/* A used code is only read out to the person who bought it. */
+.workspace .private-receipt .used-code-button { display: block; margin: 0 0 16px; }
+.workspace .used-code-note { margin: 8px 0 14px; }
 /* All sixteen characters of a voucher code stay readable on a small phone. */
 @media (max-width: 380px) {
   .sale-detail > td { padding-inline: 2px; }

@@ -4,7 +4,6 @@ import CashRefunds, { type RefundSale } from './CashRefunds';
 import CashShifts, { type Shift } from './CashShifts';
 import AgentDigitalSales from './AgentDigitalSales';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError, readPatiently, unanswered } from '../api';
 import { allowanceContractVersion } from '../allowance-contract';
 import { useKeepAsking } from '../keep-asking';
@@ -13,17 +12,18 @@ import DeliveryStatus from './DeliveryStatus';
 import { InvoiceDeliveryFields, InvoiceDownload } from '../InvoiceActions';
 import { type InvoiceDelivery, invoiceDeliveryError, invoiceDeliveryPayload } from '../invoice-delivery';
 import { type Capabilities, type Product, type Site, type Staff, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, keepMutation, messageFor, money, mutationIntent, refused, staffDate } from '../business';
-import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherState } from './labels';
+import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherAdvice } from './labels';
 import { lastSellingSite, rememberSellingSite, sellingSiteId } from './selling-site';
 import { isFirstTry, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import PrinterCenter from './PrinterCenter';
+import ReceiptCode, { codeReadable } from './ReceiptCode';
 import ReceiptPrintControls from './ReceiptPrintControls';
 import VoucherShare from './VoucherShare';
 import CardScanner, { type ScannedKind } from './CardScanner';
 import SuccessMark, { FailureMark } from '../SuccessMark';
 import CodeEntry, { type VoucherCard, lookUpCard } from './CodeEntry';
 import PurchaseField, { checkNumber, searchSales } from './PurchaseField';
-import { formatVoucherCode, normalizePrintedVoucher, printedVoucherUrl, voucherCharacters } from '../printed-voucher';
+import { formatVoucherCode, normalizePrintedVoucher, voucherCharacters } from '../printed-voucher';
 import { clearThermalReceipt, printThermalReceipt } from './ThermalReceipt';
 import { cashReceiptPaid, listPrinters, nativeReceiptRoute, printEligible, printJobFeedback, printMessage, queuePrint } from './receipt-printing';
 
@@ -91,7 +91,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   // This card or code certainly cannot be sold. Counted, so that the same answer to a second try is shown again.
   const failures = useRef(0);
   const refuseCode = (text: string, saleId?: string) => setCodeAnswer({ text, saleId, failed: ++failures.current });
-  const [receipt, setReceipt] = useState<Receipt | null>(null), [pending, setPending] = useState(() => savedRequest(staff.staffId, 'sale') !== null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null), [codeAsked, setCodeAsked] = useState(false), [pending, setPending] = useState(() => savedRequest(staff.staffId, 'sale') !== null);
   // Pending covers both: a sale being sent for the first time, and one without an answer that must be checked.
   const [firstTry, setFirstTry] = useState(false), recovering = pending && !firstTry;
   const [cashReference, setCashReference] = useState<CashReference | null>(null);
@@ -418,7 +418,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     finally { if (live.current) { setBusy(false); setLoading(false); } }
   }
   function notRecorded(text: string) { setMessage(text); setSaleFailed(text); sold.current = true; }
-  function hideReceipt() { ++receiptRequest.current; setReceipt(null); setDeliverySale(null); setSaleProblem(null); }
+  function hideReceipt() { ++receiptRequest.current; setReceipt(null); setCodeAsked(false); setDeliverySale(null); setSaleProblem(null); }
   function closeSale() { hideReceipt(); setPrintNotice(''); if (saleOpener.current?.isConnected) saleOpener.current.focus(); }
   function openTab(value: AgentTab) { if (value === tab) setMenuOpen(false); else showTab(value); }
   function openShift() { setShiftRequest(value => value + 1); if (siteId) setSiteId(siteId); openTab('shifts'); shiftForSale.current = true; }
@@ -560,12 +560,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const shownReceipt = <>{printNotice && <p className="feedback" role="status">{printNotice}</p>}
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Customer’s receipt</h3><button className="secondary" onClick={closeSale}>Hide receipt</button></div>
-      {receipt.voucher.state === 'valid' && voucherCharacters.test(normalizePrintedVoucher(receipt.voucher.code)) && <div className="receipt-qr"><QRCodeSVG value={printedVoucherUrl(receipt.voucher.code)} size={176} marginSize={3} role="img" title="Voucher QR code" /><p>Let the customer scan this, or type the code below under Redeem voucher.</p></div>}
-      {receipt.voucher.code && <label>Voucher code<input readOnly value={receipt.voucher.code} autoComplete="off" onFocus={event => event.target.select()} /></label>}
+      <ReceiptCode voucher={receipt.voucher} qr asked={codeAsked} onAsk={() => setCodeAsked(true)} />
       <strong>{bundleTerms(receipt.sale, receipt.sale.validitySeconds)} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</strong>
-      <p>{voucherState(receipt.voucher)}</p>
+      {voucherAdvice(receipt).map(text => <p key={text}>{text}</p>)}
       <div className="purchase-actions">
-        {receipt.voucher.code && <button className="secondary" onClick={copyVoucher}>Copy voucher</button>}
+        {codeReadable(receipt.voucher, codeAsked) && <button className="secondary" onClick={copyVoucher}>Copy voucher</button>}
         {receipt.voucher.code && cashReceiptPaid(receipt.sale) && (!capabilities?.receiptPrinting || receipt.sale.delivery !== 'paper')
           && <button className="secondary" disabled={busy} onClick={printReceipt}>Print receipt</button>}
         {capabilities?.invoices && <InvoiceDownload scope="staff" ownerKey={`${owner}:${staff.version}`} verify={verify} saleId={receipt.sale.id} disabled={busy} />}

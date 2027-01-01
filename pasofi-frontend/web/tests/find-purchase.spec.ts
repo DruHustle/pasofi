@@ -300,7 +300,7 @@ test('an agent opens the sale of a card they already sold', async ({ page }) => 
   await expect(page.locator('.card-scan-actions .feedback')).toHaveCount(2); await openSale.click();
   await expect(page.locator('.private-receipt')).toContainText(`Card ${serial}`);
   // Only here is it known that the card was used, so only here the way back is named.
-  await expect(page.locator('.private-receipt')).toContainText('Used: the customer has added it to their phone or account. Bundle lost but not used up? The customer can enter the same code again on the PasoFi website, or sign in if they have an account.');
+  await expect(page.locator('.private-receipt')).toContainText('Used: the customer has added it to their phone or account.'); await expect(page.locator('.private-receipt')).toContainText('The customer can enter the same code again on the PasoFi website, or sign in if they have an account.');
   // A new code starts afresh.
   await codeEntry(page).fill('ABCD'); await expect(openSale).toHaveCount(0);
 });
