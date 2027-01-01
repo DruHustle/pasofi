@@ -12,20 +12,21 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
  try {
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'key'),'-out',join(dir,'cert'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:router.invalid,IP:127.0.0.1'],{stdio:'ignore'});
   chmodSync(join(dir,'cert'),0o444);
-  let mode='valid',active=true,deletes=0,requests=0,trickled=false;const username='customer_'+ 'a'.repeat(24);
+  let mode='valid',active=true,deletes=0,requests=0,trickled=false;const username='customer_'+ 'a'.repeat(24),session={id:'*A',user:username,address:null};
   server=https.createServer({key:readFileSync(join(dir,'key')),cert:readFileSync(join(dir,'cert'))},(request,response)=>{
    requests++;assert.equal(request.headers.authorization,'Basic '+Buffer.from('operator:test-only-secret').toString('base64'));
    response.setHeader('content-type','application/json');
    if(mode==='redirect'){response.writeHead(302,{location:'https://example.invalid/'});response.end();return;}
    const url=new URL(request.url,'https://router.invalid');
-   if(request.method==='DELETE') {deletes++;assert.equal(decodeURIComponent(url.pathname),'/rest/ip/hotspot/active/*A');if(mode==='valid')active=false;response.end();return;}
-   assert.equal(url.searchParams.get('user'),username);
+   if(request.method==='DELETE') {deletes++;assert.equal(decodeURIComponent(url.pathname),'/rest/ip/hotspot/active/*A');if(mode==='gone'||mode==='error'){response.writeHead(mode==='gone'?404:500);response.end(JSON.stringify({error:mode==='gone'?404:500,message:'Not Found'}));return;}if(mode==='valid')active=false;response.end();return;}
+   assert.equal(request.url,'/rest/ip/hotspot/active?.proplist=.id,user,mac-address');
+   if(mode==='missing'){response.writeHead(404);response.end('{}');return;}
    if(mode==='trickle'){
     trickled=true;response.write('[');
     const interval=setInterval(()=>response.write(' '),100),end=setTimeout(()=>response.end(']'),7000);
     response.on('close',()=>{clearInterval(interval);clearTimeout(end);});return;
    }
-   response.end(JSON.stringify(active?[{'.id':'*A',user:mode==='foreign'?'another-customer':username}]:[]));
+   response.end(JSON.stringify(active?[{'.id':mode==='foreign'?'A':'*A',user:username}]:[]));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const config={nasId:'test',url:`https://router.invalid:${server.address().port}/rest/`,username:'operator',password:'test-only-secret',caFile:join(dir,'cert')};
@@ -33,10 +34,10 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
   const router=new RouterOS(config,testResolution);
   const publicRouter=new RouterOS(config,{resolveHost:async()=>[{address:'8.8.8.8',family:4}],allowNonstandardPort:true});
   const requestsBeforePublic=requests;
-  await assert.rejects(publicRouter.active(username),{message:'router_unavailable'});
+  await assert.rejects(publicRouter.active(),{message:'router_unavailable'});
   assert.equal(requests,requestsBeforePublic,'public DNS answers must be rejected before credentials are sent');
   const mixedRouter=new RouterOS(config,{resolveHost:async()=>[{address:'127.0.0.1',family:4},{address:'8.8.8.8',family:4}],isPrivateAddress:address=>address==='127.0.0.1',allowNonstandardPort:true});
-  await assert.rejects(mixedRouter.active(username),{message:'router_unavailable'});
+  await assert.rejects(mixedRouter.active(),{message:'router_unavailable'});
   assert.equal(requests,requestsBeforePublic,'ambiguous DNS answers must be rejected before credentials are sent');
   assert.throws(()=>new RouterOS({...config,url:'https://8.8.8.8/rest/'}),{message:'router_unavailable'});
   const caLink=join(dir,'ca-link');symlinkSync(join(dir,'cert'),caLink);
@@ -49,50 +50,40 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
   const privateCA=join(dir,'private-ca');writeFileSync(privateCA,'-----BEGIN CERTIFICATE-----\\n-----BEGIN PRIVATE KEY-----',{mode:0o444});
   assert.throws(()=>new RouterOS({...config,caFile:privateCA},testResolution),{message:'router_unavailable'});
   t.mock.method(https.globalAgent,'addRequest',()=>assert.fail('Private RouterOS traffic must bypass the shared HTTPS agent'));
-  assert.equal((await router.disconnect(username)).absent,true);assert.equal(deletes,1);assert.equal(requests,3);
-  assert.equal((await router.disconnect(username)).absent,true);assert.equal(deletes,1);assert.equal(requests,4,'a session that is already gone is confirmed by one read');
-  active=true;mode='retained';assert.equal((await router.disconnect(username)).absent,false);
-  mode='foreign';const before=deletes;await assert.rejects(router.disconnect(username),{message:'router_unavailable'});assert.equal(deletes,before);
-  mode='redirect';await assert.rejects(router.disconnect(username),{message:'router_unavailable'});
+  assert.deepEqual(await router.active(),[session]);await router.end(session);assert.equal(deletes,1);assert.deepEqual(await router.active(),[]);assert.equal(requests,3);
+  // Somebody who has left by himself since is no failure, any other refusal is one.
+  mode='gone';await router.end(session);assert.equal(deletes,2);
+  mode='error';await assert.rejects(router.end(session),{message:'router_unavailable'});assert.equal(deletes,3);
+  mode='missing';await assert.rejects(router.active(),{message:'router_unavailable'},'a list that is not there is no empty list');
+  active=true;mode='foreign';await assert.rejects(router.active(),{message:'router_unavailable'});
+  for(const id of ['A','*A/../..','*',''])await assert.rejects(router.end({id}),{message:'router_unavailable'});assert.equal(deletes,3);
+  mode='redirect';await assert.rejects(router.active(),{message:'router_unavailable'});await assert.rejects(router.end(session),{message:'router_unavailable'});
   assert.throws(()=>new RouterOS({...config,caFile:undefined},testResolution),{message:'router_unavailable'});
   assert.throws(()=>new RouterOS({...config,url:'http://127.0.0.1/rest/'}),{message:'router_unavailable'});
   assert.throws(()=>new RouterOS({...config,url:'https://user:password@router.example/rest/'}),{message:'router_unavailable'});
-  mode='trickle';await assert.rejects(router.active(username),{message:'router_unavailable'});assert.equal(trickled,true);
+  mode='trickle';await assert.rejects(router.active(),{message:'router_unavailable'});assert.equal(trickled,true);
  } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
-test('the sessions of one phone are found in the whole list by its address, and only those by address',{timeout:30000},async()=>{
+test('the whole list is read in one request, with every name and address as the router gives it',{timeout:30000},async()=>{
  const dir=mkdtempSync(join(tmpdir(),'pasofi-router-phones-'));let server;
  try {
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'key'),'-out',join(dir,'cert'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:router.invalid,IP:127.0.0.1'],{stdio:'ignore'});
   chmodSync(join(dir,'cert'),0o444);
-  let rows=[];const requests=[],phone='02:00:00:00:01:B5',other=i=>`02:00:00:01:00:${i.toString(16).padStart(2,'0').toUpperCase()}`;
+  let rows=[];const requests=[],phone='02:00:00:00:01:B5',other=i=>`02:00:00:01:${(i>>8).toString(16).padStart(2,'0')}:${(i&255).toString(16).padStart(2,'0')}`.toUpperCase();
   server=https.createServer({key:readFileSync(join(dir,'key')),cert:readFileSync(join(dir,'cert'))},(request,response)=>{
-   requests.push(`${request.method} ${request.url}`);response.setHeader('content-type','application/json');
-   if(request.method==='DELETE'){const id=decodeURIComponent(request.url.split('/').pop());if(!kept)rows=rows.filter(row=>row['.id']!==id);response.end();return;}
-   response.end(JSON.stringify(rows));
+   requests.push(`${request.method} ${request.url}`);response.setHeader('content-type','application/json');response.end(JSON.stringify(rows));
   });
-  let kept=false;
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const router=new RouterOS({nasId:'test',url:`https://router.invalid:${server.address().port}/rest/`,username:'operator',password:'test-only-secret',caFile:join(dir,'cert')},
    {resolveHost:async()=>[{address:'127.0.0.1',family:4}],isPrivateAddress:address=>address==='127.0.0.1',allowNonstandardPort:true,timeoutMs:5000});
-  const mine=address=>address===phone;
-  assert.deepEqual(await router.activeByPhone(mine),[]);
+  assert.deepEqual(await router.active(),[]);
   assert.deepEqual(requests,['GET /rest/ip/hotspot/active?.proplist=.id,user,mac-address']);
-  rows=Array.from({length:60},(_,i)=>({'.id':`*A${i}`,user:i%3?other(i):`T-${other(i)}`,'mac-address':other(i)}));
-  assert.deepEqual(await router.activeByPhone(mine),[]);
-  const ours=[{'.id':'*1',user:phone,'mac-address':phone},{'.id':'*2',user:`start-${phone}`,'mac-address':phone},{'.id':'*3',user:`again-${phone.toLowerCase()}`,'mac-address':phone.toLowerCase()}];
-  const foreign=[{'.id':'*4',user:'x'.repeat(32),'mac-address':phone},{'.id':'*5',user:`T-${phone}`,'mac-address':phone},{'.id':'*6',user:phone,'mac-address':other(1)},{'.id':'*7',user:phone}];
-  rows.push(...ours,...foreign);
-  assert.deepEqual(await router.activeByPhone(mine),[{id:'*1'},{id:'*2'},{id:'*3'}]);
-  // A newer sign-in of the same phone: nothing is removed and nothing is claimed.
-  assert.equal(await router.disconnect(mine,undefined,async()=>true),null);assert.equal(rows.length,67);
-  assert.equal((await router.disconnect(mine,undefined,async()=>false)).absent,true);
-  assert.equal(rows.length,64);assert.ok(foreign.every(row=>rows.includes(row)));
-  rows=[ours[0]];kept=true;const from=Date.now();
-  const left=await router.disconnect(mine);assert.equal(left.absent,false);assert.ok(Date.parse(left.observedAt)>=from);
-  let asked=0;assert.equal(await router.disconnect(mine,undefined,async()=>++asked===2),null,'the newer sign-in came during the removal');
-  rows=Array.from({length:501},(_,i)=>({'.id':`*A${i}`,user:'x','mac-address':phone}));await assert.rejects(router.activeByPhone(mine),{message:'router_unavailable'});
-  rows=[{user:phone,'mac-address':phone}];await assert.rejects(router.activeByPhone(mine),{message:'router_unavailable'});
+  rows=[{'.id':'*1',user:phone,'mac-address':phone},{'.id':'*2',user:`again-${phone.toLowerCase()}`,'mac-address':phone.toLowerCase()},{'.id':'*3',user:`T-${phone}`,'mac-address':phone},{'.id':'*4',user:'x'.repeat(32)},{'.id':'*5','mac-address':'none'}];
+  assert.deepEqual(await router.active(),[{id:'*1',user:phone,address:phone},{id:'*2',user:`again-${phone.toLowerCase()}`,address:phone},{id:'*3',user:`T-${phone}`,address:phone},{id:'*4',user:'x'.repeat(32),address:null},{id:'*5',user:'',address:null}]);
+  // A full site. Free sessions are in the list too.
+  rows=Array.from({length:5000},(_,i)=>({'.id':`*${i.toString(16)}`,user:`start-${other(i)}`,'mac-address':other(i)}));assert.equal((await router.active()).length,5000);
+  rows.push({...rows[0]});await assert.rejects(router.active(),{message:'router_unavailable'});
+  for(rows of [[{user:phone,'mac-address':phone}],[null],{}])await assert.rejects(router.active(),{message:'router_unavailable'});
  } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
 test('router registry requires an absolute read-only file and validates entries',()=>{

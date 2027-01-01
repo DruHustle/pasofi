@@ -3,7 +3,7 @@ import {lookup as dnsLookup} from 'node:dns/promises';
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {isIP,type LookupFunction} from 'node:net';
 import {isAbsolute,join} from 'node:path';
-import {addressQuestion,wifiAddress} from './known-phones.js';
+import {wifiAddress} from './known-phones.js';
 
 type ResolvedAddress={address:string;family:number};
 type RouterResolution={resolveHost?:(hostname:string)=>Promise<ResolvedAddress[]>;isPrivateAddress?:(address:string)=>boolean;allowNonstandardPort?:boolean;timeoutMs?:number};
@@ -42,8 +42,8 @@ function readProtectedFile(path:string,maxBytes:number,forbiddenModeBits:number,
 }
 
 export type RouterConfig={nasId:string;url:string;username:string;password:string;caFile:string};
-/** A session by its exact generated user name, or every session by address of one phone. */
-export type SessionOwner=string|((address:string)=>boolean);
+/** One line of the router's list of people who are online. */
+export type ActiveSession={id:string;user:string;address:string|null};
 export class RouterUnavailable extends Error {constructor(){super('router_unavailable');}}
 export class RouterOS {
  private base:URL;
@@ -88,6 +88,8 @@ export class RouterOS {
     auth:`${this.config.username}:${this.config.password}`,headers:{accept:'application/json'},
     lookup:pinnedLookup,timeout:this.timeoutMs,signal:signal?AbortSignal.any([signal,deadline]):deadline,
    },response=>{
+    // Somebody who left by himself since the list was read.
+    if(method==='DELETE'&&response.statusCode===404){response.resume();resolve(null);return;}
     if(!response.statusCode||response.statusCode<200||response.statusCode>=300){response.resume();reject(new RouterUnavailable());return;}
     let length=0;const chunks:Buffer[]=[];
     response.on('data',(chunk:Buffer)=>{length+=chunk.length;if(length>1024*1024){response.destroy();reject(new RouterUnavailable());}else chunks.push(chunk);});
@@ -97,47 +99,19 @@ export class RouterOS {
    req.on('timeout',()=>req.destroy(new RouterUnavailable()));req.on('error',()=>reject(new RouterUnavailable()));req.end();
   });
  }
- async active(username:string,signal?:AbortSignal):Promise<Array<{id:string}>> {
-  if(!/^[A-Za-z0-9_-]{16,128}$/.test(username))throw new RouterUnavailable();
-  const response=await this.call(`ip/hotspot/active?user=${encodeURIComponent(username)}&.proplist=.id,user`,'GET',signal);
-  if(!Array.isArray(response)||response.length>10)throw new RouterUnavailable();
+ /** Everybody who is online, in one request: a slow router takes half a minute for each. */
+ async active(signal?:AbortSignal):Promise<ActiveSession[]> {
+  const response=await this.call('ip/hotspot/active?.proplist=.id,user,mac-address','GET',signal);
+  if(!Array.isArray(response)||response.length>5000)throw new RouterUnavailable();
   return response.map(row=>{
-   if(!row||typeof row!=='object'||row.user!==username||typeof row['.id']!=='string'||!/^\*[0-9A-Fa-f]{1,16}$/.test(row['.id']))throw new RouterUnavailable();
-   return {id:row['.id']};
+   if(!row||typeof row!=='object'||typeof row['.id']!=='string'||!/^\*[0-9A-Fa-f]{1,16}$/.test(row['.id']))throw new RouterUnavailable();
+   return {id:row['.id'],user:typeof row.user==='string'?row.user:'',address:wifiAddress(row['mac-address'])};
   });
  }
- // The router cannot be asked for a hash, so this reads its whole list, in one
- // request. Sessions of the same phone under any other user name are not ours.
- async activeByPhone(matches:(address:string)=>boolean,signal?:AbortSignal):Promise<Array<{id:string}>> {
-  const response=await this.call('ip/hotspot/active?.proplist=.id,user,mac-address','GET',signal);
-  if(!Array.isArray(response)||response.length>500)throw new RouterUnavailable();
-  return response.filter(row=>{
-   if(!row||typeof row!=='object'||typeof row['.id']!=='string'||!/^\*[0-9A-Fa-f]{1,16}$/.test(row['.id']))throw new RouterUnavailable();
-   const address=wifiAddress(row['mac-address']);
-   return address!==null&&addressQuestion(String(row.user))?.address===address&&matches(address);
-  }).map(row=>({id:row['.id']}));
- }
- sessions(owner:SessionOwner,signal?:AbortSignal) {
-  return typeof owner==='string'?this.active(owner,signal):this.activeByPhone(owner,signal);
- }
- /**
-  * Null when `superseded` says that the sessions found belong to a newer sign-in
-  * of the same phone: then they are no evidence about this one, and stay.
-  */
- async disconnect(owner:SessionOwner,signal?:AbortSignal,superseded:()=>Promise<boolean>=async()=>false):Promise<{absent:boolean;observedAt:string}|null> {
-  const sessions=await this.sessions(owner,signal);
-  // The caller has already revoked the credential, so a router that reports no
-  // session has answered the question. Asking again only costs a slow router
-  // another TLS handshake.
-  if(!sessions.length)return {absent:true,observedAt:new Date().toISOString()};
-  if(await superseded())return null;
-  for(const session of sessions)await this.call(`ip/hotspot/active/${encodeURIComponent(session.id)}`,'DELETE',signal);
-  // A successful DELETE response alone does not prove termination. A sighting
-  // counts from the moment of the question: a slow router takes half a minute to
-  // answer, and the ledger may have closed the session properly since.
-  const asked=new Date().toISOString(),left=await this.sessions(owner,signal);
-  if(!left.length)return {absent:true,observedAt:new Date().toISOString()};
-  return await superseded()?null:{absent:false,observedAt:asked};
+ /** Asks for the end of one session. Only the next list proves that it has ended. */
+ async end(session:{id:string},signal?:AbortSignal):Promise<void> {
+  if(!/^\*[0-9A-Fa-f]{1,16}$/.test(session.id))throw new RouterUnavailable();
+  await this.call(`ip/hotspot/active/${encodeURIComponent(session.id)}`,'DELETE',signal);
  }
 }
 export function configuredRouters(options:{caDirectory?:string}={}):Map<string,RouterOS> {
