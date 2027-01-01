@@ -1,0 +1,59 @@
+[Unit]
+Description=PasoFi free time by line speed (answers the routers inside the site tunnels)
+Documentation=https://github.com/DruHustle/pasofi/blob/main/pasofi-backend/infra/free-time/README.md
+# It opens its addresses also while a tunnel is down, so it waits for nothing and never holds up
+# a tunnel. It starts again for ever. pasofi-site-health@free-time.service watches it and sends the
+# mail, so that one fault gives one mail: no OnFailure here.
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# site=address to listen on/the only address that may ask there. K0 is Kuwadzana, G0 is Goromonzi.
+ExecStart=/usr/bin/python3 -IB /usr/local/sbin/pasofi-free-time K0=10.77.254.1/10.77.254.2 G0=10.77.254.4/10.77.254.5
+# Only for changed numbers, for example RULES='{"mbit":1.5}'. Normally this file does not exist.
+EnvironmentFile=-/etc/pasofi/free-time.env
+SyslogIdentifier=pasofi-free-time
+Restart=always
+RestartSec=5
+TimeoutStartSec=30
+
+# No lasting user, no rights. It can write nowhere but in an empty /tmp of its own.
+DynamicUser=yes
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# AF_UNIX only tells systemd "ready". Everything outside the two tunnel pairs is dropped both ways.
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=10.77.254.1 10.77.254.2
+IPAddressAllow=10.77.254.4 10.77.254.5
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target

@@ -180,6 +180,8 @@ jobs:
           python3 -m unittest discover -s pasofi-backend/infra/onesa-sites-certificate -p 'test_*.py' -v
           for script in names.sh issue.sh check.sh install.sh; do bash -n "pasofi-backend/infra/onesa-sites-certificate/$script"; done
           sh -n pasofi-backend/infra/onesa-sites-certificate/dns-hook.sh
+          python3 -m unittest discover -s pasofi-backend/infra/free-time -p 'test_*.py' -v
+          bash -n pasofi-backend/infra/free-time/install.sh
           python3 -m unittest discover -s pasofi-backend/infra/operations -p 'test_health_alert_name.py' -v
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh'
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/service-health-check.sh'
@@ -207,7 +209,11 @@ jobs:
           fi
           sh pasofi-backend/infra/site-link/check-nft.sh
           sh pasofi-backend/infra/remote-access/network/check-nft.sh
-          sudo env "PATH=$PATH" bash pasofi-backend/infra/site-link/test-site01-firewall.sh
+          for test in test-site01-firewall.sh test-site02-firewall.sh test-site-guards-live.sh; do
+            sudo env "PATH=$PATH" bash "pasofi-backend/infra/site-link/$test"
+          done
+      - name: Run the free-time service under systemd with its real limits
+        run: PASOFI_DISPOSABLE_HOST=1 bash pasofi-backend/infra/free-time/test-service.sh
       - name: Verify production migration and runtime privilege separation
         run: |
           if ! command -v psql >/dev/null; then

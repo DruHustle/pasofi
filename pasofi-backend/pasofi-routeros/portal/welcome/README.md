@@ -238,7 +238,7 @@ window closes, reopen **Sign in to network** or open the site's local HTTPS
 
 The policy is 2 to 10 minutes per device every 24 hours, with 1 Mbps upload and 3 Mbps
 download. It starts at 10 minutes; the [free-time scripts](../free-time/README.md) can let it follow
-the line. Verify each K0/G0 profile uses `trial-uptime-limit=10m` (or `2m` while those scripts say so) and `trial-uptime-reset=1d`, and that its trial user profile has `session-timeout=10m`, before publishing this copy. A shorter session timeout ends the welcome early whatever the daily limit says. RouterOS trial eligibility is based on
+the line. Verify each K0/G0 profile uses `trial-uptime-limit=10m` (or a whole number of minutes from `2m` to `10m` while those scripts run) and `trial-uptime-reset=1d`, and that its trial user profile has `session-timeout=10m`, before publishing this copy. A shorter session timeout ends the welcome early whatever the daily limit says. RouterOS trial eligibility is based on
 MAC address, not a verified person; it is a small welcome allowance, not paid
 entitlement or a stable hardware identifier. The hotspot sees the address the device presents to the access point. iOS may rotate this address on an open network. Keep the welcome trial anonymous, use the presented address for the 24-hour cooldown, and retain the separate trial rate limit. It must not create a cash sale
 or paid ledger entry. Paid RADIUS accounting needs its own commissioning.

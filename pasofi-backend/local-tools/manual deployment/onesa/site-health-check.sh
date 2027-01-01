@@ -8,6 +8,9 @@
 #                     router whose site is online
 #   queues            infra/operations/check.mjs --queues (stuck grants, payment
 #                     reviews, NAS without router control, services, HTTPS)
+#   free-time         the server half of the free time by line speed, and a
+#                     measurement within 45 minutes for every site that is
+#                     online and whose router has ever asked it
 #   radius-certs      expiry of the transport certificates mounted into the
 #                     RADIUS containers
 # A site or queue failure alerts only after consecutive failed runs, so a
@@ -116,6 +119,43 @@ check_router_access() {
         ${PASOFI_SITE02_OWNER_PEERS:-10.78.254.2}
 }
 
+check_measurements() { # name site site-interface site-peer
+    local name=$1 site=$2 file="$state_dir/$mode.$2" now last='' site_age newest lines
+    if [[ " ${PASOFI_FREE_TIME_SITES-K0 G0} " != *" $site "* ]]; then
+        rm -f "$file"
+        return
+    fi
+    now=$(date +%s)
+    # The file holds the last moment when this site was known to be in order.
+    # Without it the router has never asked: nothing to watch yet.
+    if [[ -f "$file" ]]; then last=$(<"$file"); fi
+    [[ "$last" =~ ^[0-9]+$ ]] || last=''
+    if ! lines=$(journalctl --unit "$free_time_unit" --since "@$(( now - (measurement_minutes + 15) * 60 ))" --output short-unix --no-pager --quiet 2>/dev/null); then
+        fail "the journal of $free_time_unit is not readable"
+        return
+    fi
+    newest=$(printf '%s\n' "$lines" | awk -v site="\"site\": \"$site\"" 'index($0, site) && index($0, "\"counts\": true") {last=int($1)} END {if (last) print last}')
+    if [[ -n "$newest" && ( -z "$last" || "$newest" -gt "$last" ) ]]; then last=$newest; fi
+    [[ -n "$last" ]] || return 0
+    # An offline site already alerts on its own. When it is back, its router
+    # gets the full time again.
+    site_age=$(handshake_age "$3" "$4")
+    if [[ -z "$site_age" ]] || (( site_age > max_age )); then last=$now; fi
+    install -d -m 0700 "$state_dir"
+    printf '%s\n' "$last" >"$file"
+    (( now - last <= measurement_minutes * 60 )) ||
+        fail "$name is online but its line was last measured $(( (now - last) / 60 )) minutes ago (limit $measurement_minutes), so its free time keeps the last number"
+}
+
+check_free_time() {
+    if ! systemctl is-active --quiet "$free_time_unit"; then
+        fail "$free_time_unit is not active, so free time keeps its last number"
+        return
+    fi
+    check_measurements Kuwadzana K0 "${PASOFI_SITE01_INTERFACE:-pfi-site01}" "${PASOFI_SITE01_PEER:-10.77.254.2}"
+    check_measurements Goromonzi G0 "${PASOFI_SITE02_INTERFACE:-pfi-site02}" "${PASOFI_SITE02_PEER:-10.77.254.5}"
+}
+
 check_queues() {
     local node=${PASOFI_NODE:-node} output summary args errors
     args=(--queues "--uncertain-grant-minutes=$uncertain_minutes" "--stale-accounting-minutes=$accounting_minutes")
@@ -194,6 +234,8 @@ max_age=$(positive PASOFI_HANDSHAKE_MAX_AGE_SECONDS "${PASOFI_HANDSHAKE_MAX_AGE_
 uncertain_minutes=$(positive PASOFI_UNCERTAIN_GRANT_MINUTES "${PASOFI_UNCERTAIN_GRANT_MINUTES:-}" 15)
 accounting_minutes=$(positive PASOFI_STALE_ACCOUNTING_MINUTES "${PASOFI_STALE_ACCOUNTING_MINUTES:-}" 5)
 warn_days=$(positive PASOFI_RADIUS_CERT_WARN_DAYS "${PASOFI_RADIUS_CERT_WARN_DAYS:-}" 45)
+measurement_minutes=$(positive PASOFI_FREE_TIME_MAX_MINUTES "${PASOFI_FREE_TIME_MAX_MINUTES:-}" 45)
+free_time_unit=pasofi-free-time.service
 owner_interface=${PASOFI_OWNER_INTERFACE:-pfi-owner-hub}
 case "$mode" in
     site01)
@@ -207,6 +249,9 @@ case "$mode" in
     router-access)
         check_router_access
         finish "$site_failures" ;;
+    free-time)
+        check_free_time
+        finish "$site_failures" ;;
     queues)
         check_queues
         finish "$queue_failures" ;;
@@ -214,6 +259,6 @@ case "$mode" in
         check_certificates
         finish 1 ;;
     *)
-        echo 'Usage: pasofi-site-health site01|site02|router-access|queues|radius-certs' >&2
+        echo 'Usage: pasofi-site-health site01|site02|router-access|free-time|queues|radius-certs' >&2
         exit 2 ;;
 esac
