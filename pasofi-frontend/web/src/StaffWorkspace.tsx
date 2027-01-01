@@ -1,4 +1,5 @@
 import { requestAccessUrl, staffEntry, startProductSignIn } from './registration';
+import { staffSignInAddress, takeStaffSignInWish } from './staff-sign-in-wish';
 import { usePageRestored } from './page-restored';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -145,6 +146,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   /** Sign in is there from the start, on a slow connection too: where it leads is asked again if it is not known yet. */
   async function startOnesa(fresh = false) {
     if (busy && step !== 'loading') return;
+    takeStaffSignInWish();
     // A check that still runs must not take the button away again.
     if (step === 'loading') { generation.current++; setStep('login'); }
     setBusy(true); setOpening(true); setMessage('');
@@ -155,7 +157,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       setOnesaOrigin(origin);
       if (!origin) { release(); setMessage(staffSignInDown); return; }
       if (location.origin !== origin) {
-        location.assign(origin + staffEntry);
+        location.assign(staffSignInAddress(origin));
         // Some browsers stay on this page without a word when the staff page cannot be reached.
         setTimeout(release, 4_000); return;
       }
@@ -163,6 +165,11 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       await startProductSignIn(true, staffEntry, fresh, false, false, () => !live.current);
     } catch (error) { if (live.current) { release(); setMessage(error instanceof ApiError && error.status === 429 ? messageFor(error) : staffSignInDown); } }
   }
+  // Sign in was pressed on the Wi-Fi page already. Somebody who is signed in here just sees the workspace.
+  useEffect(() => {
+    if (step !== 'login' && step !== 'workspace') return;
+    if (takeStaffSignInWish() && step === 'login' && (onesaOrigin || !capabilities?.demo)) void startOnesa();
+  }, [step]);
   async function authenticate(event: React.FormEvent) {
     event.preventDefault(); if (busy) return;
     if (step === 'register' && !passwordStrong) { setMessage('Choose a longer, less predictable password.'); return; }

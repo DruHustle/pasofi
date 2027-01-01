@@ -293,3 +293,48 @@ test('closing the staff page stops a sign-in that is still starting', async ({ p
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(/#home$/); expect(visits).toBe(0);
 });
+
+// Staff who press Sign in on the Wi-Fi page arrive at /admin#sign-in. That press counts here, and only once.
+async function staffPage(page: Page, baseURL: string, signedIn: () => boolean, fails = false) {
+  await open(page, 'nobody');
+  const site = 'https://pasofi-entry.example.invalid', state = { site, started: 0, visits: 0 };
+  await page.route(url => url.origin === site && !url.pathname.startsWith('/api/'), async route => {
+    const target = new URL(route.request().url()), local = new URL(baseURL);
+    target.protocol = local.protocol; target.host = local.host;
+    await route.fulfill({ response: await page.request.get(target.href) });
+  });
+  await page.route('**/api/staff/session', route => signedIn() ? route.fulfill({ json: agent }) : route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
+  await page.route('**/api/staff/onesa/start', route => { state.started++; return fails ? route.fulfill({ status: 503, json: { error: 'service_unavailable' } }) : route.fulfill({ json: { authorizationUrl: 'https://auth.onesa.eu/authorize?state=test', expiresIn: 600 } }); });
+  await page.route('https://auth.onesa.eu/**', route => { state.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
+  return state;
+}
+const staffSignIn = (page: Page) => page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true });
+
+test('a press on the Wi-Fi page opens the sign-in page, and a cancelled sign-in does not start it again', async ({ page, baseURL }) => {
+  const state = await staffPage(page, baseURL!, () => false);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
+  expect(state.started).toBe(1); expect(state.visits).toBe(1);
+  // Cancelled: back on the staff page, whose address no longer asks for anything, also after a reload.
+  await page.goBack(); await expect(staffSignIn(page)).toBeEnabled(); expect(page.url()).toBe(state.site + '/admin');
+  await page.reload(); await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_000);
+  expect(state.started).toBe(1); expect(state.visits).toBe(1);
+});
+
+test('a sign-in that cannot start says so once and leaves the button', async ({ page, baseURL }) => {
+  const state = await staffPage(page, baseURL!, () => false, true);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByText('Staff sign-in is unavailable right now. Please try again in a moment.', { exact: true })).toBeVisible();
+  await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_500);
+  expect(state.started).toBe(1); expect(state.visits).toBe(0); expect(page.url()).toBe(state.site + '/admin');
+});
+
+test('staff who are signed in already just see their workspace', async ({ page, baseURL }) => {
+  let here = true; const state = await staffPage(page, baseURL!, () => here);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByRole('region', { name: 'Staff workspace' })).toContainText('Agent One'); await expect(staffSignIn(page)).toHaveCount(0);
+  expect(page.url()).toBe(state.site + '/admin');
+  // The wish is over: signing out does not open the sign-in page.
+  here = false; await page.reload(); await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_000);
+  expect(state.started).toBe(0); expect(state.visits).toBe(0);
+});

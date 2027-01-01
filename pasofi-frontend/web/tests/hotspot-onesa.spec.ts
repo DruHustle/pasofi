@@ -677,13 +677,23 @@ test('Sign in for staff can be pressed again when the staff page cannot be opene
   await page.route(captive + '/portal-api/staff/onesa/availability', route => route.fulfill({ json: { origin: canonical } }));
   let tries = 0;
   // The browser gives up and stays where it is, like a sign-in window that refuses the address.
-  await page.route(canonical + '/admin', route => { tries++; return route.abort('aborted'); });
+  await page.route(url => url.origin === canonical && url.pathname === '/admin', route => { tries++; return route.abort('aborted'); });
   await page.goto(captive + '/connect');
   await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   const staff = page.getByRole('region', { name: 'Staff workspace' }), signIn = staff.getByRole('button', { name: 'Sign in', exact: true });
   await signIn.click(); await expect.poll(() => tries).toBe(1);
   await expect(signIn).toBeEnabled({ timeout: 8_000 });
   await signIn.click(); await expect.poll(() => tries).toBe(2);
+});
+
+test('Sign in for staff on the Wi-Fi page hands the wish over, so that it is pressed only once', async ({ page }) => {
+  await signedOutPortal(page);
+  await page.route(captive + '/portal-api/staff/onesa/availability', route => route.fulfill({ json: { origin: canonical } }));
+  await page.route(url => url.origin === canonical && url.pathname === '/admin', route => route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic staff page</h1>' }));
+  await page.goto(captive + '/connect#staff');
+  await page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic staff page' })).toBeVisible();
+  expect(page.url()).toBe(canonical + '/admin#sign-in');
 });
 
 test('a slow sign-in host or an older security policy never stops sign-in', async ({ page }) => {

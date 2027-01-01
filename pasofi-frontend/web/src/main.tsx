@@ -4,6 +4,7 @@ import { captureCashCode } from './cash-code';
 import { capturePrintedVoucher } from './printed-voucher';
 import { captureReconnectRequest, forgetReconnectRequest, pendingReconnectRequest, type ReconnectRequest } from './reconnect';
 import { captureHotspotHint } from './hotspot-hint';
+import { captureStaffSignInWish, takeStaffSignInWish } from './staff-sign-in-wish';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { correctStaffAddress, resumeRegistration, staffEntry } from './registration';
 import { clearLoginRouteIssuer } from './login-route';
@@ -193,7 +194,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   }, []);
   useEffect(() => {
     const sync = () => {
-      captureHotspotHint(); captureCashCode();
+      captureHotspotHint(); captureCashCode(); captureStaffSignInWish();
       const voucher = capturePrintedVoucher(), returning = captureReconnectRequest();
       captureAgentCheckoutLocation();
       if (returning) setReconnect(returning);
@@ -205,6 +206,8 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     addEventListener('popstate', sync); addEventListener('hashchange', sync);
     return () => { removeEventListener('popstate', sync); removeEventListener('hashchange', sync); };
   }, []);
+  // A staff sign-in that was asked for on the Wi-Fi page is over once the staff page is left.
+  useEffect(() => { if (workspace !== 'staff') takeStaffSignInWish(); }, [workspace]);
   function setLocation(next: View, bundleId?: string | null, replace = false) {
     if (next !== 'voucher') setPrintedVoucher(null);
     const selected = (next === 'checkout' || next === 'receipt') && bundleId && /^[a-z][a-z0-9-]{0,39}$/.test(bundleId) ? bundleId : null;
@@ -369,6 +372,7 @@ correctStaffAddress();
 // Before the other captures: a router link's hotspot id is read, then removed.
 captureHotspotHint();
 captureCashCode();
+captureStaffSignInWish();
 const initialPrintedVoucher = capturePrintedVoucher(), initialReconnect = captureReconnectRequest() ?? pendingReconnectRequest();
 captureAgentCheckoutLocation();
 resumeRegistration();
