@@ -9,6 +9,7 @@ import { jwtVerify } from 'jose';
 import { registerStaffRoutes } from './staff.js';
 import type { StaffResetDelivery } from './staff-reset-mail.js';
 import { registerHandoffRoutes } from './handoff.js';
+import { registerInternalSessions } from './internal-sessions.js';
 import { trustedProxies } from './trusted-proxies.js';
 import { publicOrigins } from './public-origins.js';
 import { bodyField, credentialKey, firstKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
@@ -330,6 +331,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   registerCustomerOnesa(app, pool, demo, onesaCustomer);
   registerStaffRoutes(app, { pool, demo, origin, validOrigin, originAllowed, resetDelivery: options.staffResetDelivery, resetJobs: staffResetJobs });
   registerHandoffRoutes(app, { pool, demo, validOrigin, originAllowed, onesa: onesaCustomer });
+  registerInternalSessions(app, { pool, demo });
   });
   return app;
 }

@@ -104,6 +104,53 @@ paths:
           description: Caller lacks the required scope
         '503':
           description: Identity unavailable
+  /internal/v1/customers/{id}/standing:
+    get:
+      summary: Tell prepaid-access whether a customer still has an open session
+      description: Service JWT scope identity:standing with the same issuer, audience, subject and age restrictions as /internal/v1/session. A closed account and an unknown customer are not open.
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: 'open, a boolean: at least one session neither ended nor expired'
+        '401':
+          description: Invalid service token
+        '403':
+          description: Wrong scope
+        '503':
+          description: Identity unavailable
+  /internal/v1/guest-sessions:
+    post:
+      summary: Open a guest again in the browser whose cookie prepaid-access forwards
+      description: Service JWT scope identity:open-guest. prepaid-access checks the voucher and what both guests own before it asks. The forwarded guest session ends. A repeated request with the same cookie returns the same new cookie and opens nothing else.
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              additionalProperties: false
+              properties:
+                customerId: {type: string, format: uuid}
+      responses:
+        '200':
+          description: setCookie, the Set-Cookie value for that browser
+        '401':
+          description: Invalid service token, or no current guest session in the forwarded cookie (not_authenticated)
+        '403':
+          description: Wrong scope
+        '409':
+          description: member_target (the customer has or had a login), member_session (the browser belongs to a signed-in customer) or too_many (five openings within 24 hours)
+        '503':
+          description: Identity unavailable
   /v1/recovery/status:
     get:
       summary: Check whether the authenticated customer has a recovery verifier

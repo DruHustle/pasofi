@@ -24,6 +24,8 @@ if (service === 'identity') {
   result = await get('https://identity.internal/internal/v1/session', sign(secret, 'identity', 'identity:resolve')); assert.equal(result.status, 401); assert.equal((await result.json()).error, 'not_authenticated');
   result = await get('https://identity.internal/internal/v1/session', sign(secret, 'identity', 'staff:resolve')); assert.equal(result.status, 403);
   result = await get('https://identity.internal/internal/v1/staff/users/00000000-0000-0000-0000-000000000000', sign(secret, 'identity', 'staff:read')); assert.equal(result.status, 404); assert.equal((await result.json()).error, 'staff_not_found');
+  result = await get('https://identity.internal/internal/v1/customers/00000000-0000-4000-8000-000000000000/standing', sign(secret, 'identity', 'identity:standing')); assert.equal(result.status, 200); assert.deepEqual(await result.json(), { open: false });
+  assert.equal((await fetch('https://identity.internal/internal/v1/guest-sessions', { method: 'POST', signal: AbortSignal.timeout(5000), redirect: 'error' })).status, 401);
   for (const target of ['https://identity.internal/v1/session', 'https://identity.internal/internal/v1/session/extra', 'https://prepaid.internal/v1/bundles', 'https://notification.internal/v1/session', 'https://network.internal/v1/sites']) assert.equal((await get(target)).status, 404);
 }
 if (service === 'prepaid-access') {
