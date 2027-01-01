@@ -160,7 +160,9 @@ jobs:
             pasofi-backend/pasofi-routeros/commissioning/*.test.mjs \
             pasofi-backend/pasofi-routeros/portal/welcome/*.test.mjs \
             pasofi-backend/pasofi-routeros/portal/sign-in-access/*.test.mjs \
-            pasofi-backend/pasofi-routeros/portal/onesa-access/*.test.mjs
+            pasofi-backend/pasofi-routeros/portal/onesa-access/*.test.mjs \
+            pasofi-backend/pasofi-routeros/portal/known-phones/*.test.mjs \
+            pasofi-backend/pasofi-routeros/portal/free-time/*.test.mjs
           sh -n pasofi-backend/infra/backup-production/render-config.sh
           sh -n pasofi-backend/infra/backup-production/entrypoint.sh
           bash -n pasofi-backend/infra/backup-production/backup.sh
