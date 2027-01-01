@@ -7,7 +7,19 @@ unit=pasofi-free-time.service
 [[ "${PASOFI_DISPOSABLE_HOST:-}" == 1 ]] || { echo 'Only for a disposable machine: PASOFI_DISPOSABLE_HOST=1' >&2; exit 2; }
 if [[ -e /etc/pasofi || -e /etc/pamofi || -e "/etc/systemd/system/$unit" ]]; then echo 'This looks like the real server.' >&2; exit 2; fi
 fail() { echo "$*" >&2; sudo -n journalctl --unit "$unit" --lines 40 --no-pager >&2; exit 1; }
-ask() { rm -f /tmp/pasofi-free-time-answer; curl --silent --http0.9 --max-time 10 --output /tmp/pasofi-free-time-answer --write-out '%{http_code}' --interface "$1" "http://$2:8110/" || true; }
+# What one address gets from another: "filler", a status line, or "nothing".
+ask() {
+  python3 - "$1" "$2" <<'PY'
+import socket, sys
+data = b''
+try:
+    with socket.create_connection((sys.argv[2], 8110), 5, (sys.argv[1], 0)) as c:
+        c.settimeout(5); c.sendall(b'GET / HTTP/1.1\r\nHost: x\r\n\r\n')
+        while not data.endswith(b'\r\n\r\n') and (part := c.recv(65536)): data += part
+except OSError: pass
+print('filler' if len(data) > 10000 and not data.strip(b'x') else data.split(b'\r\n')[0].decode() or 'nothing')
+PY
+}
 
 bash "$here/install.sh"
 # No tunnel address exists yet, and the service is ready all the same.
@@ -21,15 +33,15 @@ listening=$(ss --listening --tcp --numeric --no-header 'sport = :8110' | awk '{p
 for last in 1 2 4 5 9; do sudo -n ip address add "10.77.254.$last/32" dev lo; done
 for pair in '2 1' '5 4'; do
   read -r router server <<<"$pair"
-  ask "10.77.254.$router" "10.77.254.$server" >/dev/null
-  [[ "$(head -c 1000 /tmp/pasofi-free-time-answer | tr -d x | wc -c)" == 0 && "$(wc -c </tmp/pasofi-free-time-answer)" -gt 10000 ]] || fail "No measurement for 10.77.254.$router"
-  [[ "$(ask "10.77.254.$router" "10.77.254.$server")" == 503 ]] || fail "No answer for 10.77.254.$router"
+  [[ "$(ask "10.77.254.$router" "10.77.254.$server")" == filler ]] || fail "No measurement for 10.77.254.$router"
+  [[ "$(ask "10.77.254.$router" "10.77.254.$server")" == 'HTTP/1.1 503 PasoFi' ]] || fail "No answer for 10.77.254.$router"
 done
 # Everybody else gets nothing: the limits of the unit, and the program behind them.
 for pair in '9 1' '5 1' '2 4'; do
   read -r other server <<<"$pair"
-  [[ "$(ask "10.77.254.$other" "10.77.254.$server")" == 000 && ! -s /tmp/pasofi-free-time-answer ]] || fail "10.77.254.$other got an answer from 10.77.254.$server"
+  [[ "$(ask "10.77.254.$other" "10.77.254.$server")" == nothing ]] || fail "10.77.254.$other got an answer from 10.77.254.$server"
 done
+sudo -n journalctl --sync
 count=$(sudo -n journalctl --unit "$unit" --output cat --no-pager | grep -c '"counts": true' || true)
 [[ "$count" == 2 ]] || fail "$count measurements in the journal"
 
