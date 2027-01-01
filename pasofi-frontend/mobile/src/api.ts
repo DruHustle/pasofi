@@ -76,6 +76,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
 /** The answer was lost or the service was away for a moment, so the same request may well work later. */
 export const unanswered = (error: unknown) => error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
+/** Nothing answered this phone at all, as when the line is gone. */
+export const noLine = (error: unknown) => unanswered(error) && !(error instanceof ApiError && error.code !== 'no_connection');
 /**
  * A read that quietly tries again before the customer sees an error. Phones drop
  * single requests while they join Wi-Fi, and a release restarts the service for a
