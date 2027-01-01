@@ -499,7 +499,8 @@ for (const name of ['before the page is opened again', 'a little later', 'while 
   await expect(page.getByText('Payment received. Your bundle is ready.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('You have no data left.', { exact: false })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  // Without the answer the bundle is found in the balance, and nothing tried to connect.
+  await expect(page.getByRole('button', { name: name === 'but the answer is lost' ? 'Connect to Wi-Fi' : 'Connect now', exact: true })).toBeEnabled();
   expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']); expect(tries).toBe(name === 'while the service is down' ? 2 : 1);
   // With a usable bundle there is nothing more to look for.
   const looked = asked; await page.clock.runFor(130_000); expect(asked).toBe(looked);
@@ -529,7 +530,7 @@ for (const name of ['from the next screen', 'from the page loaded again', 'or le
   if (name === 'or let go once it was refunded') { refunded = true; await page.clock.runFor(65_000); await expect(waiting).toHaveCount(0); await expect(buy).toBeVisible(); return; }
   reachable = true; await page.clock.runFor(65_000);
   await expect(page.getByText('Payment received. Your bundle is ready.', { exact: true })).toBeVisible(); await expect(waiting).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeVisible();
   expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']); expect(tries).toBe(3);
   await expect(page.getByText('Your cash purchase is waiting', { exact: false })).toHaveCount(0);
 });

@@ -78,6 +78,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   catch { throw new ApiError(502, 'invalid_allowance_contract'); }
 }
 
+/** The answer was lost or the service was away for a moment, so the same request may well work later. */
+export const unanswered = (error: unknown) => error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
 const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
 /**
  * A read that quietly tries again before the customer sees an error. Phones drop
@@ -95,8 +97,7 @@ export async function readPatiently<T>(read: () => Promise<T>, unwanted: () => b
     try { return await read(); }
     catch (error) {
       const wait = readRetryDelaysMs[attempt];
-      const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
-      if (unwanted() || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      if (unwanted() || !unanswered(error) || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
       await new Promise(resolve => setTimeout(resolve, wait));
       if (unwanted()) throw error;
     }

@@ -88,7 +88,7 @@ test('a link from another hotspot replaces the one saved for an unfinished sign-
   // preselects is what the customer connects to.
   await page.goto(reconnectTo(goromonzi.nasId));
   await expect(page.getByLabel('Where are you?')).toHaveValue(goromonzi.nasId);
-  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect now', exact: true }).click();
   await expect.poll(() => state.requested).toEqual([kuwadzana.nasId, goromonzi.nasId]);
 });
 

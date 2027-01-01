@@ -9,7 +9,7 @@ An iPhone on PasoFi Wi-Fi uses two separate browsers. Each has its own cookies:
 
 Seen at G0 on 21 Dec 2026:
 
-1. During the free 10-minute welcome, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
+1. During the free minutes, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
 2. The customer buys or redeems there. Their guest session cookie is saved in Safari.
 3. After the welcome ends, the router's button (then **Reconnect my bundle**, now **Sign in or sign up**) opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
 
@@ -39,20 +39,24 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 **After a voucher is redeemed the phone connects without another tap**, on iPhone and Android:
 
-- The website does so only within 15 minutes of a router link opened in the same browser (`pasofi.hotspotLinked.v1`, shared by its tabs). The 48-hour hint never starts it.
+- The website signs in at a named hotspot by itself within 15 minutes of a router link opened in the same browser (`pasofi.hotspotLinked.v1`, shared by its tabs). The 48-hour hint never starts it.
+- Without such a link, for example after scanning a printed voucher with the phone's camera, the page says **Not connected yet** and shows one large **Connect now** button. On the hotspot's own website that button leads through the router's page (`/status#connect`), which knows the hotspot; the main website asks where the phone is.
 - `router-reachability.ts` first asks the router for a small file under `login.pasofi.mobile.onesa.eu`. Away from a hotspot that name leads to the public server, whose certificate does not cover it, and leaving the page would show a security warning. If the router is not reached, the page stays and says what to do. A router that is only slow is still tried.
 - That request needs the name in `connect-src` in `web/vercel.json`, `web/nginx.conf` and `gateway/vercel.conf.template`.
 - The app reads the hotspot's id from the router's own public `/status` page (`PasoFiHotspot.nearby`), so it needs no link and no earlier visit.
-- There is one attempt. **Connect to Wi-Fi** stays available after it.
+- An attempt goes on for 150 seconds. It waits while an earlier connection is still open, which takes a little over two minutes after a power cut, and asks again after a lost answer. **Connect now** stays available after it.
 
 **In Safari:**
 
 - **My WiFi** preselects the hotspot, with the note "Chosen from the PasoFi Wi-Fi this phone joined."
 - **Connect to Wi-Fi** there prepares the credential and submits the router form in one tap, and Cancel stays available.
 - Without a hint, the customer chooses the hotspot first.
+- The router form carries `dst`, the address of Usage on the same website. Router pages that know it lead there once the phone is online; they accept only the hotspot's own website and show their status page otherwise.
 - My WiFi opens from **Connect to Wi-Fi** on Home, and by itself after a bundle is bought or redeemed. Usage shows only the data and time left; it has no connection controls.
 
 **In the iPhone Wi-Fi window, signed out on My WiFi:** a card reads "Bought or redeemed in Safari? Reconnect there." It gives three steps and a **Copy link for Safari** button. The copied link is the reconnect link with the router host and hotspot id only. In Safari it signs the phone in automatically, using Safari's own cookie. If the clipboard is blocked, the link is shown for manual copying. Members can still sign in inside the window, as before.
+
+**In a window that has never had a bundle,** the first line on My WiFi reads "Had a bundle on this phone? Enter your voucher code to get it back." The website sends the code with `reopen: true`. When a guest without an account redeemed it earlier, that guest is opened in this window and the empty one ends. The page then reads the session again before anything else and drops what belonged to the empty guest. The installed app cannot do this; its bundles stay in the app.
 
 ## The customer flow
 

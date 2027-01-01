@@ -79,6 +79,8 @@ const fromRouterPage = `/connect#voucher?nas=${lawfield.nasId}`;
 const scan = (page: Page) => page.getByRole('button', { name: 'Scan voucher', exact: true });
 const field = (page: Page) => page.getByLabel('Voucher code', { exact: true });
 const connectButton = (page: Page) => page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+// The large button of a phone that PasoFi could not connect by itself.
+const connectNow = (page: Page) => page.getByRole('button', { name: 'Connect now', exact: true });
 const online = (page: Page) => expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
 
 for (const shows of [printed, 'ABCD-EFGH-JKLM-NPQR']) test(`one tap and one scan put a phone on PasoFi Wi-Fi online (${shows === printed ? 'printed link' : 'bare code'})`, async ({ page }) => {
@@ -88,7 +90,7 @@ for (const shows of [printed, 'ABCD-EFGH-JKLM-NPQR']) test(`one tap and one scan
   await expect(field(page)).toHaveCount(0);
   await scan(page).click();
   await online(page);
-  expect(state.redeemed).toEqual([{ code }]);
+  expect(state.redeemed).toEqual([{ code, reopen: true }]);
   // The hotspot named by the router's page, once.
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
   expect(state.router).toEqual(['POST']);
@@ -111,7 +113,7 @@ test('a typed voucher connects as well', async ({ page }) => {
   await field(page).fill('abcd-efgh-jklm-npqr');
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await online(page);
-  expect(state.redeemed).toEqual([{ code }]);
+  expect(state.redeemed).toEqual([{ code, reopen: true }]);
 });
 
 // Only the router's own page, opened in this browser a moment ago, says that this phone is there now.
@@ -128,7 +130,7 @@ for (const [seen, link, hint] of [
   await page.goto('/#voucher'); await scan(page).click();
   if (link === 14) { await online(page); expect(state.credentials[0].nasId).toBe(kuwadzana.nasId); return; }
   await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.')).toBeVisible();
-  await expect(connectButton(page)).toBeVisible();
+  await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(connectNow(page)).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
 });
@@ -163,11 +165,11 @@ for (const [what, { cellular = false, permission = '', answers = false, connects
   await page.route('https://login.pasofi.mobile.onesa.eu/pasofi.css', route => { requests++; return answers === 'late' ? undefined : answers ? route.fulfill({ contentType: 'text/css', body: '' }) : route.abort('failed'); });
   await page.goto(fromRouterPage); await scan(page).click();
   if (connects) { await online(page); expect(requests > 0).toBe(asked); return; }
-  await expect(page.getByText('Choose Connect to Wi-Fi to finish. If that doesn’t work, join PasoFi Wi-Fi, turn off mobile data and try again.')).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible({ timeout: 12_000 });
   await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
   expect(requests > 0).toBe(asked); expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
   // The customer's own tap still goes.
-  await connectButton(page).click(); await online(page);
+  await connectNow(page).click(); await online(page);
 });
 
 test('signing in to an account on the way does not lose the hotspot this phone is at', async ({ page }) => {
@@ -211,7 +213,7 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   await expect(redeemed).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
   await expect(redeemed.locator('.success-mark')).toBeVisible();
   // The router's page takes this one's place and leads back here.
-  await page.getByLabel('Where are you?').selectOption(kuwadzana.nasId); await connectButton(page).click(); await online(page);
+  await page.getByLabel('Where are you?').selectOption(kuwadzana.nasId); await connectNow(page).click(); await online(page);
   state.connected = true;
   await page.goto('/#wifi');
   const arrived = page.locator('.feedback-success');

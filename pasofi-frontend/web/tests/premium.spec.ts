@@ -51,7 +51,7 @@ async function fixture(page: Page, options: { guest?: boolean; queued?: boolean;
     }
     if (path === `/api/receipt-pairings/${pairingId}`) return json(route, { status: 'pending' });
     if (path === '/api/vouchers/redeem') {
-      expect(request.postDataJSON()).toEqual({ code: 'TESTACDE23456789' });
+      expect(request.postDataJSON()).toEqual({ code: 'TESTACDE23456789', reopen: true });
       state.queued = true; state.redemptions++;
       return json(route, { entitlementId, replayed: false });
     }

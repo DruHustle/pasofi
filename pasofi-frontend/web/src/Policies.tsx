@@ -4,8 +4,8 @@ import './policies.css';
 import { hotspotPortal } from './api';
 import { OffsiteText, offsiteLink } from './offsite-link';
 
-export const policyVersion = '1.3';
-export const policyUpdated = '26 December 2026';
+export const policyVersion = '1.4';
+export const policyUpdated = '1 January 2027';
 export type PolicyKind = 'terms' | 'privacy';
 type PolicySection = { title: string; paragraphs: string[]; escalation?: boolean };
 
@@ -42,6 +42,7 @@ const terms: PolicySection[] = [
 const privacy: PolicySection[] = [
   { title: 'Information and purpose', paragraphs: [
     'Onesa operates PasoFi and is responsible for the personal information used by this service. We use account and session identifiers, sign-in and device records, purchases, vouchers, hotspot identifiers, connection times and data counters to provide access, calculate balances, protect accounts and resolve queries. IP addresses are handled for connection security and request controls. Network and hosting providers can also hold operational security records.',
+    'When you connect with a bundle, we remember your phone’s Wi-Fi address in scrambled form, together with your bundle and the site, so that your phone can come back online by itself. It only connects your bundle. It cannot open your account or buy anything. We delete it after 30 days without a connection. It stops working when you sign out, delete your account or use the bundle on another phone. PasoFi Wi-Fi has no password: somebody nearby who copies your phone’s address could use your bundle while you are away. Tap Disconnect when you want it to stop.',
     'We receive information you choose to send support. An enabled phone-delivery option uses the destination number for that delivery. Staff and agent accounts additionally use contact, authentication and authorized-action records. An ordinary customer account does not require a name or email address. Necessary account and connection processing is required to provide the service; optional uses will be explained separately. Joining the hotspot is not permission for unrelated marketing.',
     'If you allow diagnostic replays, Sentry processes a sample of eligible public browsing sessions in the EU to help us diagnose layout and navigation problems. Replays obscure text and inputs, block media, and end before account, voucher, checkout or staff tools. You can turn recording off from this Privacy page.',
   ] },
@@ -50,7 +51,7 @@ const privacy: PolicySection[] = [
     'PasoFi keeps the displayed conversation in memory for the current Help visit and does not add a transcript to your account records. Clearing the chat or leaving Help removes it from the screen; this does not itself delete any operational records held by model or hosting providers. Contact support about the provider and data handling for the enabled service. You can use reviewed help articles or WhatsApp instead.',
   ] },
   { title: 'Cookies, browser storage and account security', paragraphs: [
-    'Essential cookies keep you signed in and protect sessions. Browser session storage preserves pending purchase requests so you can check an interrupted operation safely. Blocking or clearing these can interrupt account access, and can remove a bundle you bought without signing in. Sign in to keep your purchases. Signing out revokes the current session; it does not erase your account, purchases or usage history.',
+    'Essential cookies keep you signed in and protect sessions. Browser session storage preserves pending purchase requests so you can check an interrupted operation safely. Blocking or clearing these can interrupt account access, and can remove a bundle you bought without signing in. Sign in to keep your purchases. Signing out ends the current session, and PasoFi no longer recognises this phone; it does not erase your account, purchases or usage history.',
     'Keep your vouchers and passwords private. We verify a request’s relationship to your account without asking you to disclose those secrets. Access controls and encrypted backups help protect information, but no system can promise absolute security.',
   ] },
   { title: 'Who receives information and where', paragraphs: [

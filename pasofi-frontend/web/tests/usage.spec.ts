@@ -560,7 +560,8 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who red
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  // PasoFi does not know where this phone is, so the phone says that it is not online yet.
+  await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled();
   // The reminder to sign up is for guests, once, and never on Usage.
   const reminder = page.locator('.customer-recovery-reminder');
   await expect(reminder).toHaveCount(guest ? 1 : 0);

@@ -17,7 +17,7 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByRole('heading', { name: 'Service terms', exact: true })).toBeVisible();
     await expect(policy.getByText('Operated by Onesa', { exact: true })).toBeVisible();
     await expect(policy.getByText('3964 98th Crescent Kuwadzana 5', { exact: true })).toBeVisible();
-    await expect(policy.getByText('Version 1.3 · Updated 26 December 2026', { exact: true })).toBeVisible();
+    await expect(policy.getByText('Version 1.4 · Updated 1 January 2027', { exact: true })).toBeVisible();
     const refund = policy.locator('summary').filter({ hasText: 'Refunds, failed connections and complaints' });
     await refund.focus(); await page.keyboard.press('Enter');
     await expect(policy.getByText('A request is not automatic approval', { exact: false })).toBeVisible();

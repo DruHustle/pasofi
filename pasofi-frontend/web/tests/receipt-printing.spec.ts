@@ -374,6 +374,6 @@ test('QR opens a private voucher form and waits for consent before guest redempt
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   expect(guestCreated).toBe(true);
-  expect(submitted).toEqual([{ code: 'ABCDEFGHJKLMNPQR' }]);
+  expect(submitted).toEqual([{ code: 'ABCDEFGHJKLMNPQR', reopen: true }]);
   expect(leaked).toEqual([]);
 });

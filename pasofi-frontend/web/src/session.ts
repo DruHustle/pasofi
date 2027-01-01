@@ -204,6 +204,18 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
   return () => channel?.removeEventListener('message', receive);
 }
 
+/**
+ * A voucher code can open the guest who redeemed it before, and then this browser belongs to
+ * another customer. Reads who is here now: null when that is still the same one. Everything
+ * kept for the one before is dropped first.
+ */
+export async function customerAfterVoucher(before: string): Promise<CustomerSession | null> {
+  const session = await readCustomerSession();
+  if (session.customerId === before) return null;
+  clearSessionSecrets(); markSessionRenewed(); announceSessionChange('recovered');
+  return session;
+}
+
 type Intent = { key: string; orderId?: string };
 const intentStorageKey = (customerId: string, bundleId: string) => `pamofi.orderRetry:${customerId}:${bundleId}`;
 export function orderIntent(customerId: string, bundleId: string): Intent | null {

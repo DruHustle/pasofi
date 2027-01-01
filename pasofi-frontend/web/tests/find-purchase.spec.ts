@@ -251,12 +251,14 @@ test('an older service gives an agent no search and no way from a sold card to i
   await expect(page.locator('.sale-list > li')).toHaveCount(2); await expect(field(page)).toHaveCount(0);
 });
 
+// Whoever looks at a used card can tell the customer how the bundle comes back.
+const wayBack = 'Bundle lost but not used up? The customer can enter the same code again on the PasoFi website, or sign in if they have an account.';
 const checkCard = (page: Page) => page.locator('section', { has: page.getByRole('heading', { name: 'Check a card' }) });
 for (const { name, answer, text, opens } of [
-  { name: 'sold', answer: card({ sale: soldTo }), text: `Card ${serial}: Sold by Tendai at Kuwadzana on ${soldOn}.`, opens: true },
+  { name: 'sold', answer: card({ sale: soldTo }), text: `Card ${serial}: Sold by Tendai at Kuwadzana on ${soldOn}. ${wayBack}`, opens: true },
   { name: 'not activated', answer: card({ state: 'printed' }), text: `Card ${serial}: Not activated yet.`, opens: false },
   { name: 'cancelled', answer: card({ state: 'void' }), text: `Card ${serial}: Cancelled.`, opens: false },
-  { name: 'sold, without its sale', answer: card(), text: `Card ${serial}: Sold.`, opens: false },
+  { name: 'sold, without its sale', answer: card(), text: `Card ${serial}: Sold. ${wayBack}`, opens: false },
 ]) test(`an administrator checks a card that is ${name}`, async ({ page }) => {
   const asked: unknown[] = [];
   await open(page, admin, (route, path) => { if (path !== '/api/staff/voucher-cards/lookup') return false; asked.push(route.request().postDataJSON()); return respond(route, answer); });
@@ -272,7 +274,7 @@ for (const { name, answer, text, opens } of [
 test('a card sold by an agent who has left still names them', async ({ page }) => {
   await open(page, admin, (route, path) => path === '/api/staff/users' ? respond(route, { users: [admin, { ...agent, status: 'disabled' }], nextCursor: null }) : false);
   await openSales(page, 'Voucher cards'); await checkCard(page).getByLabel('Or type the 16-character code').fill(code); await checkCard(page).getByRole('button', { name: 'Check code' }).click();
-  await expect(checkCard(page).getByRole('status')).toHaveText(`Card ${serial}: Sold by Tendai at Kuwadzana on ${soldOn}.`);
+  await expect(checkCard(page).getByRole('status')).toHaveText(`Card ${serial}: Sold by Tendai at Kuwadzana on ${soldOn}. ${wayBack}`);
 });
 
 for (const { name, status, error, text } of [
@@ -305,7 +307,7 @@ test('an agent opens the sale of a card they already sold', async ({ page }) => 
 
 test('a card another agent sold only says that it is activated', async ({ page }) => {
   await open(page, agent, (route, path) => path === '/api/staff/voucher-cards/lookup' ? respond(route, card()) : false);
-  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again.`)).toBeVisible(); await expect(page.getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
+  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again. ${wayBack}`)).toBeVisible(); await expect(page.getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
 });
 
 test('a sale made with a card is named by its number in the administrator’s list, others as before', async ({ page }) => {

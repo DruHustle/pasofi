@@ -120,7 +120,7 @@ for (const at of ['the hotspot', 'no hotspot'] as const) test(`its Connect butto
   if (at === 'the hotspot') await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotLinked.v1', JSON.stringify({ nas, at: Date.now() })), point.nasId);
   await page.goto('/#history'); await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
   if (at === 'the hotspot') { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 }); expect(asked).toEqual([point.nasId]); return; }
-  await expect(page).toHaveURL(/#wifi$/); await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  await expect(page).toHaveURL(/#wifi$/); await expect(page.getByRole('main').getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled({ timeout: 15_000 });
   await page.waitForTimeout(1_000); expect(asked).toEqual([]); await expect(page.locator('.network-automatic, .feedback')).toHaveCount(0);
 });
 

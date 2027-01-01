@@ -80,12 +80,13 @@ test('Home opens Connect to Wi-Fi at the joined hotspot, and one tap connects th
   await page.goto(`/connect#voucher?nas=${lawfield.nasId}`);
   await expect(page).toHaveURL(/\/connect#voucher$/);
   await page.goto('/#home');
+  const { origin } = new URL(page.url());
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByLabel('Where are you?')).toHaveValue(lawfield.nasId, { timeout: 15_000 });
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId: lawfield.siteId, nasId: lawfield.nasId }]);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
+  expect(state.routerPosts).toEqual([`POST ${new URLSearchParams({ username: 'private-hotspot-user', password: 'private-hotspot-password', var: 'private-hotspot-user', 'session-id': 'private-hotspot-password', dst: `${origin}/connect#usage?nas=${lawfield.nasId}` })}`]);
   await context.close();
 });
 
@@ -139,7 +140,7 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await setup(page, { signedIn: false });
   await page.goto(`/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${lawfield.nasId}`);
   const card = page.getByRole('complementary', { name: 'Reconnect from Safari' });
-  await expect(card).toContainText('Your bundle is saved in Safari.', { timeout: 15_000 });
+  await expect(card).toContainText('Then your bundle is saved in Safari.', { timeout: 15_000 });
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
   // The button that opened this says "Sign in or sign up": both come first, and the Safari steps follow.

@@ -4,8 +4,8 @@
 // carries no credential, device address or customer identifier.
 const marker = '#wifi?';
 const guardKey = 'pasofi.autoReconnect.v1';
-// One automatic router sign-in per tab every two minutes. A refused or looping
-// router login therefore falls back to the visible Connect button.
+// One automatic router sign-in per tab every two minutes, unless it put the phone online.
+// A refused or looping router login therefore falls back to the visible Connect button.
 export const automaticReconnectIntervalMs = 120_000;
 const hostname = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
@@ -54,14 +54,19 @@ export function captureReconnectRequest(): ReconnectRequest | null {
 }
 
 let memoryClaim = 0;
-/** An automatic attempt was made in this tab within the last two minutes. */
-export function recentAutomaticReconnect(now = Date.now()) {
+/** When this tab last sent an automatic sign-in to the router, if that is less than two minutes ago. */
+export function recentAutomaticReconnect(now = Date.now()): number | null {
   let last = memoryClaim;
   try {
     const saved = Number(sessionStorage.getItem(guardKey));
     if (Number.isSafeInteger(saved) && saved > 0 && saved <= now) last = Math.max(last, saved);
   } catch { /* Memory still prevents a loop within this page. */ }
-  return last > 0 && now - last < automaticReconnectIntervalMs;
+  return last > 0 && now - last < automaticReconnectIntervalMs ? last : null;
+}
+/** The customer chose to connect, so an earlier automatic attempt no longer counts. */
+export function forgetAutomaticReconnect() {
+  memoryClaim = 0;
+  try { sessionStorage.removeItem(guardKey); } catch { /* Memory-only guard. */ }
 }
 /** Records an automatic attempt, just before its details go to the router. */
 export function recordAutomaticReconnect(now = Date.now()) {
