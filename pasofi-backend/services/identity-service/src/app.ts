@@ -154,9 +154,10 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // whoever holds the key alone can neither replace it nor make another.
   // Nor before the email is confirmed: a key outlives the days allowed for that,
   // and it would still open the account after the address's owner took it over.
-  async function keyOwner(request: FastifyRequest, { customerId, emailUnconfirmed }: CustomerSession): Promise<'guest' | 'member' | 'onesa_sign_in_required' | 'email_confirmation_required'> {
+  // A window opened with a voucher code gets none either: a key opens more than the code does.
+  async function keyOwner(request: FastifyRequest, { customerId, emailUnconfirmed }: CustomerSession): Promise<'guest' | 'member' | 'opened_by_voucher' | 'onesa_sign_in_required' | 'email_confirmation_required'> {
     const linked = (await pool!.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1', [customerId])).rows[0];
-    if (!linked) return 'guest';
+    if (!linked) return (await pool!.query('SELECT 1 FROM customer_sessions WHERE token_hash=$1 AND opened_by_voucher', [tokenHash(request.cookies[cookieName]!)])).rowCount ? 'opened_by_voucher' : 'guest';
     if (!onesaCustomer?.allowsRecoveryKey(linked.issuer) || !await signedInWithPassword(request, customerId)) return 'onesa_sign_in_required';
     return emailUnconfirmed ? 'email_confirmation_required' : 'member';
   }

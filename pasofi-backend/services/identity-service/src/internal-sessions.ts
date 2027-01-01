@@ -6,7 +6,8 @@ import { isOpaque, opaqueHash } from './staff-crypto.js';
 
 const params = { type: 'object', required: ['id'], properties: { id: { type: 'string', format: 'uuid' } } };
 const openBody = { type: 'object', required: ['customerId'], additionalProperties: false, properties: { customerId: { type: 'string', format: 'uuid' } } };
-const openingsPerDay = 5;
+// Phones throw their window away at every dropout, so an honest customer may need many.
+const openingsPerDay = 20;
 
 /** What prepaid-access asks about a customer's sessions. Browsers never reach these routes. */
 export function registerInternalSessions(app: FastifyInstance, options: { pool: pg.Pool | null; demo: boolean }) {
@@ -78,6 +79,30 @@ export function registerInternalSessions(app: FastifyInstance, options: { pool: 
       await client.query('UPDATE customer_sessions SET revoked_at=now() WHERE token_hash=$1', [opaqueHash(presented)]);
       await client.query('COMMIT');
       return { setCookie };
+    } catch { await client.query('ROLLBACK').catch(() => undefined); return reply.code(503).send({ error: 'identity_unavailable' }); }
+    finally { client.release(); }
+  });
+
+  // A guest is about to pay. Whoever came in with a voucher code may see what codes paid for,
+  // not this purchase, so the guest's other windows opened that way end first.
+  app.post('/internal/v1/guest-sessions/end-others', { onRequest: only('identity:end-others') }, async (request, reply) => {
+    const presented = request.cookies[cookieName];
+    if (!isOpaque(presented)) return reply.code(401).send({ error: 'not_authenticated' });
+    const client = await pool!.connect().catch(() => null);
+    if (!client) return reply.code(503).send({ error: 'identity_unavailable' });
+    try {
+      await client.query('BEGIN');
+      const customerId = (await client.query('SELECT customer_id FROM customer_sessions WHERE token_hash=$1', [opaqueHash(presented)])).rows[0]?.customer_id;
+      // The lock of opening a guest. Of two windows that pay at once one ends the other, never both:
+      // the second finds here that its own session has ended.
+      if (customerId) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['onesa-guest-link:' + customerId]);
+      const own = (await client.query(`SELECT 'member' AS kind FROM customer_onesa_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()
+        UNION ALL SELECT CASE WHEN s.recovered THEN 'member' ELSE 'guest' END FROM customer_sessions s WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+          AND (s.recovered OR NOT EXISTS(SELECT 1 FROM customer_onesa_identities i WHERE i.customer_id=s.customer_id))`, [opaqueHash(presented)])).rows[0]?.kind;
+      const ended = own === 'guest' ? (await client.query(`UPDATE customer_sessions SET revoked_at=now()
+        WHERE customer_id=$1 AND token_hash<>$2 AND opened_by_voucher AND revoked_at IS NULL AND expires_at>now()`, [customerId, opaqueHash(presented)])).rowCount : 0;
+      await client.query('COMMIT');
+      return own ? { ended } : reply.code(401).send({ error: 'not_authenticated' });
     } catch { await client.query('ROLLBACK').catch(() => undefined); return reply.code(503).send({ error: 'identity_unavailable' }); }
     finally { client.release(); }
   });

@@ -72,12 +72,13 @@ export function registerHandoffRoutes(app: FastifyInstance, options: { pool: pg.
       // hash without accepting it, then recheck every condition under the locks.
       const lookup = await client.query('SELECT source_session_hash FROM customer_handoffs WHERE code_hash=$1', [opaqueHash(request.body.handoffCode)]);
       if (!lookup.rowCount) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'invalid_handoff' }); }
-      const source = await client.query('SELECT customer_id FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() FOR UPDATE', [lookup.rows[0].source_session_hash]);
+      const source = await client.query('SELECT customer_id,opened_by_voucher FROM customer_sessions WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now() FOR UPDATE', [lookup.rows[0].source_session_hash]);
       const handoff = await client.query('SELECT customer_id FROM customer_handoffs WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE', [opaqueHash(request.body.handoffCode)]);
       if (!source.rowCount || !handoff.rowCount || source.rows[0].customer_id !== handoff.rows[0].customer_id) { await client.query('ROLLBACK'); return reply.code(401).send({ error: 'invalid_handoff' }); }
       const customerId = handoff.rows[0].customer_id, token = freshOpaque();
       await client.query('UPDATE customer_handoffs SET consumed_at=now() WHERE code_hash=$1', [opaqueHash(request.body.handoffCode)]);
-      await client.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at) VALUES($1,$2,now()+interval '30 days')", [opaqueHash(token), customerId]);
+      // A window opened with a voucher code stays one in the next browser.
+      await client.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,opened_by_voucher) VALUES($1,$2,now()+interval '30 days',$3)", [opaqueHash(token), customerId, source.rows[0].opened_by_voucher]);
       await client.query('COMMIT');
       reply.setCookie(cookieName, token, { path: '/', httpOnly: true, secure: !demo, sameSite: 'lax', maxAge: 30 * 86400 });
       return { customerId };

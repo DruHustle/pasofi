@@ -34,6 +34,12 @@ async function setup() {
     async open(customerId, cookie, scope = 'identity:open-guest', subject) {
       return app.inject({ method: 'POST', url: '/internal/v1/guest-sessions', payload: { customerId }, headers: { authorization: `Bearer ${await token(scope, subject)}`, ...(cookie ? { cookie } : {}) } });
     },
+    /** One more window of this guest, opened with its voucher code. */
+    async opened(customerId) { const answer = await f.open(customerId, (await f.guest()).cookie); assert.equal(answer.statusCode, 200, answer.body); return pair(answer.json().setCookie); },
+    async endOthers(cookie, scope = 'identity:end-others', subject) {
+      const answer = await app.inject({ method: 'POST', url: '/internal/v1/guest-sessions/end-others', headers: { authorization: `Bearer ${await token(scope, subject)}`, ...(cookie ? { cookie } : {}) } });
+      return answer.statusCode === 200 ? answer.json() : [answer.statusCode, answer.json().error];
+    },
     async standing(id, scope = 'identity:standing') {
       const answer = await app.inject({ url: `/internal/v1/customers/${id}/standing`, headers: { authorization: `Bearer ${await token(scope)}` } });
       return answer.statusCode === 200 ? answer.json() : answer.statusCode;
@@ -41,7 +47,7 @@ async function setup() {
     who: async cookie => { const answer = await app.inject({ url: '/v1/session', headers: { cookie } }); return answer.statusCode === 200 ? answer.json() : answer.statusCode; },
     rows: async id => (await pool.query('SELECT opened_by_voucher,revoked_at IS NOT NULL AS ended FROM customer_sessions WHERE customer_id=$1 ORDER BY created_at', [id])).rows,
     async cleanup() {
-      for (const table of ['customer_account_closures', 'customer_onesa_identities', 'customer_onesa_sessions', 'customer_handoffs', 'customer_sessions']) await pool.query(`DELETE FROM ${table} WHERE customer_id=ANY($1::uuid[])`, [customers]);
+      for (const table of ['customer_account_closures', 'customer_recovery', 'customer_onesa_identities', 'customer_onesa_sessions', 'customer_handoffs', 'customer_sessions']) await pool.query(`DELETE FROM ${table} WHERE customer_id=ANY($1::uuid[])`, [customers]);
       await pool.query("DELETE FROM onesa_session_renewals WHERE provider_subject='test'");
       await pool.query('DELETE FROM customers WHERE id=ANY($1::uuid[])', [customers]);
       await pool.end(); await app.close();
@@ -131,18 +137,85 @@ test('accounts never open this way, and a signed-in customer stays signed in', {
   } finally { await f.cleanup(); }
 });
 
-test('one guest opens five times a day, also when many ask at once', { skip: !url }, async () => {
+test('a guest who pays ends the other windows that a voucher opened, and nothing else', { skip: !url }, async () => {
   const f = await setup();
   try {
-    const owner = await f.guest(), windows = await Promise.all(Array.from({ length: 8 }, () => f.guest()));
+    const owner = await f.guest(), other = await f.guest(), elsewhere = await f.opened(other.id);
+    const first = await f.opened(owner.id), second = await f.opened(owner.id), paying = await f.opened(owner.id);
+    assert.deepEqual(await f.endOthers(paying), { ended: 2 });
+    assert.deepEqual([await f.who(first), await f.who(second)], [401, 401]);
+    for (const [cookie, id] of [[paying, owner.id], [owner.cookie, owner.id], [elsewhere, other.id]]) assert.deepEqual(await f.who(cookie), { customerId: id, guest: true });
+    assert.deepEqual(await f.endOthers(paying), { ended: 0 }, 'asked again');
+    // The window in which the code was first redeemed pays in the same way.
+    assert.deepEqual(await f.endOthers(owner.cookie), { ended: 1 });
+    assert.equal(await f.who(paying), 401);
+    for (const cookie of [undefined, 'pamofi_demo_session=short', `pamofi_demo_session=${fresh()}`, paying]) assert.deepEqual(await f.endOthers(cookie), [401, 'not_authenticated']);
+  } finally { await f.cleanup(); }
+});
+
+test('of two windows that pay at once one goes on, and a code entered just then opens before or after', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    for (let round = 0; round < 5; round++) {
+      const owner = await f.guest(), windows = [await f.opened(owner.id), await f.opened(owner.id)], late = await f.guest();
+      const [one, two, opening] = await Promise.all([...windows.map(cookie => f.endOthers(cookie)), f.open(owner.id, late.cookie)]);
+      assert.equal(opening.statusCode, 200);
+      const went = [one, two].filter(answer => !Array.isArray(answer));
+      assert.equal(went.length, 1, JSON.stringify([one, two]));
+      const live = await Promise.all([...windows, pair(opening.json().setCookie)].map(cookie => f.who(cookie)));
+      assert.equal(live.slice(0, 2).filter(answer => answer !== 401).length, 1, 'the window that goes on keeps its own session');
+      assert.equal(live[2] === 401 ? 2 : 1, went[0].ended);
+    }
+  } finally { await f.cleanup(); }
+});
+
+test('a signed-in customer who pays ends nothing', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const account = await f.guest(), window = await f.opened(account.id), key = fresh();
+    await f.link(account.id);
+    await f.pool.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,recovered) VALUES($1,$2,now()+interval '1 day',true)", [hash(key), account.id]);
+    for (const cookie of [await f.member(account.id), `pamofi_demo_session=${key}`]) for (const time of ['first', 'again']) assert.deepEqual(await f.endOthers(cookie), { ended: 0 }, time);
+    // A guest window whose guest has an account since is no guest any more, and a sign-in that ran out is none.
+    for (const cookie of [account.cookie, window, await f.member(account.id, "now()-interval '1 day'")]) assert.deepEqual(await f.endOthers(cookie), [401, 'not_authenticated']);
+    assert.deepEqual((await f.rows(account.id)).map(row => row.ended), [false, false, false]);
+  } finally { await f.cleanup(); }
+});
+
+test('a window opened with a voucher gets no recovery key, and stays one in the next browser', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const owner = await f.guest(), window = await f.opened(owner.id);
+    const post = (url, cookie, payload) => f.app.inject({ method: 'POST', url, headers: { origin, ...(cookie ? { cookie } : {}) }, ...(payload ? { payload } : {}) });
+    const refused = async cookie => { for (const answer of [await post('/v1/recovery/setup', cookie), await post('/v1/recovery/rotate', cookie, { expectedVersion: 1 })]) assert.deepEqual([answer.statusCode, answer.json()], [409, { error: 'opened_by_voucher' }]); };
+    await refused(window);
+    const made = await post('/v1/recovery/setup', owner.cookie);
+    assert.equal(made.statusCode, 201, 'the first window still makes one');
+    await refused(window);
+    const { handoffCode } = (await post('/v1/handoff', window, {})).json(), moved = await post('/v1/handoff/redeem', undefined, { handoffCode });
+    assert.equal(moved.json().customerId, owner.id);
+    await refused(pair(moved.headers['set-cookie']));
+    assert.deepEqual(await f.endOthers(owner.cookie), { ended: 2 });
+    assert.equal((await post('/v1/recovery/rotate', owner.cookie, { expectedVersion: 1 })).statusCode, 200);
+    // Whoever has the key is the guest, in any window.
+    const restored = await post('/v1/recovery', undefined, (await post('/v1/recovery/rotate', owner.cookie, { expectedVersion: 2 })).json());
+    assert.equal(restored.statusCode, 200);
+    assert.deepEqual(await f.endOthers(owner.cookie), { ended: 0 });
+  } finally { await f.cleanup(); }
+});
+
+test('one guest opens twenty times a day, also when many ask at once', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const owner = await f.guest(), windows = await Promise.all(Array.from({ length: 23 }, () => f.guest()));
     const answers = await Promise.all(windows.map(window => f.open(owner.id, window.cookie)));
-    assert.equal(answers.filter(answer => answer.statusCode === 200).length, 5);
+    assert.equal(answers.filter(answer => answer.statusCode === 200).length, 20);
     const refused = answers.flatMap((answer, index) => answer.statusCode === 200 ? [] : [[answer, windows[index]]]);
     for (const [answer, window] of refused) {
       assert.deepEqual([answer.statusCode, answer.json()], [409, { error: 'too_many' }]);
       assert.deepEqual(await f.who(window.cookie), { customerId: window.id, guest: true }, 'a refused window keeps its guest');
     }
-    // A repeated request is no new opening, and the next day there are five more.
+    // A repeated request is no new opening, and the next day there are twenty more.
     assert.equal((await f.open(owner.id, windows[answers.findIndex(answer => answer.statusCode === 200)].cookie)).statusCode, 200);
     await f.pool.query("UPDATE customer_sessions SET created_at=now()-interval '25 hours' WHERE customer_id=$1", [owner.id]);
     assert.equal((await f.open(owner.id, refused[0][1].cookie)).statusCode, 200);
@@ -179,10 +252,12 @@ test('only prepaid-access may ask, each question with its own scope', { skip: !u
   const f = await setup();
   try {
     const owner = await f.guest(), window = await f.guest();
-    for (const scope of ['identity:resolve', 'identity:standing']) assert.equal((await f.open(owner.id, window.cookie, scope)).statusCode, 403);
-    for (const scope of ['identity:resolve', 'identity:open-guest']) assert.equal(await f.standing(owner.id, scope), 403);
+    for (const scope of ['identity:resolve', 'identity:standing', 'identity:end-others']) assert.equal((await f.open(owner.id, window.cookie, scope)).statusCode, 403);
+    for (const scope of ['identity:resolve', 'identity:open-guest', 'identity:end-others']) assert.equal(await f.standing(owner.id, scope), 403);
+    for (const scope of ['identity:resolve', 'identity:open-guest', 'identity:standing']) assert.deepEqual(await f.endOthers(owner.cookie, scope), [403, 'forbidden']);
+    assert.equal((await f.endOthers(owner.cookie, 'identity:end-others', 'network'))[0], 401);
     assert.equal((await f.open(owner.id, window.cookie, 'identity:open-guest', 'network')).statusCode, 401);
-    for (const request of [{ url: `/internal/v1/customers/${owner.id}/standing` }, { method: 'POST', url: '/internal/v1/guest-sessions', payload: { customerId: owner.id }, headers: { cookie: window.cookie } }, { method: 'POST', url: '/internal/v1/guest-sessions' }]) assert.equal((await f.app.inject(request)).statusCode, 401);
+    for (const request of [{ url: `/internal/v1/customers/${owner.id}/standing` }, { method: 'POST', url: '/internal/v1/guest-sessions', payload: { customerId: owner.id }, headers: { cookie: window.cookie } }, { method: 'POST', url: '/internal/v1/guest-sessions' }, { method: 'POST', url: '/internal/v1/guest-sessions/end-others', headers: { cookie: owner.cookie } }]) assert.equal((await f.app.inject(request)).statusCode, 401);
     assert.equal((await f.open('not-a-customer', window.cookie)).statusCode, 400);
     assert.equal((await f.rows(owner.id)).length, 1);
     delete process.env.SESSION_CREATION_SECRET;
