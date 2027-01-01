@@ -291,7 +291,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (active.kind === 'reconnect' && linkWaits && !usage?.hold.active) { handledReconnect.current = null; setAutomatic(null); return; }
     const stop = (text: string) => { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; if (active.kind === 'reconnect') reconnectUsed(); if (text) setMessage(text); };
     if (!capabilities.networkAccess || !sitesError && sites.length === 0) return stop('');
-    if (now > active.deadline) return stop(active.kind === 'move' ? 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : active.kind === 'added' && session && !retryPending ? signedInElsewhere : '');
+    if (now > active.deadline) return stop(active.kind === 'move' ? sitesError && !(session && !retryPending) ? '' : 'Your earlier connection hasn’t closed yet. Check the connection again in a minute, then choose Connect to Wi-Fi.' : active.kind === 'added' && session && !retryPending ? signedInElsewhere : '');
     if (!fresh) return;
     // A bundle added just now may not be in this balance yet, and the connection it follows may still be closing.
     if (active.added && !usage?.hold.active && !connected && (noDataRemaining || session && !retryPending)) return;

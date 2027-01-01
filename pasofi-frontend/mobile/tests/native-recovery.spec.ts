@@ -1916,6 +1916,33 @@ test('the account check repeats at once when the phone is online or the app is l
   await expect(unanswered(page)).toHaveCount(0); await expect(connect(page)).toBeEnabled();
 });
 
+test('one lost answer to the service check does not take an open screen away', async ({ page, appURL }) => {
+  await page.clock.install(); const { state, requests } = await weakLine(page, { lost: [] });
+  await openScreen(page, appURL, 'Check usage'); await expect(page.getByTestId('usage-remaining')).toBeVisible();
+  await page.clock.runFor(30_000); const before = sent(requests, 'GET', '/api/capabilities').length;
+  state.lost.add('/api/capabilities');
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+  await expect.poll(() => sent(requests, 'GET', '/api/capabilities').length).toBe(before + 1); state.lost.clear();
+  await page.clock.runFor(2_000);
+  await expect(page.locator(`[data-entitlement-id="${usageEntitlementId}"]`)).toBeVisible();
+  await expect(page.getByText('PasoFi could not be reached', { exact: false })).toHaveCount(0);
+  await expect.poll(() => sent(requests, 'GET', '/api/capabilities').length).toBe(before + 2);
+});
+
+test('a screen that the service check took away comes back by itself', async ({ page, appURL }) => {
+  await page.clock.install(); const { state, requests } = await weakLine(page, { lost: [] });
+  await openScreen(page, appURL, 'Check usage'); await expect(page.getByTestId('usage-remaining')).toBeVisible();
+  await page.clock.runFor(30_000); state.lost.add('/api/capabilities');
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
+  const problem = page.getByText('PasoFi could not be reached', { exact: false });
+  await expect(async () => { await page.clock.runFor(1_000); await expect(problem).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 15_000 });
+  // The explanation stays while the app asks again.
+  const before = sent(requests, 'GET', '/api/capabilities').length; await page.clock.runFor(20_000);
+  await expect.poll(() => sent(requests, 'GET', '/api/capabilities').length).toBeGreaterThan(before); await expect(problem).toBeVisible();
+  state.lost.clear(); await page.clock.runFor(21_000);
+  await expect(problem).toHaveCount(0); await expect(page.locator(`[data-entitlement-id="${usageEntitlementId}"]`)).toBeVisible();
+});
+
 test('a clear answer that nobody is signed in ends the repeats', async ({ page, appURL }) => {
   await page.clock.install(); const { state, sessions } = await weakLine(page); state.signedOut = true;
   await openScreen(page, appURL, 'Connect to Wi-Fi'); await expect(unanswered(page)).toBeVisible({ timeout: 15_000 });

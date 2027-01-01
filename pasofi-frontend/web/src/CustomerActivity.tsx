@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError } from './api';
+import { ApiError, apiRead } from './api';
 import { localDate, messageFor } from './business';
 import { accountKnown } from './session';
 import { dataAmount } from './LiveUsage';
@@ -65,7 +65,7 @@ export default function CustomerActivity({ gate = false, connection = null, owne
     try {
       if (await current.current.verify() !== expectedOwner) throw new ApiError(401, 'session_changed');
       if (!accepts()) return;
-      const result = await api<unknown>(`/api/usage?view=activity${offset ? `&offset=${offset}` : ''}`, { signal: abort.signal });
+      const result = await apiRead<unknown>(`/api/usage?view=activity${offset ? `&offset=${offset}` : ''}`, abort.signal);
       if (!accepts()) return;
       if (record(result) && typeof result.customerId === 'string' && result.customerId !== expectedOwner) throw new ApiError(401, 'session_changed');
       if (!validActivity(result, offset)) throw Error('invalid_activity');

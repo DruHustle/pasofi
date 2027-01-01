@@ -440,7 +440,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         if (draft.bundleId && (draft.siteId === undefined || draft.siteId)) {
           setReferencePending(true); setCodeBundleId(draft.bundleId);
           if (!picked) setBundleId(draft.bundleId);
-          if (draft.siteId || agentCashPairingAvailable) await createReference(id, draft, revision).catch(error => {
+          if (draft.siteId || agentCashPairingAvailable) await readPatiently(() => createReference(id, draft!, revision), () => !isCurrent(revision)).catch(error => {
             if (error instanceof ApiError && error.status === 401) throw error;
             // The bundles are still read, so that no page calls them missing.
             if (isCurrent(revision) && (!picked || picked === draft.bundleId || !codeNeverIssued(error))) showProblem(codeProblem = cashRefusal(error) ?? customerMessage(error));
@@ -736,7 +736,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         setPairing(null); setPairingState(''); setReferencePending(true);
         await createReference(id, { bundleId: payload.bundleId }, revision);
       }
-    } catch (error) { if (isCurrent(revision)) showProblem(cashRefusal(error) ?? (error instanceof ApiError && error.status >= 500 ? codeUnanswered : customerMessage(error, codeUnanswered))); }
+    } catch (error) { if (isCurrent(revision)) { const text = cashRefusal(error) ?? (error instanceof ApiError && error.status >= 500 ? codeUnanswered : customerMessage(error, codeUnanswered)); if (!ownerRef.current) { --pairingRevision.current; missedOpening.current = text; } showProblem(text); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function cancelReference() {
@@ -1010,7 +1010,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function reloadBundles(more = false) {
     if (busy) return; const revision = generation.current; setBusy(true);
     try { await refreshAccess(more); await usage.refresh(); }
-    catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error)); }
+    catch (error) {
+      if (!isCurrent(revision)) return;
+      if (more || error instanceof ApiError && error.status < 500) showProblem(customerMessage(error));
+      else { setBundleListUnavailable(true); showProblem(missedOpening.current = openingUnanswered); }
+    }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const paymentVerified = payment?.fulfillmentState === 'fulfilled' && !!payment.entitlementId;

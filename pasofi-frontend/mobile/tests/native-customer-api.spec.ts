@@ -1786,7 +1786,10 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
   await expect(page.locator('.pf-card-button')).toBeDisabled();
-  expect(requests.filter(record => record.phase === 'failed-retry').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+  // A lost answer is asked for again twice, quickly, before the button comes back.
+  const retried = (path: string) => requests.filter(record => record.phase === 'failed-retry' && record.request.path === path).length;
+  await expect.poll(() => [retried('/api/bundles'), retried('/api/capabilities')]).toEqual([1, 3]);
+  await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
 
   phase = 'recovered';
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
@@ -2117,7 +2120,8 @@ test('unresponsive native capabilities request returns to offline preview withou
   await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
   await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
-  expect(calls.filter(call => callPath(call) === '/api/capabilities')).toHaveLength(serviceReads);
+  // The check repeats a read that got no answer, but opening the account starts no second check.
+  expect(calls.filter(call => callPath(call) === '/api/capabilities').length - serviceReads).toBeLessThanOrEqual(1);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
   await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();

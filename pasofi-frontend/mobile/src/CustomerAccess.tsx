@@ -443,7 +443,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           setReferencePending(true); setCodeBundleId(bundleId);
           if (!picked) setBundleId(bundleId);
           if (draft.siteId || agentCashPairingAvailable) {
-            const answer = await createReference(id, draft, revision).catch(error => {
+            const answer = await readPatiently(() => createReference(id, draft!, revision), () => !isCurrent(revision)).catch(error => {
               if (error instanceof ApiError && error.status === 401) throw error;
               if (!isCurrent(revision) || picked && picked !== bundleId && codeNeverIssued(error)) return null;
               // The bundles are still read, so that no screen calls them missing.
@@ -742,7 +742,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         setPairing(null); setPairingState(''); setReferencePending(true);
         await createReference(id, { bundleId: payload.bundleId }, revision);
       }
-    } catch (error) { if (isCurrent(revision)) showProblem(cashRefusal(error) ?? codeProblem(error) ?? customerMessage(error, codeUnanswered)); }
+    } catch (error) { if (isCurrent(revision)) { const text = cashRefusal(error) ?? codeProblem(error) ?? customerMessage(error, codeUnanswered); if (!ownerRef.current) { --pairingRevision.current; missedOpening.current = text; } showProblem(text); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function cancelReference() {
@@ -1037,7 +1037,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   async function reloadBundles(more = false) {
     if (busy) return; const revision = generation.current; setBusy(true);
     try { await refreshAccess(more); await usage.refresh(); }
-    catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error)); }
+    catch (error) {
+      if (!isCurrent(revision)) return;
+      if (more || error instanceof ApiError && error.status < 500) showProblem(customerMessage(error));
+      else { setBundleListUnavailable(true); showProblem(missedOpening.current = openingUnanswered); }
+    }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const paymentVerified = payment?.fulfillmentState === 'fulfilled' && !!payment.entitlementId;

@@ -237,3 +237,58 @@ test('a bundle list that got lost is not called empty, and comes by itself', asy
   await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible();
   await expect(unanswered(page)).toHaveCount(0); await expect(page.getByText('No bundle activity yet.')).toHaveCount(0);
 });
+
+/** Only the first answer to this request gets lost. */
+async function loseOnce(page: Page, path: string, matches = (_url: URL) => true) {
+  const keys: string[] = []; let lost = false;
+  await page.route(`**${path}*`, route => {
+    const request = route.request();
+    if (!matches(new URL(request.url()))) return route.fallback();
+    keys.push(request.headers()['idempotency-key'] ?? '');
+    if (lost) return route.fallback();
+    lost = true; return route.fulfill({ status: 502, json: { error: 'unavailable' } });
+  });
+  return keys;
+}
+const savedCode = (page: Page) => page.addInitScript(id => sessionStorage.setItem(`pamofi.operation:customer:${id}:receipt-pairing`, JSON.stringify({ key: '55555555-5555-4555-8555-555555555555', payload: JSON.stringify({ bundleId: 'flex' }) })), customerId);
+
+test('one lost answer does not hide the purchases in History', async ({ page }) => {
+  await service(page, { lost: [] });
+  const asked = await loseOnce(page, '/api/usage', url => url.searchParams.get('view') === 'activity');
+  await page.goto('/#history');
+  await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Your purchases could not be loaded', { exact: false })).toHaveCount(0);
+  expect(asked.length).toBe(2);
+});
+
+test('a saved cash code whose own request got lost is asked for again as the same request', async ({ page }) => {
+  const { state } = await service(page, { session: 'guest', lost: [] }); await savedCode(page);
+  const keys = await loseOnce(page, '/api/receipt-pairings');
+  await page.goto('/#receipt');
+  await expect(page.getByText('CODEABCDEF', { exact: true })).toBeVisible({ timeout: 15_000 });
+  expect(keys.slice(0, 2)).toEqual(['55555555-5555-4555-8555-555555555555', '55555555-5555-4555-8555-555555555555']);
+  expect(state.codes).toBe(1); await expect(page.getByText(/A request may still have completed/)).toHaveCount(0);
+});
+
+test('asking for a code while PasoFi does not answer does not lose the saved one', async ({ page }) => {
+  await page.clock.install();
+  const { state } = await service(page, { session: 'guest' }); await savedCode(page);
+  await page.goto('/#receipt'); await expect(unanswered(page)).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('main').getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
+  const problem = page.getByText('We could not get your code', { exact: false });
+  await expect(problem).toBeVisible({ timeout: 15_000 }); expect(state.codes).toBe(0);
+  state.lost.clear(); await page.clock.runFor(21_000);
+  await expect(page.getByText('CODEABCDEF', { exact: true })).toBeVisible();
+  await expect(problem).toHaveCount(0); expect(state.codes).toBe(1);
+});
+
+test('refreshing the bundles during an outage says only that PasoFi does not answer', async ({ page }) => {
+  await page.clock.install();
+  const { state } = await service(page, { lost: ['/api/access'] });
+  await page.goto('/#history');
+  const refresh = page.getByRole('button', { name: 'Refresh bundles' }); await expect(refresh).toBeVisible({ timeout: 15_000 });
+  await refresh.click(); await page.clock.runFor(3_000);
+  await expect(unanswered(page)).toBeVisible(); await expect(page.getByText(/A request may still have completed|could not be completed/)).toHaveCount(0);
+  state.lost.clear(); await page.clock.runFor(20_000);
+  await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible(); await expect(unanswered(page)).toHaveCount(0);
+});
