@@ -67,7 +67,7 @@ function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', 
   });
   const inside = pattern => { const found = pattern.exec(page); return found && element(found[1]); };
   const main = element('', Object.fromEntries([.../<main([^>]*)>/.exec(page)[1].matchAll(/([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value])));
-  const body = element(), card = element(), known = { main, h1: inside(/<h1>([\s\S]*?)<\/h1>/), '.hero p': inside(/<section class="hero">[\s\S]*?<p>([\s\S]*?)<\/p>/), '.card': card,
+  const body = element(), card = element(), note = /<p class="note"/.test(page) ? { style: {} } : null, known = { main, '.note': note, h1: inside(/<h1>([\s\S]*?)<\/h1>/), '.hero p': inside(/<section class="hero">[\s\S]*?<p>([\s\S]*?)<\/p>/), '.card': card,
     '#welcome': /<form id="welcome"/.test(page) ? { submit: () => done.submitted++ } : null, '#bundle': { href: unescaped(/<a id="bundle"[^>]* href="([^"]+)"/.exec(page)[1]) }, 'footer a': { href: 'tel:+263715092221' }, '#up': element() };
   const listeners = {}, root = element();
   const store = map => storage ? new Proxy({}, { get: (_, key) => key === 'removeItem' ? name => map.delete(name) : map.get(key), set: (_, key, value) => map.set(key, String(value)) && true, deleteProperty: (_, key) => map.delete(key) || true }) : undefined;
@@ -81,7 +81,7 @@ function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', 
   };
   browser.window = browser; vm.createContext(browser);
   for (const script of place ? [placeScript, loginScript] : [loginScript]) vm.runInContext(served(script), browser);
-  Object.assign(done, { goes: () => browser.location, hidden: root.className === 'js', main, title: () => known.h1.textContent, text: () => known['.hero p'].textContent, one: () => main.className === 'one' ? card.added[''].parts : null, pop: () => body.added[''] });
+  Object.assign(done, { goes: () => browser.location, hidden: root.className === 'js', main, title: () => known.h1.textContent, text: () => known['.hero p'].textContent, one: () => main.className === 'one' ? card.added[''].parts : null, pop: () => body.added[''], note: () => !!note && note.style.display !== 'none' });
   listeners.DOMContentLoaded();
   assert.equal(root.className, '', 'the page is shown again at once');
   return done;
@@ -366,6 +366,8 @@ test('a sign-in from PasoFi’s pages that comes back with PasoFi’s words is a
     const wait = refused('PF:wait', {}, trial); assert.deepEqual([wait.sent, wait.title(), aWhile(wait.waits[0].wait)], [[], 'Reconnecting your bundle.', true]);
     wait.waits[0].run(); assert.deepEqual(wait.sent, [tapped]); wait.answer(true); assert.deepEqual(wait.left, ['/status']);
     assert.ok(refused('PF:used-up', {}, trial).pop());
+    // The note "We couldn’t connect you" is for a refusal without a reason. "Other ways to connect" shows the rest of the page without it then.
+    for (const [said, note] of [['PF:phones=2', false], ['PF:code', false], ['PF:wait', false], ['PF:used-up', false], ['invalid username or password', true]]) assert.equal(refused(said, {}, trial).note(), note, said);
     const unknown = refused('PF:none', {}, trial); assert.deepEqual([unknown.sent, unknown.submitted, unknown.title()], [[], 0, 'Not connected yet.']);
   }
   // The same when alogin.html ended a running connection for that sign-in.

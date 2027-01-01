@@ -83,8 +83,9 @@ if(location.hash==='#connect'){check();location.replace(link)}
 // Never by itself after a refused sign-in, nor again at once if a connection did not hold.
 // But if the router was busy, nobody has refused anything. And if alogin.html ended a running
 // connection for that sign-in (to), this phone must not stay offline: it asks for its bundle.
-// A sign-in from PasoFi's pages came back with PasoFi's own word: nothing to ask first.
-else if(/^PF:/.test(error)){check();answer('start',error)}
+// A sign-in from PasoFi's pages came back with PasoFi's own word: nothing to ask first. The page says
+// the reason, so its note for a refusal without one goes.
+else if(/^PF:/.test(error)){q('.note').style.display='none';check();answer('start',error)}
 else if(error?to||routerBusy.test(error):!(Date.now()-on<15000)){check();ask(error&&to?'start':'again')}
 });
 })();
