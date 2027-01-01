@@ -215,7 +215,8 @@ export function assessGuestSecurity(baselineInput, plan, snapshot, policy) {
         flag(p['use-radius']) !== true || flag(p['radius-accounting']) !== true || !['1m', '00:01:00', '60s'].includes(p['radius-interim-update']) ||
         p['ssl-certificate'] !== hotspot.certificateName || p['dns-name'] !== new URL(hotspot.origin).hostname) finding('paid_authentication_contract', 'unsafe');
     if (methods.includes('trial')) finding('repeatable_mac_trial', 'policy-exception');
-    // Known phones: RADIUS decides, for a phone whose bundle is running, by its Wi-Fi address alone.
+    // Known phones: RADIUS decides by the Wi-Fi address alone. A running bundle comes back by itself,
+    // a disconnected or the next unused one after a tap by whoever holds that address.
     if (methods.includes('mac')) finding('sign_in_by_wifi_address', 'policy-exception');
   }
   const local = snapshot?.settings?.localUsers;

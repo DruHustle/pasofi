@@ -26,7 +26,7 @@ After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and th
 | 5 | Use a small bundle up with the PasoFi page open | The pop-up **Your bundle is used up** appears. |
 | 6 | The same with every window closed, then open the sign-in page | The same pop-up comes before the free time. Free time starts only after a tap. |
 | 7 | Buy a second bundle before the first has ended, and use the first up | The page offers the next bundle, and one tap starts it. |
-| 8 | Sign out on the website, or use the bundle on a second phone | The first phone no longer comes back by itself. |
+| 8 | Sign out on the website, on every phone that is signed in with this bundle. Another time: use the bundle on a second phone | The first phone no longer comes back, by itself or with a tap. |
 | 9 | Join with a phone that was never there | Its free time starts after about four to five seconds, without an error page. |
 | 10 | Where the [free time follows the line](../pasofi-routeros/portal/free-time/README.md): start it while the router's limit is 2 minutes, and another phone while it is 10 | Each countdown starts at that number, and the connection ends with it. |
 | 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it too. |

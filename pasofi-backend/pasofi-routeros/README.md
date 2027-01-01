@@ -52,7 +52,8 @@ device, while the customer's bundle is still signed in under the old address.
 The bundle belongs to the customer account, not to the phone. A first connection
 always uses a fresh two-minute RADIUS credential. After that, PasoFi remembers the
 phone's address at this site in scrambled form, and uses it for one thing only: to bring
-that phone back online while the bundle runs ([known phones](portal/known-phones/README.md)).
+that phone back online while the bundle runs, or after a tap on the router's page also
+after Disconnect and with the next unused bundle ([known phones](portal/known-phones/README.md)).
 The address never opens an account and never buys anything. One live connection per
 customer stays enforced (`session_pending_or_active`).
 

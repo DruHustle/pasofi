@@ -206,7 +206,8 @@ with PAP to the registered private RADIUS path, Message-Authenticator,
 welcome remains independently bounded; do not let CHAP, plaintext HTTP login,
 local paid users or cookies bypass the paid contract. Sign-in by Wi-Fi address
 (`mac`) is added later, by the [known phones scripts](../portal/known-phones/README.md)
-only: RADIUS decides, and only for a phone whose bundle is running.
+only: RADIUS decides. By itself a phone comes back only to a bundle that is running; after
+Disconnect, or for the next unused bundle, somebody has to tap on the router's page.
 
 Before importing a later mutating review, verify the serial again, compare the
 exact uploaded file digest, and use RouterOS 7.25 syntax checking:

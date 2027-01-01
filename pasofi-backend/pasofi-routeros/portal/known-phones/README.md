@@ -23,9 +23,12 @@ router decide by itself.
 **What this means for security.** The Wi-Fi has no password, and a Wi-Fi address can be
 copied. Somebody at the site who copies the address of a phone that is away can use that
 phone's bundle until its owner is back, one connection at a time. The address opens no
-account, shows no name and buys nothing. Disconnect, signing out or using the bundle on
-another phone ends it, and so do 30 days without a connection. The server's switch
-`PASOFI_KNOWN_PHONES` turns it off for all sites at once, without touching a router.
+account, shows no name and buys nothing. Disconnect stops only the return by itself: on the
+router's page, whoever holds the address can still tap **Connect**, or **Start my next
+bundle** if the customer has an unused one. It ends when nobody is signed in with that bundle
+any more, when the bundle is used on another phone, when the account is deleted, or after 30
+days without a connection. The server's switch `PASOFI_KNOWN_PHONES` turns it off for all
+sites at once, without touching a router.
 
 ## Before you start
 
@@ -115,11 +118,23 @@ log private: it contains addresses of phones.
 
 ## Good to know
 
-In the three moments when the router forgets the waiting phones, it also drops a sign-in
-that is waiting for PasoFi's answer just then. PasoFi's first page asks again by itself. A
-customer who signs in on the website in that very second sees RouterOS's plain login page
-instead: go back and tap Connect once more. This can happen only in the first two minutes
-after the line was away.
+**RouterOS's plain login page ("Internet hotspot - Log in").** When the router forgets a
+phone, it also drops a sign-in of that phone that is waiting for PasoFi's answer just then.
+PasoFi's first page asks again by itself. A customer who signs in on the website in that very
+second sees RouterOS's own page instead: go back and tap Connect once more. There are two
+such moments:
+
+- three times in the first two minutes after the line was away, and
+- in the first second after the server ended a connection, for example with **Move my Wi-Fi to
+  this phone** on the phone that is online itself. On the virtual router a sign-in up to 0.8
+  seconds after that end met the page 4 times out of 4, and from 1 second on never. The website
+  normally needs longer, because PasoFi has to close the old connection first.
+
+**A website sign-in on a phone that is already online by its address.** The page ends that
+connection and signs in again. For up to 1.5 seconds after it RouterOS refuses every sign-in
+of that phone with "configuration error (IP … does not have to log in)" and does not even ask
+PasoFi. So `logout.html` waits three seconds there. If the second sign-in is refused all the
+same, the first page asks once for the phone's own bundle, and the phone does not stay offline.
 
 ## Undo
 
