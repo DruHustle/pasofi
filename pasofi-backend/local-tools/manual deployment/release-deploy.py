@@ -111,13 +111,16 @@ def load_manifest(path, archive):
 
 def rollout_phases(services):
     """The manifest has no proof that an unselected dependency is compatible."""
-    require("prepaid-access" not in services or "network" in services,
-            "Updating prepaid-access requires the selected network dependency.")
+    require("prepaid-access" not in services or {"network", "identity"} <= set(services),
+            "Updating prepaid-access requires the selected network and identity dependencies.")
     require("web" not in services or {"network", "prepaid-access"} <= set(services),
             "Updating web requires the selected network and prepaid-access dependencies.")
-    phases = [[name] for name in ("network", "prepaid-access") if name in services]
-    phases.append([name for name in services if name not in ("network", "prepaid-access")]
-                  + ["internal-gateway", "gateway"])
+    # prepaid-access asks identity through the internal gateway before a payment, so both
+    # must know a new address before a prepaid-access that uses it starts.
+    steps = (["network"], ["identity", "internal-gateway"], ["prepaid-access"])
+    phases = [step for step in steps if step[0] in services]
+    placed = {name for phase in phases for name in phase}
+    phases.append([name for name in (*services, "internal-gateway", "gateway") if name not in placed])
     return phases
 
 
@@ -132,7 +135,7 @@ def verify_rollout_phase(containers, completed, phase, expected_images, log):
             require((state.get("Health") or {}).get("Status") == "healthy",
                     "An updated application is not healthy; stopped before downstream updates.")
     for name in phase:
-        if name not in ("network", "prepaid-access"):
+        if name not in ("network", "identity", "prepaid-access"):
             continue
         # Probe the exact inspected container, never a caller-selected URL or a public router.
         script = ("Promise.all([['/health/live','ok'],['/health/ready','ready']].map(async ([path,status])=>{"
@@ -141,6 +144,13 @@ def verify_rollout_phase(containers, completed, phase, expected_images, log):
                   "if(value.status!==status||(path==='/health/live'&&value.service!==" + json.dumps(name) + "))throw new Error();"
                   "})).then(()=>process.exit(0)).catch(()=>process.exit(1));")
         run(["docker", "exec", containers[name]["Id"], "node", "-e", script], log=log)
+    if "identity" in phase:
+        # The internal gateway has no health check of its own. Ask from where payments ask, without a
+        # token: only the new identity behind the new gateway answers this address with 401.
+        script = ("fetch('https://identity.internal/internal/v1/guest-sessions/end-others',"
+                  "{method:'POST',redirect:'error',signal:AbortSignal.timeout(2500)})"
+                  ".then(response=>process.exit(response.status===401?0:1)).catch(()=>process.exit(1));")
+        run(["docker", "exec", containers["prepaid-access"]["Id"], "node", "-e", script], log=log)
 
 
 def extract_source(archive, destination, commit):

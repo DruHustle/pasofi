@@ -20,6 +20,8 @@ SPEC.loader.exec_module(DEPLOY)
 COMMIT = "a" * 40
 OLD_IMAGE = "sha256:" + "1" * 64
 NEW_IMAGE = "sha256:" + "2" * 64
+# The runtime steps of the fixture's release.
+STEPS = [["network"], ["identity", "internal-gateway"], ["prepaid-access"], ["notification", "web", "gateway"]]
 
 
 class ReleaseSafetyTests(unittest.TestCase):
@@ -45,17 +47,17 @@ class ReleaseSafetyTests(unittest.TestCase):
             path.write_text("// fixture\n")
         self.model = {"name": "existing", "services": {}, "volumes": {"database": {"name": "existing-data", "external": True}},
                       "networks": {"services": {"name": "existing-services"}}, "secrets": {}}
-        names = ["network", "prepaid-access", "notification", "web", "gateway", "internal-gateway", "postgres", "radius", "radius-api",
-                 "network-migrate", "prepaid-access-migrate", "notification-migrate"]
+        names = ["network", "identity", "prepaid-access", "notification", "web", "gateway", "internal-gateway", "postgres", "radius",
+                 "radius-api", "network-migrate", "identity-migrate", "prepaid-access-migrate", "notification-migrate"]
         self.containers = {}
         for name in names:
             service = {"image": "original/" + name + ":qualified", "environment": {"EXISTING_GATE": "false"},
                        "networks": {"services": None}}
-            if name in ("network", "prepaid-access", "notification", "gateway"):
+            if name in ("network", "identity", "prepaid-access", "notification", "gateway"):
                 service["tmpfs"] = ["/tmp"]
             if name == "gateway":
                 service["tmpfs"].append("/run/secrets:mode=0700")
-            if name in ("network", "prepaid-access", "notification") or name.endswith("-migrate"):
+            if name in ("network", "identity", "prepaid-access", "notification") or name.endswith("-migrate"):
                 service["volumes"] = [{"type": "bind", "source": str(self.production / "entrypoint.mjs"),
                                        "target": "/opt/pamofi/entrypoint.mjs", "read_only": True}]
             if name.endswith("-migrate"):
@@ -97,8 +99,8 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.write_archive()
         self.manifest = {"schema": 1, "commit": COMMIT,
                          "archive_sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest(),
-                         "services": ["prepaid-access", "notification", "web", "network"],
-                         "migrations": ["prepaid-access", "notification", "network"]}
+                         "services": ["prepaid-access", "notification", "web", "identity", "network"],
+                         "migrations": ["prepaid-access", "notification", "identity", "network"]}
         self.manifest_file = self.root / "release.json"
         self.manifest_file.write_text(json.dumps(self.manifest))
         self.args = argparse.Namespace(manifest=str(self.manifest_file), archive=str(self.archive),
@@ -152,7 +154,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                     self.containers[name]["Image"] = NEW_IMAGE
                     self.containers[name]["State"]["Health"] = {"Status": "healthy"}
             return ""
-        if argv[:2] == ["docker", "exec"] and "/health/ready" in argv[-1]:
+        if argv[:2] == ["docker", "exec"] and ("/health/ready" in argv[-1] or "https://identity.internal/" in argv[-1]):
             return ""
         if "run" in argv:
             return ""
@@ -248,11 +250,11 @@ class ReleaseSafetyTests(unittest.TestCase):
 
     def test_manifest_rejects_hash_mismatch_and_unowned_migration(self):
         self.assertEqual(DEPLOY.load_manifest(self.manifest_file, self.archive)["commit"], COMMIT)
-        self.manifest["migrations"].append("identity")
+        self.manifest["migrations"].append("assistant")
         self.manifest_file.write_text(json.dumps(self.manifest))
         with self.assertRaises(DEPLOY.Refusal):
             DEPLOY.load_manifest(self.manifest_file, self.archive)
-        self.manifest["migrations"].remove("identity")
+        self.manifest["migrations"].remove("assistant")
         self.manifest["archive_sha256"] = "0" * 64
         self.manifest_file.write_text(json.dumps(self.manifest))
         with self.assertRaises(DEPLOY.Refusal):
@@ -414,7 +416,7 @@ class ReleaseSafetyTests(unittest.TestCase):
                                         PASOFI_ONESA_REDIRECT_URI="https://pasofi.mobile.onesa.eu/onesa-callback.html")
         identity["environment"]["PUBLIC_ORIGIN_ALIASES"] = '["https://existing.example.com"]'
         self.model["services"].update(identity=identity, **{"identity-migrate": copy.deepcopy(identity)})
-        services = [*self.manifest["services"], "identity"]
+        services = self.manifest["services"]
         overlay, hotspot = DEPLOY.plan_overlay(self.model, source, services, COMMIT, self.containers)
         self.assertTrue(hotspot)
         self.assertFalse(any("environment" in change for change in overlay["services"].values()))
@@ -479,19 +481,25 @@ class ReleaseSafetyTests(unittest.TestCase):
         with self.assertRaisesRegex(DEPLOY.Refusal, "requires a verified per-service baseline"):
             self.run_plan()
 
+    def updates(self):
+        return [cmd[cmd.index("--wait-timeout") + 2:] for cmd in self.commands if "up" in cmd]
+
     def test_apply_only_migrates_owned_services_and_updates_explicit_unprotected_targets(self):
         self.run_plan(apply=True)
         migrations = [cmd[-1] for cmd in self.commands if "run" in cmd]
-        self.assertEqual(migrations, ["prepaid-access-migrate", "notification-migrate", "network-migrate"])
+        self.assertEqual(migrations, ["prepaid-access-migrate", "notification-migrate", "identity-migrate", "network-migrate"])
         updates = [cmd for cmd in self.commands if "up" in cmd]
-        phases = [cmd[cmd.index("--wait-timeout") + 2:] for cmd in updates]
-        self.assertEqual(phases, [["network"], ["prepaid-access"], ["notification", "web", "internal-gateway", "gateway"]])
-        probes = [cmd for cmd in self.commands if cmd[:2] == ["docker", "exec"] and "/health/ready" in cmd[-1]]
-        self.assertEqual([cmd[2] for cmd in probes], [self.containers["network"]["Id"], self.containers["prepaid-access"]["Id"]])
-        self.assertLess(self.commands.index(updates[0]), self.commands.index(probes[0]))
-        self.assertLess(self.commands.index(probes[0]), self.commands.index(updates[1]))
-        self.assertLess(self.commands.index(updates[1]), self.commands.index(probes[1]))
-        self.assertLess(self.commands.index(probes[1]), self.commands.index(updates[2]))
+        phases = self.updates()
+        self.assertEqual(phases, STEPS)
+        probes = [cmd for cmd in self.commands if cmd[:2] == ["docker", "exec"]
+                  and ("/health/ready" in cmd[-1] or "https://identity.internal/" in cmd[-1])]
+        # Identity is asked twice: itself, and by prepaid-access through the new internal gateway.
+        self.assertEqual([cmd[2] for cmd in probes], [self.containers[name]["Id"] for name in
+                                                      ("network", "identity", "prepaid-access", "prepaid-access")])
+        self.assertEqual(["https://identity.internal/" in cmd[-1] for cmd in probes], [False, False, True, False])
+        order = [self.commands.index(cmd) for cmd in (updates[0], probes[0], updates[1], probes[1], probes[2],
+                                                      updates[2], probes[3], updates[3])]
+        self.assertEqual(order, sorted(order))
         for update in updates:
             self.assertIn("--no-deps", update)
             self.assertIn("--no-build", update)
@@ -506,85 +514,115 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(records[0].stat().st_mode & 0o777, 0o600)
         self.assertTrue(records[0].with_name("completed.json").is_file())
 
-    def test_partial_manifests_cannot_skip_required_network_dependencies(self):
-        for selected in (["prepaid-access"], ["notification", "web"], ["network", "web"], ["prepaid-access", "web"]):
+    def test_partial_manifests_cannot_skip_required_dependencies(self):
+        for selected in (["prepaid-access"], ["notification", "web"], ["network", "web"], ["prepaid-access", "web"],
+                         ["network", "prepaid-access"], ["identity", "prepaid-access"], ["network", "prepaid-access", "web"],
+                         ["network", "prepaid-access", "assistant", "web"], ["identity", "network", "web"]):
             manifest = {**self.manifest, "services": selected,
                         "migrations": [name for name in selected if name in DEPLOY.APPS]}
             self.manifest_file.write_text(json.dumps(manifest))
             with self.subTest(selected=selected), self.assertRaisesRegex(DEPLOY.Refusal, "requires the selected"):
                 DEPLOY.load_manifest(self.manifest_file, self.archive)
-        for selected in (["identity"], ["network"], ["network", "prepaid-access"]):
-            manifest = {**self.manifest, "services": selected, "migrations": selected}
+        for selected, steps in (
+                (["identity"], [["identity", "internal-gateway"], ["gateway"]]),
+                (["network"], [["network"], ["internal-gateway", "gateway"]]),
+                (["notification"], [["notification", "internal-gateway", "gateway"]]),
+                (["identity", "network", "prepaid-access"], [*STEPS[:3], ["gateway"]]),
+                (["identity", "prepaid-access", "network", "notification", "assistant", "web"],
+                 [*STEPS[:3], ["notification", "assistant", "web", "gateway"]])):
+            manifest = {**self.manifest, "services": selected, "migrations": [name for name in selected if name != "web"]}
             self.manifest_file.write_text(json.dumps(manifest))
-            self.assertEqual(DEPLOY.load_manifest(self.manifest_file, self.archive)["services"], selected)
+            with self.subTest(selected=selected):
+                self.assertEqual(DEPLOY.load_manifest(self.manifest_file, self.archive)["services"], selected)
+                self.assertEqual(DEPLOY.rollout_phases(selected), steps)
 
-    def test_failed_dependency_health_wait_stops_all_downstream_updates(self):
-        for failed in ("network", "prepaid-access"):
-            with self.subTest(failed=failed):
-                original_run = self.fake_run
-                def fail_wait(argv, **kwargs):
-                    if "up" in argv and argv[argv.index("--wait-timeout") + 2:] == [failed]:
-                        self.commands.append(argv)
-                        raise DEPLOY.Refusal("Synthetic dependency health wait failure")
-                    return original_run(argv, **kwargs)
-                self.fake_run = fail_wait
-                try:
-                    with self.assertRaisesRegex(DEPLOY.Refusal, "health wait failure"):
-                        self.run_plan(apply=True)
-                    updates = [cmd for cmd in self.commands if "up" in cmd]
-                    self.assertEqual([cmd[-1] for cmd in updates], ["network"] if failed == "network" else ["network", "prepaid-access"])
-                    self.assertFalse(list(Path(self.args.release_root).glob("*/completed.json")))
-                finally:
-                    self.fake_run = original_run
+    def stopped_release(self, failed, failure, message):
+        """One release that stops at `failed`. `failure` may change the answer of a command or raise."""
+        original_run, original_containers = self.fake_run, copy.deepcopy(self.containers)
+        self.args.release_root = str(self.root / ("records-" + str(len(list(self.root.glob("records-*"))))))
+        def failing_run(argv, **kwargs):
+            updating = "up" in argv and failed in argv[argv.index("--wait-timeout") + 2:]
+            return failure(original_run, argv, kwargs, updating)
+        self.fake_run = failing_run
+        try:
+            with self.assertRaisesRegex(DEPLOY.Refusal, message):
+                self.run_plan(apply=True)
+        finally:
+            self.fake_run, self.containers = original_run, original_containers
+        # Everything up to this step was replaced, nothing after it: prepaid-access never runs
+        # new beside an old identity or an old internal gateway.
+        reached = next(index for index, step in enumerate(STEPS) if failed in step) + 1
+        self.assertEqual(self.updates(), STEPS[:reached])
+        record_path, = Path(self.args.release_root).glob("*/record.json")
+        self.assertFalse(record_path.with_name("completed.json").exists())
+        # The saved way back names every target, so it undoes this step and the ones before it.
+        command = json.loads(record_path.read_text())["rollback_command"]
+        targets = [name for step in STEPS for name in step]
+        self.assertEqual(set(command[command.index("never") + 1:]), set(targets))
+        rollback = json.loads(record_path.with_name("rollback.compose.json").read_text())["services"]
+        for name in targets:
+            self.assertEqual(rollback[name], {"image": original_containers[name]["Image"],
+                                              "volumes": self.model["services"][name].get("volumes", [])})
 
-    def test_wrong_dependency_image_stops_before_downstream_updates(self):
-        for failed in ("network", "prepaid-access"):
+    def test_failed_health_wait_of_any_step_stops_all_later_updates(self):
+        def failure(original_run, argv, kwargs, updating):
+            if updating:
+                self.commands.append(argv)
+                raise DEPLOY.Refusal("Synthetic dependency health wait failure")
+            return original_run(argv, **kwargs)
+        for failed in (name for step in STEPS for name in step):
             with self.subTest(failed=failed):
-                original_run = self.fake_run
-                def wrong_image(argv, **kwargs):
-                    result = original_run(argv, **kwargs)
-                    if "up" in argv and argv[argv.index("--wait-timeout") + 2:] == [failed]:
-                        self.containers[failed]["Image"] = OLD_IMAGE
-                    return result
-                self.fake_run = wrong_image
-                try:
-                    with self.assertRaisesRegex(DEPLOY.Refusal, "runtime image"):
-                        self.run_plan(apply=True)
-                    updates = [cmd for cmd in self.commands if "up" in cmd]
-                    self.assertEqual([cmd[-1] for cmd in updates], ["network"] if failed == "network" else ["network", "prepaid-access"])
-                    self.assertFalse(list(Path(self.args.release_root).glob("*/completed.json")))
-                finally:
-                    self.fake_run = original_run
+                self.stopped_release(failed, failure, "health wait failure")
+
+    def test_wrong_image_of_any_step_stops_all_later_updates(self):
+        for failed in (name for step in STEPS for name in step):
+            def failure(original_run, argv, kwargs, updating):
+                result = original_run(argv, **kwargs)
+                if updating:
+                    self.containers[failed]["Image"] = "sha256:" + "3" * 64
+                return result
+            with self.subTest(failed=failed):
+                self.stopped_release(failed, failure, "runtime image")
 
     def test_unhealthy_dependency_or_failed_ready_probe_cannot_activate_clients(self):
-        for failed, failure in ((name, mode) for name in ("network", "prepaid-access") for mode in ("unhealthy", "probe")):
-            with self.subTest(failed=failed, failure=failure):
-                original_run = self.fake_run
-                def failed_readiness(argv, **kwargs):
-                    result = original_run(argv, **kwargs)
-                    if failure == "unhealthy" and "up" in argv and argv[argv.index("--wait-timeout") + 2:] == [failed]:
-                        self.containers[failed]["State"]["Health"] = {"Status": "unhealthy"}
-                    if failure == "probe" and argv[:3] == ["docker", "exec", self.containers[failed]["Id"]] and "/health/ready" in argv[-1]:
-                        raise DEPLOY.Refusal("Synthetic readiness probe failure")
-                    return result
-                self.fake_run = failed_readiness
-                try:
-                    with self.assertRaises(DEPLOY.Refusal):
-                        self.run_plan(apply=True)
-                    self.assertEqual([cmd[-1] for cmd in self.commands if "up" in cmd], ["network"] if failed == "network" else ["network", "prepaid-access"])
-                    self.assertFalse(list(Path(self.args.release_root).glob("*/completed.json")))
-                finally:
-                    self.fake_run = original_run
+        for failed in ("network", "identity", "prepaid-access"):
+            def unhealthy(original_run, argv, kwargs, updating):
+                result = original_run(argv, **kwargs)
+                if updating:
+                    self.containers[failed]["State"]["Health"] = {"Status": "unhealthy"}
+                return result
+            def probe(original_run, argv, kwargs, updating):
+                if argv[:3] == ["docker", "exec", self.containers[failed]["Id"]] and "/health/ready" in argv[-1]:
+                    raise DEPLOY.Refusal("Synthetic readiness probe failure")
+                return original_run(argv, **kwargs)
+            with self.subTest(failed=failed, failure="unhealthy"):
+                self.stopped_release(failed, unhealthy, "not healthy")
+            with self.subTest(failed=failed, failure="probe"):
+                self.stopped_release(failed, probe, "readiness probe failure")
+
+    def test_internal_gateway_that_does_not_reach_the_new_identity_stops_before_payments_need_it(self):
+        def stopped(original_run, argv, kwargs, updating):
+            result = original_run(argv, **kwargs)
+            if updating:
+                self.containers["internal-gateway"]["State"]["Running"] = False
+            return result
+        def unknown_address(original_run, argv, kwargs, updating):
+            if argv[:2] == ["docker", "exec"] and "https://identity.internal/" in argv[-1]:
+                raise DEPLOY.Refusal("Synthetic gateway probe failure")
+            return original_run(argv, **kwargs)
+        self.stopped_release("internal-gateway", stopped, "runtime stopped")
+        self.stopped_release("internal-gateway", unknown_address, "gateway probe failure")
 
     def test_dependency_probe_requires_exact_service_and_ready_payloads(self):
         self.run_plan(apply=True)
         probes = [cmd[-1] for cmd in self.commands if cmd[:2] == ["docker", "exec"] and "/health/ready" in cmd[-1]]
+        probes += [cmd[-1] for cmd in self.commands if cmd[:2] == ["docker", "exec"] and "https://identity.internal/" in cmd[-1]]
         driver = r"""
 import vm from 'node:vm';
 let input='';for await(const chunk of process.stdin)input+=chunk;
-const probes=JSON.parse(input),results=[];
+const probes=JSON.parse(input),gateway=probes.pop(),services=['network','identity','prepaid-access'],results=[];
 for(const [index,script] of probes.entries())for(const kind of ['valid','wrong-service','not-ready','bad-live-status','invalid-json','missing-ready-status','request-failed']){
-  const service=index===0?'network':'prepaid-access',urls=[];let code;
+  const service=services[index],urls=[];let code;
   await vm.runInNewContext(script,{Promise,AbortSignal,process:{exit(value){code=value;}},fetch:async(url,options)=>{
     urls.push(url);
     if(!['http://127.0.0.1:3000/health/live','http://127.0.0.1:3000/health/ready'].includes(url)||options.redirect!=='error'||!(options.signal instanceof AbortSignal))throw Error('unexpected request');
@@ -598,16 +636,26 @@ for(const [index,script] of probes.entries())for(const kind of ['valid','wrong-s
   }});
   results.push({service,kind,code,requests:urls.length});
 }
+// Only identity answers a request without a token with 401; an older gateway does not know the address.
+for(const answer of [401,200,404,502,503,null]){
+  let code;
+  await vm.runInNewContext(gateway,{AbortSignal,process:{exit(value){code=value;}},fetch:async(url,options)=>{
+    if(url!=='https://identity.internal/internal/v1/guest-sessions/end-others'||options.method!=='POST'||options.headers||options.redirect!=='error'||!(options.signal instanceof AbortSignal))throw Error('unexpected request');
+    if(answer===null)throw Error('synthetic transport failure');
+    return {status:answer};
+  }});
+  results.push({service:'internal-gateway',kind:answer===401?'valid':String(answer),code});
+}
 process.stdout.write(JSON.stringify(results));
 """
         result = subprocess.run(["node", "--input-type=module", "-e", driver], input=json.dumps(probes),
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=True)
         cases = json.loads(result.stdout)
-        self.assertEqual(len(cases), 14)
+        self.assertEqual(len(cases), 3 * 7 + 6)
         for case in cases:
             with self.subTest(service=case["service"], kind=case["kind"]):
                 self.assertEqual(case["code"], 0 if case["kind"] == "valid" else 1)
-                self.assertEqual(case["requests"], 2)
+                self.assertEqual(case.get("requests", 2), 2)
 
     def test_apply_lock_prevents_overlapping_deployments(self):
         with DEPLOY.apply_lock(self.root, "existing"):
