@@ -42,22 +42,26 @@ restart keeps the old value.
 **Change it only in a quiet hour.** The listener is away for a few seconds while it is
 recreated. Nobody who is online is cut off, but a correct sign-in in that moment is refused; the
 second try works. A phone that drops out in that very second does not come back by itself,
-because the router asks only once about it. It is online again when its sign-in page is opened.
+because the router asks only once about it. It is online again when its sign-in page is opened. If
+the page was open in that second, it may say "Not connected yet.", and connects within half a minute.
 
 **In an emergency set both to `off`.** From then on nobody new gets in by address. Phones that
 are already online that way stay until their connection ends, at most a day.
 
 ## The order at a site
 
-1. The server and the website of the release.
+1. The server and the website of the release. FreeRADIUS (`radius`, and `radius-site02` for the
+   second site) reads its rules only when it starts. Recreate it too, if the release left it running:
+   the older rules cannot pass on a question by address.
 2. `learn`, **for some days**. PasoFi remembers a phone only at an ordinary sign-in while
    the switch is `learn` or `on`. A customer who signed in before that is unknown at the first
    dropout and gets the page with the free time. A few days cover most running bundles.
 3. The router settings below and the new pages.
 4. `on`, after the same days of `learn`, in a quiet hour.
 
-Customers who are still unknown then lose nothing: **I already have a bundle** on the page, or the code of
-their voucher, brings the bundle back. After that one sign-in the phone is known.
+Customers who are still unknown then lose nothing: **I have a bundle** on the first page, or the code of
+their voucher, brings the bundle back. When the free minutes are used up, the same button is called
+**Sign in or sign up**. After that one sign-in the phone is known.
 
 Do steps 3 and 4 in a quiet hour and tell the agents beforehand:
 
@@ -102,7 +106,9 @@ The owner is signed in to WebFig. Import nothing on K1: its phones are K0's gues
    [page release](../welcome/README.md#release-installers-that-find-the-live-folder).
 5. Wait at least one minute before anything can cut the power. RouterOS needs that time to
    store the change.
-6. Do the [check](#check) below.
+6. **Set [the switch](#the-switch-on-the-server) for K0 to `on`** and recreate `radius-api`. With
+   `learn` every question is still refused, so the check would fail.
+7. Do the [check](#check) below.
 
 If the message starts with `Nothing changed`, it names the one thing that is not as
 expected, and nothing was written. If it starts with `Not finished`, run
@@ -131,11 +137,12 @@ least 7.5 MB of free memory.
 
    It ends with `Done: G0 asks PasoFi about phones by their address`.
 4. Switch to the new page folder. Wait a minute.
-5. Do the check, and look at the free memory again after ten minutes and after a busy hour.
+5. **Set [the switch](#the-switch-on-the-server) for G0 to `on`** and recreate `radius-api-site02`.
+6. Do the check, and look at the free memory again after ten minutes and after a busy hour.
 
 ## Check
 
-With one Android phone and one iPhone, mobile data off:
+The site's switch is `on`. Take one Android phone and one iPhone, mobile data off:
 
 1. **Online by itself.** Connect with a small bundle. Turn Wi-Fi off for three minutes, and
    on again. The phone is online without any page. `/ip hotspot active print` shows it with

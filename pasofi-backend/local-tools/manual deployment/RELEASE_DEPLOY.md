@@ -136,6 +136,11 @@ Nothing is sold or redeemed twice by trying again. Tell the agents the time befo
 and ask them to **try once more** after an error. A cash sale that says "Not confirmed yet" must not be paid for
 again: the second try finishes the same sale.
 
+A phone that drops out in these seconds does not lose its bundle. While `prepaid-access` is away, its
+page says "Reconnecting your bundle." and connects by itself. While a RADIUS listener is away, it gets
+its free minutes, and the bundle follows at their end. Without free minutes the page says "Not connected
+yet." and connects by itself soon after the listener is back.
+
 Coming back online without a page is switched on separately, [in this
 order](../../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site): `learn` runs for some days at a
 site before its router settings and `on` follow, each in a quiet hour.
