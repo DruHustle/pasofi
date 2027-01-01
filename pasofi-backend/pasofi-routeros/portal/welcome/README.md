@@ -58,6 +58,9 @@ also notices a phone that came online without it: then the router answers "Conne
 leaves the connection as it is. Only PasoFi's own words change the page, and none do after a tap on **Other
 ways to connect**. It always asks with `again-`, which starts no new bundle and ends no pause.
 
+**Other ways to connect** opens the rest of the page under these words as its heading. "Wait for tomorrow or buy
+a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
+
 Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
 accepted one, so the page cannot run in circles when a connection does not hold. One
 exception: `alogin.html` ended a running connection for a sign-in from the website, and that

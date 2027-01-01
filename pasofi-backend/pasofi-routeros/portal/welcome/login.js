@@ -18,11 +18,12 @@ function check(){say('Checking for your bundle…','This takes a moment.','busy'
 function plain(){title.innerHTML=was[0];text.innerHTML=was[1];main.className=''}
 function begin(){plain();text.textContent='We’re getting you online. No password to enter.';free.submit()}
 function add(to,id,html){var box=q('#'+id)||to.appendChild(d.createElement('div'));box.id=id;box.innerHTML=html;return box}
-// One answer with one button, which asks with the word. The rest of the page is one tap away.
+// One answer with one button, which asks with the word. The rest of the page is one tap away, under
+// the words of that tap: "wait for tomorrow or buy" would be wrong for somebody with a bundle.
 function offer(a,b,label,word){
 var box=add(q('.card'),'one','<a class="button" href="'+q('footer a').href+'">'+label+'</a><a class="button secondary" href="#">Other ways to connect</a>');
 if(word)box.firstChild.onclick=function(){check();ask(word);return false};
-box.lastChild.onclick=function(){plain();return false};
+box.lastChild.onclick=function(){say(this.textContent,'','');return false};
 say(a,b,'one')}
 function usedUp(){
 plain();
@@ -59,7 +60,7 @@ else if(paid){plain();location=link}
 else if(free)begin();else plain()}
 function ask(word){
 // One question at a time: after a tap nobody needs the answer to the quiet one before it.
-if(x)x.abort();
+x&&x.abort();
 x=new XMLHttpRequest();
 x.open('POST','/login');x.timeout=20000;x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 x.ontimeout=function(){answer(word,'')};

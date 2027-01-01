@@ -59,7 +59,7 @@ function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', 
     get parts() {
       if (this.source !== this.innerHTML) {
         this.source = this.innerHTML;
-        this.made = [...this.innerHTML.matchAll(/<(a|button)([^>]*)>([^<]*)<\/\1>/g)].map(([, tag, attributes, text]) => ({ tag, text, href: unescaped(/href="([^"]*)"/.exec(attributes)?.[1] ?? '') }));
+        this.made = [...this.innerHTML.matchAll(/<(a|button)([^>]*)>([^<]*)<\/\1>/g)].map(([, tag, attributes, text]) => ({ tag, text, textContent: text, href: unescaped(/href="([^"]*)"/.exec(attributes)?.[1] ?? '') }));
       }
       return this.made;
     },
@@ -164,8 +164,11 @@ test('a waiting bundle is started only by a tap', async () => {
     failed.one()[0].onclick(); assert.deepEqual(failed.sent, [again, tapped, tapped]);
     failed.answer('PF:used-up'); assert.ok(failed.pop());
   }
-  const other = await firstVisit('yes', { answers: ['PF:next'] });
-  other.one()[1].onclick(); assert.equal(other.main.className, ''); assert.equal(other.title(), 'Your firstminutes are on us.');
+  // The rest of the page never says "wait for tomorrow or buy" to somebody whose bundle waits, runs or is not known yet.
+  for (const trial of ['yes', 'no']) for (const said of ['PF:next', 'PF:paused', 'PF:review', ...(trial === 'no' ? ['timeout'] : [])]) {
+    const other = await firstVisit(trial, { answers: [said] }); assert.equal(other.one()[1].onclick(), false);
+    assert.deepEqual([other.main.className, other.title(), other.text(), other.submitted], ['', 'Other ways to connect', '', 0], `${trial} ${said}`);
+  }
   const review = await firstVisit('no', { answers: ['PF:review'] });
   assert.equal(review.title(), 'Please call PasoFi.');
   assert.deepEqual([review.one()[0].text, review.one()[0].href, review.one()[0].onclick], ['Call PasoFi', 'tel:+263715092221', undefined]);
