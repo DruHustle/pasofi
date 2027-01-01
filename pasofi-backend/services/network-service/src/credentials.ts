@@ -32,8 +32,9 @@ function decrypt(data:Buffer,key:DeliveryKey,associated:Buffer):string {
  catch {throw new CredentialError('credential_unavailable');}
 }
 async function transaction<T>(pool:Pool,fn:(client:PoolClient)=>Promise<T>):Promise<T>{const c=await pool.connect();try{await c.query('BEGIN');const result=await fn(c);await c.query('COMMIT');return result;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
-export async function issueRadiusCredential(pool:Pool,input:{customerId:string;nasId:string;requestKey:string;siteId?:string;replayCredentialId?:string;accessContractVersion?:AccessContractVersion},key:DeliveryKey) {
- if(!input || typeof input.customerId!=='string' || typeof input.nasId!=='string' || typeof input.requestKey!=='string' || !uuid.test(input.customerId) || !uuid.test(input.nasId) || !uuid.test(input.requestKey) || (input.siteId!==undefined&&(typeof input.siteId!=='string'||!uuid.test(input.siteId))) || (input.replayCredentialId!==undefined&&(typeof input.replayCredentialId!=='string'||!uuid.test(input.replayCredentialId))))throw new CredentialError('invalid_request');
+export async function issueRadiusCredential(pool:Pool,input:{customerId:string;nasId:string;requestKey:string;siteId?:string;replayCredentialId?:string;accessContractVersion?:AccessContractVersion;windowKey?:string},key:DeliveryKey) {
+ if(!input || typeof input.customerId!=='string' || typeof input.nasId!=='string' || typeof input.requestKey!=='string' || !uuid.test(input.customerId) || !uuid.test(input.nasId) || !uuid.test(input.requestKey) || (input.siteId!==undefined&&(typeof input.siteId!=='string'||!uuid.test(input.siteId))) || (input.replayCredentialId!==undefined&&(typeof input.replayCredentialId!=='string'||!uuid.test(input.replayCredentialId)))
+  || (input.windowKey!==undefined&&(typeof input.windowKey!=='string'||!/^[0-9a-f]{64}$/.test(input.windowKey))))throw new CredentialError('invalid_request');
  if(!key || !Number.isSafeInteger(key.version) || key.version<1 || key.version>2147483647 || !Buffer.isBuffer(key.key) || key.key.length!==32)throw new CredentialError('invalid_key');
  const accessContractVersion=input.accessContractVersion??1;
  if(accessContractVersion!==1&&accessContractVersion!==2)throw new CredentialError('invalid_access_contract');
@@ -61,13 +62,16 @@ export async function issueRadiusCredential(pool:Pool,input:{customerId:string;n
   const context=selectedContext(nas.rows[0],siteId);
   // A phone that asks by its address every few seconds must not use up the
   // sign-ins of the person holding it.
-  const recent=await client.query("SELECT count(*)::int AS total FROM radius_credentials WHERE customer_id=$1 AND NOT by_address AND created_at>now()-interval '1 minute'",[customerId]);
-  if(recent.rows[0].total>=10)throw new CredentialError('credential_rate_limited');
+  const windowKey=input.windowKey===undefined?null:Buffer.from(input.windowKey,'hex');
+  const {total,own}=(await client.query(`SELECT count(*)::int AS total,count(*) FILTER(WHERE window_key=$2)::int AS own
+    FROM radius_credentials WHERE customer_id=$1 AND NOT by_address AND created_at>now()-interval '1 minute'`,[customerId,windowKey])).rows[0];
+  // Several people can share a bundle, each in a browser of their own.
+  if(windowKey?own>=10||total>=50:total>=10)throw new CredentialError('credential_rate_limited');
   const id=randomUUID(),username=randomBytes(24).toString('base64url'),password=randomBytes(32).toString('base64url');
   const encrypted=encrypt(password,key,aad(id,customerId,nasId,key.version,accessContractVersion));
-  const row=await client.query(`INSERT INTO radius_credentials(id,username,secret_hash,customer_id,nas_id,request_key,encrypted_secret,secret_key_version,expires_at,access_contract_version)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '2 minutes',$9) RETURNING expires_at`,
-    [id,username,createHash('sha256').update(password,'utf8').digest(),customerId,nasId,requestKey,encrypted,key.version,accessContractVersion]);
+  const row=await client.query(`INSERT INTO radius_credentials(id,username,secret_hash,customer_id,nas_id,request_key,encrypted_secret,secret_key_version,expires_at,access_contract_version,window_key)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '2 minutes',$9,$10) RETURNING expires_at`,
+    [id,username,createHash('sha256').update(password,'utf8').digest(),customerId,nasId,requestKey,encrypted,key.version,accessContractVersion,windowKey]);
   return {username,password,expiresAt:row.rows[0].expires_at as Date,...context,...(accessContractVersion===2?{accessContractVersion}: {})};
  });
 }

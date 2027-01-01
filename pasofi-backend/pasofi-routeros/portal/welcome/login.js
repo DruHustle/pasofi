@@ -35,11 +35,11 @@ function answer(word,said){
 // Everything else that is not PasoFi's own word comes from the router alone, such as "RADIUS
 // server is not responding": PasoFi cannot be reached, so nobody knows whether there is a bundle.
 var busy=routerBusy.test(said),told=/^(PF:|invalid)/.test(said);
-if(said==='PF:wait')known=1;
+if(/^PF:(wait|ph)/.test(said))known=1;
 // After "wait" PasoFi knows this phone. Then a silent moment or a refusal without PasoFi's
 // own words does not mean that there is no bundle.
 var hold=busy||said==='PF:wait'||known&&said.indexOf('PF:');
-if(hold&&tries++<8){if(known)say('Reconnecting your bundle.','This can take a minute.','busy');setTimeout(ask,busy?2000:6000,word);return}
+if(hold&&tries++<8){if(known)say('Reconnecting your bundle.','This can take a minute.','busy');setTimeout(ask,busy?2000:6e3+3e3*Math.random(),word==='take'&&!busy?'start':word);return}
 tries=0;
 var start=function(){ask('start')},paid;
 try{paid=told&&localStorage.paid;if(told)delete localStorage.paid}catch(e){}
@@ -47,7 +47,8 @@ if(said==='PF:used-up')usedUp();
 else if(said==='PF:next')offer('Your next bundle is ready.','Start it when you want to go online.','Start my next bundle',start);
 else if(said==='PF:paused')offer('Your bundle is waiting.','Tap Connect to go online.','Connect',start);
 else if(said==='PF:review')offer('Please call PasoFi.','We will look at your bundle with you.','Call PasoFi');
-else if(hold||word==='start'||!told&&!free)offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',function(){ask(word)});
+else if(window.place&&place(said,offer,ask,link));
+else if(hold||word!=='again'||!told&&!free)offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',function(){ask(word)});
 // No bundle known here. status.js leaves a note on a phone with a bundle. PasoFi's website is as
 // far away as PasoFi itself, so the note leads there only after an answer.
 else if(paid){plain();location=link}
@@ -73,6 +74,8 @@ if(location.hash==='#connect'){check();location.replace(link)}
 // Never by itself after a refused sign-in, nor again at once if a connection did not hold.
 // But if the router was busy, nobody has refused anything. And if alogin.html ended a running
 // connection for that sign-in (to), this phone must not stay offline: it asks for its bundle.
+// A sign-in from PasoFi's pages came back with PasoFi's own words: nothing to ask first.
+else if(/^PF:/.test(error))answer('start',error);
 else if(error?to||routerBusy.test(error):!(Date.now()-on<15000))ask(error&&to?'start':'again');
 });
 })();

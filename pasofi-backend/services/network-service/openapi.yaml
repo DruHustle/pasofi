@@ -59,6 +59,13 @@ paths:
                   type: string
                   format: uuid
                   description: Private authority derived from the locked grant request_key; the existing credential ID, never a public browser-supplied field.
+                windowKey:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: >-
+                    Keyed hash of the customer's browser session, made by prepaid-access. Stored with the credential and
+                    returned to the ledger when the phone signs in, never to a browser. With it the limit is ten new
+                    credentials a minute per window and fifty per customer, without it ten per customer.
       responses:
         '200':
           description: Private credential and exact selected NAS/site/login URL; retries do not extend expiry or create access.

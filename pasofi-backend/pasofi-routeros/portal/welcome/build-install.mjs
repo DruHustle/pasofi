@@ -64,8 +64,8 @@ async function renderPages(config) {
   // the pages therefore ends with a mark of their contents, so a changed file is loaded
   // at once. The router itself ignores the mark.
   const marked = {};
-  // login.js and status.js are static; login.html and status.html pass them their values.
-  for (const name of ['pasofi.css', 'login.js', 'status.js', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
+  // The scripts are static; login.html and status.html pass them their values.
+  for (const name of ['pasofi.css', 'place.js', 'login.js', 'status.js', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     let template = await readFile(new URL(name, import.meta.url), 'utf8');
     // The lines with a comment stay here. Phones do not need them, and a router page is small.
     if (name.endsWith('.js')) template = template.replace(/^\/\/.*\n/gm, '');
@@ -73,7 +73,7 @@ async function renderPages(config) {
     // origin from being replaced a second time.
     const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu|connect#(?:bundles|voucher)"/g, origin => origins[origin])
       .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`)
-      .replace(/(?<=(?:href|src)=")\/(pasofi\.css|login\.js|status\.js)(?=")/g, (_, file) => marked[file]);
+      .replace(/(?<=(?:href|src)=")\/(pasofi\.css|place\.js|login\.js|status\.js)(?=")/g, (_, file) => marked[file]);
     if (/\.(?:css|js)$/.test(name)) marked[name] = `/${name}?v=${createHash('sha256').update(contents).digest('hex').slice(0, 8)}`;
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;

@@ -45,7 +45,7 @@ application receipt as evidence for another gate.
 | Paid admission and Start | Mobile data off; intended NAS/exact HTTPS login; actual Internet traffic; authenticated accounting Start activates the intended allowance only once | Pending |
 | Interim and quota | One-minute interim accounting with measured upload-only and download-only traffic, correct directions and cumulative totals; small quota actually cuts access | Pending |
 | Disconnect and closure | Revoke/fence credential, query matching active ID, remove it, independently requery absent; final Stop and ledger closure, then same-site reconnect with remaining allowance | Pending |
-| Cross-site account rule | After independent closure, same account at another qualified site retains allowance; simultaneous sessions are rejected; no extra grants | Pending |
+| Cross-site account rule | After independent closure, same account at another qualified site retains allowance; the bundle's number of phones at once holds for both sites together, one more is refused, and a bundle for one phone never runs twice; no extra grants | Pending |
 | Outage and capacity | Independently interrupt uplink, private tunnel and router power; conservative uncertain holds and safe reconnect; actual intended client load without OOM/reboot | Pending |
 | Public launch | Owner records acceptance for this site and enables only its required gates; unresolved sites remain pending | Pending |
 
