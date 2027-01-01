@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
@@ -59,13 +60,19 @@ async function renderPages(config) {
   const origins = { [defaults.hotspotOrigin]: config.hotspotOrigin, [defaults.appOrigin]: config.appOrigin,
     [`via=${new URL(defaults.hotspotOrigin).hostname}`]: `via=${new URL(config.hotspotOrigin).hostname}${config.nasId ? `&amp;nas=${config.nasId}` : ''}`,
     'connect#bundles"': `connect#bundles${nas}"`, 'connect#voucher"': `connect#voucher${nas}"` };
-  // status.js is a static countdown script; status.html passes it the time left.
-  for (const name of ['pasofi.css', 'login.html', 'status.html', 'status.js', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
+  // The router tells browsers to keep styles and scripts for a year. Their address in
+  // the pages therefore ends with a mark of their contents, so a changed file is loaded
+  // at once. The router itself ignores the mark.
+  const marked = {};
+  // login.js and status.js are static; login.html and status.html pass them their values.
+  for (const name of ['pasofi.css', 'login.js', 'status.js', 'login.html', 'status.html', 'alogin.html', 'logout.html', 'rlogin.html', 'api.json']) {
     const template = await readFile(new URL(name, import.meta.url), 'utf8');
     // One replacement pass prevents a selected origin that resembles a default
     // origin from being replaced a second time.
     const contents = template.replace(/https:\/\/(?:login|hotspot)\.pasofi\.mobile\.onesa\.eu|via=login\.pasofi\.mobile\.onesa\.eu|connect#(?:bundles|voucher)"/g, origin => origins[origin])
-      .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`);
+      .replaceAll('<span class="place">Kuwadzana</span>', `<span class="place">${htmlText(config.siteLabel)}</span>`)
+      .replace(/(?<=(?:href|src)=")\/(pasofi\.css|login\.js|status\.js)(?=")/g, (_, file) => marked[file]);
+    if (/\.(?:css|js)$/.test(name)) marked[name] = `/${name}?v=${createHash('sha256').update(contents).digest('hex').slice(0, 8)}`;
     if (Buffer.byteLength(contents) > 4000) throw Error(`${name} exceeds bounded RouterOS upload size`);
     pages[name] = contents;
   }
@@ -249,12 +256,14 @@ async function main() {
   if (args[0] === '--release') {
     const [, release, directory, siteFile, extra] = args;
     if (!directory || !siteFile || extra) throw Error('Usage: node build-install.mjs --release YYYYMMDD OUTPUT_DIRECTORY SITE_CONFIG.json');
-    const { pieces } = await buildRelease({ release, site: await readSite(siteFile) });
-    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const site = await readSite(siteFile), { pieces } = await buildRelease({ release, site }), single = 'single-pages';
+    await mkdir(join(directory, single), { recursive: true, mode: 0o700 });
     const step = index => ({ 0: '-copy', 1: '-check', [pieces.length - 1]: '-switch' })[index] ?? '';
     const files = pieces.map((piece, index) => [`pasofi-pages-${release}-part${index + 1}-of-${pieces.length}${step(index)}.rsc`, piece]);
+    // For a router that is too small for the page parts: its owner uploads these one by one.
+    for (const [name, contents] of Object.entries(await buildPages(site))) files.push([join(single, name), contents]);
     for (const [name, contents] of files) await writeFile(join(directory, name), contents, { mode: 0o600, flag: 'wx' });
-    console.log(`Prepared ${pieces.length} pieces in ${directory}; no router settings changed. Import them one at a time, each after the prompt returns.`);
+    console.log(`Prepared ${pieces.length} pieces in ${directory}; no router settings changed. Import them one at a time, each after the prompt returns. ${join(directory, single)} holds the same pages as single files, for G0.`);
     return;
   }
   const [source, target, profile, output, siteFile, extra] = args;
