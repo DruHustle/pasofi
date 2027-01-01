@@ -7,7 +7,7 @@ import {LedgerRefused,reconciliationTick} from '../dist/reconciler.js';
 function fakePool(credentials){
  const statuses=new Map(),revoked=new Set();
  return {statuses,revoked,query:async(sql,params)=>{
-  if(sql.startsWith('SELECT username FROM radius_credentials')){const c=credentials.get(params[0]);return c&&c.nasId===params[1]?{rowCount:1,rows:[{username:c.username}]}:{rowCount:0,rows:[]};}
+  if(sql.startsWith('SELECT username,by_address,phone_hash FROM radius_credentials')){const c=credentials.get(params[0]);return c&&c.nasId===params[1]?{rowCount:1,rows:[{username:c.username}]}:{rowCount:0,rows:[]};}
   if(sql.startsWith('UPDATE radius_credentials')){const c=credentials.get(params[0]);if(!c||c.nasId!==params[1])return {rowCount:0,rows:[]};revoked.add(params[0]);c.revokedAt??=new Date();return {rowCount:1,rows:[{username:c.username,revoked_at:c.revokedAt}]};}
   if(sql.startsWith('INSERT INTO router_reconciliation_status')){statuses.set(params[0],params[4]);return {rowCount:1,rows:[]};}
   throw new Error('unexpected query');
@@ -19,7 +19,7 @@ test('quiet accounting leaves a session the router still reports and fences only
  const nas=randomUUID(),live=randomUUID(),gone=randomUUID();
  const pool=fakePool(new Map([[live,{nasId:nas,username:'u'.repeat(20)}],[gone,{nasId:nas,username:'v'.repeat(20)}]]));
  const calls=[],evidence=[];
- const router={active:async user=>{calls.push(['active',user]);return user==='u'.repeat(20)?[{id:'*1'}]:[];},disconnect:async user=>{calls.push(['disconnect',user]);return {absent:true,observedAt:new Date().toISOString()};}};
+ const router={sessions:async user=>{calls.push(['active',user]);return user==='u'.repeat(20)?[{id:'*1'}]:[];},disconnect:async user=>{calls.push(['disconnect',user]);return {absent:true,observedAt:new Date().toISOString()};}};
  const a=grant(nas,live,true),b=grant(nas,gone,true);
  const tick=reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:()=>{},
   ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[a,b]};evidence.push(body);return {};}});
@@ -35,7 +35,7 @@ test('quiet accounting leaves a session the router still reports and fences only
 test('requested disconnects are fenced without a presence probe',async()=>{
  const nas=randomUUID(),credential=randomUUID();
  const pool=fakePool(new Map([[credential,{nasId:nas,username:'w'.repeat(20)}]]));
- let probes=0;const router={active:async()=>{probes++;return [{id:'*1'}];},disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
+ let probes=0;const router={sessions:async()=>{probes++;return [{id:'*1'}];},disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
  const g=grant(nas,credential,false);
  await reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:()=>{},
   ledger:async path=>path.endsWith('/pending')?{grants:[g]}:{}})();
@@ -51,8 +51,8 @@ test('an unreachable router delays only its own site and an unconfigured NAS is 
  const pool=fakePool(credentials),order=[],reports=[];
  let slowCalls=0;
  const routers=new Map([
-  [slow,{active:async()=>[],disconnect:async()=>{slowCalls++;await new Promise(resolve=>setTimeout(resolve,50));throw new Error('router_unavailable');}}],
-  [fast,{active:async()=>[],disconnect:async user=>{order.push(user);return {absent:true,observedAt:new Date().toISOString()};}}],
+  [slow,{sessions:async()=>[],disconnect:async()=>{slowCalls++;await new Promise(resolve=>setTimeout(resolve,50));throw new Error('router_unavailable');}}],
+  [fast,{sessions:async()=>[],disconnect:async user=>{order.push(user);return {absent:true,observedAt:new Date().toISOString()};}}],
  ]);
  const tick=reconciliationTick({pool,routers,signal:new AbortController().signal,stopping:()=>false,report:message=>reports.push(message),
   ledger:async path=>path.endsWith('/pending')?{grants}:{}});
@@ -69,7 +69,7 @@ test('a refused record is reported once and never blocks later grants at the sam
  const nas=randomUUID(),bad=randomUUID(),good=randomUUID();
  const pool=fakePool(new Map([[bad,{nasId:nas,username:'b'.repeat(20)}],[good,{nasId:nas,username:'g'.repeat(20)}]]));
  const a=grant(nas,bad),b=grant(nas,good),settled=[],reports=[];
- const router={active:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
+ const router={sessions:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
  const tick=reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:message=>reports.push(message),
   ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[a,b]};if(body.grantId===a.grantId)throw new LedgerRefused();settled.push(body.grantId);return {};}});
  await tick();await tick();
@@ -84,8 +84,8 @@ test('a slow router does not hold back the next pass at another site or start tw
  const g=grant(slow,s),h=grant(fast,f);let release,slowCalls=0,fastCalls=0;
  const answer=()=>({absent:true,observedAt:new Date().toISOString()});
  const routers=new Map([
-  [slow,{active:async()=>[],disconnect:()=>{slowCalls++;return new Promise(resolve=>{release=()=>resolve(answer());});}}],
-  [fast,{active:async()=>[],disconnect:async()=>{fastCalls++;return answer();}}],
+  [slow,{sessions:async()=>[],disconnect:()=>{slowCalls++;return new Promise(resolve=>{release=()=>resolve(answer());});}}],
+  [fast,{sessions:async()=>[],disconnect:async()=>{fastCalls++;return answer();}}],
  ]);
  const tick=reconciliationTick({pool,routers,signal:new AbortController().signal,stopping:()=>false,report:()=>{},ledger:async path=>path.endsWith('/pending')?{grants:[g,h]}:{}});
  const first=tick();await new Promise(resolve=>setTimeout(resolve,20));
@@ -100,7 +100,7 @@ test('a slow router does not hold back the next pass at another site or start tw
 test('a credential revoked just before its grant was issued is stated from the issue time',async()=>{
  const nas=randomUUID(),credential=randomUUID(),issuedAt=new Date();
  const pool=fakePool(new Map([[credential,{nasId:nas,username:'r'.repeat(20),revokedAt:new Date(issuedAt.getTime()-1500)}]]));
- const sent=[];const router={active:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
+ const sent=[];const router={sessions:async()=>[],disconnect:async()=>({absent:true,observedAt:new Date().toISOString()})};
  const run=g=>reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:()=>{},
   ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[g]};sent.push(body.credentialRevokedAt);return {};}})();
  await run({...grant(nas,credential),issuedAt:issuedAt.toISOString()});

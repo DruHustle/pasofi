@@ -1,0 +1,280 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {createServer} from 'node:http';
+import {addressLimits,addressQuestion,addressTally,forgetOldPhones,knownPhonesMode,oneAtATime,phoneHasher,wifiAddress} from '../dist/known-phones.js';
+import {madeUpAddress,networkUrl,prepaidDb,site} from './known-phones-fixture.mjs';
+
+const at=(name,work,options)=>test(name,{skip:!networkUrl||!prepaidDb,timeout:60000},async t=>{const s=await site(options);try{await work(s,t);}finally{await s.close();}});
+const ends=/^PF:ends=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+test('only an address, alone or behind again- and start-, is a question',()=>{
+ const address='02:00:00:00:01:B5';
+ for(const [name,tap] of [[address,false],[address.toLowerCase(),false],['02-00-00-00-01-B5',false],[`again-${address}`,false],[`start-${address}`,true]])assert.deepEqual(addressQuestion(name),{address,tap});
+ for(const name of ['',`T-${address}`,`again-again-${address}`,`START-${address}`,` ${address}`,`${address}0`,'02:00:00:00:01','020000000 1B5','a'.repeat(32),`start-${'a'.repeat(32)}`])assert.equal(addressQuestion(name),null);
+ for(const raw of [null,undefined,7,[address],'0x0200'])assert.equal(wifiAddress(raw),null);
+ for(const [value,mode] of [[undefined,'off'],['','off'],['off','off'],['learn','learn'],['on','on']])assert.equal(knownPhonesMode(value),mode);
+ for(const wrong of ['true','ON','yes'])assert.throws(()=>knownPhonesMode(wrong),/invalid_known_phones_setting/);
+ const one=phoneHasher('a'.repeat(32)),siteA=randomUUID(),siteB=randomUUID();
+ assert.equal(one(siteA,address).length,32);assert.deepEqual(one(siteA,address),one(siteA.toUpperCase(),address));
+ for(const other of [one(siteB,address),one(siteA,'02:00:00:00:01:B6'),phoneHasher('b'.repeat(32))(siteA,address)])assert.notDeepEqual(other,one(siteA,address));
+});
+
+at('a phone comes back by every form of question, and its address is kept nowhere',async s=>{
+ const person=await s.customer(),phone=s.phone();
+ assert.equal(await phone.back(),'PF:none','nobody knows this phone yet');
+ const first=await phone.signIn(person);
+ assert.match(first.reply.body['reply:Reply-Message'],ends,'an ordinary sign-in is told the end of the bundle too');
+ assert.equal(await first.stop(100,200),204);
+ let total=300;
+ for(const word of ['','again-','start-']){
+  const session=await phone.back(word);
+  assert.match(session.reply.body['reply:Reply-Message'],ends);assert.equal(session.reply.body['reply:Mikrotik-Rate-Limit'],'5M/15M');
+  assert.equal(session.reply.body['reply:Mikrotik-Total-Limit'],100000-total,'exactly the rest of the bundle');
+  await session.packet('Interim-Update',10,20);assert.equal(await session.stop(15,25),204);total+=40;
+ }
+ assert.equal(await person.used(),total);assert.equal(await person.held(),null);assert.equal((await person.grants()).length,4);
+ // The name must be the address that the router itself reports, and the word in front proves nothing.
+ const other=madeUpAddress();
+ for(const [address,user] of [[other,phone.address],[other,`start-${phone.address}`]]){
+  const reply=await s.post('/radius/authorize',s.access(address,user,undefined,s.sessionNumber()));
+  assert.deepEqual([reply.status,reply.body],[401,{error:'rejected'}]);
+ }
+ await s.flush();
+ const stored=JSON.stringify([(await s.network.query('SELECT * FROM known_phones')).rows,(await s.network.query('SELECT * FROM radius_credentials')).rows.map(row=>({...row,phone_hash:row.phone_hash?.toString('hex')}))]);
+ const ledger=JSON.stringify([await person.grants(),(await s.prepaid.query('SELECT * FROM grant_reconciliation_events')).rows]);
+ for(const address of [phone.address,other])for(const form of [address,address.replaceAll(':',''),address.replaceAll(':','-')])for(const text of [stored,ledger,s.lines.join(),s.problems.join()]){
+  assert.ok(!text.toUpperCase().includes(form));assert.ok(!text.includes(Buffer.from(form).toString('hex')));
+ }
+ assert.deepEqual(s.lines,[`network-radius: sign-ins by Wi-Fi address in the last minute, router ${s.nasId}: unknown phone 1, remembered 1, accepted 2, accepted after a tap 1, not from this address 2`]);
+});
+
+at('off and learn refuse without a reason; only on lets a phone back in',async s=>{
+ const person=await s.customer(),phone=s.phone(),known=async()=>(await s.network.query('SELECT count(*)::int AS n FROM known_phones WHERE site_id=$1',[s.siteId])).rows[0].n;
+ const first=await phone.signIn(person);assert.equal(await first.stop(1,1),204);await s.round();
+ assert.equal(await known(),0);assert.equal((await s.network.query('SELECT count(*)::int AS n FROM radius_credentials WHERE phone_hash IS NOT NULL AND nas_id=$1',[s.nasId])).rows[0].n,0);
+ assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+ process.env.PASOFI_KNOWN_PHONES='learn';await s.listen();
+ const second=await phone.signIn(person);assert.equal(await known(),1);assert.equal(await second.stop(1,1),204);
+ for(const word of ['','again-','start-'])assert.deepEqual((await phone.ask(word)).reply,{status:401,body:{error:'rejected'}});
+ process.env.PASOFI_KNOWN_PHONES='on';await s.listen();
+ const third=await phone.back();assert.ok(third.reply);
+ // The way back: the switch ends new sign-ins at once, and leaves the open one alone.
+ process.env.PASOFI_KNOWN_PHONES='off';await s.listen();
+ assert.equal(await third.packet('Interim-Update',5,5),204);
+ assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+ assert.equal(await third.stop(6,6),204);await s.round();
+ assert.equal(await person.open(),0);assert.equal(await person.held(),null);assert.equal(await person.used(),16);
+ process.env.PASOFI_KNOWN_PHONES='yes';await assert.rejects(s.listen(),/invalid_known_phones_setting/);
+},{switchedTo:'off'});
+
+at('the same packet again gets the same connection, also when the first answer was lost',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ const first=await phone.ask();assert.equal(first.reply.status,200);
+ for(let i=0;i<2;i++){const again=await phone.ask('',first.sessionId);assert.equal(again.reply.status,200);assert.deepEqual(again.reply.body['reply:Class'],first.reply.body['reply:Class']);}
+ assert.equal((await person.grants()).length,2);assert.equal(await person.open(),1);
+ const rows=()=>s.network.query('SELECT count(*)::int AS n FROM radius_credentials WHERE by_address AND nas_id=$1',[s.nasId]).then(result=>result.rows[0].n);
+ assert.equal(await rows(),1);
+ const session=await s.online(first.reply,first);
+ // Behind the Start the full allowance must not be handed out a second time.
+ assert.equal((await phone.ask('',first.sessionId)).reply.body['reply:Reply-Message'],'PF:wait');
+ assert.equal(await session.packet('Interim-Update',50,50),204);
+ // That refusal did not cost the open connection its record: clean-up still knows it.
+ await s.wait(200);session.leave();await s.round();assert.equal((await person.grants())[1].credential_fenced_at!==null,true);
+ assert.equal(await person.held(),null);assert.equal(await person.used(),102);
+});
+
+at('two questions of one phone at the same moment open one connection',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ // As many as the listener has database connections, and more.
+ const asked=await Promise.all(Array.from({length:8},()=>phone.ask())),accepted=asked.filter(one=>one.reply.status===200);
+ assert.equal(accepted.length,1);
+ assert.deepEqual([...new Set(asked.filter(one=>one.reply.status!==200).map(one=>one.reply.body['reply:Reply-Message']))],['PF:wait']);
+ assert.equal(await person.open(),1);
+ const session=await s.online(accepted[0].reply,accepted[0]);assert.equal(await session.packet('Interim-Update',5,5),204);
+ assert.equal(await person.held(),null);assert.equal(await person.used(),12);
+});
+
+at('a phone has one customer and a customer one phone: the latest',async s=>{
+ const anna=await s.customer(),ben=await s.customer(),phone=s.phone(),second=s.phone();
+ await (await phone.signIn(anna)).stop(1,1);await s.round();
+ await (await phone.signIn(ben)).stop(2,2);
+ const back=await phone.back();assert.ok(back.reply);assert.equal(await ben.open(),1);assert.equal(await anna.open(),0);
+ await back.stop(3,3);await s.round();
+ await (await second.signIn(ben)).stop(4,4);
+ assert.equal(await phone.back(),'PF:none','the bundle went to the other phone');
+ assert.ok((await second.back()).reply);
+ assert.equal(await ben.used(),18);assert.equal(await anna.used(),2);
+});
+
+at('Disconnect on the router page stays, and a tap ends it',async s=>{
+ const person=await s.customer(),phone=s.phone();
+ await (await phone.signIn(person)).stop(1,1,'User-Request');
+ assert.equal(await phone.back(),'PF:paused');assert.equal(await phone.back('again-'),'PF:paused');
+ const again=await phone.back('start-');assert.ok(again.reply);
+ // The router ended this one for another reason.
+ await again.stop(1,1,'Admin-Reset');assert.ok((await phone.back()).reply);
+});
+
+at('every reason of the ledger reaches the router, and nothing else does',async s=>{
+ const person=await s.customer(1000),phone=s.phone();
+ const first=await phone.signIn(person);
+ assert.equal(await phone.back(),'PF:wait');
+ assert.equal(await first.stop(500,500),204);assert.equal(await phone.back(),'PF:used-up');
+ await person.buy();assert.equal(await phone.back(),'PF:next');
+ s.identity.open=false;assert.equal(await phone.back('start-'),'PF:none');
+ s.identity.up=false;assert.equal(await phone.back('start-'),'PF:wait');assert.equal(await person.open(),0);
+ s.identity.up=s.identity.open=true;
+ await s.prepaid.query("INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'counter_review')",[person.id,(await person.grants())[0].id]);
+ assert.equal(await phone.back('start-'),'PF:review');
+ await s.prepaid.query('DELETE FROM network_account_holds WHERE customer_id=$1',[person.id]);
+ process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='false';assert.deepEqual((await phone.ask('start-')).reply,{status:401,body:{error:'rejected'}});
+ process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED='true';
+ // No refusal leaves a record behind that counts as an earlier sign-in of the phone.
+ assert.equal((await s.network.query('SELECT count(*)::int AS n FROM radius_credentials WHERE by_address AND nas_id=$1 AND (phone_hash IS NOT NULL OR revoked_at IS NULL)',[s.nasId])).rows[0].n,0);
+ // Its many questions must not use up the sign-ins of the person holding it.
+ for(let i=0;i<12;i++)await phone.ask();
+ await person.credential();
+ // An unreachable ledger, one that answers nonsense, and one from before this question.
+ let status=503,body='{"error":"unavailable"}';const ledger=createServer((_request,reply)=>{reply.writeHead(status,{'content-type':'application/json'}).end(body);});
+ await new Promise(resolve=>ledger.listen(0,'127.0.0.1',resolve));
+ try{
+  await s.listen({prepaidUrl:`http://127.0.0.1:${ledger.address().port}`});
+  assert.deepEqual((await phone.ask()).reply,{status:503,body:{error:'unavailable'}});
+  status=404;body='{"error":"not_found"}';assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+  status=409;for(body of ['{"error":"refused","reason":"PF:ends"}','{"error":"refused"}','{"error":"other","reason":"next"}','nonsense'])assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+  status=200;body='{}';assert.deepEqual((await phone.ask()).reply,{status:503,body:{error:'unavailable'}});
+ }finally{ledger.closeAllConnections();await new Promise(resolve=>ledger.close(resolve));}
+ await s.flush();assert.match(s.lines.at(-1),/unavailable 2, not supported by the ledger 1, refused 4$/);
+});
+
+at('invented addresses do not use up the questions of a router, and one phone is let in ten times',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ for(let i=0;i<70;i++)assert.equal(await s.phone().back(),'PF:none');
+ for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
+ assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+ // An ordinary sign-in is not limited, and other phones have the rest of the minute.
+ const next=s.phone();await next.signIn(await s.customer());
+ for(let i=0;i<49;i++)assert.equal(await next.back(),'PF:wait');
+ assert.deepEqual((await next.ask()).reply,{status:401,body:{error:'rejected'}},'the 61st question of this minute');
+ await s.round();assert.ok(await phone.signIn(person));
+ await s.flush();assert.match(s.lines.at(-1),/unknown phone 70, accepted 10, too many 2, wait 49$/);
+});
+
+at('after a power cut the phone is back by itself, and a late Accounting-On cuts nobody off',async s=>{
+ const person=await s.customer(),phone=s.phone(),first=await phone.signIn(person);
+ await first.packet('Interim-Update',100,100);
+ // The router loses its power: no Stop, an empty list, and after the start one Accounting-On after the other.
+ await s.wait(70);first.leave();
+ assert.equal(await s.restart(),204);assert.equal(await phone.back(),'PF:wait');
+ let rounds=0;while(await person.open()&&rounds<10){rounds++;await s.round();await s.wait(10);}
+ assert.equal(rounds,3,'10 seconds apart');
+ const second=await phone.back('again-',{start:false});assert.ok(second.reply);
+ // The packet is repeated just before and just after the Start of the new session.
+ assert.equal(await s.restart(),204);assert.equal(await second.packet('Start'),204);assert.equal(await s.restart(),204);
+ for(let i=0;i<3;i++){await s.wait(20);await s.round();}
+ assert.deepEqual(s.router.active,[second.row],'the new session was never ended');
+ assert.equal((await person.grants())[1].state,'active');
+ assert.equal(await second.packet('Interim-Update',50,50),204);assert.equal(await second.stop(60,60),204);
+ assert.ok((await phone.back()).reply);
+ assert.equal(await person.used(),320);assert.equal(await person.held(),null);assert.deepEqual(s.problems,[]);
+});
+
+at('a late Accounting-On leaves fresh sign-in details alone and ends old ones',async s=>{
+ const person=await s.customer(),phone=s.phone(),details=await person.credential();
+ const live=()=>s.network.query('SELECT revoked_at FROM radius_credentials WHERE username=$1',[details.username]).then(result=>result.rows[0].revoked_at===null);
+ assert.equal(await s.restart(),204);assert.equal(await live(),true);
+ const sessionId=s.sessionNumber();assert.equal((await s.post('/radius/authorize',s.access(phone.address,details.username,details.password,sessionId))).status,200);
+ await s.wait(125);assert.equal(await s.restart(),204);assert.equal(await live(),false);
+});
+
+at('clean-up during the change from the old to the new session of one phone never holds the account',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ // Old session by address; its end is asked for, so that clean-up works on it.
+ const change=async(moment,work)=>{
+  const old=await phone.back();assert.ok(old.reply);await old.packet('Interim-Update',10,10);
+  await s.prepaid.query("UPDATE access_grants SET disconnect_requested_at=now() WHERE customer_id=$1 AND state<>'closed'",[person.id]);
+  let fresh,times=0;
+  s.router[moment]=async()=>{if(++times===work.at){s.router[moment]=async()=>{};await old.stop(20,20);fresh=await phone.back();assert.ok(fresh.reply);}};
+  await s.round();s.router[moment]=async()=>{};
+  assert.ok(fresh,'the change happened during the round');
+  assert.ok(s.router.active.includes(fresh.row),'the new session is still there');
+  const grants=await person.grants();
+  assert.equal(grants.at(-2).state,'closed');assert.equal(grants.at(-1).state,'active');assert.equal(grants.at(-1).accounting_anomaly,false);
+  assert.equal(await person.held(),null);
+  await s.round();assert.equal(await person.held(),null);
+  await fresh.packet('Interim-Update',5,5);await fresh.stop(6,6);
+ };
+ await change('before',{at:1});// The router already shows the new session when it reads its list.
+ await change('after',{at:1});// It read the old one, and its answer is late.
+ await change('before',{at:2});// Between the removal and the second look.
+ assert.equal(await person.used(),2+3*(40+12));assert.deepEqual(s.problems,[]);
+});
+
+at('a slow answer about a session that was closed properly meanwhile is no contradiction',async s=>{
+ // The same change for a page sign-in, whose session has a name of its own.
+ const person=await s.customer(),phone=s.phone(),first=await phone.signIn(person);
+ await s.prepaid.query('UPDATE access_grants SET disconnect_requested_at=now() WHERE customer_id=$1',[person.id]);
+ let times=0,fresh;
+ s.router.before=async()=>{if(++times===2)s.router.active.push(first.row);};// The removal did not work the first time.
+ s.router.after=async()=>{if(times===2){s.router.after=async()=>{};await first.stop(7,7);fresh=await phone.back();assert.ok(fresh.reply);}};
+ await s.round();
+ assert.ok(fresh);assert.equal(await person.held(),null);assert.equal((await person.grants())[1].state,'active');assert.deepEqual(s.problems,[]);
+});
+
+at('a phone that is online twice keeps its first connection; clean-up sees it by its address',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ const first=await phone.back();await first.packet('Interim-Update',10,10);
+ await s.wait(61);assert.equal(await phone.back(),'PF:wait','a second address of its own, or a copied one');
+ // Other people, a free session of this phone, and somebody whose name only looks like it.
+ for(let i=0;i<60;i++){const address=madeUpAddress();s.router.active.push({'.id':`*B${i}`,user:i%2?address:`T-${address}`,'mac-address':address});}
+ s.router.active.push({'.id':'*C1',user:`T-${phone.address}`,'mac-address':phone.address},{'.id':'*C2',user:phone.address,'mac-address':madeUpAddress()},{'.id':'*C3',user:'x'.repeat(32),'mac-address':phone.address});
+ const before=s.router.active.length;
+ await s.round();
+ assert.equal(s.router.active.length,before,'nobody is cut off');assert.equal((await person.grants())[1].state,'active');
+ assert.equal((await s.network.query('SELECT result FROM router_reconciliation_status WHERE grant_id=$1',[(await person.grants())[1].id])).rows[0].result,'present');
+ // A requested end removes this phone's session by address, and only that.
+ await s.prepaid.query("UPDATE access_grants SET disconnect_requested_at=now() WHERE customer_id=$1 AND state='active'",[person.id]);
+ await s.round();
+ assert.equal(s.router.active.length,before-1);assert.ok(!s.router.active.includes(first.row));
+ assert.equal(await first.packet('Stop',12,12),204);await s.round();
+ assert.equal(await person.open(),0);assert.equal(await person.held(),null);assert.equal(await person.used(),26);
+});
+
+at('phones are forgotten after 30 days without a connection',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);await s.round();
+ const count=sql=>s.network.query(`SELECT count(*)::int AS n FROM ${sql}`,[s.nasId]).then(result=>result.rows[0].n);
+ const phones='known_phones k JOIN radius_nas n ON n.site_id=k.site_id WHERE n.id=$1',hashes='radius_credentials WHERE nas_id=$1 AND phone_hash IS NOT NULL';
+ await s.network.query("UPDATE known_phones SET connected_at=now()-interval '29 days' WHERE site_id=$1",[s.siteId]);
+ await forgetOldPhones(s.network);assert.equal(await count(phones),1);
+ const back=await phone.back();assert.ok(back.reply);await back.stop(1,1);
+ assert.equal((await s.network.query("SELECT connected_at>now()-interval '1 minute' AS fresh FROM known_phones WHERE site_id=$1",[s.siteId])).rows[0].fresh,true,'coming back counts as a connection');
+ await s.network.query("UPDATE known_phones SET connected_at=now()-interval '31 days' WHERE site_id=$1",[s.siteId]);
+ await s.network.query("UPDATE radius_credentials SET created_at=now()-interval '31 days' WHERE nas_id=$1",[s.nasId]);
+ assert.equal(await phone.back(),'PF:none','not even before the hourly deletion');
+ await forgetOldPhones(s.network);assert.equal(await count(phones),0);assert.equal(await count(hashes),0);
+});
+
+test('the limits count per router and per phone and pass with time',t=>{
+ t.mock.timers.enable({apis:['Date'],now:1000000});const limits=addressLimits();
+ for(let i=0;i<60;i++)assert.equal(limits.question('r1'),true);
+ assert.equal(limits.question('r1'),false);assert.equal(limits.question('r2'),true);
+ t.mock.timers.tick(60001);assert.equal(limits.question('r1'),true);
+ for(let i=0;i<10;i++){assert.equal(limits.mayAccept('p1'),true);limits.accepted('p1');}
+ assert.equal(limits.mayAccept('p1'),false);assert.equal(limits.mayAccept('p2'),true);
+ t.mock.timers.tick(599999);assert.equal(limits.mayAccept('p1'),false);t.mock.timers.tick(2);assert.equal(limits.mayAccept('p1'),true);
+});
+test('one phone at a time, each phone by itself, and a failure does not block the next',async()=>{
+ const run=oneAtATime(),order=[],step=(key,name,ms,fail)=>run(key,async()=>{order.push(`${name}+`);await new Promise(resolve=>setTimeout(resolve,ms));order.push(`${name}-`);if(fail)throw Error(name);return name;});
+ const results=await Promise.allSettled([step('a','a1',30,true),step('a','a2',1),step('b','b1',1)]);
+ assert.deepEqual(results.map(result=>result.status),['rejected','fulfilled','fulfilled']);
+ assert.ok(order.indexOf('a1-')<order.indexOf('a2+'));assert.ok(order.indexOf('b1-')<order.indexOf('a1-'));
+});
+test('the log line counts outcomes per router once a minute and is silent otherwise',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});const lines=[],tally=addressTally(line=>lines.push(line));
+ t.mock.timers.tick(120000);assert.deepEqual(lines,[]);
+ tally.add('r1','accepted');tally.add('r1','wait');tally.add('r1','accepted');tally.add('r2','unknown phone');
+ t.mock.timers.tick(60000);
+ assert.deepEqual(lines,['network-radius: sign-ins by Wi-Fi address in the last minute, router r1: accepted 2, wait 1','network-radius: sign-ins by Wi-Fi address in the last minute, router r2: unknown phone 1']);
+ t.mock.timers.tick(600000);assert.equal(lines.length,2);
+});

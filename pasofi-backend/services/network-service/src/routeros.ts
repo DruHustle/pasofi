@@ -3,6 +3,7 @@ import {lookup as dnsLookup} from 'node:dns/promises';
 import {closeSync,constants,fstatSync,openSync,readSync} from 'node:fs';
 import {isIP,type LookupFunction} from 'node:net';
 import {isAbsolute,join} from 'node:path';
+import {addressQuestion,wifiAddress} from './known-phones.js';
 
 type ResolvedAddress={address:string;family:number};
 type RouterResolution={resolveHost?:(hostname:string)=>Promise<ResolvedAddress[]>;isPrivateAddress?:(address:string)=>boolean;allowNonstandardPort?:boolean;timeoutMs?:number};
@@ -41,6 +42,8 @@ function readProtectedFile(path:string,maxBytes:number,forbiddenModeBits:number,
 }
 
 export type RouterConfig={nasId:string;url:string;username:string;password:string;caFile:string};
+/** A session by its exact generated user name, or every session by address of one phone. */
+export type SessionOwner=string|((address:string)=>boolean);
 export class RouterUnavailable extends Error {constructor(){super('router_unavailable');}}
 export class RouterOS {
  private base:URL;
@@ -103,15 +106,38 @@ export class RouterOS {
    return {id:row['.id']};
   });
  }
- async disconnect(username:string,signal?:AbortSignal) {
-  const sessions=await this.active(username,signal);
+ // The router cannot be asked for a hash, so this reads its whole list, in one
+ // request. Sessions of the same phone under any other user name are not ours.
+ async activeByPhone(matches:(address:string)=>boolean,signal?:AbortSignal):Promise<Array<{id:string}>> {
+  const response=await this.call('ip/hotspot/active?.proplist=.id,user,mac-address','GET',signal);
+  if(!Array.isArray(response)||response.length>500)throw new RouterUnavailable();
+  return response.filter(row=>{
+   if(!row||typeof row!=='object'||typeof row['.id']!=='string'||!/^\*[0-9A-Fa-f]{1,16}$/.test(row['.id']))throw new RouterUnavailable();
+   const address=wifiAddress(row['mac-address']);
+   return address!==null&&addressQuestion(String(row.user))?.address===address&&matches(address);
+  }).map(row=>({id:row['.id']}));
+ }
+ sessions(owner:SessionOwner,signal?:AbortSignal) {
+  return typeof owner==='string'?this.active(owner,signal):this.activeByPhone(owner,signal);
+ }
+ /**
+  * Null when `superseded` says that the sessions found belong to a newer sign-in
+  * of the same phone: then they are no evidence about this one, and stay.
+  */
+ async disconnect(owner:SessionOwner,signal?:AbortSignal,superseded:()=>Promise<boolean>=async()=>false):Promise<{absent:boolean;observedAt:string}|null> {
+  const sessions=await this.sessions(owner,signal);
   // The caller has already revoked the credential, so a router that reports no
   // session has answered the question. Asking again only costs a slow router
   // another TLS handshake.
   if(!sessions.length)return {absent:true,observedAt:new Date().toISOString()};
+  if(await superseded())return null;
   for(const session of sessions)await this.call(`ip/hotspot/active/${encodeURIComponent(session.id)}`,'DELETE',signal);
-  // A successful DELETE response alone does not prove termination.
-  return {absent:(await this.active(username,signal)).length===0,observedAt:new Date().toISOString()};
+  // A successful DELETE response alone does not prove termination. A sighting
+  // counts from the moment of the question: a slow router takes half a minute to
+  // answer, and the ledger may have closed the session properly since.
+  const asked=new Date().toISOString(),left=await this.sessions(owner,signal);
+  if(!left.length)return {absent:true,observedAt:new Date().toISOString()};
+  return await superseded()?null:{absent:false,observedAt:asked};
  }
 }
 export function configuredRouters(options:{caDirectory?:string}={}):Map<string,RouterOS> {

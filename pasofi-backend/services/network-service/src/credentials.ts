@@ -59,7 +59,9 @@ export async function issueRadiusCredential(pool:Pool,input:{customerId:string;n
   const nas=await client.query('SELECT id AS nas_id,site_id,login_url FROM radius_nas WHERE id=$1 AND enabled=true FOR SHARE',[nasId]);
   if(!nas.rowCount)throw new CredentialError('nas_unavailable');
   const context=selectedContext(nas.rows[0],siteId);
-  const recent=await client.query("SELECT count(*)::int AS total FROM radius_credentials WHERE customer_id=$1 AND created_at>now()-interval '1 minute'",[customerId]);
+  // A phone that asks by its address every few seconds must not use up the
+  // sign-ins of the person holding it.
+  const recent=await client.query("SELECT count(*)::int AS total FROM radius_credentials WHERE customer_id=$1 AND NOT by_address AND created_at>now()-interval '1 minute'",[customerId]);
   if(recent.rows[0].total>=10)throw new CredentialError('credential_rate_limited');
   const id=randomUUID(),username=randomBytes(24).toString('base64url'),password=randomBytes(32).toString('base64url');
   const encrypted=encrypt(password,key,aad(id,customerId,nasId,key.version,accessContractVersion));

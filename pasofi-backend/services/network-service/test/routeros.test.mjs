@@ -60,6 +60,41 @@ test('RouterOS uses direct validated HTTPS and independently confirms removal',{
   mode='trickle';await assert.rejects(router.active(username),{message:'router_unavailable'});assert.equal(trickled,true);
  } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });
+test('the sessions of one phone are found in the whole list by its address, and only those by address',{timeout:30000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'pasofi-router-phones-'));let server;
+ try {
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(dir,'key'),'-out',join(dir,'cert'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:router.invalid,IP:127.0.0.1'],{stdio:'ignore'});
+  chmodSync(join(dir,'cert'),0o444);
+  let rows=[];const requests=[],phone='02:00:00:00:01:B5',other=i=>`02:00:00:01:00:${i.toString(16).padStart(2,'0').toUpperCase()}`;
+  server=https.createServer({key:readFileSync(join(dir,'key')),cert:readFileSync(join(dir,'cert'))},(request,response)=>{
+   requests.push(`${request.method} ${request.url}`);response.setHeader('content-type','application/json');
+   if(request.method==='DELETE'){const id=decodeURIComponent(request.url.split('/').pop());if(!kept)rows=rows.filter(row=>row['.id']!==id);response.end();return;}
+   response.end(JSON.stringify(rows));
+  });
+  let kept=false;
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const router=new RouterOS({nasId:'test',url:`https://router.invalid:${server.address().port}/rest/`,username:'operator',password:'test-only-secret',caFile:join(dir,'cert')},
+   {resolveHost:async()=>[{address:'127.0.0.1',family:4}],isPrivateAddress:address=>address==='127.0.0.1',allowNonstandardPort:true,timeoutMs:5000});
+  const mine=address=>address===phone;
+  assert.deepEqual(await router.activeByPhone(mine),[]);
+  assert.deepEqual(requests,['GET /rest/ip/hotspot/active?.proplist=.id,user,mac-address']);
+  rows=Array.from({length:60},(_,i)=>({'.id':`*A${i}`,user:i%3?other(i):`T-${other(i)}`,'mac-address':other(i)}));
+  assert.deepEqual(await router.activeByPhone(mine),[]);
+  const ours=[{'.id':'*1',user:phone,'mac-address':phone},{'.id':'*2',user:`start-${phone}`,'mac-address':phone},{'.id':'*3',user:`again-${phone.toLowerCase()}`,'mac-address':phone.toLowerCase()}];
+  const foreign=[{'.id':'*4',user:'x'.repeat(32),'mac-address':phone},{'.id':'*5',user:`T-${phone}`,'mac-address':phone},{'.id':'*6',user:phone,'mac-address':other(1)},{'.id':'*7',user:phone}];
+  rows.push(...ours,...foreign);
+  assert.deepEqual(await router.activeByPhone(mine),[{id:'*1'},{id:'*2'},{id:'*3'}]);
+  // A newer sign-in of the same phone: nothing is removed and nothing is claimed.
+  assert.equal(await router.disconnect(mine,undefined,async()=>true),null);assert.equal(rows.length,67);
+  assert.equal((await router.disconnect(mine,undefined,async()=>false)).absent,true);
+  assert.equal(rows.length,64);assert.ok(foreign.every(row=>rows.includes(row)));
+  rows=[ours[0]];kept=true;const from=Date.now();
+  const left=await router.disconnect(mine);assert.equal(left.absent,false);assert.ok(Date.parse(left.observedAt)>=from);
+  let asked=0;assert.equal(await router.disconnect(mine,undefined,async()=>++asked===2),null,'the newer sign-in came during the removal');
+  rows=Array.from({length:501},(_,i)=>({'.id':`*A${i}`,user:'x','mac-address':phone}));await assert.rejects(router.activeByPhone(mine),{message:'router_unavailable'});
+  rows=[{user:phone,'mac-address':phone}];await assert.rejects(router.activeByPhone(mine),{message:'router_unavailable'});
+ } finally {if(server)await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
+});
 test('router registry requires an absolute read-only file and validates entries',()=>{
  const dir=mkdtempSync(join(tmpdir(),'pamofi-router-registry-')),path=join(dir,'routers.json'),link=join(dir,'routers-link.json'),caDirectory=join(dir,'ca'),saved=process.env.ROUTEROS_ROUTERS_FILE;
  mkdirSync(caDirectory,{mode:0o755});

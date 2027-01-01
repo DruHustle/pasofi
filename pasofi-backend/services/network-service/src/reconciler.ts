@@ -1,24 +1,27 @@
 import {randomUUID} from 'node:crypto';
 import {SignJWT} from 'jose';
 import type {Pool} from 'pg';
+import {forgetOldPhones,phoneHasher,type PhoneHash} from './known-phones.js';
+import type {SessionOwner} from './routeros.js';
 
 export type ReconcilerRouter={
- active(username:string,signal?:AbortSignal):Promise<Array<{id:string}>>;
- disconnect(username:string,signal?:AbortSignal):Promise<{absent:boolean;observedAt:string}>;
+ sessions(owner:SessionOwner,signal?:AbortSignal):Promise<Array<{id:string}>>;
+ disconnect(owner:SessionOwner,signal?:AbortSignal,superseded?:()=>Promise<boolean>):Promise<{absent:boolean;observedAt:string}|null>;
 };
+type Credential={username:string;by_address:boolean;phone_hash:Buffer|null};
 type Pending={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;credentialId:string;issuedAt?:string;staleOnly?:boolean};
 type Ledger=(path:string,body:unknown)=>Promise<Record<string,unknown>>;
 // The ledger understood the evidence and refused it for this grant alone.
 export class LedgerRefused extends Error {constructor(){super('ledger_refused');}}
 export type ReconcilerDependencies={
- pool:Pick<Pool,'query'>;routers:Map<string,ReconcilerRouter>;ledger:Ledger;signal:AbortSignal;stopping:()=>boolean;
+ pool:Pick<Pool,'query'>;routers:Map<string,ReconcilerRouter>;ledger:Ledger;signal:AbortSignal;stopping:()=>boolean;phoneHash:PhoneHash;
  report?:(message:string)=>void;
 };
 
 // One reconciliation pass. Exported separately so it can be exercised without
 // real routers or a running ledger.
 export function reconciliationTick(deps:ReconcilerDependencies) {
- const {pool,routers,ledger,signal,stopping}=deps,report=deps.report??(message=>console.error(message));
+ const {pool,routers,ledger,signal,stopping,phoneHash}=deps,report=deps.report??(message=>console.error(message));
  // Report each NAS without router control once per process: its grants can
  // never be fenced or proven absent, so they need operator attention.
  const unconfigured=new Set<string>(),refused=new Set<string>();
@@ -28,18 +31,29 @@ export function reconciliationTick(deps:ReconcilerDependencies) {
   await pool.query(`INSERT INTO router_reconciliation_status(grant_id,nas_id,generation,session_id,result) VALUES($1,$2,$3,$4,$5)
    ON CONFLICT(grant_id) DO UPDATE SET result=EXCLUDED.result,observed_at=now()`,[grant.grantId,grant.nasId,grant.generation,grant.sessionId,result]);
  }
+ // A phone that came back by its address is listed under that address. A hash
+ // that is gone is older than 30 days, and no session lasts longer than a day.
+ const owner=(grant:Pending,row:Credential):SessionOwner=>!row.by_address?row.username:
+  address=>row.phone_hash!==null&&phoneHash(grant.siteId,address).equals(row.phone_hash);
  async function reconcile(router:ReconcilerRouter,grant:Pending){
+  // Every session of a phone by address looks the same. Read after the router's
+  // answer: the newer sign-in is stored before the router hears of it, so a
+  // sighting that came without this mark is the session it seems to be. Taken for
+  // the old one, the new session would be ended and put the account on hold.
+  const superseded=async(row:Credential)=>row.by_address&&(await pool.query('SELECT 1 FROM radius_credentials WHERE id=$1 AND superseded_at IS NOT NULL',[grant.credentialId])).rowCount!==0;
   if(grant.staleOnly){
    // Quiet accounting alone is no reason to cut a customer off: leave a session
    // the router still reports, and fence only one that is already gone.
-   const credential=await pool.query('SELECT username FROM radius_credentials WHERE id=$1 AND nas_id=$2',[grant.credentialId,grant.nasId]);
+   const credential=await pool.query('SELECT username,by_address,phone_hash FROM radius_credentials WHERE id=$1 AND nas_id=$2',[grant.credentialId,grant.nasId]);
    if(credential.rowCount!==1)return;
-   if((await router.active(credential.rows[0].username,signal)).length){await status(grant,'present');return;}
+   const row:Credential=credential.rows[0];
+   if((await router.sessions(owner(grant,row),signal)).length){if(!await superseded(row))await status(grant,'present');return;}
   }
   // Fence reauthentication before removing an existing router session.
-  const rows=await pool.query(`UPDATE radius_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND nas_id=$2 RETURNING username,revoked_at`,[grant.credentialId,grant.nasId]);
+  const rows=await pool.query(`UPDATE radius_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND nas_id=$2 RETURNING username,revoked_at,by_address,phone_hash`,[grant.credentialId,grant.nasId]);
   if(rows.rowCount!==1)return;
-  const evidence=await router.disconnect(rows.rows[0].username,signal);
+  const evidence=await router.disconnect(owner(grant,rows.rows[0]),signal,()=>superseded(rows.rows[0]));
+  if(!evidence)return;
   // A router restart can revoke the credential while its sign-in is still being
   // granted, leaving revoked_at just before the grant's issue time. The
   // credential was revoked for the grant's whole life, so state it from issue.
@@ -96,7 +110,9 @@ export function startReconciler(pool:Pool,routers:Map<string,ReconcilerRouter>) 
   if(result.status===409)throw new LedgerRefused();
   if(!result.ok)throw new Error('ledger_unavailable');return result.json() as Promise<Record<string,unknown>>;
  }
- const tick=reconciliationTick({pool,routers,ledger,signal:controller.signal,stopping:()=>stopping});
+ const tick=reconciliationTick({pool,routers,ledger,signal:controller.signal,stopping:()=>stopping,phoneHash:phoneHasher(secret)});
+ const forget=()=>void forgetOldPhones(pool).catch(()=>{if(!stopping)console.error('network phones older than 30 days not deleted');});
+ const hourly=setInterval(forget,3_600_000);hourly.unref();forget();
  // Start a pass every ten seconds whether or not an earlier one has finished: a
  // slow router keeps only its own site busy and never delays the others.
  function schedule(){
@@ -105,5 +121,5 @@ export function startReconciler(pool:Pool,routers:Map<string,ReconcilerRouter>) 
   timer=setTimeout(schedule,10000);timer.unref();
  }
  schedule();
- return async()=>{stopping=true;clearTimeout(timer);controller.abort();await Promise.all(running);};
+ return async()=>{stopping=true;clearTimeout(timer);clearInterval(hourly);controller.abort();await Promise.all(running);};
 }

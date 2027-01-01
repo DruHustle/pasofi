@@ -1,0 +1,81 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFile,execFileSync} from 'node:child_process';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {renderClients} from '../../../infra/radius-production/prepare.mjs';
+import {networkUrl,prepaidDb,site} from './known-phones-fixture.mjs';
+
+// The pinned FreeRADIUS with the production rules in front of this service and
+// the real ledger. Not part of the normal tests: it needs Docker Desktop, where a
+// container can call a loopback listener. Run it with `node --test
+// test/freeradius-lab.mjs`, the two database variables of the integration tests
+// and PASOFI_TEST_FREERADIUS_PORT, a free port for that listener.
+const port=Number(process.env.PASOFI_TEST_FREERADIUS_PORT),production=fileURLToPath(new URL('../../../infra/radius-production/',import.meta.url));
+const image=readFileSync(production+'compose.yaml','utf8').match(/freeradius\/freeradius-server:\S+/)[0];
+
+test('production RADIUS rules: sign-ins by address, raw octets, reasons and the signed answer',{timeout:120000},async()=>{
+ assert.ok(port&&networkUrl&&prepaidDb,'The port and both databases are required');
+ const s=await site(),name=`pasofi-known-phones-radius-${port}`,dir=mkdtempSync(join(tmpdir(),'pasofi-known-phones-radius-')),secret=randomBytes(32).toString('hex'),seen=[];
+ let started=false;
+ try{
+  await s.listen({port,seen});
+  const nas={nasId:s.nasId,siteId:s.siteId,clientName:s.clientName,siteName:'Made-up site',routerTunnelIp:'10.77.254.2',loginUrl:'https://login.example.com/login'};
+  const files={'clients.conf':renderClients({serverTunnelIp:'10.77.254.1',nases:[nas]},{[s.clientName]:secret}).replace('10.77.254.2/32','127.0.0.1/32'),
+   'rest.conf':readFileSync(production+'rest.conf','utf8').replaceAll('radius-api:3443',`radius-api:${port}`),radius_bind_ip:'10.77.254.1\n',
+   radius_ca:s.certificates['ca.crt'],radius_client_cert:s.certificates['radius.crt'],radius_client_key:s.certificates['radius.key']};
+  mkdirSync(join(dir,'m'));for(const [file,content]of Object.entries(files))writeFileSync(join(dir,'m',file),content,{mode:0o644});
+  const mount=(from,to)=>['--mount',`type=bind,source=${from},target=${to},readonly`];
+  execFileSync('docker',['run','--rm','--detach','--pull','never','--name',name,'--add-host','radius-api:host-gateway','--env','PAMOFI_RADIUS_QUALIFIED=true','--env','PAMOFI_RADIUS_TUNNEL_IP=10.77.254.1',
+   ...mount(production+'entrypoint.sh','/opt/pamofi-radius/entrypoint.sh'),...mount(production+'default.conf','/opt/etc/raddb/sites-enabled/default'),
+   ...mount(join(dir,'m/rest.conf'),'/opt/etc/raddb/mods-enabled/rest'),...mount(join(dir,'m/clients.conf'),'/opt/etc/raddb/clients.conf'),
+   ...['radius_bind_ip','radius_ca','radius_client_cert','radius_client_key'].flatMap(file=>mount(join(dir,'m',file),`/run/secrets/${file}`)),
+   '--entrypoint','/bin/sh',image,'/opt/pamofi-radius/entrypoint.sh'],{stdio:'ignore'});started=true;
+  for(let i=0;i<60&&!execFileSync('docker',['logs',name],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).includes('Ready to process requests');i++)await new Promise(resolve=>setTimeout(resolve,500));
+  const radius=(kind,lines)=>new Promise(resolve=>{
+   const child=execFile('docker',['exec','-i',name,'/opt/bin/radclient','-x','-r','1','-t','5',`127.0.0.1:${kind==='auth'?1812:1813}`,kind,secret],{encoding:'utf8'},(_error,out,error)=>resolve(out.slice(Math.max(0,out.indexOf('Received')))+error));
+   child.stdin.end(lines.join('\n')+'\n');
+  });
+  const unsigned='Message-Authenticator = 0x00000000000000000000000000000000';// radclient computes it
+  // What RouterOS sends for a phone: its address as the name, a CHAP pair of raw octets, no password.
+  const octets=(n,first)=>'0x'+Buffer.concat([Buffer.from(first),randomBytes(n-first.length)]).toString('hex');
+  const ask=(phone,word='',session=s.sessionNumber())=>radius('auth',[`User-Name = "${word}${phone.address}"`,`CHAP-Challenge = ${octets(16,[0xff,0x22,0x5c,0x00,0x80])}`,`CHAP-Password = ${octets(17,[0x01,0x0a,0x22,0x5c,0xc3,0x28])}`,
+   `Calling-Station-Id = "${phone.address}"`,`Acct-Session-Id = "${session}"`,'NAS-Port-Type = Wireless-802.11',unsigned]);
+  const signed=answer=>assert.match(answer,/Message-Authenticator = 0x[0-9a-f]{32}/,'the router requires a signed answer');
+
+  const person=await s.customer(1000),phone=s.phone();
+  let answer=await ask(phone);assert.match(answer,/Received Access-Reject/);assert.match(answer,/Reply-Message = "PF:none"/);signed(answer);
+  const first=await phone.signIn(person);assert.equal(await first.stop(100,100),204);
+
+  const session=s.sessionNumber();answer=await ask(phone,'',session);
+  assert.match(answer,/Received Access-Accept/);signed(answer);
+  assert.match(answer,/Reply-Message = "PF:ends=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"/);
+  assert.match(answer,/Mikrotik-Total-Limit = 800\b/);assert.match(answer,/Mikrotik-Rate-Limit = "5M\/15M"/);assert.match(answer,/Session-Timeout = \d+/);
+  const correlation=answer.match(/Class = (0x[0-9a-f]+)/)[1];
+  assert.equal((await ask(phone,'',session)).match(/Class = (0x[0-9a-f]+)/)[1],correlation,'the repeated question');
+  const accounting=(status,upload,download,...more)=>radius('acct',[`Acct-Status-Type = ${status}`,`Acct-Session-Id = "${session}"`,`Class = ${correlation}`,`Calling-Station-Id = "${phone.address}"`,`User-Name = "${phone.address}"`,`Acct-Input-Octets = ${upload}`,`Acct-Output-Octets = ${download}`,'Acct-Input-Gigawords = 0','Acct-Output-Gigawords = 0',unsigned,...more]);
+  assert.match(await accounting('Start',0,0),/Received Accounting-Response/);
+  assert.match(await ask(phone),/Received Access-Reject[\s\S]*Reply-Message = "PF:wait"/);
+  assert.match(await accounting('Stop',200,200,'Acct-Terminate-Cause = User-Request'),/Received Accounting-Response/);
+  assert.match(await ask(phone,'again-'),/Received Access-Reject[\s\S]*Reply-Message = "PF:paused"/);
+  answer=await ask(phone,'start-');assert.match(answer,/Received Access-Accept/);assert.match(answer,/Mikrotik-Total-Limit = 400\b/);
+  assert.equal(await person.used(),600);assert.equal(await person.held(),null);
+  // A page sign-in with a password still passes, and a CHAP one is still refused.
+  const other=await s.customer(),details=await other.credential(),page=s.phone();
+  const signIn=password=>radius('auth',[`User-Name = "${details.username}"`,password,`Calling-Station-Id = "${page.address}"`,`Acct-Session-Id = "${s.sessionNumber()}"`,unsigned]);
+  answer=await signIn(`CHAP-Password = ${octets(17,[0x01,0x00])}`);assert.match(answer,/Received Access-Reject/);assert.doesNotMatch(answer,/Reply-Message/);
+  assert.match(await signIn(`User-Password = "${details.password}"`),/Received Access-Accept[\s\S]*Reply-Message = "PF:ends=/);
+  assert.match(await radius('acct',['Acct-Status-Type = Accounting-On',unsigned]),/Received Accounting-Response/);
+
+  const questions=seen.filter(body=>body['Calling-Station-Id']&&!body['Acct-Status-Type']);assert.ok(questions.length>=9);
+  for(const body of questions)for(const raw of ['CHAP-Challenge','CHAP-Password','Message-Authenticator'])assert.ok(!(raw in body),`${raw} must not leave FreeRADIUS`);
+  const log=execFileSync('docker',['logs',name],{encoding:'utf8',stdio:['ignore','pipe','pipe']});
+  for(const address of [phone.address,page.address])assert.ok(!log.toUpperCase().includes(address),'no address in the log of FreeRADIUS');
+ }finally{
+  if(started)execFileSync('docker',['stop','--time','3',name],{stdio:'ignore'});
+  rmSync(dir,{recursive:true,force:true});await s.close();
+ }
+});

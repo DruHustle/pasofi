@@ -38,13 +38,76 @@ Keep an authority that supports both prefixes available for rollback once v2
 sessions are issued. Replies include a conservative session deadline and
 metered grants include RouterOS byte limits. Accounting combines octets and
 gigawords and acknowledges only after a durable ledger write. Start,
-Interim-Update, Stop and NAS Accounting-On/Off are supported. NAS restart fences
-live grants and revokes that NAS's credentials. See [the packet lab](../../pasofi-radius/README.md)
+Interim-Update, Stop and NAS Accounting-On/Off are supported. RouterOS repeats
+Accounting-On for more than a minute, so it can arrive after people have signed
+in again. It therefore only marks the open grants of that NAS, and the worker
+below asks the router which of them are really over; credentials older than two
+minutes are revoked. See [the packet lab](../../pasofi-radius/README.md)
 for real FreeRADIUS coverage.
+
+An Access-Accept carries the end of the bundle as `Reply-Message`
+`PF:ends=YYYY-MM-DDTHH:MM:SSZ` once the ledger sends it. The router's status page
+reads it; `Session-Timeout` is only the end of this connection.
+
+## Known phones
+
+`PASOFI_KNOWN_PHONES` lets a phone that signed in with a bundle come back online
+without a page: `off` (default), `learn` (remember phones, let none in by
+address) or `on`. Any other value stops the listener from starting. Only the
+RADIUS listener reads it, and a change needs its restart.
+
+After an ordinary Access-Accept the listener stores a hash of the Wi-Fi address
+that the router reported, different per site, with the customer. The key comes
+from `INTERNAL_NETWORK_SECRET`, so both processes need the same one, and a new
+secret forgets every phone. The address itself is never stored or logged. A phone
+belongs to its latest customer and a customer has one phone, the latest. Phones
+are deleted after 30 days without a connection, hourly, by the process that runs
+the reconciliation worker.
+
+RouterOS asks with the address as `User-Name`, either plain or, from the
+router's page, as `again-<address>` (by itself) and `start-<address>` (a person
+pressed a button). The name must equal `Calling-Station-Id`; the password is
+ignored. The listener asks the ledger's `/internal/v1/radius/rejoin` and answers
+with an accept or with HTTP 401 and a `Reply-Message`:
+
+| `Reply-Message` | Meaning |
+| --- | --- |
+| `PF:wait` | The last connection is not settled yet, or a service did not answer clearly; ask again |
+| `PF:used-up` | The bundle ended and no other one is waiting |
+| `PF:next` | The bundle ended and another one waits; only `start-` begins it |
+| `PF:paused` | The customer pressed Disconnect; only `start-` or an ordinary sign-in ends that |
+| `PF:review` | The account is under review |
+| `PF:none` | Unknown phone, no open account session, or no bundle |
+| none | The switch is off, the names differ, or a limit was reached |
+
+A refusal must stay an HTTP 401: FreeRADIUS turned a 200 with `Auth-Type` Reject
+into an accept. Limits per listener: 60 questions a minute from known phones, and
+ten accepted questions in ten minutes per phone. When there were questions, the
+log has one line a minute per NAS with the number of each outcome:
+
+```text
+network-radius: sign-ins by Wi-Fi address in the last minute, router <NAS id>: accepted 3, wait 2, unknown phone 5
+```
+
+`wait` many times for the same NAS can mean that one address is online twice.
+`remembered` counts phones stored after an ordinary sign-in.
+
+| Container | Runs | `INTERNAL_NETWORK_SECRET` | `PASOFI_KNOWN_PHONES` |
+| --- | --- | --- | --- |
+| `network` | HTTP process with the reconciliation worker | yes | not read |
+| `radius-api` | RADIUS listener of the first site | yes, the same | yes |
+| `radius-api-site02` | RADIUS listener of the second site, own Compose project and image variable | yes, the same | yes, from `PASOFI_RADIUS_SITE02_KNOWN_PHONES` |
+| `radius`, `radius-site02` | FreeRADIUS; `default.conf` removes the raw CHAP octets | no | no |
+
+Apply migration `010_known_phones.sql` first: the new code reads its columns in
+every process. Then release `prepaid-access` and `network`, then the listeners.
+Turn the switch on only when `network` runs this version. An older worker looks
+for the sign-in's random user name, which the router never shows for a phone by
+address, and reports a connected phone as absent.
 
 ## Disconnect and reconciliation
 
-The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It polls prepaid-access for up to 50 pending grants, revokes the corresponding credential first, queries the configured RouterOS active HotSpot session by exact generated username, deletes matching session IDs, then queries again. A successful DELETE alone is never proof of absence. When the first query already shows no session, that answer is the proof, because the credential was revoked before it was asked. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
+The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It polls prepaid-access for up to 50 pending grants, revokes the corresponding credential first, queries the configured RouterOS active HotSpot session by exact generated username, deletes matching session IDs, then queries again. A phone that came back by address is listed under its address, so the worker reads the whole list once and compares hashes. The old and the new session of one phone look the same there; once a newer sign-in of that phone has been accepted, the worker neither deletes nor reports anything for the older one. A successful DELETE alone is never proof of absence. When the first query already shows no session, that answer is the proof, because the credential was revoked before it was asked. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
 
 A pass starts every ten seconds. Each router has at most one pass running, so a slow or unreachable router delays only its own site. When the ledger refuses the evidence for one grant, the worker logs that grant once and continues with the next. A private CA can be supplied per router.
 

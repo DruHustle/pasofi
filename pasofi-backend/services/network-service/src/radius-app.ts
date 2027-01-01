@@ -6,14 +6,18 @@ import type { Pool } from 'pg';
 import type { SecureContextOptions } from 'node:tls';
 import type {AccessContractVersion} from './credentials.js';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
+import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,findPhone,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
 
 type Attr={value?:unknown};
 export type RadiusInput=Record<string,Attr>;
-type Options={pool:Pool;tls:SecureContextOptions;clientFingerprint:string;prepaidUrl:string;networkSecret:string};
+type Options={pool:Pool;tls:SecureContextOptions;clientFingerprint:string;prepaidUrl:string;networkSecret:string;report?:(message:string)=>void};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const session=/^[A-Za-z0-9._:-]{1,128}$/;
 const maximum=(1n<<64n)-1n;
-class RadiusInvalid extends Error {}
+class RadiusInvalid extends Error {constructor(readonly why='refused'){super();}}
+// A refusal that the router's page can explain to the person.
+const reasons=['used-up','next','paused','wait','none','review'] as const;
+class RadiusRefused extends RadiusInvalid {constructor(readonly reason:typeof reasons[number],why:string=reason){super(why);}}
 class LedgerRejectedBody extends Error {}
 function value(body:RadiusInput,name:string):string {
  const attr=body?.[name];
@@ -75,6 +79,9 @@ export function grantRadiusReply(grant:Record<string,unknown>,version:AccessCont
  const prefix=version===2?'pasofi':'pamofi';
  const correlation=Buffer.from(`${prefix}:${grant.grantId}:${grant.generation}`,'utf8').toString('hex');
  return {'reply:Class':{value:[`0x${correlation}`],do_xlat:false},'reply:Session-Timeout':remaining,'reply:Acct-Interim-Interval':60,
+   // For the router's status page: the end of the bundle, not of this connection.
+   // A ledger from before this field sends none.
+   ...(typeof grant.endsAt==='string'&&Number.isFinite(Date.parse(grant.endsAt))?{'reply:Reply-Message':`PF:ends=${new Date(grant.endsAt).toISOString().slice(0,19)}Z`}:{}),
    ...(bytes===null?{}:{'reply:Mikrotik-Total-Limit':Number(bytes&0xffffffffn),'reply:Mikrotik-Total-Limit-Gigawords':Number(bytes>>32n)})};
 }
 export function buildRadiusApp(options:Options) {
@@ -86,7 +93,9 @@ export function buildRadiusApp(options:Options) {
  if(!/^[a-f0-9]{64}$/.test(normalized)) throw new Error('invalid_radius_client_fingerprint');
  const expectedFingerprint=Buffer.from(normalized,'hex');
  const rateReply=paidRateReply(process.env.PASOFI_PAID_RADIUS_RATE_LIMIT);
+ const knownPhones=knownPhonesMode(),phoneHash=phoneHasher(options.networkSecret),limits=addressLimits(),alone=oneAtATime(),tally=addressTally(options.report);
  const app=Fastify({logger:false,bodyLimit:16384,https:{...options.tls,requestCert:true,rejectUnauthorized:true}});
+ app.addHook('onClose',async()=>tally.flush());
  async function registeredNas(request:import('fastify').FastifyRequest) {
   const socket=request.raw.socket;
   if(!(socket instanceof TLSSocket) || !socket.authorized) throw new RadiusInvalid();
@@ -104,10 +113,52 @@ export function buildRadiusApp(options:Options) {
  async function ledger(path:string,scope:string,payload:unknown) {
   const token=await new SignJWT({scope}).setProtectedHeader({alg:'HS256'}).setIssuer('network').setSubject('network').setAudience('prepaid-access').setIssuedAt().setExpirationTime('15s').sign(new TextEncoder().encode(options.networkSecret));
   const res=await fetch(new URL(path,upstream),{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(2000)});
-  if(res.status===409) throw new RadiusInvalid();
+  if(res.status===409) {
+   const refusal=await res.json().catch(()=>null) as Record<string,unknown>|null;
+   const reason=refusal?.error==='refused'?reasons.find(known=>known===refusal.reason):undefined;
+   throw reason?new RadiusRefused(reason):new RadiusInvalid();
+  }
+  // A ledger from before the sign-in by address has no such route.
+  if(res.status===404&&path.endsWith('/rejoin')) throw new RadiusInvalid('not supported by the ledger');
   if(res.status===400) throw new LedgerRejectedBody('ledger_rejected_body');
   if(!res.ok) throw new Error('ledger_unavailable');
   return await res.json() as Record<string,unknown>;
+ }
+ type Nas=Awaited<ReturnType<typeof registeredNas>>;
+ // A phone asks with its Wi-Fi address as the user name: by itself when it joins
+ // the network, or from the router's page. The password is ignored, because the
+ // router's own report of the address is all the proof there is.
+ async function byAddress(nas:Nas,body:RadiusInput,question:{address:string;tap:boolean}):Promise<Record<string,unknown>> {
+  if(knownPhones!=='on')throw new RadiusInvalid('switched off');
+  const sessionId=value(body,'Acct-Session-Id');
+  if(!session.test(sessionId)||wifiAddress(value(body,'Calling-Station-Id'))!==question.address)throw new RadiusInvalid('not from this address');
+  const phone=phoneHash(nas.site_id,question.address),key=phone.toString('hex'),known=await findPhone(options.pool,phone);
+  if(!known)throw new RadiusRefused('none','unknown phone');
+  // Only known phones are counted, so that invented addresses cannot use up the
+  // router's share. Those cost no more than invented sign-in details do.
+  if(!limits.question(nas.id)||!limits.mayAccept(key))throw new RadiusInvalid('too many');
+  return alone(key,async()=>{
+   const {customerId,version}=known,signIn=await openAddressSignIn(options.pool,{phone,nasId:nas.id,sessionId,customerId,version});
+   let grant:Record<string,unknown>;
+   try { grant=await ledger('/internal/v1/radius/rejoin','radius:rejoin',{customerId,siteId:nas.site_id,nasId:nas.id,requestKey:signIn.id,sessionId,tap:question.tap,contractVersion:version,priorKeys:signIn.priorKeys}); }
+   catch(error) {
+    // A definite refusal opened nothing. After a timeout nobody knows, and behind
+    // a repeated question there may be an earlier answer: then keep the record.
+    if(error instanceof RadiusInvalid&&!signIn.repeated)await dropAddressSignIn(options.pool,signIn.id);
+    throw error;
+   }
+   const answer=grantRadiusReply(grant,version,nas.site_id);
+   if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true'||!await acceptAddressSignIn(options.pool,signIn.id,nas,phone))throw new RadiusInvalid();
+   limits.accepted(key);
+   return answer;
+  });
+ }
+ // Runs beside the answer, so it can neither delay nor fail the sign-in.
+ function remember(nas:Nas,body:RadiusInput,credential:{id:string;customerId:string;version:AccessContractVersion}) {
+  if(knownPhones==='off')return;
+  const station=body['Calling-Station-Id']?.value,address=wifiAddress(Array.isArray(station)?station[0]:null);
+  (address?rememberPhone(options.pool,phoneHash(nas.site_id,address),{...credential,siteId:nas.site_id}):Promise.reject(new RadiusInvalid()))
+   .then(()=>tally.add(nas.id,'remembered'),()=>tally.add(nas.id,'not remembered'));
  }
  app.post<{Body:RadiusInput}>('/radius/authorize',async(request,reply)=>{
   try {
@@ -115,7 +166,15 @@ export function buildRadiusApp(options:Options) {
    // accounting endpoint live so existing sessions can still be settled.
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    const nas=await registeredNas(request),body=request.body;
-   const name=value(body,'User-Name'),password=value(body,'User-Password'),sessionId=value(body,'Acct-Session-Id');
+   const name=value(body,'User-Name'),question=addressQuestion(name);
+   if(question) {
+    try {
+     const answer=await byAddress(nas,body,question);
+     tally.add(nas.id,question.tap?'accepted after a tap':'accepted');
+     return {...answer,...rateReply};
+    } catch(error) { tally.add(nas.id,error instanceof RadiusInvalid?error.why:'unavailable');throw error; }
+   }
+   const password=value(body,'User-Password'),sessionId=value(body,'Acct-Session-Id');
    if(!/^[A-Za-z0-9_-]{16,128}$/.test(name) || !/^[A-Za-z0-9_-]{32,128}$/.test(password) || !session.test(sessionId)) throw new RadiusInvalid();
    const rows=await options.pool.query('SELECT id,customer_id,secret_hash,access_contract_version FROM radius_credentials WHERE username=$1 AND nas_id=$2 AND revoked_at IS NULL AND expires_at>now()',[name,nas.id]);
    const actual=createHash('sha256').update(password,'utf8').digest();
@@ -134,23 +193,32 @@ export function buildRadiusApp(options:Options) {
        AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp() AND n.enabled=true AND n.site_id=$6 AND n.client_name=$7 AND c.access_contract_version=$8`,
      [credential.id,credential.customer_id,nas.id,name,actual,nas.site_id,nas.client_name,version]);
    if(live.rowCount!==1)throw new RadiusInvalid();
-   return {...grantRadiusReply(grant,version,nas.site_id),...rateReply};
-  } catch(error){return reply.code(error instanceof RadiusInvalid?401:503).send({error:error instanceof RadiusInvalid?'rejected':'unavailable'});}
+   const answer=grantRadiusReply(grant,version,nas.site_id);
+   remember(nas,body,{id:credential.id,customerId:credential.customer_id,version});
+   return {...answer,...rateReply};
+  } catch(error) {
+   // Never a 200 that says "reject": FreeRADIUS turned that into an accept.
+   return reply.code(error instanceof RadiusInvalid?401:503).send({error:error instanceof RadiusInvalid?'rejected':'unavailable',...(error instanceof RadiusRefused?{'reply:Reply-Message':`PF:${error.reason}`}:{})});
+  }
  });
  app.post<{Body:RadiusInput}>('/radius/accounting',async(request,reply)=>{
   try {
    const nas=await registeredNas(request),body=request.body,status=value(body,'Acct-Status-Type');
    if(status==='Accounting-On'||status==='Accounting-Off') {
     await ledger('/internal/v1/radius/restart','radius:account',{siteId:nas.site_id,nasId:nas.id});
-    await options.pool.query('UPDATE radius_credentials SET revoked_at=now() WHERE nas_id=$1 AND revoked_at IS NULL',[nas.id]);
+    // RouterOS repeats Accounting-On for a minute and more, so it can arrive after
+    // people have signed in again. Sign-in details end after two minutes anyway.
+    await options.pool.query("UPDATE radius_credentials SET revoked_at=now() WHERE nas_id=$1 AND revoked_at IS NULL AND created_at<now()-interval '2 minutes'",[nas.id]);
     return reply.code(204).send();
    }
    const sessionId=value(body,'Acct-Session-Id'),grant=parseClass(body);
    if(!session.test(sessionId) || !['Start','Interim-Update','Stop'].includes(status)) throw new RadiusInvalid();
    const {upload,download}=accountingOctets(body,status);
+   // Disconnect on the router's own page. An older ledger ignores the field.
+   const cause=body['Acct-Terminate-Cause']?.value,customerEnded=status==='Stop'&&Array.isArray(cause)&&cause[0]==='User-Request';
    const event={...grant,siteId:nas.site_id,nasId:nas.id,sessionId,kind:status==='Start'?'start':status==='Stop'?'stop':'interim'};
    try {
-    await ledger('/internal/v1/radius/accounting','radius:account',{...event,clientUpload:upload.toString(),clientDownload:download.toString()});
+    await ledger('/internal/v1/radius/accounting','radius:account',{...event,...(customerEnded?{customerEnded}:{}),clientUpload:upload.toString(),clientDownload:download.toString()});
    } catch(error) {
     // The release deploys network before prepaid-access. A ledger from before
     // the direction fix strips the unknown client* fields and answers 400, so
