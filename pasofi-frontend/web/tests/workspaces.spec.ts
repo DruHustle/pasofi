@@ -652,9 +652,10 @@ test('an agent can switch from a paused cash site to an approved site without en
   await location.selectOption(pausedSite.id);
   await expect(page.getByText('Cash sales are paused at this site. Choose another one.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toHaveCount(0);
-  await expect(codeEntry(page)).toHaveCount(0); await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
+  // Scanning stays possible: a code read here waits for a place that takes cash.
+  await expect(page.getByRole('button', { name: /^Scan/ })).toBeEnabled(); await enterCode(page, 'ABCD234567');
+  await expect(page.getByText('The customer’s code is ready. Choose where you’re selling to check it.', { exact: true })).toBeVisible();
   await location.selectOption(siteId);
-  await enterCode(page, 'ABCD234567');
   await page.getByRole('checkbox', { name: 'I have received $1.00 in cash from this customer.', exact: true }).check();
   await expect(page.getByRole('button', { name: 'Confirm cash and issue voucher' })).toBeEnabled();
   await location.selectOption(pausedSite.id);
