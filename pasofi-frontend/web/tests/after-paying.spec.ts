@@ -86,6 +86,78 @@ for (const closed of [false, true]) test(`Buy shows the unsold code for the same
   await expect(getCode(page)).toBeEnabled(); await expect(shownCode(page)).toHaveCount(0);
 });
 
+const pay = async (page: Page) => {
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#checkout?bundle=flex');
+  await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
+};
+const cancel = (page: Page) => page.getByRole('button', { name: 'Cancel this unpaid checkout' }), again = (page: Page) => page.getByRole('button', { name: 'Continue saved checkout' });
+const confirming = (page: Page) => expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+
+test('a card payment connects by itself, as after cash or a voucher', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await pay(page); await confirming(page);
+  phone.order = 'paid'; await online(page);
+  expect(phone.credentials).toEqual([farm.nasId]); expect(phone.router).toEqual(['POST']);
+});
+
+for (const reducedMotion of ['reduce', 'no-preference'] as const) test(`the success sign of a card payment comes into view (${reducedMotion})`, async ({ page }) => {
+  // The router's page never led here, so nobody knows which hotspot this is, and one button is left.
+  await page.emulateMedia({ reducedMotion });
+  const phone = await paidPhone(page);
+  await page.addInitScript(() => { const seen: unknown[] = []; (window as unknown as { scrolls: unknown[] }).scrolls = seen; const real = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) { if (this.matches('.feedback-success')) seen.push((options as ScrollIntoViewOptions).behavior); real.call(this, options); }; });
+  await page.goto('/#checkout?bundle=flex');
+  await page.getByRole('button', { name: /^Continue to pay/ }).click(); await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await confirming(page);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); phone.order = 'paid';
+  const success = page.getByText('Payment received. Your bundle is ready; its time starts when you first connect.', { exact: true });
+  await expect(success).toBeInViewport({ ratio: 1, timeout: 15_000 }); await expect(success).toBeFocused();
+  await expect(page.locator('.feedback-success svg')).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls)).toEqual([reducedMotion === 'reduce' ? 'auto' : 'smooth']);
+  await expect(page.getByRole('button', { name: 'Connect now', exact: true }).or(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).first()).toBeVisible();
+  expect(phone.credentials).toEqual([]);
+});
+
+test('a card payment leaves somebody who has moved on where they are', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await pay(page); await confirming(page);
+  await nav(page, 'History').click(); await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+  phone.order = 'paid'; await expect.poll(() => !!phone.bundle, { timeout: 15_000 }).toBe(true);
+  await page.waitForTimeout(1_500); await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible(); expect(phone.credentials).toEqual([]);
+});
+
+test('a payment that is being confirmed is neither paid again nor cancelled, also after a reload', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await page.goto('/#checkout?bundle=flex'); await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await expect(cancel(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await confirming(page);
+  await expect(cancel(page)).toHaveCount(0); await expect(again(page)).toHaveCount(0);
+  await page.reload(); await confirming(page); await expect(cancel(page)).toHaveCount(0); await expect(again(page)).toHaveCount(0);
+  expect(phone.posts.filter(path => path.endsWith('/checkout'))).toHaveLength(1);
+});
+
+test('a payment that turned out unpaid can be tried again or cancelled', async ({ page }) => {
+  await page.clock.install(); const phone = await paidPhone(page);
+  await page.goto('/#checkout?bundle=flex'); await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
+  await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible(); await expect(cancel(page)).toHaveCount(0);
+  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible(); await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
+  expect(phone.posts.filter(path => path === '/api/orders')).toHaveLength(1);
+});
+
+test('an old warning about cancelling goes as soon as the payment is there', async ({ page }) => {
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (!path.endsWith('/expire-unused')) return false;
+    void route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'order_not_cancellable' }) }); return true;
+  } });
+  await page.goto('/#checkout?bundle=flex'); await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await cancel(page).click(); const warning = page.locator('.feedback-problem, .feedback-failed'); await expect(warning).toBeVisible();
+  const text = (await warning.textContent())!;
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); phone.order = 'paid';
+  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+});
+
 const noBalance = 'We can’t confirm your balance right now';
 test('a balance that is being read again is not called a failure', async ({ page }) => {
   let slow = false;
@@ -113,4 +185,16 @@ test('a balance request that stops because the phone goes to the router is not c
 test('a balance that really could not be read is still said', async ({ page }) => {
   await paidPhone(page, { bundle: waiting(), before: (path, route) => { if (path !== '/api/usage') return false; void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true; } });
   await page.goto('/#wifi'); await expect(page.getByText(noBalance, { exact: false })).toBeVisible({ timeout: 15_000 });
+});
+
+for (const [name, bought, sentence] of [
+  ['voucher', false, 'This voucher has expired. It had to be started within 30 days.'],
+  ['bundle', true, 'This bundle has expired. It had to be started within 30 days.'],
+] as const) test(`Usage says in one clear sentence that a ${name} was not started in time`, async ({ page }) => {
+  const purchasedAt = new Date(Date.now() - 31 * 86400_000).toISOString();
+  await paidPhone(page, { invoices: bought ? [{ paidAt: purchasedAt }] : [], bundle: { terms: flex, running: false, purchasedAt, startBy: new Date(Date.now() - 86400_000).toISOString() } });
+  await page.goto('/#usage');
+  await expect(page.getByText(sentence, { exact: true })).toHaveCount(1); await expect(page.getByText('No active bundle', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

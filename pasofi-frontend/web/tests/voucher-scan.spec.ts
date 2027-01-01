@@ -185,7 +185,7 @@ test('a voucher that was used up before does not pretend to connect', async ({ p
   const state = await phone(page, { lateBalance: 1000 });
   await page.route('**/api/vouchers/redeem', route => { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: true }); });
   await page.goto(fromRouterPage); await scan(page).click();
-  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
+  await expect(page.getByText('You already added this voucher on this phone.', { exact: true })).toBeVisible();
   await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]);

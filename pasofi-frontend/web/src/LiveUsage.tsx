@@ -95,8 +95,8 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
 }
 
 
-/** Data and time only. Connecting has its own screen, buying is on Bundles. */
-export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveUsage> }) {
+/** Data and time only. Connecting has its own screen, buying is on Bundles. `neverStarted`: what to say about a last bundle that was never started in time. */
+export default function LiveUsage({ usage, neverStarted = '' }: { usage: ReturnType<typeof useLiveUsage>; neverStarted?: string }) {
   const { snapshot, refreshing, refresh, readFailed, status, ageSeconds, fresh } = usage;
   const total = snapshot ? BigInt(snapshot.totals.allowanceBytes) : 0n;
   const percent = snapshot && total > 0n ? Number(BigInt(snapshot.totals.usedBytes) * 1000n / total) / 10 : 0;
@@ -118,6 +118,7 @@ export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveU
   const activeCount = (snapshot?.active.bundleCount ?? 0) + activeTimed.length;
   const hasQueued = (snapshot?.queued.bundleCount ?? 0) + queuedTimed.length > 0;
   const queuedOnly = activeCount === 0 && hasQueued;
+  const expired = !shownExpiry && !queuedOnly && activeCount === 0 ? neverStarted : '';
   // No bundle at all: a ring, meter and breakdown of zeros says nothing a new customer can use.
   const empty = !!snapshot && !hasTimed && snapshot.totals.bundleCount === 0 && BigInt(snapshot.totals.usedBytes) === 0n;
   // One kind only is already told by the total and the time above.
@@ -141,7 +142,7 @@ export default function LiveUsage({ usage }: { usage: ReturnType<typeof useLiveU
       {showMetered && <>{hasTimed && <h4>Fixed bundles · {dataAmount(snapshot.totals.remainingBytes)} remaining</h4>}
       <div className="usage-meter-label"><span><strong data-testid="usage-used">{dataAmount(snapshot.totals.usedBytes)}</strong> used</span><span>of {dataAmount(snapshot.totals.allowanceBytes)}</span></div>
       <progress max={100} value={percent} aria-label="Data allowance used" aria-valuetext={`${dataAmount(snapshot.totals.usedBytes)} used of ${dataAmount(snapshot.totals.allowanceBytes)} (${percent}%)`} /></>}
-      <dl className="usage-validity"><div><dt>{validityTitle}</dt><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts when you first go online' : empty ? 'Your bundles will show here' : 'See individual bundle validity below'}</small></dd></div></dl>
+      <dl className="usage-validity"><div><dt>{validityTitle}</dt>{expired ? <dd className="usage-never-started" data-testid="usage-bundle-time">{expired}</dd> : <><dd data-testid="usage-bundle-time">{shownExpiry ? validityLabel(Date.parse(shownExpiry) - verifiedNow) : queuedOnly ? 'Not started' : activeCount > 0 ? 'Check details' : 'No active bundle'}</dd><dd className="usage-note"><small>{shownExpiry ? <>Expires <time dateTime={shownExpiry}>{localDate(shownExpiry)}</time>{!fresh ? ' · last confirmed validity' : ''}</> : queuedOnly ? 'Starts when you first go online' : empty ? 'Your bundles will show here' : 'See individual bundle validity below'}</small></dd></>}</div></dl>
       {showMetered && bothKinds && <dl className="usage-breakdown usage-allowances"><div><dt>In use now</dt><dd data-testid="usage-active">{dataAmount(snapshot.active.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.active.bundleCount} {snapshot.active.bundleCount === 1 ? 'bundle' : 'bundles'} in use</small></dd></div><div><dt>Not started yet</dt><dd data-testid="usage-queued">{dataAmount(snapshot.queued.remainingBytes)}</dd><dd className="usage-note"><small>{snapshot.queued.bundleCount} {snapshot.queued.bundleCount === 1 ? 'bundle' : 'bundles'} · time not started</small></dd></div></dl>}
       {snapshot.connectivity === 'stale' && <p className="notice">Your newest usage may not be counted yet.</p>}
       <details className="usage-explanation"><summary>Balance details</summary><div className="usage-timestamps"><p>Balance checked <span>{ageSeconds === null ? '—' : elapsedLabel(ageSeconds)}</span> · <time dateTime={snapshot.asOf}>{localDate(snapshot.asOf)}</time></p><p>Usage last counted: {snapshot.lastAccountingAt ? <><time dateTime={snapshot.lastAccountingAt}>{localDate(snapshot.lastAccountingAt)}</time> <span>({elapsedLabel(countedAge!)})</span></> : 'Nothing counted yet'}</p></div><p className="usage-note">Usage is counted about every {snapshot.accounting.expectedIntervalSeconds} seconds while you are online. Unlimited bundles are not part of the data total. A waiting bundle’s time starts when you first go online.</p></details>

@@ -126,7 +126,7 @@ export function messageFor(error: unknown, fallback = 'This request could not be
     invalid_card_void: 'Give a reason of at least 10 characters.',
     invalid_card: 'Enter the 16-character code printed on the card.',
     invalid_or_used: 'This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.',
-    voucher_expired: 'This voucher has expired. It had to be started within 30 days.',
+    voucher_expired: 'This voucher has expired. It had to be started within 30 days.', bundle_expired: 'This bundle has expired. It had to be started within 30 days.',
     voucher_used_up: 'This bundle is used up.',
     voucher_in_account: 'This voucher is in a PasoFi account. Sign in to use it.',
     voucher_signed_in: 'This voucher was used without an account. To get its bundle back, sign out and enter the code again.',
