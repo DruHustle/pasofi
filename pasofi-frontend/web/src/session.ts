@@ -24,8 +24,13 @@ const accountKnownKey = 'pasofi.accountKnown';
 export function accountKnown(): boolean { try { return localStorage.getItem(accountKnownKey) === '1'; } catch { return false; } }
 export function forgetAccount() { try { localStorage.removeItem(accountKnownKey); } catch { /* Nothing was noted. */ } }
 function noteAccount() { try { localStorage.setItem(accountKnownKey, '1'); } catch { /* Sign-up opens next time; it links to sign-in. */ } }
+// A guest's session can end while their bundle goes on: they paid or added a voucher in another window, or made an account.
+// Noted for this window only, so that it can say so, also after a reload. Signing out clears the note.
+const guestKey = 'pasofi.guestHere';
+export function noteGuest(here: boolean) { try { if (here) sessionStorage.setItem(guestKey, '1'); else sessionStorage.removeItem(guestKey); } catch { /* The window then says nothing. */ } }
+export function guestWasHere(): boolean { try { return sessionStorage.getItem(guestKey) !== null; } catch { return false; } }
 function sessionProfile(value: CustomerSession): CustomerSession {
-  const customerId = validSession(value);
+  const customerId = validSession(value); noteGuest(value.guest === true);
   if (value.guest === false) noteAccount();
   // Only a signed-in member's server-provided profile can supply these details.
   const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
@@ -166,7 +171,7 @@ export function clearSessionSecrets() {
   clearNetworkRequest();
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
+      if (key === storageKey || key === guestKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
@@ -213,7 +218,7 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
 export async function customerAfterVoucher(before: string, named?: string): Promise<CustomerSession | null> {
   const session = named && customerIdPattern.test(named) ? { customerId: named, guest: true } : await readCustomerSession();
   if (session.customerId === before) return null;
-  clearSessionSecrets(); markSessionRenewed(); announceSessionChange('recovered');
+  clearSessionSecrets(); markSessionRenewed(); noteGuest(true); announceSessionChange('recovered');
   return session;
 }
 
