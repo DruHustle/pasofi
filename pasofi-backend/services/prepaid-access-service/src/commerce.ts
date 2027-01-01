@@ -5,7 +5,7 @@ import {registerAgentCheckouts} from './agent-checkout-routes.js';
 import {registerReceiptPrinting} from './receipt-printing.js';
 import {agentCheckoutConfiguration} from './agent-checkouts.js';
 import {identityStaff} from './staff-identity.js';
-import {openGuest} from './identity-internal.js';
+import {endOtherWindows,openGuest,IdentityError} from './identity-internal.js';
 import type {UsageIdentity} from './usage-activity.js';
 export {identityStaff} from './staff-identity.js';
 import {createCashReference,cancelCashReference,lookupCashReference,referenceQuote,referenceStatus} from './cash-references.js';
@@ -111,7 +111,9 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    return s as unknown as Staff;
   }catch{reply.code(503).send({error:'identity_unavailable'});return null;}
  }
- async function account(request:FastifyRequest,reply:FastifyReply,requireCommerce=true,signedOut=false){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id&&!signedOut)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
+ // `who` names the customer, or also tells whether that is a guest.
+ async function known<T>(request:FastifyRequest,reply:FastifyReply,who:(request:FastifyRequest)=>Promise<T|null>,requireCommerce=true,signedOut=false){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const found=await who(request);if(!found&&!signedOut)reply.code(401).send({error:'not_authenticated'});return found;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
+ const account=(request:FastifyRequest,reply:FastifyReply,requireCommerce=true)=>known(request,reply,customer,requireCommerce);
  async function visibleSale(s:Staff,id:string){if(!uuid.test(id))return null;const result=await pool!.query(`${saleRows} WHERE s.id=$1`,[id]);const row=result.rows[0];return row&&allowedSite(s,row.site_id)&&(s.role!=='agent'||row.agent_id===s.staffId)?row:null;}
  registerCashRefunds(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),limits);
  registerEcoCashManualStaff(app,pool,demo,(request,reply,roles,recent)=>staff(request,reply,roles,false,recent),limits);
@@ -125,7 +127,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  const nativeReceiptPrintingAndroid=nativeReceiptPrinting&&process.env.PASOFI_NETUM_ANDROID_PRINT_ENABLED==='true';
  if(pool&&keys)registerReceiptPrinting(app,pool,keys,demo,(request,reply,roles)=>staff(request,reply,roles,false),
   (request,reply)=>staff(request,reply,['admin'],false,true),row=>saleDto(row,2),nativeReceiptPrinting);
- const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof AllowanceError?error.status:error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof AllowanceError||error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
+ const errors=(reply:FastifyReply,error:unknown)=>reply.code(error instanceof AllowanceError||error instanceof IdentityError?error.status:error instanceof VoucherError?409:error instanceof InvoiceError?(error.code==='invalid_invoice_delivery'?400:error.code==='idempotency_conflict'?409:503):503).send({error:error instanceof AllowanceError||error instanceof IdentityError||error instanceof VoucherError||error instanceof InvoiceError?error.code:'unavailable'});
  app.get('/v1/capabilities',async request=>{const p=paymentConfiguration(demo);const invoiceCaps=pool?invoiceDeliveryCapabilities(demo):Promise.resolve({invoiceEmail:false,invoiceSms:false});let smsAvailable=false;if(deliverySms){try{const capability=await notification(request,'/internal/v1/delivery/capabilities');smsAvailable=capability.status===200&&capability.data.enabled===true&&capability.data.simulation===demo;}catch{/* unavailable delivery never advertises an actionable SMS option */}}return {demo,allowanceContractVersion:advertisedAllowanceContractVersion(),paymentMode:p.mode,paymentCheckout:p.enabled,ecocashCheckout:ecocashCheckoutAvailable(demo),ecocashManual:ecocashManualAvailable(demo),ecocashManualReview:!!pool&&!!ecocashManualConfiguration(demo),vouchers:redemptionEnabled,receiptPairing:newCashSalesEnabled,agentCashPairing:!!pool&&newCashSalesEnabled,paperCashReceipts:newCashSalesEnabled,voucherCards:!!pool&&newCashSalesEnabled,voucherCardPrinting:!!pool&&!!keys,staffSales:newCashSalesEnabled,cashReceiptRecovery:!!pool&&!!keys,receiptPrinting:!!pool&&!!keys,nativeReceiptPrinting,nativeReceiptPrintingAndroid,agentDigitalSales:!!pool&&!!agentCheckoutConfiguration(demo,p.enabled),agentCheckoutRecovery:!!pool,inventoryAllocation:!!pool,stockReturns:!!pool,salesSearch:!!pool,cashDay:!!pool,salesLocationStatus:!!pool,cashShifts:true,deliverySms:smsAvailable,networkAccess:customerNetworkEnabled(demo),mobileCookies:false,invoices:!!pool,...routerFleetCapabilities(demo,!!pool),...await invoiceCaps};});
  // This endpoint remains public and never consumes a private customer cookie.
  // The authenticated /network/session read can prefer an owned connection.
@@ -278,7 +280,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   if(typeof b.bundleId!=='string'||!/^[a-z][a-z0-9-]{0,39}$/.test(b.bundleId)||(b.siteId!==undefined&&(typeof b.siteId!=='string'||!uuid.test(b.siteId)))||Object.keys(b).some(k=>!['bundleId','siteId'].includes(k)))return reply.code(400).send({error:'cash_selection_required'});
   const siteId=typeof b.siteId==='string'?b.siteId.toLowerCase():null;
   if(siteId!==null&&!demo&&!acceptedCashSites.has(siteId))return reply.code(409).send({error:'cash_site_not_accepted'});
-  try{const result=await createCashReference(pool!,id,key,b.bundleId,siteId,keys!,siteQualification.cash,version);return reply.code(result.replayed?200:201).send(result);}catch(error){return errors(reply,error);}
+  try{await endOtherWindows(request,demo);const result=await createCashReference(pool!,id,key,b.bundleId,siteId,keys!,siteQualification.cash,version);return reply.code(result.replayed?200:201).send(result);}catch(error){return errors(reply,error);}
  });
  for(const version of [1,2] as const)app.post(`/v${version}/staff/cash-references/lookup`,{onRequest:limits.staff(20)},async(request,reply)=>{
   const s=await staff(request,reply,['admin','agent']);if(!s)return;const b=record(request.body),code=typeof b.code==='string'?b.code.toUpperCase().replace(/[-\s]/g,''):'';
@@ -354,23 +356,28 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   });
  // The voucher as a way back. The bundle stays with the guest who redeemed its code, so an
  // empty window that enters the code becomes that guest's window.
- async function redeemOrReopen(request:FastifyRequest,reply:FastifyReply,id:string|null,code:string,version:AllowanceContractVersion){
-  const holder=await voucherHolder(pool!,id,code,demo,version);
+ // A guest also hears who this browser is now and, when the code opened another guest, since when
+ // the code has been in use: whoever bought it as new finds out.
+ async function redeemOrReopen(request:FastifyRequest,reply:FastifyReply,who:UsageIdentity|null,code:string,version:AllowanceContractVersion){
+  const holder=await voucherHolder(pool!,who?.customerId??null,code,demo,version);
   if(!holder){
-   if(!id)throw new VoucherError('invalid_or_used');
-   return redeemVoucher(pool!,id,code,demo,version);
+   if(!who)throw new VoucherError('invalid_or_used');
+   const own=await redeemVoucher(pool!,who.customerId,code,demo,version);
+   return who.guest?{...own,customerId:who.customerId}:own;
   }
-  // Identity knows which customers have an account. It opens nothing for a signed-in customer, and says so.
-  const windowInUse=holder.windowInUse&&(await identity(request))?.guest!==false;
+  // Identity opens nothing for a signed-in customer, and says so.
+  const windowInUse=holder.windowInUse&&who?.guest!==false;
   const answer=await openGuest(request,demo,holder.guestId,!windowInUse&&!holder.boughtMore);
   const refused='refused' in answer?answer.refused:null;
   if(refused==='member_target')throw new VoucherError('voucher_in_account');
   if(windowInUse)throw new VoucherError('voucher_window_in_use');
   if(holder.boughtMore)throw new VoucherError('voucher_needs_help');
   if('refused' in answer)throw new VoucherError(refused==='member_session'?'voucher_signed_in':refused==='too_many'?'voucher_open_limit':'not_authenticated');
+  // This guest may have begun to pay in another window while identity answered.
+  if((await voucherHolder(pool!,who?.customerId??null,code,demo,version))?.boughtMore)throw new VoucherError('voucher_needs_help');
   const redeemed=await redeemVoucher(pool!,holder.guestId,code,demo,version);
   reply.header('Set-Cookie',answer.setCookie);
-  return redeemed;
+  return {...redeemed,customerId:holder.guestId,...(redeemed.replayed?{firstUsedAt:holder.firstUsedAt}:{})};
  }
  // Each customer session has its own budget before the per-account check below;
  // the 600 per address ceiling replaces the earlier 240 per address limit.
@@ -379,13 +386,14 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   const b=record(request.body),reopen=b.reopen===true;
   // A request that opens a guest ends the window's own session. When its answer gets lost, the
   // same request comes again with the ended cookie, and may still ask for the same guest.
-  const cookie=reopen?limits.customerKey(request):null,id=await account(request,reply,false,!!cookie);
+  const cookie=reopen?limits.customerKey(request):null,who=reopen?await known(request,reply,identity,false,!!cookie):null;
+  const id=reopen?who?.customerId??null:await account(request,reply,false);
   const limited=id??(reply.sent?null:cookie);if(!limited)return;
   redemptionAccounts.set(request,limited);
   const limit=await checkRedemptionRate(request);
   if(!limit.isAllowed&&limit.isExceeded)return reply.header('Retry-After',limit.ttlInSeconds).code(429).send({error:'voucher_redemption_rate_limited'});
   if(typeof b.code!=='string'||b.code.length>64)return reply.code(400).send({error:'invalid_or_used'});
-  try{return reopen?await redeemOrReopen(request,reply,id,b.code,version):await redeemVoucher(pool!,id!,b.code,demo,version);}
+  try{return reopen?await redeemOrReopen(request,reply,who,b.code,version):await redeemVoucher(pool!,id!,b.code,demo,version);}
   catch(error){
    // A window without a session learns nothing about a code.
    const known=error instanceof VoucherError||error instanceof AllowanceError;

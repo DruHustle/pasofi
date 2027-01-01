@@ -19,12 +19,15 @@ async function setup(changes={}){
  const pool=new pg.Pool({connectionString:url,max:12}),site=randomUUID(),bundle=`ecocash-${site.slice(0,8)}`;
  const customers={main:randomUUID(),other:randomUUID()};
  const staff=Object.fromEntries([['admin','admin'],['support','support'],['second','support'],['agent','agent']].map(([name,role])=>[name,{staffId:randomUUID(),role,siteIds:[site],version:1,mfaVerified:true,mfaVerifiedAt:new Date().toISOString()}]));
+ // What identity answers before a guest pays, and how often it was asked.
+ const others={status:200,body:{ended:0},asked:0};
  const server=createServer(async(req,res)=>{
   const send=(status,body={})=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body));};
   try{
    await jwtVerify((req.headers.authorization??'').replace(/^Bearer /,''),new TextEncoder().encode(identitySecret),{issuer:'prepaid-access',audience:'identity'});
    const cookie=req.headers.cookie??'';
    if(req.url==='/internal/v1/session'){const id=customers[/customer=(\w+)/.exec(cookie)?.[1]];return id?send(200,{customerId:id}):send(401);}
+   if(req.url==='/internal/v1/guest-sessions/end-others'&&req.method==='POST'){others.asked++;return send(others.status,others.body);}
    if(req.url==='/internal/v1/staff/session'){const found=staff[/staff=(\w+)/.exec(cookie)?.[1]];return found?send(200,found):send(401);}
    return send(404);
   }catch{return send(401);}
@@ -45,7 +48,7 @@ async function setup(changes={}){
   return {status:response.statusCode,body:response.body?response.json():null};
  };
  const ok=async(...args)=>{const result=await call(...args);assert.ok(result.status<300,`${args[0]} ${args[1]}: ${result.status} ${JSON.stringify(result.body)}`);return result.body;};
- const f={pool,site,bundle,customers,staff,adapter,call,ok,
+ const f={pool,site,bundle,customers,staff,others,adapter,call,ok,
   async restart(next){Object.assign(process.env,next);await app.close();app=buildApp();},
   async order(who='main',bundleId=bundle){return (await ok('POST','/v1/orders',{bundleId,mode:'checkout'},who)).order;},
   checkout:(order,who='main',key=randomUUID())=>call('POST',`/v1/orders/${order.id}/checkout`,{siteId:site,methodCode:'ECOCASH_MANUAL'},who,key),
@@ -272,6 +275,19 @@ run('payments without a code are closed after a week; a waiting code never is',a
  assert.deepEqual(states,{[old]:'cancelled',[fresh]:'awaiting_code',[sent.id]:'to_check'});
 });
 
+run('neither the payment nor its code is taken before the guest\'s other windows ended',async f=>{
+ const order=await f.order(),key=randomUUID(),pay=()=>f.call('POST',`/v1/orders/${order.id}/checkout`,{siteId:f.site,methodCode:'ECOCASH_MANUAL'},'main',key),code=newCode(),send=()=>f.call('POST',`/v1/orders/${order.id}/ecocash-code`,{code});
+ const refusals=async request=>{
+  for(const [status,error] of [[503,'identity_unavailable'],[401,'not_authenticated']]){
+   Object.assign(f.others,{status,body:{error}});const answer=await request();assert.deepEqual([answer.status,answer.body],[status,{error}]);
+  }
+  Object.assign(f.others,{status:200,body:{ended:0}});
+ };
+ await refusals(pay);assert.equal(await f.count('provider_payment_attempts',order.id),0);assert.equal((await pay()).status,200);
+ const state=async()=>(await f.pool.query('SELECT state,submissions FROM ecocash_manual_payments WHERE order_id=$1',[order.id])).rows;
+ await refusals(send);assert.deepEqual(await state(),[{state:'awaiting_code',submissions:0}]);
+ f.others.asked=0;assert.equal((await send()).status,200);assert.equal(f.others.asked,1);assert.deepEqual(await state(),[{state:'to_check',submissions:1}]);
+});
 run('a customer who left the page finds the waiting order, and staff find a payment by its code',async f=>{
  const {order,code}=await f.waiting();
  const mine=(await f.ok('GET','/v1/orders')).orders.find(item=>item.id===order.id);assert.equal(mine.ecocash_manual_state,'to_check');

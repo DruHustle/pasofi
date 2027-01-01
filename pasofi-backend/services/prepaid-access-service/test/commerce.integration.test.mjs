@@ -23,6 +23,7 @@ async function setup(options={}){
   const {payload}=await jwtVerify((req.headers.authorization??'').replace(/^Bearer /,''),new TextEncoder().encode(identitySecret),{issuer:'prepaid-access',subject:'prepaid-access',audience:'identity'}),cookie=req.headers.cookie??'';let result;
   if(req.url==='/internal/v1/session'&&payload.scope==='identity:resolve'){
    if(!cookie.includes('customer=')){res.writeHead(401);res.end('{}');return;}result={customerId:cookie.includes('customer=other')?otherCustomer:customer};
+  }else if(req.url==='/internal/v1/guest-sessions/end-others'&&payload.scope==='identity:end-others'&&cookie.includes('customer=')){result={ended:0};
   }else if(req.url==='/internal/v1/staff/session'&&payload.scope==='staff:resolve'){
    const name=/staff=([^;]+)/.exec(cookie)?.[1];if(name==='pending'){res.writeHead(403);res.end('{}');return;}result=staff[name];if(!result){res.writeHead(401);res.end('{}');return;}
   }else if(req.url?.startsWith('/internal/v1/staff/users/')&&payload.scope==='staff:read'){

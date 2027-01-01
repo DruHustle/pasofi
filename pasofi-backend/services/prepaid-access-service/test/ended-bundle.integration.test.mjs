@@ -150,7 +150,8 @@ scenario('an EcoCash code that was not found keeps its own message',async f=>{
 for(const state of ['initiating','unknown','pending'])scenario(`a card payment that is ${state} may already be paid, so nobody is told to buy again`,async f=>{
  const id=await f.bundle({used:1000,activated:day,lastSeen:600}),shown=async()=>(await f.read()).ended?.id??null;
  // Over, abandoned until its time ran out, not a card, or somebody else's.
- await f.cardPayment('failed');await f.cardPayment(state,{payable:-5});await f.cardPayment(state,{provider:'ecocash_manual_test'});await f.cardPayment(state,{owner:f.other});assert.equal(await shown(),id);
+ await f.cardPayment('failed');await f.cardPayment(state,{payable:-5});await f.cardPayment(state,{provider:'ecocash_manual_test'});await f.cardPayment(state,{owner:f.other});
+ await f.pool.query('UPDATE purchase_orders SET expired_unused_at=now() WHERE id=$1',[await f.cardPayment(state)]);assert.equal(await shown(),id);
  await f.cardPayment(state);assert.equal(await shown(),null);
 });
 scenario('another customer never sees it',async f=>{

@@ -46,6 +46,7 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
    if(req.url==='/internal/v1/session'&&payload.scope==='identity:resolve'){
     if(!cookie.startsWith('customer=')){res.writeHead(401);res.end('{}');return;}
     result={customerId:cookie==='customer=other'?otherCustomer:customer,guest:false};
+   }else if(req.url==='/internal/v1/guest-sessions/end-others'&&payload.scope==='identity:end-others'&&cookie.startsWith('customer=')){result={ended:0};
    }else if(req.url==='/internal/v1/staff/session'&&payload.scope==='staff:resolve'){
     result=staff[cookie.replace('staff=','')];
     if(!result){res.writeHead(401);res.end('{}');return;}

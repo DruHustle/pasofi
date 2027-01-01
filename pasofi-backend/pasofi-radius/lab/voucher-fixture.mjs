@@ -36,6 +36,8 @@ const identity = createServer(async (req, res) => {
       ['guest', 'other'].includes(user)
     )
       value = { customerId: user === 'guest' ? customer : otherCustomer };
+    else if (req.url === '/internal/v1/guest-sessions/end-others' && payload.scope === 'identity:end-others' && ['guest', 'other'].includes(user))
+      value = { ended: 0 };
     else if (req.url === '/internal/v1/staff/session' && payload.scope === 'staff:resolve' && people[user])
       value = people[user];
     else if (req.url?.startsWith('/internal/v1/staff/users/') && payload.scope === 'staff:read') {

@@ -198,7 +198,7 @@ paths:
     post:
       security: [{CustomerSession: []}]
       summary: Initiate or recover one customer-owned checkout
-      description: Exact origin required. Unknown/review attempts block a second charge. An untrusted redirect is never returned.
+      description: Exact origin required. Unknown/review attempts block a second charge. An untrusted redirect is never returned. Before a payment starts or is shown again, the guest's other windows that a voucher code opened end.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -214,6 +214,8 @@ paths:
                 payerMsisdn: {type: string, maxLength: 16, description: Required for methodCode ECOCASH on a new attempt. The customer's own EcoCash wallet number (07x / 2637x). Never a PIN. Sealed before the provider charge is requested.}
       responses:
         '200': {description: 'attemptId, state, nullable redirectUrl, simulation and, for methodCode ECOCASH_MANUAL, ecocashManual (EcoCashManualPayment)'}
+        '401': {description: 'No current customer session, also when it ended at this moment because the same guest pays in another window. No payment was started.'}
+        '503': {description: 'identity_unavailable or payment_unavailable. After identity_unavailable no new payment was started.'}
         '409': {description: 'Idempotency conflict or quote/method/payment cannot be initiated. checkout_expired: an unpaid card intent on a quote older than 24 hours was cancelled; checkout_paused: an unpaid card intent was cancelled because new payments or the site are paused. Start a new order.'}
   /v1/orders/{id}/status:
     parameters:
@@ -261,8 +263,10 @@ paths:
           description: The recorded payment
           content: {application/json: {schema: {type: object, required: [ecocashManual], properties: {ecocashManual: {$ref: '#/components/schemas/EcoCashManualPayment'}}}}}
         '400': {description: invalid_ecocash_code}
+        '401': {description: 'No current customer session, also when it ended at this moment because the same guest pays in another window'}
         '404': {description: Order not owned or not an EcoCash Send Money payment}
         '409': {description: 'ecocash_payment_closed, ecocash_code_being_checked, ecocash_code_limit or ecocash_checks_waiting'}
+        '503': {description: 'identity_unavailable or payment_unavailable: the code was not taken, send it again'}
   /v1/staff/ecocash-payments:
     get:
       security: [{StaffSession: []}]
@@ -877,12 +881,15 @@ paths:
     post:
       security: [{CustomerSession: []}]
       summary: Create a private five-minute receipt pairing code
+      description: Exact origin required. First the guest's other windows that a voucher code opened end.
       parameters:
         - {$ref: '#/components/parameters/IdempotencyKey'}
       responses:
         '201': {description: 'pairing {id,code,expiresAt} and replayed false; code is ten random characters'}
         '200': {description: Original pairing and replayed true}
+        '401': {description: 'No current customer session, also when it ended at this moment because the same guest pays in another window'}
         '409': {description: Original unused pairing expired}
+        '503': {description: 'identity_unavailable: no code was made'}
   /v1/receipt-pairings/{id}:
     parameters:
       - {$ref: '#/components/parameters/Id'}
@@ -909,14 +916,18 @@ paths:
                 reopen: {type: boolean, description: 'Website only. Installed apps reject a cookie from this address and do not send it.'}
       responses:
         '200':
-          description: entitlementId and replayed; an owner retry returns the original entitlement. Set-Cookie only when reopen opened the guest who holds the code; a repeated request gets the same cookie.
+          description: >-
+            entitlementId and replayed; an owner retry returns the original entitlement. Set-Cookie only when reopen opened
+            the guest who holds the code; a repeated request gets the same cookie. Only for a guest's request with reopen also
+            customerId, the customer this browser now acts as, and, when the code opened another guest who had redeemed it
+            (replayed true), firstUsedAt, the time at which the code's bundle was first connected, or null if it never was.
         '409':
           description: >-
             invalid_or_used including ownership mismatch. Only with reopen also voucher_used_up (ended more than a day ago),
             voucher_expired, voucher_in_account, voucher_signed_in (a signed-in customer entered a guest's code),
             voucher_window_in_use (this browser's guest still has a bundle, a payment or a cash code of its own),
             voucher_needs_help (the guest also has a bundle that was not paid with a code) and
-            voucher_open_limit (opened five times within a day).
+            voucher_open_limit (opened twenty times within a day).
         '429': {description: Request rate exceeded}
   /internal/v1/deliveries/{id}:
     parameters:

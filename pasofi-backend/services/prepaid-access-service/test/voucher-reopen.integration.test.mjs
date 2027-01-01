@@ -5,15 +5,17 @@ import {createServer} from 'node:http';
 import {jwtVerify} from 'jose';
 import pg from 'pg';
 import {buildApp} from '../dist/app.js';
+import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL,origin='http://localhost:5173',secret='test_identity_secret_at_least_32_bytes';
 const hour=3600,day=24*hour,alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const cookieOf=value=>`pamofi_demo_session=${value}`;
 const openedCookie=value=>`${cookieOf(value)}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax`;
 
-/** The prepaid service with a stand-in for identity that keeps the contract of its two routes. */
+/** The prepaid service with a stand-in for identity that keeps the contract of its routes. */
 async function setup(){
- const pool=new pg.Pool({connectionString:url,max:4}),sessions=new Map(),accounts=new Set(),opened=new Map(),asked=[],customers=[],sales=[],orders=[];
- const state={down:false,loseAnswer:false};
+ const pool=new pg.Pool({connectionString:url,max:4}),sessions=new Map(),accounts=new Set(),opened=new Map(),asked=[],ended=[],customers=[],sales=[],orders=[],site=randomUUID();
+ // `opening` and `ending` run while identity has the question and has not answered it yet.
+ const state={down:false,loseAnswer:false,opening:null,ending:null};
  const server=createServer(async(req,res)=>{
   const answer=(status,body)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body));};
   try{
@@ -22,6 +24,15 @@ async function setup(){
    if(state.down)return answer(503,{error:'identity_unavailable'});
    if(req.method==='GET'&&req.url==='/internal/v1/session'&&payload.scope==='identity:resolve')
     return live?answer(200,{customerId:session.customer,guest:!accounts.has(session.customer)}):answer(401,{error:'not_authenticated'});
+   if(req.method==='POST'&&req.url==='/internal/v1/guest-sessions/end-others'&&payload.scope==='identity:end-others'){
+    if(state.ending&&await state.ending()===false)return answer(503,{error:'identity_unavailable'});
+    if(!live||session.ended)return answer(401,{error:'not_authenticated'});
+    // What is saved by now of this customer's payments and cash codes.
+    ended.push({customer:session.customer,...(await pool.query(`SELECT (SELECT count(*)::int FROM provider_payment_attempts WHERE customer_id=$1) AS payments,(SELECT count(*)::int FROM receipt_pairings WHERE customer_id=$1) AS codes`,[session.customer])).rows[0]});
+    const others=accounts.has(session.customer)?[]:[...sessions.values()].filter(other=>other!==session&&other.customer===session.customer&&other.voucher&&!other.ended);
+    for(const other of others)other.ended=true;
+    return answer(200,{ended:others.length});
+   }
    if(req.method!=='POST'||req.url!=='/internal/v1/guest-sessions'||payload.scope!=='identity:open-guest')return answer(404,{});
    let text='';for await(const part of req)text+=part;
    const {customerId}=JSON.parse(text);asked.push({customerId,forBrowser:!!req.headers.cookie});
@@ -29,20 +40,21 @@ async function setup(){
    if(session&&accounts.has(session.customer))return answer(409,{error:'member_session'});
    const before=session?.became?.customerId===customerId?session.became.value:null;
    if(!before&&!live)return answer(401,{error:'not_authenticated'});
-   if(!before&&(opened.get(customerId)??0)>=5)return answer(409,{error:'too_many'});
+   if(!before&&(opened.get(customerId)??0)>=20)return answer(409,{error:'too_many'});
    const value=before??randomBytes(32).toString('base64url');
-   if(!before){opened.set(customerId,(opened.get(customerId)??0)+1);sessions.set(value,{customer:customerId});Object.assign(session,{ended:true,became:{customerId,value}});}
+   if(!before){opened.set(customerId,(opened.get(customerId)??0)+1);if(state.opening)await state.opening('before');sessions.set(value,{customer:customerId,voucher:true});Object.assign(session,{ended:true,became:{customerId,value}});if(state.opening)await state.opening('after');}
    if(state.loseAnswer){state.loseAnswer=false;return req.socket.destroy();}
    return answer(200,{setCookie:openedCookie(value)});
   }catch{answer(401,{error:'unauthorized'});}
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const env={DATABASE_URL:url,APP_ENV:'demo',NODE_ENV:'development',PUBLIC_ORIGIN:origin,IDENTITY_URL:`http://127.0.0.1:${server.address().port}`,INTERNAL_IDENTITY_SECRET:secret,
-  PAMOFI_COMMERCE_ENABLED:'true',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PAYMENT_RECONCILIATION_WORKER_ENABLED:'false'};
+  PAMOFI_COMMERCE_ENABLED:'true',VOUCHER_DELIVERY_ACTIVE_KEY_ID:'v1',VOUCHER_DELIVERY_KEYS_JSON:JSON.stringify({v1:randomBytes(32).toString('base64')}),PAYMENT_RECONCILIATION_WORKER_ENABLED:'false',PAMOFI_PAYMENTS_ENABLED:'true',PAMOFI_PAYMENT_MODE:'mock'};
  const saved=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));Object.assign(process.env,env);
+ await pool.query('INSERT INTO sales_locations(id,name,enabled) VALUES($1,$2,true)',[site,`Voucher test ${site.slice(0,8)}`]);
  const app=buildApp(),sealed=()=>[randomBytes(32),randomBytes(12),randomBytes(16)];
  const f={
-  pool,state,asked,accounts,sessions,
+  pool,state,asked,ended,accounts,sessions,
   /** A browser window with a guest of its own, or one more window of `customer`. */
   window(customer=randomUUID()){const value=randomBytes(32).toString('base64url');sessions.set(value,{customer});if(!customers.includes(customer))customers.push(customer);return {customer,cookie:cookieOf(value)};},
   /** An agent's sale; `paired` sells it for that customer's own cash code. Times are seconds from now. */
@@ -69,11 +81,23 @@ async function setup(){
    await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) VALUES($1::uuid,$2,$1::uuid::text,'flex',100,'USD',1000,3600,'payment_confirmed',now(),'checkout')",[id,customer]);
    await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by,activated_at) VALUES($1,$1,$2,'flex',1000,3600,now()+interval '30 days',CASE WHEN $3 THEN now()-interval '3 days' END)",[id,customer,ended]);
   },
-  async cardPayment(customer,attempt){
-   const id=randomUUID();orders.push(id);
-   await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) VALUES($1::uuid,$2,$1::uuid::text,'flex',100,'USD',1000,3600,'awaiting_payment',now()+interval '10 minutes','checkout')",[id,customer]);
-   await pool.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state) VALUES($1,$2,$3,$4,$5,'STRIPE_CARD','stripe_test',$6)",[randomUUID(),id,customer,randomUUID(),randomUUID(),attempt]);
+  /** A payment that was begun; its order can be paid for another `payable` seconds, unless the customer cancelled it. */
+  async cardPayment(customer,attempt,{payable=600,cancelled=false,provider='stripe_test',manual=null}={}){
+   const id=randomUUID(),attemptId=randomUUID();orders.push(id);
+   await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,purchase_mode) VALUES($1::uuid,$2,$1::uuid::text,'flex',100,'USD',1000,3600,'awaiting_payment',now()+make_interval(secs=>$3::float8),'checkout')",[id,customer,payable]);
+   await pool.query("INSERT INTO provider_payment_attempts(id,order_id,customer_id,request_key,site_id,method_code,provider,state) VALUES($1,$2,$3,$4,$5,'TEST',$6,$7)",[attemptId,id,customer,randomUUID(),randomUUID(),provider,attempt]);
+   if(cancelled)await pool.query('UPDATE purchase_orders SET expired_unused_at=now() WHERE id=$1',[id]);
+   if(manual)await pool.query(`INSERT INTO ecocash_manual_payments(attempt_id,order_id,amount_minor,currency,wallet_number,wallet_name,state,approval_code,code_key,submissions,submitted_at)
+    VALUES($1,$2,100,'USD','770000001','Test Wallet',$3,$4::text,$5,$6,CASE WHEN $4::text IS NULL THEN NULL ELSE now() END)`,[attemptId,id,manual,...(manual==='to_check'?['PP270101.0001.A00001','PP2701010001A00001',1]:[null,null,0])]);
   },
+  /** What the website does when a customer taps to pay, by card or with a cash code. */
+  async order(who){const made=await app.inject({method:'POST',url:'/v1/orders',headers:{origin,cookie:who.cookie,'idempotency-key':randomUUID()},payload:{bundleId:'flex',mode:'checkout'}});assert.equal(made.statusCode,201,made.body);orders.push(made.json().order.id);return made.json().order.id;},
+  checkout:(who,order,key=randomUUID())=>app.inject({method:'POST',url:`/v1/orders/${order}/checkout`,headers:{origin,cookie:who.cookie,'idempotency-key':key},payload:{siteId:site,methodCode:'MOCKPAY'}}),
+  askCashCode:(who,key=randomUUID())=>app.inject({method:'POST',url:'/v1/receipt-pairings',headers:{origin,cookie:who.cookie,'idempotency-key':key},payload:{bundleId:'flex',siteId:site}}),
+  payments:async customer=>(await pool.query('SELECT (SELECT count(*)::int FROM provider_payment_attempts WHERE customer_id=$1) AS payments,(SELECT count(*)::int FROM receipt_pairings WHERE customer_id=$1) AS codes',[customer])).rows[0],
+  /** One more window of the guest who holds this code. */
+  async opened(voucher){const answer=await f.redeem(f.window(),voucher.code);assert.equal(answer.statusCode,200,answer.body);return {customer:answer.json().customerId,cookie:answer.headers['set-cookie'].split(';')[0]};},
+  lives:who=>{const session=sessions.get(who.cookie.split('=')[1]);return !!session&&!session.ended;},
   redeem:(who,code,extra={reopen:true},{version=1,from=origin}={})=>app.inject({method:'POST',url:`/v${version}/vouchers/redeem`,headers:{origin:from,...(who?{cookie:who.cookie}:{})},payload:{code,...extra}}),
   /** The bundle a code became, used as the customer did. Times are seconds before now. */
   async use(voucher,{started=hour,used=0,last=0,startBy}={}){
@@ -90,10 +114,14 @@ async function setup(){
   async lost(use,options){const before=f.window(),voucher=await f.voucher(options);assert.equal((await f.redeem(before,voucher.code,{})).statusCode,200);if(use)await f.use(voucher,use);return {guest:before.customer,before,voucher};},
   async cleanup(){
    await app.close();await new Promise(resolve=>server.close(resolve));
+   await pool.query('DELETE FROM ecocash_manual_payments WHERE order_id=ANY($1::uuid[])',[orders]);await pool.query('DELETE FROM mock_provider_payments WHERE order_id=ANY($1::uuid[])',[orders]);
+   await pool.query('DELETE FROM payment_reconciliation_jobs WHERE attempt_id IN (SELECT id FROM provider_payment_attempts WHERE order_id=ANY($1::uuid[]))',[orders]);
+   await cleanupInvoiceEvidence(pool,{orderIds:orders,customerIds:customers});
    for(const table of ['access_grants','purchase_entitlements','receipt_pairings','provider_payment_attempts'])await pool.query(`DELETE FROM ${table} WHERE customer_id=ANY($1::uuid[])`,[customers]);
    await pool.query('DELETE FROM purchase_orders WHERE id=ANY($1::uuid[])',[orders]);
    await pool.query('DELETE FROM cash_refunds WHERE sale_id=ANY($1::uuid[])',[sales]);
    for(const [table,column] of [['agent_sale_deliveries','sale_id'],['issued_vouchers','sale_id'],['agent_sales','id']])await pool.query(`DELETE FROM ${table} WHERE ${column}=ANY($1::uuid[])`,[sales]);
+   await pool.query('DELETE FROM sales_locations WHERE id=$1',[site]);
    await pool.end();for(const [key,value] of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   },
  };
@@ -110,8 +138,9 @@ test('an empty window that enters a used code becomes the window of the guest wh
   const {guest,voucher}=await f.lost({started:hour,used:400}),window=f.window(),before=await f.counts();
   const answer=await f.redeem(window,voucher.code.toLowerCase());
   assert.equal(answer.statusCode,200,answer.body);
-  const entitlement=(await f.pool.query('SELECT id FROM purchase_entitlements WHERE source_voucher_id=$1',[voucher.id])).rows[0].id;
-  assert.deepEqual(answer.json(),{entitlementId:entitlement,replayed:true});
+  const {id:entitlement,activated_at:started}=(await f.pool.query('SELECT id,activated_at FROM purchase_entitlements WHERE source_voucher_id=$1',[voucher.id])).rows[0];
+  // The browser learns who it is now, and since when the code has been in use.
+  assert.deepEqual(answer.json(),{entitlementId:entitlement,replayed:true,customerId:guest,firstUsedAt:started.toISOString()});
   assert.equal(answer.headers['cache-control'],'no-store');
   const cookie=answer.headers['set-cookie'];assert.match(cookie,/^pamofi_demo_session=[\w-]{43}; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax$/);
   // The bundle stays where it is; nothing is added and nothing moves.
@@ -119,11 +148,13 @@ test('an empty window that enters a used code becomes the window of the guest wh
   assert.deepEqual(f.asked,[{customerId:guest,forBrowser:true}]);
   // In the opened window the code is the guest's own, as today.
   const own=await f.redeem({cookie:cookie.split(';')[0]},voucher.code);
-  assert.deepEqual([own.statusCode,own.json(),own.headers['set-cookie']],[200,{entitlementId:entitlement,replayed:true},undefined]);
+  assert.deepEqual([own.statusCode,own.json(),own.headers['set-cookie']],[200,{entitlementId:entitlement,replayed:true,customerId:guest},undefined]);
   assert.equal(f.asked.length,1);
   // Not started yet works the same, and so does the newer address of this route.
   const waiting=await f.lost(null);
-  assert.equal((await f.redeem(f.window(),waiting.voucher.code,{reopen:true},{version:2})).headers['set-cookie']?.startsWith('pamofi_demo_session='),true);
+  const unused=await f.redeem(f.window(),waiting.voucher.code,{reopen:true},{version:2});
+  assert.equal(unused.headers['set-cookie']?.startsWith('pamofi_demo_session='),true);
+  assert.deepEqual([unused.json().customerId,unused.json().firstUsedAt],[waiting.guest,null],'redeemed, but never connected');
  }finally{await f.cleanup();}
 });
 
@@ -133,7 +164,7 @@ test('a request without reopen is answered as before, whoever holds the code',{s
   const used=await f.lost({started:hour}),ended=await f.lost({started:20*day}),paired=await f.voucher({paired:f.window().customer}),old=await f.voucher({startBy:-60}),account=await f.lost({started:hour});
   f.accounts.add(account.guest);
   const plain=(await f.redeem(used.before,used.voucher.code,{})),names=Object.keys(plain.headers).sort();
-  assert.equal(plain.statusCode,200);assert.equal(plain.json().replayed,true);
+  assert.equal(plain.statusCode,200);assert.equal(plain.json().replayed,true);assert.deepEqual(Object.keys(plain.json()),['entitlementId','replayed']);
   assert.ok(!names.includes('set-cookie'));
   for(const extra of [{},{reopen:false},{reopen:'true'},{reopen:1},{reopen:null}]){
    const window=f.window();
@@ -148,6 +179,9 @@ test('a request without reopen is answered as before, whoever holds the code',{s
   for(const extra of [{},{reopen:true}]){
    const window=f.window(),voucher=await f.voucher(),answer=await f.redeem(window,voucher.code,extra);
    assert.deepEqual([answer.statusCode,answer.json().replayed,Object.keys(answer.headers).sort()],[200,false,names]);assert.deepEqual(await f.owner(voucher),[window.customer]);
+   // Only a page that sends the field gets the new ones; installed apps see the answer they know.
+   assert.deepEqual(Object.keys(answer.json()),extra.reopen?['entitlementId','replayed','customerId']:['entitlementId','replayed']);
+   if(extra.reopen)assert.equal(answer.json().customerId,window.customer);
   }
   assert.deepEqual(f.asked,[]);
  }finally{await f.cleanup();}
@@ -205,6 +239,84 @@ test('a code never opens more than codes paid for',{skip:!url},async()=>{
  }finally{await f.cleanup();}
 });
 
+test('a payment that was left, cancelled or declined stands in the way only as long as it can be paid',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const left=[['pending',{payable:-5}],['unknown',{payable:-5}],['initiating',{payable:-5}],['pending',{cancelled:true}],['pending',{provider:'ecocash_manual_test',manual:'awaiting_code'}]];
+  const open=[['pending',{}],['review',{payable:-5}],['pending',{provider:'ecocash_manual_test',manual:'to_check',payable:-5}],['pending',{provider:'ecocash_test',payable:-5}]];
+  const {voucher}=await f.lost({started:hour});
+  for(const [payment,refusals] of [[left,[200,200]],[open,['voucher_needs_help','voucher_window_in_use']]])for(const [state,options] of payment){
+   // Of the guest who holds the code, and of the empty window in which it is entered.
+   const paying=await f.lost({started:hour}),window=f.window();await f.cardPayment(paying.guest,state,options);await f.cardPayment(window.customer,state,options);
+   const answers=[await f.redeem(f.window(),paying.voucher.code),await f.redeem(window,voucher.code)];
+   assert.deepEqual(answers.map(answer=>answer.json().error??answer.statusCode),refusals,`${state} ${JSON.stringify(options)}`);
+  }
+ }finally{await f.cleanup();}
+});
+
+test('before a guest pays, the other windows that a voucher opened end',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  for(const way of ['card','cash code']){
+   const {guest,before,voucher}=await f.lost({started:hour}),mine=await f.opened(voucher),old=await f.opened(voucher),stranger=await f.lost({started:hour}),elsewhere=await f.opened(stranger.voucher);
+   const order=way==='card'&&await f.order(mine),key=randomUUID(),pay=()=>way==='card'?f.checkout(mine,order,key):f.askCashCode(mine,key);
+   f.ended.length=0;
+   const answer=await pay();assert.ok([200,201].includes(answer.statusCode),answer.body);
+   assert.deepEqual(f.ended,[{customer:guest,payments:0,codes:0}],'nothing was saved yet when the others ended');
+   assert.deepEqual([mine,old,before,elsewhere].map(f.lives),[true,false,true,true],way);
+   // The same request again, as after a lost answer: the same payment, and the paying window stays.
+   const again=await pay();assert.equal(again.statusCode,200);
+   assert.deepEqual(way==='card'?[again.json().attemptId]:[again.json().pairing.id],way==='card'?[answer.json().attemptId]:[answer.json().pairing.id]);
+   assert.ok(f.lives(mine));assert.deepEqual(await f.payments(guest),way==='card'?{payments:1,codes:0}:{payments:0,codes:1});
+  }
+  // A payment that is shown again much later ends the windows opened since.
+  const {guest,voucher}=await f.lost({started:hour}),first=await f.opened(voucher),order=await f.order(first),key=randomUUID();
+  assert.equal((await f.checkout(first,order,key)).statusCode,200);
+  await f.pool.query("UPDATE provider_payment_attempts SET state='failed' WHERE customer_id=$1",[guest]);const since=await f.opened(voucher);
+  assert.equal((await f.checkout(first,order,key)).statusCode,200);assert.deepEqual([first,since].map(f.lives),[true,false]);
+ }finally{await f.cleanup();}
+});
+
+test('nothing can be paid when the other windows could not be ended, or this one has ended',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const {guest,voucher}=await f.lost({started:hour}),window=await f.opened(voucher),order=await f.order(window),key=randomUUID(),code=randomUUID();
+  for(const [ending,status,error] of [[async()=>false,503,'identity_unavailable'],[async()=>{f.sessions.get(window.cookie.split('=')[1]).ended=true;},401,'not_authenticated']]){
+   for(const request of [()=>f.checkout(window,order,key),()=>f.askCashCode(window,code)]){
+    f.state.ending=ending;const answer=await request();
+    assert.deepEqual([answer.statusCode,answer.json()],[status,{error}]);assert.deepEqual(await f.payments(guest),{payments:0,codes:0});
+    f.sessions.get(window.cookie.split('=')[1]).ended=false;
+   }
+  }
+  // The same requests work as soon as identity answers.
+  f.state.ending=null;assert.equal((await f.checkout(window,order,key)).statusCode,200);assert.equal((await f.askCashCode(window,code)).statusCode,201);
+  // Of two windows that pay at once only one goes on.
+  const both=await f.lost({started:hour}),windows=[await f.opened(both.voucher),await f.opened(both.voucher)],theirs=[await f.order(windows[0]),await f.order(windows[1])];
+  const answers=await Promise.all(windows.map((who,index)=>f.checkout(who,theirs[index])));
+  assert.deepEqual(answers.map(answer=>answer.statusCode).sort(),[200,401]);
+  assert.deepEqual(windows.map(f.lives),answers.map(answer=>answer.statusCode===200));assert.equal((await f.payments(both.guest)).payments,1);
+  // A double tap in one window is one payment.
+  const tapped=await f.lost({started:hour}),only=await f.opened(tapped.voucher),one=await f.order(only),tap=randomUUID();
+  assert.deepEqual((await Promise.all([f.checkout(only,one,tap),f.checkout(only,one,tap)])).map(answer=>answer.statusCode),[200,200]);
+  assert.ok(f.lives(only));assert.equal((await f.payments(tapped.guest)).payments,1);
+ }finally{await f.cleanup();}
+});
+
+test('a code entered at the very moment the guest begins to pay opens nothing',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  // The code comes while the payment is being prepared, and the payment while the guest is being opened.
+  for(const moment of ['ending','before','after']){
+   const {before,voucher}=await f.lost({started:hour}),order=await f.order(before);let entered,paid;
+   if(moment==='ending')f.state.ending=async()=>{f.state.ending=null;entered=f.redeem(f.window(),voucher.code);await new Promise(resolve=>setTimeout(resolve,300));};
+   else f.state.opening=async at=>{if(at!==moment)return;f.state.opening=null;paid=await f.checkout(before,order);};
+   if(moment==='ending')paid=await f.checkout(before,order);else entered=f.redeem(f.window(),voucher.code);
+   refused(await entered,'voucher_needs_help');assert.equal(paid.statusCode,200,paid.body);assert.ok(f.lives(before));
+   assert.equal((await f.redeem(f.window(),voucher.code)).json().error,'voucher_needs_help');
+  }
+ }finally{await f.cleanup();}
+});
+
 test('a window with something of its own keeps its guest',{skip:!url},async()=>{
  const f=await setup();
  try{
@@ -244,7 +356,8 @@ test('accounts never open with a code, and a signed-in customer stays signed in'
   await f.cardBundle(theirs.guest);refused(await f.redeem(f.window(),theirs.voucher.code),'voucher_in_account');
   const used=f.window();await f.cardBundle(used.customer);refused(await f.redeem(used,theirs.voucher.code),'voucher_in_account');
   // In the account itself the code is the customer's own.
-  assert.equal((await f.redeem(theirs.before,theirs.voucher.code)).json().replayed,true);
+  const own=(await f.redeem(theirs.before,theirs.voucher.code)).json();
+  assert.equal(own.replayed,true);assert.deepEqual(Object.keys(own),['entitlementId','replayed'],'the two further fields are for guests');
  }finally{await f.cleanup();}
 });
 
@@ -254,6 +367,7 @@ test('a code sold for a cash code works in a new window before it was ever redee
   const lost=f.window(),voucher=await f.voucher({paired:lost.customer}),window=f.window();
   const answer=await f.redeem(window,voucher.code);
   assert.equal(answer.statusCode,200,answer.body);assert.equal(answer.json().replayed,false);
+  assert.equal(answer.json().customerId,lost.customer);assert.ok(!('firstUsedAt' in answer.json()),'nobody has used this code before');
   assert.ok(answer.headers['set-cookie']);assert.deepEqual(await f.owner(voucher),[lost.customer]);
   assert.deepEqual((await f.pool.query('SELECT state,redeemed_by FROM issued_vouchers WHERE id=$1',[voucher.id])).rows,[{state:'redeemed',redeemed_by:lost.customer}]);
   const again=await f.redeem(window,voucher.code);
@@ -296,11 +410,11 @@ test('a lost answer, a double tap and a stranger without a session',{skip:!url},
  }finally{await f.cleanup();}
 });
 
-test('five openings a day, and ten tries a minute with or without a session',{skip:!url},async()=>{
+test('twenty openings a day, and ten tries a minute with or without a session',{skip:!url},async()=>{
  const f=await setup();
  try{
   const {voucher}=await f.lost({started:hour});
-  for(let index=0;index<5;index++)assert.equal((await f.redeem(f.window(),voucher.code)).statusCode,200);
+  for(let index=0;index<20;index++)assert.equal((await f.redeem(f.window(),voucher.code)).statusCode,200);
   refused(await f.redeem(f.window(),voucher.code),'voucher_open_limit');
   for(const who of [f.window(),{cookie:cookieOf(randomBytes(32).toString('base64url'))}]){
    const known=f.sessions.has(who.cookie.split('=')[1]);

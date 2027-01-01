@@ -3,6 +3,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {seal,unseal,type DeliveryKeys} from './delivery-crypto.js';
 import {issueCashInvoice,normalizeInvoiceDelivery} from './invoices.js';
+import {paymentOnItsWay} from './ended-bundle.js';
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export class VoucherError extends Error { constructor(public readonly code:string){ super(code); } }
 async function tx<T>(pool:Pool, fn:(client:PoolClient)=>Promise<T>):Promise<T> {
@@ -211,13 +212,20 @@ async function possessions(client:PoolClient,customerId:string):Promise<{usable:
     FROM purchase_entitlements e WHERE e.customer_id=$1)
   SELECT COALESCE(bool_or(usable),false) AS usable,COALESCE(bool_or(bought AND usable),false) AS "boughtUsable",
    -- Money that is on its way, or that somebody at PasoFi still has to look at.
-   EXISTS(SELECT 1 FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
-    WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND a.state NOT IN ('failed','reversed')) AS paying,
+   ${paymentOnItsWay} OR EXISTS(SELECT 1 FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
+    WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND o.expired_unused_at IS NULL AND (a.state='review'
+     OR (a.state NOT IN ('failed','reversed') AND a.provider NOT IN ('stripe','stripe_test','ecocash_manual','ecocash_manual_test')))) AS paying,
    -- An agent may be taking cash for this code, or has taken it and the bundle is not redeemed yet.
    EXISTS(SELECT 1 FROM receipt_pairings p WHERE p.customer_id=$1 AND CASE WHEN p.sale_id IS NULL THEN p.cancelled_at IS NULL AND p.expires_at>now()
     ELSE EXISTS(SELECT 1 FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id WHERE v.sale_id=p.sale_id AND v.state='valid' AND s.start_by>=now()) END) AS "cashCode"
   FROM own`,[customerId])).rows[0];
 }
+/**
+ * Until this transaction ends, nobody finds out whether a code may open this guest. A new payment
+ * takes this lock before it ends the guest's other windows, so a window opened just then either
+ * ends with them or sees the payment.
+ */
+export const lockGuestWindows=(client:PoolClient,customerId:string)=>client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['guest-windows:'+customerId]);
 /**
  * The voucher as a way back: the guest who holds this code, or null when this customer redeems it
  * like any other. A guest holds a code after redeeming it, and from the sale on when the agent sold
@@ -226,9 +234,10 @@ async function possessions(client:PoolClient,customerId:string):Promise<{usable:
  *
  * `windowInUse`: this window has something of its own left to use, which would be out of reach
  * afterwards. `boughtMore`: the guest also has a bundle left that was not paid with a code, or a
- * payment for one, and a code must never open more than codes paid for.
+ * payment for one, and a code must never open more than codes paid for. `firstUsedAt`: when the
+ * code's bundle was first connected, or null.
  */
-export async function voucherHolder(pool:Pool,customerId:string|null,raw:string,demo=false,version:AllowanceContractVersion=1):Promise<{guestId:string;windowInUse:boolean;boughtMore:boolean}|null>{
+export async function voucherHolder(pool:Pool,customerId:string|null,raw:string,demo=false,version:AllowanceContractVersion=1):Promise<{guestId:string;windowInUse:boolean;boughtMore:boolean;firstUsedAt:Date|null}|null>{
  const codeHash=voucherHash(raw);
  return tx(pool,async client=>{
   const v=await lockVoucher(client,codeHash,demo);
@@ -236,8 +245,9 @@ export async function voucherHolder(pool:Pool,customerId:string|null,raw:string,
   if(v.state==='valid'&&!v.usable)throw new VoucherError('voucher_expired');
   const guestId:string|null=v.state==='redeemed'?v.redeemed_by:v.state==='valid'?v.paired_customer_id??null:null;
   if(!guestId||guestId===customerId)return null;
+  let firstUsedAt:Date|null=null;
   if(v.state==='redeemed'){
-   const bundle=(await client.query(`SELECT e.revoked_at,e.activated_at IS NULL AND e.start_by<now() AS expired,
+   const bundle=(await client.query(`SELECT e.revoked_at,e.activated_at,e.activated_at IS NULL AND e.start_by<now() AS expired,
      CASE WHEN e.activated_at IS NULL THEN NULL
       WHEN e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit
        THEN (SELECT LEAST(max(g.last_accounting_at),e.activated_at+make_interval(secs=>e.validity_seconds)) FROM access_grants g WHERE g.entitlement_id=e.id)
@@ -247,9 +257,11 @@ export async function voucherHolder(pool:Pool,customerId:string|null,raw:string,
    if(bundle.revoked_at)throw new VoucherError('invalid_or_used');
    if(bundle.used_up)throw new VoucherError('voucher_used_up');
    if(bundle.expired)throw new VoucherError('voucher_expired');
+   firstUsedAt=bundle.activated_at;
   }
+  await lockGuestWindows(client,guestId);
   const window=customerId&&await possessions(client,customerId),guest=await possessions(client,guestId);
-  return {guestId,windowInUse:!!window&&(window.usable||window.paying||window.cashCode),boughtMore:guest.boughtUsable||guest.paying};
+  return {guestId,windowInUse:!!window&&(window.usable||window.paying||window.cashCode),boughtMore:guest.boughtUsable||guest.paying,firstUsedAt};
  });
 }
 export async function replaceVoucher(pool:Pool, saleId:string, key:DeliveryKeys){

@@ -7,6 +7,16 @@ export type EndedBundle={
  /** Another bundle is waiting: the customer only has to connect again. */
  nextReady:boolean;
 };
+/**
+ * SQL: customer $1 has a payment that is on its way to becoming a bundle. A card form that was
+ * opened and left, or whose card was declined, stays pending for good, so its order's own time
+ * limit applies. EcoCash sent by hand counts once the customer has given the code to check.
+ */
+export const paymentOnItsWay=`(EXISTS(SELECT 1 FROM ecocash_manual_payments m JOIN purchase_orders o ON o.id=m.order_id
+     WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND m.state IN ('to_check','not_found'))
+    OR EXISTS(SELECT 1 FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
+     WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND o.expired_unused_at IS NULL AND o.quote_expires_at>statement_timestamp()
+      AND a.provider IN ('stripe','stripe_test') AND a.state IN ('initiating','unknown','pending')))`;
 export type BundleEnd={customerId:string;running:boolean;ended:EndedBundle|null};
 
 /**
@@ -40,12 +50,7 @@ export async function readBundleEnd(pool:Pool,customerId:string):Promise<BundleE
     OR EXISTS(SELECT 1 FROM access_grants g WHERE g.customer_id=$1 AND g.state<>'closed' AND g.accounting_anomaly)
     OR EXISTS(SELECT 1 FROM receipt_pairings p WHERE p.customer_id=$1 AND p.sale_id IS NULL AND p.cancelled_at IS NULL AND p.expires_at>c.now)
     OR EXISTS(SELECT 1 FROM receipt_pairings p JOIN issued_vouchers v ON v.sale_id=p.sale_id AND v.state='valid' WHERE p.customer_id=$1 AND p.created_at>c.now-interval '1 day')
-    OR EXISTS(SELECT 1 FROM ecocash_manual_payments m JOIN purchase_orders o ON o.id=m.order_id
-     WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND m.state IN ('to_check','not_found'))
-    -- A card form that was opened and left is pending as well, so its order's own time limit applies.
-    OR EXISTS(SELECT 1 FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
-     WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND o.quote_expires_at>c.now
-      AND a.provider IN ('stripe','stripe_test') AND a.state IN ('initiating','unknown','pending')) AS explained,
+    OR ${paymentOnItsWay} AS explained,
    l.id,l.allowance_type,l.byte_limit::text,l.validity_seconds,l.empty,l.ended_at,COALESCE(l.ended_at>c.now-interval '1 day',false) AS recent
   FROM c LEFT JOIN latest l ON true`,[customerId]))).rows[0];
  const show=row.recent&&!row.running&&!row.explained;
