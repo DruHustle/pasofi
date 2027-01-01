@@ -80,7 +80,7 @@ export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean)
     if (!hint || hint.nas === session.nasId.toLowerCase() || !(Date.parse(session.issuedAt) <= hint.at)) rememberHotspot(session.nasId);
   }, [online, session?.nasId, session?.issuedAt]);
 }
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, onOnline, reminder }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; onOnline?: () => void; reminder?: ReactNode }) {
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, endGuest, onOnline, reminder }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; endGuest?: (error: unknown) => boolean; onOnline?: () => void; reminder?: ReactNode }) {
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
@@ -219,7 +219,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       setShowDetails(!submitOnReady.current);
       joining.current = Date.now(); setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
     } catch (error) {
-      if (isCurrent(revision)) {
+      // An ended guest has no login to use again. The screen around this panel then says what to do.
+      if (isCurrent(revision) && !endGuest?.(error)) {
         submitOnReady.current = false; promptOnReady.current = false;
         const expired = requestExpired(error);
         // A lost response must retry the same preparation. Rotate only after
@@ -255,7 +256,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         } else setMessage(disconnectingMessage);
         await refresh();
       }
-    } catch (error) { if (isCurrent(revision)) { setAutomatic(null); showProblem(messageFor(error)); } }
+    } catch (error) { if (isCurrent(revision) && !endGuest?.(error)) { setAutomatic(null); showProblem(messageFor(error)); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;

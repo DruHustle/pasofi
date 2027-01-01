@@ -1506,6 +1506,76 @@ test('a new session without an account is remembered for when the service cannot
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); expect(Number(await noted())).toBeGreaterThan(0);
 });
 
+// A guest pays or adds a voucher somewhere else, and the service ends the session in this app. A guest has no login to use again.
+const elsewhere = 'This app no longer shows your bundle. Go to the window or phone where you last paid or added a voucher. If you made an account, sign in.';
+const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your session or verification has expired. Sign in again to continue.';
+async function endingSession(page: Page, { member = false } = {}) {
+  const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  // `ends` is the request during which the session turns out to be over.
+  const state = { who: customerId as string | null, ends: '', created: 0 };
+  await page.route(url => url.hostname !== '127.0.0.1', route => route.abort());
+  await nativeApp(page, request => {
+    const { path, method } = request;
+    if (path === '/api/session' && method === 'POST' && !state.who) { state.created++; state.who = next; return reply({ customerId: next, guest: true }, 201); }
+    if (`${method} ${path}` === state.ends) { state.ends = ''; state.who = null; }
+    if (!state.who && /^\/api\/(v2\/)?(session|usage|access|orders|recovery|customer|receipt-pairings|vouchers|network\/(session|credentials))/.test(path)) return reply({ error: 'not_authenticated' }, 401);
+    if (path === '/api/session') return reply(member ? { customerId, guest: false, email: 'customer@example.test' } : { customerId: state.who, guest: true });
+    if (path === '/api/network/sites') return reply({ accessPoints: [here] });
+    if (path === '/api/receipt-pairings') return reply({ pairing });
+    if (path === '/api/orders' && method === 'POST') return reply({ order });
+    return state.who === next ? JSON.parse(JSON.stringify(account(request)).replaceAll(customerId, next)) as Reply : null;
+  });
+  return state;
+}
+async function saysWhere(page: Page) {
+  await expect(page.getByText(elsewhere, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(1);
+  for (const other of [signedOut, expired]) await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+}
+for (const task of ['Check usage', 'Connect to Wi-Fi']) test(`a guest whose session ends is told where the bundle is (${task})`, async ({ page, appURL }) => {
+  const state = await endingSession(page), open = () => page.getByRole('button', { name: task, exact: true }).first().click();
+  await page.goto(appURL); await open();
+  await expect(task === 'Check usage' ? page.getByTestId('live-usage') : page.getByText('Not connected', { exact: true })).toBeVisible();
+  state.who = null; await saysWhere(page);
+  // The next opening says it too, until somebody starts here again.
+  await closedBySystem(page); await open(); await saysWhere(page);
+  await openCash(page, appURL); await page.getByRole('button', { name: 'Get a code for the agent' }).click();
+  await expect(page.getByText(pairing.code, { exact: true })).toBeVisible(); expect(state.created).toBe(1);
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await open();
+  await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(0);
+});
+test('a guest whose session ended while the app was closed is told when the app opens', async ({ page, appURL }) => {
+  const state = await endingSession(page);
+  await page.goto(appURL); await page.getByRole('button', { name: 'Check usage', exact: true }).click(); await expect(page.getByTestId('live-usage')).toBeVisible();
+  state.who = null; await closedBySystem(page); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+  await saysWhere(page);
+  // A new phone is told nothing of the kind.
+  await page.evaluate(() => { sessionStorage.clear(); localStorage.clear(); }); await page.reload(); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible(); await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(0);
+});
+for (const [what, ends] of [['order', 'POST /api/orders'], ['checkout', `POST /api/orders/${orderId}/checkout`], ['cash code', 'POST /api/receipt-pairings'], ['connection', 'POST /api/network/credentials']] as const) test(`a guest whose session ends with the ${what} itself is not asked to sign in again`, async ({ page, appURL }) => {
+  const state = await endingSession(page), cash = what === 'cash code';
+  const start = async () => { if (what === 'connection') await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click(); else if (cash) await page.getByRole('button', { name: 'Get a code for the agent' }).click(); else await pay(page).click(); };
+  if (what === 'connection') { await page.goto(appURL); await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).first().click(); await expect(page.getByText('Not connected', { exact: true })).toBeVisible(); }
+  else await (cash ? openCash : openCheckout)(page, appURL);
+  state.ends = ends; await start(); await saysWhere(page);
+  for (const name of ['Continue saved checkout', 'Check payment now', 'Get my code again']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  // The same button starts afresh.
+  if (what === 'connection') return;
+  await start(); await expect(page.getByText(cash ? pairing.code : 'Order ffffffff', { exact: true })).toBeVisible();
+  await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(0); expect(state.created).toBe(1);
+});
+test('a signed-in customer is still told to sign in again when the session has ended', async ({ page, appURL }) => {
+  const state = await endingSession(page, { member: true });
+  await openCheckout(page, appURL); state.ends = `POST /api/orders/${orderId}/checkout`; await pay(page).click();
+  await expect(page.getByText(expired, { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Continue saved checkout', exact: true })).toBeVisible();
+  await page.evaluate(() => sessionStorage.clear()); state.who = customerId; await page.reload();
+  await page.getByRole('button', { name: 'Check usage', exact: true }).click(); await expect(page.getByTestId('live-usage')).toBeVisible();
+  state.who = null; await expect(page.getByText(signedOut, { exact: true })).toBeVisible({ timeout: 15_000 });
+  await closedBySystem(page); await page.getByRole('button', { name: 'Check usage', exact: true }).click();
+  await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible(); await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(0);
+});
+
 test('a voucher sent without signal says that trying again is safe', async ({ page, appURL }) => {
   await nativeApp(page, ({ path }) => path === '/api/vouchers/redeem' ? reply({ entitlementId: attemptId, replayed: true }) : null);
   await phoneCannotSave(page, 'request_failed', 'POST', '/api/vouchers/redeem');

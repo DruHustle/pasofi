@@ -6,7 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { cashCodeUrl } from './cash-code';
 import { api, ApiError, readPatiently, usesNativeCustomerApi } from './api';
 import { useKeepAsking } from './keep-asking';
-import { accountKnown, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestOpened, guestRenewalDue, memberHere, renewGuestSession, type CustomerSession } from './session';
+import { accountKnown, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestOpened, guestRenewalDue, guestWasHere, memberHere, noteGuest, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, refused, bundleDuration, storageFault } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
@@ -143,17 +143,25 @@ const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales
 
 // Opening a page only reads, so there is no earlier request to check, and it reads again by itself.
 const openingUnanswered = 'PasoFi could not be reached. Trying again…';
+/** For a guest whose session has ended: they have no login, and their bundle is where they paid last. */
+const guestEndedText = 'This app no longer shows your bundle. Go to the window or phone where you last paid or added a voucher. If you made an account, sign in.';
 
 export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, staffEntryDue, startConnect = false, onStartConnect }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; staffEntryDue?: boolean; startConnect?: boolean; onStartConnect?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
+  /** Whether this answer says that the guest's session has ended. What is left of it here could only fail again, so it goes. */
+  function endGuest(error: unknown) {
+    if (!guestHere() || !(error instanceof ApiError) || error.status !== 401 || error.code !== 'not_authenticated') return false;
+    invalidateAccount(); return true;
+  }
   function customerMessage(error: unknown, fallback?: string, options?: { readOnly?: boolean }) {
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
-    return messageFor(error, fallback, options);
+    return endGuest(error) ? guestEndedText : messageFor(error, fallback, options);
   }
   const [tab, setTab] = useState<CustomerTab>(selectedBundle ? capabilities.staffSales && capabilities.receiptPairing ? 'receipt' : 'purchase' : initialTab), [owner, setOwner] = useState<string | null>(null);
   const [sessionProfile, setSessionProfile] = useState<CustomerSession | null>(null);
   // Who was last confirmed to have no account, so a failed or repeated check never offers them "Sign out".
   const knownGuest = useRef<string | null>(null);
+  const guestHere = () => !!ownerRef.current && knownGuest.current === ownerRef.current;
   // The wallet picked for the checkout now open. The choice itself is cleared when a first
   // purchase creates the customer, because the payment methods are then read again.
   const checkoutWallet = useRef<Wallet | null>(null);
@@ -333,8 +341,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     // Signing out ends every check still under way. Only the confirmed sign-out clears this screen and leaves it.
     if (signingOut.current) return;
     if (expectedOwner && ownerRef.current !== expectedOwner) return;
+    const guest = guestHere();
     clearCustomer(); clearSessionSecrets();
-    if (live.current) setMessage('You are signed out. Sign in to see your bundles.');
+    if (guest) { noteGuest(true); if (live.current) showProblem(guestEndedText); }
+    else if (live.current) setMessage('You are signed out. Sign in to see your bundles.');
   }
   /** A good answer is here, so what went wrong while the page opened is over. */
   function openingAnswered() {
@@ -424,6 +434,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       setUnanswered([401, 426].includes(status) ? '' : customerMessage(error, openingUnanswered, { readOnly: true }));
       if (status === 426) showProblem(customerMessage(error));
       if (status !== 401) throw error;
+      // The guest's session ended while the app was closed or on another screen. Buying and redeeming start afresh and need no word about it.
+      if ((error as ApiError).code === 'not_authenticated' && guestWasHere() && ['access', 'wifi', 'history'].includes(messageTab.current)) showProblem(guestEndedText);
       return;
     }
     await restoreAccount(id, revision);
@@ -1216,7 +1228,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </li>)}</ul>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess connect={connect} onConnectHandled={() => setConnect(null)} onOnline={() => setMessage(shown => shown === success ? '' : shown)} customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reminder={keepReminder} />;
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} onOnline={() => setMessage(shown => shown === success ? '' : shown)} customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reminder={keepReminder} />;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={onBuyData ?? close} aria-label="Back to bundles"><span aria-hidden="true">←</span> Bundles</button>}

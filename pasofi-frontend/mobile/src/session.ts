@@ -19,8 +19,14 @@ const accountKnownKey = 'pasofi.accountKnown';
 export function accountKnown(): boolean { try { return localStorage.getItem(accountKnownKey) === '1'; } catch { return false; } }
 export function forgetAccount() { try { localStorage.removeItem(accountKnownKey); } catch { /* Nothing was noted. */ } }
 export function noteAccount() { try { localStorage.setItem(accountKnownKey, '1'); } catch { /* Sign-up opens next time; it links to sign-in. */ } }
+// A guest's session can end while their bundle goes on: they paid or added a voucher in another place, or made an account.
+// Noted with the time, so that the app can say so, also at its next opening. After 29 days the session may only have run out.
+const guestKey = 'pasofi.guestHere';
+export function noteGuest(here: boolean) { try { if (here) localStorage.setItem(guestKey, String(Date.now())); else localStorage.removeItem(guestKey); } catch { /* The app then says nothing. */ } }
+export function guestWasHere(): boolean { try { return Date.now() - Number(localStorage.getItem(guestKey) ?? NaN) < 29 * 86_400_000; } catch { return false; } }
 function validSession(value: CustomerSession): CustomerSession {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
+  noteGuest(value.guest === true);
   if (value.guest === false) noteAccount();
   // Only a signed-in member's server-provided profile can supply these details.
   const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
@@ -111,6 +117,7 @@ export async function ensureSession(): Promise<string> { return (await ensureCus
 export function guestOpened() {
   clearSessionSecrets();
   if (usesNativeCustomerApi) try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* It is extended at the next opening instead. */ }
+  noteGuest(true);
   announceSessionChange('recovered');
 }
 
@@ -122,6 +129,7 @@ export function clearSessionSecrets() {
   clearNetworkRequest();
   forgetCashReference();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
+  noteGuest(false);
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
