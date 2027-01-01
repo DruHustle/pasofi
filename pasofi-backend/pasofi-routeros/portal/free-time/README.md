@@ -217,6 +217,8 @@ it. Normally leave them: they also keep guests from using the router's own proxy
 - After a restart the router keeps the last free time and changes nothing for ten minutes.
 - It cannot see bad Wi-Fi, a slow upload, or one slow website. On a partly used line it can be
   too generous: 10 minutes where one more download really got 6 to 9 Mbit/s.
+- If the provider sends the traffic a longer way to our server, the free time can be too short for
+  up to six hours. [How it looks and what to do](../../../infra/free-time/README.md#when-the-way-to-a-site-becomes-longer).
 - On a very slow line a test is felt for a moment: at 1 Mbit/s other people's answers took up to
   about one second longer, at 10 Mbit/s about 40 ms.
 - A change is a write to the router's flash. There are at most 96 a day; a steady line caused 2 to

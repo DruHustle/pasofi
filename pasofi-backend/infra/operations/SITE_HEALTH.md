@@ -27,7 +27,9 @@ router gets the full 45 minutes again. The last moment when a site was in order 
 kept in `/var/lib/pasofi-site-health/free-time.K0` and `free-time.G0`. After
 `free-time-off.rsc` at a router the silence is on purpose: leave that site out with
 `PASOFI_FREE_TIME_SITES=G0` (or `K0`, or nothing after the `=`) in
-`/etc/pasofi/site-health.env`, and take the line out when it asks again. Customers
+`/etc/pasofi/site-health.env`, and take the line out when it asks again. That does
+not cover the service itself: before stopping it on purpose, stop
+`pasofi-site-health@free-time.timer` too ([how](../free-time/README.md#back)). Customers
 are not affected by this alert; new guests get the last number of free minutes.
 
 Site, router-access, free-time and queue checks alert only after **two consecutive** failed runs (about

@@ -325,6 +325,19 @@ class FilesTest(unittest.TestCase):
             self.assertRegex(self.unit, '(?m)^' + re.escape(text) + '$')
         self.assertNotRegex(self.unit, r'(?m)^(?:User|ReadWritePaths|StateDirectory|Requires|BindsTo|Before)=')
 
+    def test_the_readme_never_stops_the_service_without_its_health_check(self):
+        # The check runs every three minutes and sends a mail when the service is down, also when that is on purpose.
+        readme = (HERE / 'README.md').read_text()
+        stops = re.findall(r'systemctl (?:stop|disable)[^`\n]*pasofi-free-time\.service', readme)
+        self.assertEqual(len(stops), 2)                     # the way back, and a short stop
+        for block in readme.split('```'):
+            at = re.search(r'systemctl (?:stop|disable)[^`\n]*pasofi-free-time\.service', block)
+            if at:
+                self.assertRegex(block[:at.end()], r'systemctl (?:stop|disable) .*pasofi-site-health@free-time\.timer')
+        # On again: first the service, or the first check finds it missing.
+        on = readme.index('systemctl start pasofi-free-time.service')
+        self.assertLess(on, readme.index('systemctl start pasofi-site-health@free-time.timer'))
+
     def test_the_log_lines_are_those_the_health_check_looks_for(self):
         check = (HERE / '../../local-tools/manual deployment/onesa/site-health-check.sh').read_text()
         self.assertIn('pasofi-free-time.service', check)

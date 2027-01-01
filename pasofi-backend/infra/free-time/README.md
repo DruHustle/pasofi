@@ -71,11 +71,29 @@ sudo journalctl -u pasofi-free-time.service -o cat -n 30        # with -f it goe
 | `{"site": "K0", "mbit": 5.1, … "counts": true}` | One measurement: 5.1 Mbit/s. `waiting_ms` is the extra time behind other people's packets; on a crowded line it is long and `mbit` small. |
 | `… "spoiled": true, "counts": false` | A packet was lost early, or nothing arrived at all (`"bytes": 0`): the line broke just then, or it is very full. Measured again a minute later, twice at most. The third one counts. |
 | `{"site": "K0", "mbit": 0.0, "bytes": 5792, … "waiting_ms": 931, … "counts": true}` | The line is very full: next to nothing arrived in the two seconds. That counts, as a slow line. |
+| Many lines one after the other with nearly the same high `waiting_ms`, also at night | The way to the site has become longer. See [below](#when-the-way-to-a-site-becomes-longer). |
 | `{"site": "K0", "minutes": 5, "before": 7, …}` | From now on the answer is 5. |
 | `{"site": "K0", "error": …}` | The router ended the connection during a test. Now and then is normal. |
 | Nothing for K0 | Its router does not ask: the script there is off, or the tunnel or a guard is closed. |
 
 The lines hold site names and numbers, nothing about guests.
+
+## When the way to a site becomes longer
+
+The service takes the shortest answer time of the last six hours for that of the empty line, and
+everything above it for the wait behind other people's packets. If the provider sends the traffic
+a longer way, an empty fast line therefore reads too slow, and guests get too few minutes for up
+to six hours: with 150 ms more, an empty line of 20 Mbit/s read as 2 to 4. Then restart the
+service at a quiet time. It learns the new way from the next measurement:
+
+```sh
+sudo systemctl restart pasofi-free-time.service
+```
+
+It does not do this by itself, because it cannot tell the two apart: in a trial one long download
+on 50 Mbit/s kept the answer time 110 to 150 ms longer, evenly and without a lost packet. If it
+forgot the empty line sooner, a full line would become the new normal on a busy evening, and
+guests would get 10 minutes just then.
 
 ## Change a number
 
@@ -104,9 +122,24 @@ sudo rm /etc/systemd/system/pasofi-free-time.service /usr/local/sbin/pasofi-free
 sudo systemctl daemon-reload
 ```
 
-For a short stop `sudo systemctl disable --now pasofi-free-time.service` is enough. The guards
-can stay open: nobody answers there then. Their way back is in
+The guards can stay open: nobody answers there then. Their way back is in
 [Update a running guard](../site-link/README.md#update-a-running-guard).
+
+For a short stop, stop the health check first. Otherwise it sends a mail after a few minutes,
+because it cannot know that this is on purpose:
+
+```sh
+sudo systemctl stop pasofi-site-health@free-time.timer
+sudo systemctl stop pasofi-free-time.service
+```
+
+The routers keep their last number meanwhile. And on again, in this order (a restart of the
+server also brings both back):
+
+```sh
+sudo systemctl start pasofi-free-time.service
+sudo systemctl start pasofi-site-health@free-time.timer
+```
 
 ## Tests
 
