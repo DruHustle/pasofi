@@ -107,6 +107,13 @@ export function ensureCustomerSession(): Promise<CustomerSession> {
 }
 export async function ensureSession(): Promise<string> { return (await ensureCustomerSession()).customerId; }
 
+/** A voucher code has opened the guest who holds its bundle. Nothing of the guest who was here stays; the new session is fresh. */
+export function guestOpened() {
+  clearSessionSecrets();
+  if (usesNativeCustomerApi) try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* It is extended at the next opening instead. */ }
+  announceSessionChange('recovered');
+}
+
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {

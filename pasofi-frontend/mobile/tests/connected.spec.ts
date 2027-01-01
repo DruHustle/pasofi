@@ -297,7 +297,7 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   await mock(page, async (route, path, method, reply) => {
     if (path.startsWith('/api/network/')) networkRequests.push(`${method} ${path}`);
     if (path === '/api/session') { if (method === 'POST') { expect(route.request().headers()['idempotency-key']).toMatch(/^[A-Za-z0-9_-]{43}$/); hasSession = true; } await reply(hasSession ? { customerId } : { error: 'not_authenticated' }, hasSession ? 200 : 401); return true; }
-    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: 'ABCDEFGH23456789' }); redeemed = true; await reply({ entitlementId, replayed: false }); return true; }
+    if (path === '/api/vouchers/redeem') { expect(route.request().postDataJSON()).toEqual({ code: 'ABCDEFGH23456789', reopen: true }); redeemed = true; await reply({ entitlementId, replayed: false }); return true; }
     if (path === '/api/usage') { await reply(usageSnapshot('0', { allowanceBytes: redeemed ? '5000000000' : '0', queuedBytes: redeemed ? '5000000000' : '0', entitlementId })); return true; }
     if (path === '/api/access') { await reply({ entitlements: redeemed ? [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: new Date(Date.now() + 86400000).toISOString() }] : [], hasMore: false, nextOffset: null }); return true; }
     return false;

@@ -14,7 +14,8 @@ const apiOrigin = 'https://api.pamofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff', attemptId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic location' };
 type Sent = { path: string; method: string; data?: string; idempotencyKey?: string };
-type Reply = { status: number; data: unknown };
+/** `opens`: the answer of a voucher code that brought another guest back. */
+type Reply = { status: number; data: unknown; opens?: boolean };
 const reply = (data: unknown, status = 200): Reply => ({ status, data });
 const capabilities = { demo: false, paymentMode: 'production', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true,
   staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: true, nativeCustomerApiVersion: 1 };
@@ -90,7 +91,8 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
         const stopped = new Promise<never>((_resolve, reject) => { stop = reason => reject(failure(reason)); });
         active.add(stop);
         try {
-          const answer = await Promise.race([stopped, runtime.__request({ path: input.path, method: input.method, data: input.data, idempotencyKey: input.idempotencyKey })]);
+          const { opens, ...answer } = await Promise.race([stopped, runtime.__request({ path: input.path, method: input.method, data: input.data, idempotencyKey: input.idempotencyKey })]);
+          if (opens) for (const other of [...active]) if (other !== stop) other('request_failed');
           return { requestId: input.requestId, contentType: 'application/json', ...answer };
         } finally { active.delete(stop); if (identity) changing = false; }
       },
@@ -1665,7 +1667,7 @@ for (const platform of ['android', 'ios'] as const) test(`${platform}: one scan 
   await scanVoucher(page, appURL);
   if (platform === 'ios') await expect.poll(() => page.evaluate(() => (window as any).sheets?.length ?? 0), { timeout: 15_000 }).toBe(1);
   else { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 }); expect(received).toHaveLength(1); }
-  expect(sent(requests, 'POST', '/api/vouchers/redeem').map(({ data }) => JSON.parse(data!))).toEqual([{ code: scannedCode }]);
+  expect(sent(requests, 'POST', '/api/vouchers/redeem').map(({ data }) => JSON.parse(data!))).toEqual([{ code: scannedCode, reopen: true }]);
   expect(asked(requests)).toBe(1);
 });
 for (const [where, nearby] of [['away from PasoFi Wi-Fi', false], ['with a phone that gives no answer', 'silent'], ['with a phone that cannot tell', 'broken'], ['in an older app', undefined]] as const) {
@@ -1785,6 +1787,123 @@ test('a voucher that was used up before does not pretend to connect', async ({ p
   await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
   await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0); expect(asked(requests)).toBe(0);
+});
+// A phone can lose its guest, because the app was installed again or was emptied. The same code,
+// entered again, opens the guest who holds the bundle. Synthetic evidence only.
+const former = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', nextGuest = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+type Answer = 'opens' | 'opens, answer lost' | 'adds' | 'repeats' | { refuses: string };
+function returning({ who = customerId as string | null, guest = true, answer = 'opens' as Answer, left = '4000000000', firstUsedAt = null as string | null, older = false, silent = false } = {}) {
+  const state = { who, answer, created: 0, redeemed: [] as { by: string | null; body: unknown }[] };
+  const respond = ({ path, method, data }: Sent): Reply | null => {
+    if (path === '/api/session' && silent && state.redeemed.length) return reply({ error: 'unavailable' }, 503);
+    if (path === '/api/session' && method === 'POST' && !state.who) { state.created++; state.who = nextGuest; }
+    if (!state.who && /^\/api\/(v2\/)?(session|usage|access|orders|recovery|ended-bundle|vouchers|network\/session)/.test(path)) return reply({ error: 'not_authenticated' }, 401);
+    const { who } = state, holds = who === former || state.answer === 'adds' && state.redeemed.length > 0;
+    if (path === '/api/session') return reply({ customerId: who, guest });
+    if (path === '/api/vouchers/redeem') {
+      state.redeemed.push({ by: who, body: JSON.parse(data!) });
+      if (typeof state.answer === 'object') return reply({ error: state.answer.refuses }, 409);
+      if (state.answer === 'opens, answer lost') { state.who = null; state.answer = 'opens'; return { ...reply({ error: 'request_failed' }, 503), opens: true }; }
+      const opens = state.answer === 'opens'; if (opens) state.who = former;
+      return { ...reply({ entitlementId: usageEntitlementId, replayed: state.answer !== 'adds', ...(older || !guest ? {} : { customerId: state.who, ...(opens ? { firstUsedAt } : {}) }) }), opens };
+    }
+    if (path.startsWith('/api/usage?view=activity')) return reply(accountActivity(who!));
+    if (path.startsWith('/api/usage')) return reply(usageSnapshot(holds ? String(5_000_000_000 - Number(left)) : '0', { customerId: who!, allowanceBytes: holds ? '5000000000' : '0' }));
+    if (/^\/api\/(v2\/)?access/.test(path)) return reply({ customerId: who, entitlements: holds ? [{ id: usageEntitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: String(5_000_000_000 - Number(left)), validity_seconds: 604800, activated_at: inFuture(-3600_000), revoked_at: null, start_by: inFuture(86_400_000) }] : [], hasMore: false, nextOffset: null });
+    if (path === '/api/orders' && method === 'GET') return reply({ customerId: who, orders: [] });
+    return wifiReady(path);
+  };
+  return { state, respond };
+}
+const enterCode = async (page: Page) => { await (await voucherField(page)).fill(scannedCode); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
+const openVoucherScreen = async (page: Page, appURL: string) => { await page.goto(appURL); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
+const backAgain = (page: Page) => expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
+const offer = (page: Page) => page.locator('.customer-voucher-back');
+
+for (const platform of ['android', 'ios'] as const) test(`${platform}: an app without its guest says how the bundle comes back, and the code brings it back`, async ({ page, appURL }) => {
+  const { state, respond } = returning(), requests = await nativeApp(page, respond, { platform, nearby: false });
+  await page.goto(appURL); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).first().click();
+  await expect(offer(page).getByText('Had a bundle on this phone? Enter your voucher code to get it back.')).toBeVisible();
+  await offer(page).getByRole('button', { name: 'Enter voucher code' }).click();
+  await expect(page.getByText('Keep your code private. It brings a lost bundle back.')).toBeVisible();
+  // Something private the empty guest left in this app.
+  await page.evaluate(id => sessionStorage.setItem(`pamofi.operation:customer:${id}:receipt-pairing`, '{}'), customerId);
+  requests.length = 0; await enterCode(page); await backAgain(page);
+  expect(state.redeemed).toEqual([{ by: customerId, body: { code: scannedCode, reopen: true } }]);
+  // The answer says who is here now, and nothing of the one before is left.
+  expect(requests[0].path).toBe('/api/vouchers/redeem');
+  expect(await page.evaluate(id => Object.keys(sessionStorage).filter(key => key.includes(id)), customerId)).toEqual([]);
+  await expect(page.getByText('First used on', { exact: false })).toHaveCount(0); await expect(offer(page)).toHaveCount(0);
+  await expect(connect(page)).toBeEnabled();
+  expect(state.created).toBe(0);
+});
+test('the phone that got its bundle back goes online at its hotspot without another tap', async ({ page, appURL }) => {
+  await cameraShowing(page, scannedCode);
+  const { state, respond } = returning(), requests = await nativeApp(page, respond, { nearby: true, hotspot: here.nasId }), received = await routerPage(page);
+  await scanVoucher(page, appURL);
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 });
+  expect(received).toHaveLength(1); expect(asked(requests)).toBe(1); expect(state.who).toBe(former);
+});
+test('the bundle comes back although nobody says who is here', async ({ page, appURL }) => {
+  await cameraShowing(page, scannedCode);
+  const requests = await nativeApp(page, returning({ silent: true }).respond, { nearby: true, hotspot: here.nasId }), received = await routerPage(page);
+  await scanVoucher(page, appURL);
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 });
+  expect(received).toHaveLength(1); expect(asked(requests)).toBe(1);
+});
+// Somebody else may have used the code. The day tells the customer, and the number is one tap away.
+test('a bundle that was in use before says since when, and whom to call', async ({ page, appURL }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await nativeApp(page, returning({ firstUsedAt: '2026-12-30T10:00:00.000Z' }).respond, { nearby: false });
+  await openVoucherScreen(page, appURL); await enterCode(page); await backAgain(page);
+  const line = page.getByText('First used on 30 December. Not you? Please call PasoFi.', { exact: true });
+  await expect(line).toBeVisible(); await expect(line.getByRole('link', { name: 'call PasoFi' })).toHaveAttribute('href', 'tel:+263715092221');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.screenshot({ path: testInfo.outputPath('first-used.png') });
+  // It belongs to that message and goes with it.
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click(); await expect(line).toHaveCount(0);
+});
+test('a bundle that is used up by now is not announced as back', async ({ page, appURL }) => {
+  await nativeApp(page, returning({ left: '0' }).respond, { nearby: false });
+  await openVoucherScreen(page, appURL); await enterCode(page);
+  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible();
+  await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
+});
+test('when the answer is lost, the same code works again from a new guest', async ({ page, appURL }) => {
+  const { state, respond } = returning({ answer: 'opens, answer lost' }); await nativeApp(page, respond, { nearby: false });
+  await openVoucherScreen(page, appURL); await enterCode(page);
+  await expect(page.locator('.feedback-problem')).toBeVisible(); await expect(page.getByLabel('Voucher code')).toHaveValue(/ABCD/);
+  // The code is still in the field, and the ended session of the empty guest is no obstacle.
+  await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await backAgain(page);
+  expect(state.created).toBe(1); expect(state.redeemed.map(({ by }) => by)).toEqual([customerId, nextGuest]);
+});
+for (const older of [false, true]) test(`a new voucher is added although nobody says who is here${older ? ', and the service is older' : ''}`, async ({ page, appURL }) => {
+  const { respond } = returning({ answer: 'adds', older, silent: true }); await nativeApp(page, respond, { nearby: false });
+  await openVoucherScreen(page, appURL); await enterCode(page); await saysAdded(page);
+});
+for (const [refuses, says] of [
+  ['voucher_expired', 'This voucher has expired. It had to be started within 30 days.'],
+  ['voucher_used_up', 'This bundle is used up.'],
+  ['voucher_in_account', 'This voucher is in a PasoFi account. Sign in to use it.'],
+  ['voucher_signed_in', 'This voucher was used without an account. To get its bundle back, sign out and enter the code again.'],
+  ['voucher_window_in_use', 'You already have a bundle or a payment here, so nothing was changed. Enter this code again when yours is used up.'],
+  ['voucher_needs_help', 'We can bring this bundle back with you. Please call PasoFi on +263 715 092 221.'],
+  ['voucher_open_limit', 'This code was entered too often today. Try again tomorrow, or call PasoFi on +263 715 092 221.'],
+]) test(`a code that cannot bring the bundle back says why (${refuses})`, async ({ page, appURL }) => {
+  const { state, respond } = returning({ answer: { refuses } }); await nativeApp(page, respond, { nearby: true });
+  await openVoucherScreen(page, appURL); await enterCode(page);
+  await expect(page.locator('.feedback-failed')).toHaveText(says); await expect(page.getByLabel('Voucher code')).toHaveValue(/ABCD/);
+  expect(state.who).toBe(customerId); expect(state.redeemed).toHaveLength(1);
+});
+test('a signed-in customer keeps their account when they enter their own code again', async ({ page, appURL }) => {
+  const { state, respond } = returning({ who: former, guest: false, answer: 'repeats' }); await nativeApp(page, respond, { nearby: false });
+  await openVoucherScreen(page, appURL); await enterCode(page);
+  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible(); await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
+  expect(state.who).toBe(former);
+});
+for (const [who, options] of [['a guest with a bundle', { who: former }], ['a signed-in customer without one', { guest: false }]] as const) test(`the line about a lost bundle is not shown to ${who}`, async ({ page, appURL }) => {
+  await nativeApp(page, returning(options).respond);
+  await page.goto(appURL); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).first().click();
+  await expect(page.locator('.connection-state')).toHaveText('Not connected'); await expect(offer(page)).toHaveCount(0);
 });
 test('a camera that is not allowed leaves the code field, and Back closes the camera first', async ({ page, appURL }) => {
   await cameraShowing(page, null, 'NotAllowedError');
