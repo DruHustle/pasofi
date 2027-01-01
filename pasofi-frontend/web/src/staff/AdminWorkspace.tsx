@@ -7,7 +7,9 @@ import FindPurchase from './FindPurchase';
 import AgentOnboarding from './AgentOnboarding';
 import StaffAccessRequests from './StaffAccessRequests';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { api, ApiError } from '../api';
+import { api, ApiError, readPatiently } from '../api';
+import { allowanceContractVersion } from '../allowance-contract';
+import { useKeepAsking } from '../keep-asking';
 import { bundleLabel, forgottenShift, pricedBundle, shortDay, siteStatus } from './labels';
 import NetworkReviews from './NetworkReviews';
 import PaidInvoices from './PaidInvoices';
@@ -199,9 +201,9 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   const [newAllowanceType, setNewAllowanceType] = useState<'metered' | 'time_only'>('metered');
   const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
   const [siteName, setSiteName] = useState(''), [siteRequestId, setSiteRequestId] = useState(() => crypto.randomUUID());
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false), [listWaits, setListWaits] = useState(false), [cashReads, setCashReads] = useState(0);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), [ended, setEnded] = useState(false), [pendingAllocation, setPendingAllocation] = useState(false), [listWaits, setListWaits] = useState(false), [cashReads, setCashReads] = useState(0);
   const [sectionErrors, setSectionErrors] = useState<Partial<Record<SetupSection, string>>>({});
-  const live = useRef(false), teamRead = useRef(0), owner = `staff:${staff.staffId}`;
+  const live = useRef(false), loads = useRef(0), teamRead = useRef(0), contract = allowanceContractVersion(), owner = `staff:${staff.staffId}`;
   // The answer to a button stands beside it: `at` names the form or the row.
   const [result, setResult] = useState({ at: '', text: '' });
   function say(at: string, text = '') { setResult({ at, text }); }
@@ -242,7 +244,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   const requiredSections: SetupSection[] = tab === 'inventory' ? ['people', 'sites', 'catalogue', 'inventory'] : tab === 'cards' ? ['people', 'catalogue'] : tab === 'printers' ? ['sites'] : tab === 'people' || tab === 'sites' || tab === 'catalogue' ? [tab] : [];
   const tabAvailable = (value: AdminTab) => (value !== 'printers' || !!capabilities?.receiptPrinting) && (value !== 'cards' || !!capabilities?.voucherCardPrinting) && (value !== 'ecocash' || !!capabilities?.ecocashManualReview);
   const unavailableSections = requiredSections.filter(section => sectionErrors[section]);
-  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { teamRead.current++; setLoaded(false); setUsers([]); setCursor(null); setStock([]); setEvents([]); setSelectedId(''); setMessage(messageFor(error)); } throw error; } }
+  async function verify() { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { teamRead.current++; setEnded(true); setLoaded(false); setUsers([]); setCursor(null); setStock([]); setEvents([]); setSelectedId(''); setMessage(messageFor(error)); } throw error; } }
   /** Every page names people and lists agents from this team, so all of it is read. The first page is on the screen by then. */
   async function readTeam(from: string) {
     const read = teamRead.current; let next: string | null = from;
@@ -255,15 +257,19 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     } catch { /* Who was read stays, and Load more staff asks for the rest again. */ }
     if (live.current && read === teamRead.current) setCursor(next);
   }
-  async function load() {
-    setBusy(true); setMessage(''); say('');
+  /** A lost answer is asked for again. What is wrong stays on the page until a good answer is here. */
+  async function load(quick = true): Promise<unknown> {
+    const mine = ++loads.current, current = () => live.current && loads.current === mine;
+    const ask = <T,>(read: () => Promise<T>) => quick ? readPatiently(read, () => !current()) : read();
+    setBusy(true); if (loaded) setMessage(''); say('');
     try {
-      await verify();
+      await ask(verify);
       const [people, locations, catalogue, inventory] = await Promise.allSettled([
-        api<TeamPage>('/api/staff/users'), api<{ sites: Site[] }>('/api/staff/sites'),
-        api<{ products: (Product & { published: boolean })[]; currencies?: string[] }>('/api/admin/bundles'), api<{ inventory: Stock[] }>('/api/staff/inventory'),
+        ask(() => api<TeamPage>('/api/staff/users')), ask(() => api<{ sites: Site[] }>('/api/staff/sites')),
+        ask(() => api<{ products: (Product & { published: boolean })[]; currencies?: string[] }>('/api/admin/bundles')), ask(() => api<{ inventory: Stock[] }>('/api/staff/inventory')),
       ]);
-      if (!live.current) return;
+      if (!current()) return;
+      setMessage('');
       // Setup sections have independent availability. A paused or failed
       // commerce endpoint must not hide staff approvals or successful reads.
       const failures: Partial<Record<SetupSection, string>> = {};
@@ -281,7 +287,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       else { setProducts([]); failures.catalogue = messageFor(catalogue.reason); }
       if (inventory.status === 'fulfilled') setStock(inventory.value.inventory);
       else { setStock([]); failures.inventory = messageFor(inventory.reason); }
-      setSectionErrors(failures); setLoaded(true);
+      setSectionErrors(failures); setLoaded(true); setEnded(false);
       const saved = sessionStorage.getItem(`pamofi.operation:${owner}:allocation`);
       if (saved) {
         const draft = JSON.parse(JSON.parse(saved).payload) as { agentId: string; bundleId: string; quantity: number; reason: string };
@@ -289,10 +295,13 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
         if (draft.bundleId) { setAgentId(draft.agentId); setBundleId(draft.bundleId); setQuantity(String(draft.quantity)); setAllocationReason(draft.reason); setPendingAllocation(true); }
         else setListWaits(true);
       }
-    } catch (error) { if (live.current) setMessage(messageFor(error)); }
-    finally { if (live.current) setBusy(false); }
+    } catch (error) { if (current()) { setMessage(messageFor(error)); return error; } }
+    finally { if (current()) setBusy(false); }
   }
-  useEffect(() => { live.current = true; void load(); return () => { live.current = false; }; }, [staff.staffId, staff.version]);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, [staff.staffId, staff.version]);
+  // The older address refuses lists with an Unlimited bundle, so they are read again once the service status has named the newer one.
+  useEffect(() => { void load(); }, [staff.staffId, staff.version, contract]);
+  const askAgain = useKeepAsking(!loaded && !ended, async quick => { if (busy) return; const error = await load(quick); if (error) throw error; });
   useEffect(() => { if (selectedId) reviewHeading.current?.focus(); }, [selectedId, tab, loaded]);
   async function moreUsers() {
     if (busy || !cursor) return; setBusy(true);
@@ -403,6 +412,11 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   const groups = tabGroups.map(group => ({ ...group, tabs: group.tabs.filter(tabAvailable) })).filter(group => group.tabs.length > 0);
   const publishingProduct = products.find(product => product.id === publishingId);
   const staffName = (id: string) => users.find(user => user.staffId === id)?.displayName ?? id, nameOfSite = (id: string) => sites.find(site => site.id === id)?.name ?? id;
+  // Under Voucher cards the scan button comes first and is there at once; what still loads or is missing stands below it.
+  const scansHere = tab === 'cards' && !ended && (!capabilities || !!capabilities.voucherCardPrinting);
+  const pageState = <>{message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
+    {!loaded && !ended && message && <button type="button" className="secondary" disabled={busy} onClick={askAgain}>Try again</button>}
+    {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={() => void load()}>Retry unavailable sections</button></section>}</>;
   return <div className="admin-workspace"><div className="admin-layout">
     <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="admin-nav" onClick={() => setMenuOpen(open => !open)}>
       <span aria-hidden="true">☰</span> Menu · {tabLabels[tab]}
@@ -421,9 +435,8 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     </nav>
     <div className="admin-panel">
     <header className="admin-page-head"><div><h3>{tabLabels[tab]}</h3><p>{tab === 'sales' && !capabilities?.invoices ? 'Agents’ cash sales with their receipts.' : tab === 'cash' && cashDay ? 'The cash of each day, refunds to decide, and the agents’ cash shifts.' : tab === 'inventory' && stockList ? 'Give agents voucher stock to sell, or take it back.' : tabPurpose[tab]}</p></div>
-      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={load}>Refresh</button>}</header>
-    {message && <p className="feedback" role="status">{message}</p>}{!loaded && !message && <p role="status">Loading administration…</p>}
-    {loaded && unavailableSections.length > 0 && <section className="notice" role="alert"><p>{unavailableSections.map(section => sectionNames[section]).join(', ')} could not be loaded. Other administration pages remain available.</p><button className="secondary" disabled={busy} onClick={load}>Retry unavailable sections</button></section>}
+      {loadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh administration" onClick={() => void load()}>Refresh</button>}</header>
+    {!scansHere && pageState}
     {loaded && tab === 'overview' && <AdminOverview users={users} morePeople={!!cursor} sites={sites} products={products} stock={stock} failures={sectionErrors} waiting={waiting} savedStock={stockList ? stockRequestWaits(owner) : pendingAllocation || listWaits}
       capabilities={capabilities} busy={busy} open={openTab} review={reviewPerson} retry={load} askForCode={askForCode} />}
     {tab === 'sales' && <FindPurchase staff={staff} users={users}>{capabilities?.invoices && <div className="button-row ecocash-views" role="group" aria-label="Show sales">
@@ -432,7 +445,8 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       {invoicesShown && capabilities?.invoices ? <PaidInvoices staff={staff} /> : <SalesHistory staff={staff} deliveryEnabled={!!capabilities?.deliverySms} invoicesEnabled={!!capabilities?.invoices} users={users} />}</FindPurchase>}
     {tab === 'cash' && <>{cashDay && <CashDay staff={staff} users={users} reads={cashReads} />}<CashRefunds staff={staff} users={users} bundleName={bundleName} /><CashShifts staff={staff} selling={!!capabilities?.staffSales} users={users} onRefresh={() => setCashReads(count => count + 1)} /></>}
     {tab === 'ecocash' && capabilities?.ecocashManualReview && <EcoCashChecks staff={staff} users={users} bundleName={bundleName} />}
-    {loaded && tab === 'cards' && capabilities?.voucherCardPrinting && unavailableSections.length === 0 && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} users={users} verify={verify} />}
+    {scansHere && <VoucherCards key={`${staff.staffId}:${staff.version}`} staff={staff} products={products} users={users} verify={verify}
+      checks={loaded && !!capabilities} ready={loaded && !!capabilities && unavailableSections.length === 0}>{pageState}</VoucherCards>}
     {stockList && <StockForm staff={staff} active={loaded && tab === 'inventory' && unavailableSections.length === 0} users={users} products={products} stock={stock} capabilities={capabilities!} busy={busy}
       answer={answer('stock')} moreAgents={cursor ? moreUsers : null} verify={verify} say={text => say('stock', text)} onBusy={setBusy} onStock={setStock} />}
     {!stockList && loaded && tab === 'inventory' && unavailableSections.length === 0 && <div className="workspace-columns"><section className="workspace-card"><h3>Give stock</h3><p>{capabilities?.demo ? 'Demo stock is for trying things out only.' : 'Stock is how many vouchers an agent may sell. Giving it records no payment.'}</p>{!capabilities?.staffSales && <p className="notice">Customer sales are paused. {canAllocate ? 'You can already give stock to approved agents.' : 'Stock can’t be given right now; sites, team access and draft bundles can still be prepared.'}</p>}<form className="form-grid" onSubmit={allocate}>

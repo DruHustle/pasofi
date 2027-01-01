@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { askAgainMessage, bundleTerms, finishMutation, messageFor, money, mutationIntent, staffDate, type Product, type Staff } from '../business';
 import { formatVoucherCode, normalizePrintedVoucher, voucherCharacters } from '../printed-voucher';
@@ -17,12 +17,13 @@ const operation = 'voucher-cards';
 // Only these answers come after the server's replay check and a rollback.
 const rejected = ['invalid_card_batch', 'card_agent_not_eligible', 'bundle_unavailable', 'time_only_unavailable'];
 
-/** What became of one printed card, in a sentence. */
-function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; verify: () => Promise<void> }) {
+/** What became of one printed card, in a sentence. Until the page is ready a code waits in its field and is then checked. */
+function CheckCard({ staff, users, ready, verify }: { staff: Staff; users: Staff[]; ready: boolean; verify: () => Promise<void> }) {
   const invoicesEnabled = useContext(StaffCapabilities)?.invoices === true, sale = useOpenedSale({ staff, verify, invoicesEnabled });
-  const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [scanning, setScanning] = useState(false), [answer, setAnswer] = useState<{ text: string; saleId?: string }>({ text: '' }), live = useRef(false), scanOpener = useRef<HTMLElement | null>(null);
+  const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [scanning, setScanning] = useState(false), [answer, setAnswer] = useState<{ text: string; saleId?: string }>({ text: '' }), live = useRef(false), scanOpener = useRef<HTMLElement | null>(null), [waiting, setWaiting] = useState('');
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  function clear() { setAnswer({ text: '' }); sale.hide(); }
+  useEffect(() => { if (ready && waiting) { setWaiting(''); void check(waiting); } }, [ready, waiting]);
+  function clear() { setAnswer({ text: '' }); setWaiting(''); sale.hide(); }
   function scan() { clear(); scanOpener.current = document.activeElement as HTMLElement | null; setScanning(true); }
   /** Closed without a card: back to the button, or on to the reason. */
   function stopScan(problem?: string) { setScanning(false); if (problem) setAnswer({ text: problem }); else scanOpener.current?.focus({ preventScroll: true }); }
@@ -31,7 +32,9 @@ function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; ver
     if (!voucherCharacters.test(wanted)) {
       setCode(raw); setAnswer({ text: /^[A-Z0-9]{4}[0-9]{1,3}$/.test(wanted) ? 'That is the number of the card. Type the 16-character code printed below it, or find its purchase under Sales.' : 'That code is not complete. A voucher card has 16 letters and numbers.' }); return;
     }
-    setCode(formatVoucherCode(wanted)); setBusy(true);
+    setCode(formatVoucherCode(wanted));
+    if (!ready) { setWaiting(wanted); return; }
+    setBusy(true);
     try {
       await verify(); const card = await lookUpCard(wanted); if (!live.current) return;
       const name = users.find(person => person.staffId === card.sale?.agentId)?.displayName ?? 'an agent';
@@ -43,7 +46,7 @@ function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; ver
   return <section className="workspace-card">
     <h3>Check a card</h3>
     <CodeEntry scanLabel="Scan a card" label="Or type the 16-character code" value={code} busy={busy} onScan={scan} onChange={value => { setCode(value); clear(); }} onCheck={event => { event.preventDefault(); void check(code); }}>
-      <ActionResult text={answer.text} />
+      <ActionResult text={waiting ? 'The code is kept and checked in a moment.' : answer.text} />
       {answer.saleId && <button type="button" className="secondary" disabled={sale.busy} onClick={event => void sale.openReceipt(answer.saleId!, event.currentTarget)}>Open this sale</button>}
     </CodeEntry>
     <div className="sale-opened">{sale.detail()}</div>
@@ -51,8 +54,9 @@ function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; ver
   </section>;
 }
 
-export default function VoucherCards({ staff, products, users, verify }: {
-  staff: Staff; products: (Product & { published: boolean })[]; users: Staff[]; verify: () => Promise<void>;
+/** `checks`: a card can be looked up. `ready`: the team and the bundles are here as well, so cards can be printed. The scan button waits for neither. */
+export default function VoucherCards({ staff, products, users, checks, ready, verify, children }: {
+  staff: Staff; products: (Product & { published: boolean })[]; users: Staff[]; checks: boolean; ready: boolean; verify: () => Promise<void>; children: ReactNode;
 }) {
   const owner = `staff:${staff.staffId}`, live = useRef(false);
   const published = products.filter(product => product.published), agents = users.filter(user => user.role === 'agent' && user.status === 'approved');
@@ -84,9 +88,9 @@ export default function VoucherCards({ staff, products, users, verify }: {
         setBundleId(draft.bundleId); setAgentId(draft.agentId ?? ''); setQuantity(String(draft.quantity)); setReason(draft.reason); setPending(true);
       } catch { finishMutation(owner, operation); }
     }
-    void load();
     return () => { live.current = false; queueMicrotask(clearVoucherCardPrint); };
   }, [staff.staffId, staff.version]);
+  useEffect(() => { if (ready) void load(); }, [ready]);
 
   async function print(batch: CardBatch, at = batch.id) {
     const sheet = await api<{ batch: CardBatch; cards: SheetCard[] }>(`/api/admin/voucher-cards/batches/${batch.id}/sheet`);
@@ -150,10 +154,11 @@ export default function VoucherCards({ staff, products, users, verify }: {
     finally { if (live.current) setBusy(false); }
   }
 
-  const selected = published.find(product => product.id === bundleId), canCheck = useContext(StaffCapabilities)?.salesSearch === true;
+  const selected = published.find(product => product.id === bundleId), service = useContext(StaffCapabilities), canCheck = !service || service.salesSearch === true;
   return <div className="workspace-columns voucher-cards-admin"><div className="admin-stack">
-    {canCheck && <CheckCard staff={staff} users={users} verify={verify} />}
-    <section className="workspace-card">
+    {canCheck && <CheckCard staff={staff} users={users} ready={checks} verify={verify} />}
+    {children}
+    {ready && <section className="workspace-card">
       <h3>Print voucher cards</h3>
       <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one voucher from that agent’s stock, so give stock as usual.</p>
       <form className="form-grid" onSubmit={create}>
@@ -174,8 +179,8 @@ export default function VoucherCards({ staff, products, users, verify }: {
         <button className="primary" disabled={busy}>{pending ? 'Send it again' : 'Create and print cards'}</button>
         {answer()}
       </form>
-    </section></div>
-    <section className="workspace-card">
+    </section>}</div>
+    {ready && <section className="workspace-card">
       <div className="workspace-section-head"><h3>Card batches</h3><button className="secondary" disabled={busy} onClick={() => void load()}>Refresh</button></div>
       {message.at === 'list' && <p className="feedback" role="status">{message.text}</p>}
       {!loaded ? message.at !== 'list' && <p role="status">Loading card batches…</p> : batches.length === 0 ? <p>No cards printed yet.</p> : <div className="table-scroll"><table className="stack-table stack-early">
@@ -196,6 +201,6 @@ export default function VoucherCards({ staff, products, users, verify }: {
         </tr>)}</tbody>
       </table></div>}
       {nextCursor && <button type="button" className="secondary" disabled={busy} onClick={() => void load(nextCursor)}>Load more batches</button>}
-    </section>
+    </section>}
   </div>;
 }

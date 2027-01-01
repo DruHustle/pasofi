@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import type { Capabilities, Staff } from '../src/business';
 import { cashCodeUrl } from '../src/cash-code';
 import { printedVoucherUrl } from '../src/printed-voucher';
-import { admin } from './admin-fixture';
+import { admin, openAdminPage } from './admin-fixture';
 import { codeEntry, enterCode, openAgentSection, scanButton, sellingAt } from './agent-menu';
 
 // The scan button must never be missing because something else is still loading, was lost or went wrong.
@@ -225,4 +225,31 @@ test('a new visit starts on Sell, and Back still leads to the section before', a
   await openAgentSection(page, 'Cash shifts'); await page.goBack(); await expect(section(page)).toHaveText('Sell');
   // Away and back with the browser's own button is not a new visit.
   await openAgentSection(page, 'Recent sales'); await page.goto('/#help'); await page.goBack(); await expect(section(page)).toHaveText('Recent sales');
+});
+
+test.describe('for an administrator', () => {
+  const administration = ['/api/staff/users', '/api/staff/sites', '/api/admin/bundles', '/api/staff/inventory'];
+  const scanCard = (page: Page) => button(page, 'Scan a card');
+  for (const held of [administration, ['/api/capabilities']]) test(`“Scan a card” is there while ${held.length > 1 ? 'the lists load' : 'the service status loads'}, and an early card is checked by itself`, async ({ page }) => {
+    await camera(page); const state = await service(page, { staff: admin, held });
+    await page.goto('/admin');
+    if (held.length === 1) { // The menu names the page only once the service offers it.
+      state.held = []; await page.reload(); await openAdminPage(page, 'Voucher cards'); state.held = held; await page.reload();
+    } else await openAdminPage(page, 'Voucher cards');
+    await largeButton(page, scanCard(page)); await film(page, printedVoucherUrl(cardCode)); await scanCard(page).click();
+    await say(page, 'The code is kept and checked in a moment.'); expect(state.lookups).toEqual([]); await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toHaveCount(0);
+    state.release(); await say(page, 'Card 7K3Q-001: Not activated yet.'); expect(state.lookups).toEqual([{ code: cardCode }]);
+    await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toBeVisible();
+  });
+  for (const lost of ['the sign-in check', 'the lists'] as const) test(`“Scan a card” stays when ${lost} got no answer, and the page loads by itself when the line is back`, async ({ page }) => {
+    await camera(page); const state = await service(page, { staff: admin });
+    await page.goto('/admin'); await openAdminPage(page, 'Voucher cards'); await largeButton(page, scanCard(page));
+    if (lost === 'the lists') state.down = administration; else state.checkLost = true;
+    await page.reload(); await largeButton(page, scanCard(page)); await expect(button(page, lost === 'the lists' ? 'Retry unavailable sections' : 'Try again')).toBeEnabled({ timeout: 8_000 });
+    await film(page, printedVoucherUrl(cardCode)); await scanCard(page).click();
+    if (lost === 'the lists') { await say(page, 'Card 7K3Q-001: Not activated yet.'); return; }
+    await say(page, 'The code is kept and checked in a moment.');
+    state.checkLost = false; await online(page);
+    await say(page, 'Card 7K3Q-001: Not activated yet.'); await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toBeVisible();
+  });
 });
