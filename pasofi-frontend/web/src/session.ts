@@ -206,11 +206,12 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
 
 /**
  * A voucher code can open the guest who redeemed it before, and then this browser belongs to
- * another customer. Reads who is here now: null when that is still the same one. Everything
- * kept for the one before is dropped first.
+ * another customer. Null when that is still the same one; otherwise everything kept for the
+ * one before is dropped first. `named` is who the answer to the code names. An older service
+ * names nobody, and then the session is read.
  */
-export async function customerAfterVoucher(before: string): Promise<CustomerSession | null> {
-  const session = await readCustomerSession();
+export async function customerAfterVoucher(before: string, named?: string): Promise<CustomerSession | null> {
+  const session = named && customerIdPattern.test(named) ? { customerId: named, guest: true } : await readCustomerSession();
   if (session.customerId === before) return null;
   clearSessionSecrets(); markSessionRenewed(); announceSessionChange('recovered');
   return session;

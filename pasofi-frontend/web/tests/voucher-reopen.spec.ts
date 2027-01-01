@@ -10,8 +10,10 @@ const login = 'https://login.pasofi.mobile.onesa.eu';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const later = () => new Date(Date.now() + 86400_000).toISOString();
 
-type Answer = 'opens' | 'opens, answer lost' | 'repeats' | { refuses: string };
-async function service(page: Page, { who = empty, guest = true, answer = 'opens', left = '4000000000' }: { who?: string | null; guest?: boolean; answer?: Answer; left?: string } = {}) {
+type Answer = 'opens' | 'opens, answer lost' | 'repeats' | 'adds' | { refuses: string };
+/** From the redemption on, nobody says who is here: the line is too weak, or the service is away. */
+type Silence = 'lost' | 503;
+async function service(page: Page, { who = empty, guest = true, answer = 'opens', left = '4000000000', firstUsedAt = null, older = false, silence }: { who?: string | null; guest?: boolean; answer?: Answer; left?: string; firstUsedAt?: string | null; older?: boolean; silence?: Silence } = {}) {
   const state = { who, guest, answer, left, asked: [] as string[], redeemed: [] as { by: string | null; body: unknown }[], credentials: [] as unknown[], created: 0 };
   await page.setViewportSize({ width: 375, height: 812 });
   await page.route(login + '/**', route => route.request().resourceType() === 'document' ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Router</title><h1>You are online</h1>' }) : route.abort('failed'));
@@ -26,6 +28,7 @@ async function service(page: Page, { who = empty, guest = true, answer = 'opens'
     if (path === '/api/session' && request.method() === 'POST' && !who) { state.created++; state.who = another; return json(route, { customerId: another, guest: true }); }
     if (!who) return json(route, { error: 'not_authenticated' }, 401);
     const holds = who === former;
+    if (path === '/api/session' && silence && state.redeemed.length) return silence === 'lost' ? route.abort() : json(route, { error: 'unavailable' }, silence);
     if (path === '/api/session') return json(route, { customerId: who, guest: state.guest });
     if (path === '/api/orders') return json(route, { customerId: who, orders: [] });
     if (path === '/api/customer/invoices') return json(route, { invoices: [], hasMore: false, nextOffset: null });
@@ -34,7 +37,8 @@ async function service(page: Page, { who = empty, guest = true, answer = 'opens'
       if (typeof state.answer === 'object') return json(route, { error: state.answer.refuses }, 409);
       if (state.answer === 'opens, answer lost') { state.who = null; state.answer = 'opens'; return route.abort(); }
       if (state.answer === 'opens') state.who = former;
-      return json(route, { entitlementId, replayed: true });
+      // The answer names the customer this browser now belongs to; an older service does not.
+      return json(route, { entitlementId, replayed: state.answer !== 'adds', ...(older || !state.guest ? {} : { customerId: state.who, ...(state.answer === 'opens' ? { firstUsedAt } : {}) }) });
     }
     if (path === '/api/access') return json(route, { customerId: who, entitlements: holds ? [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: String(5000000000 - Number(state.left)), validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: later() }] : [], hasMore: false, nextOffset: null });
     if (path === '/api/usage') return json(route, usageSnapshot(holds ? String(5000000000 - Number(state.left)) : '0', { customerId: who, allowanceBytes: holds ? '5000000000' : '0' }));
@@ -59,8 +63,9 @@ test('an empty window says how a bundle comes back, and the code brings it back'
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
   expect(state.redeemed).toEqual([{ by: empty, body: { code, reopen: true } }]);
-  // Who is here now is asked before anything else, and nothing of the one before is left.
-  expect(state.asked.slice(0, 2), state.asked.join(', ')).toEqual(['POST /api/vouchers/redeem', 'GET /api/session']);
+  // The answer says who is here now, and nothing of the one before is left.
+  expect(state.asked[0]).toBe('POST /api/vouchers/redeem');
+  await expect(page.getByText('First used on', { exact: false })).toHaveCount(0);
   expect(await page.evaluate(id => Object.keys(sessionStorage).filter(key => key.includes(id)), empty)).toEqual([]);
   await expect(offer(page)).toHaveCount(0);
   await page.goto('/#usage');
@@ -74,6 +79,44 @@ test('the phone that got its bundle back goes online at its hotspot without anot
   await page.goto(`/connect#voucher?nas=${nasId}`); await redeem(page);
   await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
   expect(state.credentials).toEqual([expect.objectContaining({ siteId, nasId })]);
+});
+
+for (const silence of ['lost', 503] as const) {
+  test(`the bundle comes back although nobody says who is here (${silence})`, async ({ page }) => {
+    const state = await service(page, { silence });
+    await page.goto(`/connect#voucher?nas=${nasId}`); await redeem(page);
+    await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
+    expect(state.credentials).toEqual([expect.objectContaining({ siteId, nasId })]);
+  });
+  for (const older of [false, true]) test(`a new voucher connects although nobody says who is here (${silence}${older ? ', older service' : ''})`, async ({ page }) => {
+    const state = await service(page, { who: former, answer: 'adds', older, silence });
+    await page.goto(`/connect#voucher?nas=${nasId}`); await redeem(page);
+    await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
+    expect(state.credentials).toHaveLength(1);
+  });
+}
+
+test('an older service is asked who is here, before anything else', async ({ page }) => {
+  const state = await service(page, { older: true });
+  await page.goto('/#voucher'); await expect(await voucherField(page)).toBeVisible(); state.asked.length = 0; await redeem(page);
+  await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
+  expect(state.asked.slice(0, 2), state.asked.join(', ')).toEqual(['POST /api/vouchers/redeem', 'GET /api/session']);
+});
+
+// Somebody else may have used the code. The day tells the customer, and the number is one tap away.
+test('a bundle that was in use before says since when, and whom to call', async ({ page }, info) => {
+  await service(page, { firstUsedAt: '2026-12-30T10:00:00.000Z' });
+  await page.goto('/#voucher'); await redeem(page);
+  await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
+  const line = page.getByText('First used on 30 December. Not you? Please call PasoFi.', { exact: true }), call = line.getByRole('link', { name: 'call PasoFi' });
+  await expect(call).toHaveAttribute('href', 'tel:+263715092221');
+  for (const width of [320, 375, 820]) {
+    await page.setViewportSize({ width, height: 812 }); await expect(line).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.screenshot({ path: info.outputPath(`first-used-${width}.png`), fullPage: true });
+  }
+  // It belongs to that message and goes with it.
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click(); await expect(page.locator('.feedback-success')).toHaveCount(0); await expect(line).toHaveCount(0);
 });
 
 test('another open tab learns that somebody else is here now', async ({ page, context }) => {

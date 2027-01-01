@@ -111,6 +111,7 @@
 .customer-workspace .connection-state{border-radius:12px;padding:13px 15px;background:#f2f5f3;color:#5b7266;font-size:12px}
 .customer-workspace .connection-state.connected{color:#1a6448;background:#dff4e8}
 .customer-workspace .connection-state.not-yet{color:var(--customer-forest);font-size:17px;font-weight:700}
+.customer-workspace .customer-first-used{margin:-6px 0 18px;text-align:center;color:#4e655a;font-size:14px;line-height:1.5}
 .customer-workspace .customer-follow-usage{margin:0 0 18px;color:#4e655a;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .customer-workspace .customer-voucher-back{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 18px}
 .customer-workspace .customer-voucher-back p{flex:1 1 220px;margin:0}

@@ -83,6 +83,8 @@ const codeCheckWatchMs = 2 * 60 * 60_000;
 // payment whose reply was lost, is checked the same way without that claim.
 type PaymentWatch = { orderId: string; since: number; kind: 'submitted' | 'uncertain' | 'restored' };
 const paymentNotStartedMessage = 'The payment did not go through. Nothing was charged. Choose “Continue saved checkout” to try again, or cancel this checkout.';
+const bundleBack = 'Your bundle is back.';
+const dayOf = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) : '';
 // Refusals of a new order. An order that already exists is returned instead.
 const orderRefusals = ['bundle_unavailable', 'site_or_bundle_unavailable', 'time_only_unavailable', 'time_only_site_unavailable', 'agent_checkout_not_found', 'agent_checkout_claimed', 'agent_checkout_expired', 'agent_checkout_unavailable', 'agent_checkout_terms_mismatch'];
 const checkoutBlockedBy = (value: PaymentStatus | null) => !!value && (paymentIsSettled(value) || value.fulfillmentState !== 'unconfirmed');
@@ -95,7 +97,8 @@ function paymentIsSettled(value: PaymentStatus) {
 function ThisPhonesBundle() {
   const [shown, setShown] = useState(false);
   // Away from PasoFi Wi-Fi that address leads to a certificate warning, so the router is asked first.
-  useEffect(() => { let here = true; void askRouter().then(reach => { if (here && reach !== 'no') setShown(true); }); return () => { here = false; }; }, []);
+  // Where the browser may not ask, only a phone that a router's page led here before sees the link.
+  useEffect(() => { let here = true; void askRouter().then(reach => { if (here && (reach === 'yes' || reach === 'perhaps' && readHotspotHint())) setShown(true); }); return () => { here = false; }; }, []);
   return shown ? <p className="customer-follow-usage">On PasoFi Wi-Fi? <a href={routerStatusPage}>See this phone’s bundle</a></p> : null;
 }
 // Plan names read like the bundle cards: "three-week-v1" shows as THREE WEEK.
@@ -221,6 +224,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [adding, setAdding] = useState(false);
   // A code opened the guest who redeemed it, and their balance is not here yet.
   const [reopened, setReopened] = useState(false);
+  // The day that bundle was first used, for a customer who never used the code before.
+  const [firstUsed, setFirstUsed] = useState('');
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null), ownerRef = useRef<string | null>(null), polling = useRef(false), missedCheck = useRef(''), missedOpening = useRef(''), generation = useRef(0), accessList = useRef<HTMLUListElement>(null), lastUsage = useRef<UsageSnapshot | null>(null), missing = useRef('');
   const profileRequest = useRef(0);
   useEffect(() => onCustomerProfileCleared(() => { ++profileRequest.current; if (live.current) { setMemberEmail(null); setUnconfirmedEmail(null); } }), []);
@@ -326,7 +331,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   function clearCustomer() {
     orderRecord.current = null; clearAgentPurchase();
     ++generation.current; ownerRef.current = null; lastUsage.current = null; missing.current = '';
-    if (live.current) { setUpgradeRequired(false); setOwner(null); setMemberEmail(null); setUnconfirmedEmail(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setPaidFound(null); setPaidWaiting(false); setAdding(false); setReopened(false); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setCodeBundleId(''); setSavedCashReference(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setUnanswered(''); }
+    if (live.current) { setUpgradeRequired(false); setOwner(null); setMemberEmail(null); setUnconfirmedEmail(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setPaidFound(null); setPaidWaiting(false); setAdding(false); setReopened(false); setFirstUsed(''); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setCodeBundleId(''); setSavedCashReference(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setUnanswered(''); }
   }
   function invalidateAccount(expectedOwner?: string) {
     // Signing out ends every check still under way. Only the confirmed sign-out clears this screen and leaves it.
@@ -641,7 +646,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         receiptCode = result.receipt.voucher.code;
       }
       const code = normalizeVoucherCode(receiptCode ?? scanned ?? voucherCode);
-      const send = () => api<{ entitlementId: string; replayed: boolean }>('/api/vouchers/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entered ? { code, reopen: true } : { code }) });
+      const send = () => api<{ entitlementId: string; replayed: boolean; customerId?: string; firstUsedAt?: string | null }>('/api/vouchers/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entered ? { code, reopen: true } : { code }) });
       const result = await send().catch(async error => {
         if (guestGone(error) && isCurrent(revision)) { id = await startAgain(); return send(); }
         // The account confirmed a moment ago is signed out after all: this clears it, as the check before would have.
@@ -649,11 +654,13 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         throw error;
       });
       if (!result.entitlementId) throw Error('invalid_redemption');
-      const other = entered && guest && isCurrent(revision) ? await readPatiently(() => customerAfterVoucher(id), () => !isCurrent(revision)) : null;
+      const other = entered && guest && isCurrent(revision) ? await readPatiently(() => customerAfterVoucher(id, result.customerId), () => !isCurrent(revision))
+        // Only a code that was used before can have opened another guest. A new bundle is with the customer who is here.
+        .catch(error => { if (result.replayed) throw error; return null; }) : null;
       if (other) {
         if (!isCurrent(revision)) return;
         clearCustomer(); revision = generation.current; remember(other, ++profileRequest.current);
-        if (result.replayed) setReopened(true); else { noteVoucherRedeemed(); setRecoveryReminder(true); showSuccess(voucherRedeemed); }
+        if (result.replayed) { setReopened(true); setFirstUsed(dayOf(result.firstUsedAt)); } else { noteVoucherRedeemed(); setRecoveryReminder(true); showSuccess(voucherRedeemed); }
         connectNow(false);
         try { await loadAccess(other.customerId, revision); }
         catch { if (isCurrent(revision)) setBundleListUnavailable(true); }
@@ -1142,7 +1149,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // The code's bundle may be used up by now. Then the pop-up says so, and nothing here may promise more.
   useEffect(() => {
     if (!reopened || !balance) return;
-    setReopened(false); if (usable || balance.session) { setRecoveryReminder(true); showSuccess('Your bundle is back.'); }
+    setReopened(false); if (usable || balance.session) { setRecoveryReminder(true); showSuccess(bundleBack); }
   }, [reopened, balance, usable]);
   // While a paid bundle is on its way, nothing here offers another one or another account.
   const nothingLeft = tab === 'wifi' && noBundleLeft && !paidWaiting;
@@ -1238,6 +1245,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {paidWaiting && <p className="feedback feedback-problem" role="status">{paidBundleWaiting}</p>}
     {message && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>}
+    {firstUsed && message === bundleBack && <p className="customer-first-used">First used on {firstUsed}. Not you? Please <a href="tel:+263715092221">call PasoFi</a>.</p>}
     {!loading && !owner && memberSignInRequired && <p className="notice customer-session-notice">
       You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={logout}>Continue without signing in</button> <small>{hotspotPortal ? 'You’ll return to the Wi-Fi welcome screen.' : 'You’ll return to Home to choose a bundle.'}</small>
     </p>}
