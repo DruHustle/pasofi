@@ -86,6 +86,20 @@ for (const closed of [false, true]) test(`Buy shows the unsold code for the same
   await expect(getCode(page)).toBeEnabled(); await expect(shownCode(page)).toHaveCount(0);
 });
 
+test('a code that was sold and added meanwhile does not come back: buying the same bundle again gets a new one', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#receipt?bundle=flex');
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await openAgain(page, '/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/'); await connect(page).click(); await online(page);
+  phone.bundle = null; await page.goto('/favicon.svg'); await openAgain(page, '/#receipt?bundle=flex');
+  await expect(getCode(page)).toBeEnabled(); await page.waitForTimeout(1_500);
+  // Nothing of the earlier sale is asked for or said again.
+  expect(phone.posts.filter(path => path === '/api/receipt-pairings')).toHaveLength(1);
+  await expect(page.getByText('Payment received', { exact: false })).toHaveCount(0);
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEBBBBBB');
+});
+
 const pay = async (page: Page) => {
   await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#checkout?bundle=flex');
   await page.getByRole('button', { name: /^Continue to pay/ }).click();

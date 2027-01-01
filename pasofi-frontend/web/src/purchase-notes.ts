@@ -40,12 +40,12 @@ export const forgetCashCode = (requestKey: string) => { attempt(() => localStora
 // A cash code is kept in the tab that asked for it. This note brings it back after that tab was closed, so that
 // Buy shows the code an agent may be selling already, not a second one. It never holds the code itself.
 const openCodeKey = 'pasofi.openCashCode', openCodeMs = 5 * 60_000;
-export type OpenCashCode = { customerId: string; bundleId: string; key: string; payload: string };
+export type OpenCashCode = { customerId: string; bundleId: string; pairingId: string; key: string; payload: string };
 type NotedCashCode = OpenCashCode & { at: number };
 function notedCashCode(): NotedCashCode | null {
   try {
     const note = JSON.parse(localStorage.getItem(openCodeKey) ?? 'null') as NotedCashCode | null;
-    return note && [note.customerId, note.bundleId, note.key, note.payload].every(value => typeof value === 'string') && Math.abs(Date.now() - note.at) < openCodeMs ? note : null;
+    return note && [note.customerId, note.bundleId, note.pairingId, note.key, note.payload].every(value => typeof value === 'string') && Math.abs(Date.now() - note.at) < openCodeMs ? note : null;
   } catch { return null; }
 }
 export function noteOpenCashCode(code: OpenCashCode) {
@@ -57,8 +57,10 @@ export function openCashCode(customerId: string, bundleId: string): OpenCashCode
   const note = notedCashCode();
   return note && note.customerId === customerId && note.bundleId === bundleId ? note : null;
 }
-/** Without a key: whichever there is, for somebody else may use this browser next. */
-export function forgetOpenCashCode(key?: string) { attempt(() => { if (!key || notedCashCode()?.key === key) localStorage.removeItem(openCodeKey); }); }
+/** By its request key or its pairing. Without either: whichever there is, for somebody else may use this browser next. */
+export function forgetOpenCashCode(which?: string) {
+  attempt(() => { const note = which ? notedCashCode() : null; if (!which || note?.key === which || note?.pairingId === which) localStorage.removeItem(openCodeKey); });
+}
 function anyRecent(prefix: string, ms: number) {
   let recent = false;
   for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) {

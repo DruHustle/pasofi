@@ -713,6 +713,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         return;
       }
       noteVoucherRedeemed();
+      // That code is sold and used. Buying the same bundle again needs a new one.
+      if (paid) forgetOpenCashCode(paid.pairingId);
       if (!isCurrent(revision)) return;
       if (receipt?.voucher.code && code === normalizeVoucherCode(receipt.voucher.code)) {
         try { sessionStorage.removeItem(`pamofi.operation:customer:${id}:paid-receipt`); } catch { /* Redemption has already succeeded. */ }
@@ -776,7 +778,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     const terminal = ['cancelled', 'expired'].includes(result.pairing.status ?? '');
     setPairingState(terminal ? result.pairing.status! : 'pending');
     setReferencePending(!terminal);
-    if (terminal) finishReference(id); else noteOpenCashCode({ customerId: id, bundleId: payload.bundleId, key, payload: JSON.stringify(payload) });
+    if (terminal) finishReference(id); else noteOpenCashCode({ customerId: id, bundleId: payload.bundleId, pairingId: result.pairing.id, key, payload: JSON.stringify(payload) });
     return terminal ? 'closed' : 'waiting';
   }
   /** Gives up an unpaid code for another bundle. False when an agent has already been paid for it. */
