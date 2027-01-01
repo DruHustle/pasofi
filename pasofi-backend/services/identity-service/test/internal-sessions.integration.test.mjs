@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import { SignJWT } from 'jose';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 const url = process.env.PAMOFI_TEST_DATABASE_URL, origin = 'http://localhost:5173', issuer = 'https://issuer.example.test/';
 const secret = 'DEMO_ONLY_insecure_local_service_secret_123456789';
 const hash = token => createHash('sha256').update(token).digest();
+// The name that prepaid-access gives to the browser window with this cookie.
+const windowKey = cookie => createHmac('sha256', Buffer.from(hkdfSync('sha256', secret, '', 'pasofi-windows', 32))).update(hash(cookie.split('=')[1])).digest('hex');
 const fresh = () => randomBytes(32).toString('base64url');
 const pair = response => response.split(';')[0];
 const attributes = response => response.split(';').slice(1).join(';');
@@ -31,8 +33,8 @@ async function setup() {
       await pool.query(`INSERT INTO customer_onesa_sessions(token_hash,customer_id,access_ciphertext,expires_at,renewal_id) VALUES($1,$2,'test',${expires},$3)`, [hash(value), id, renewal]);
       return `pamofi_demo_session=${value}`;
     },
-    async open(customerId, cookie, scope = 'identity:open-guest', subject) {
-      return app.inject({ method: 'POST', url: '/internal/v1/guest-sessions', payload: { customerId }, headers: { authorization: `Bearer ${await token(scope, subject)}`, ...(cookie ? { cookie } : {}) } });
+    async open(customerId, cookie, scope = 'identity:open-guest', subject, more) {
+      return app.inject({ method: 'POST', url: '/internal/v1/guest-sessions', payload: { customerId, ...more }, headers: { authorization: `Bearer ${await token(scope, subject)}`, ...(cookie ? { cookie } : {}) } });
     },
     /** One more window of this guest, opened with its voucher code. */
     async opened(customerId) { const answer = await f.open(customerId, (await f.guest()).cookie); assert.equal(answer.statusCode, 200, answer.body); return pair(answer.json().setCookie); },
@@ -40,10 +42,12 @@ async function setup() {
       const answer = await app.inject({ method: 'POST', url: '/internal/v1/guest-sessions/end-others', headers: { authorization: `Bearer ${await token(scope, subject)}`, ...(cookie ? { cookie } : {}) } });
       return answer.statusCode === 200 ? answer.json() : [answer.statusCode, answer.json().error];
     },
-    async standing(id, scope = 'identity:standing') {
-      const answer = await app.inject({ url: `/internal/v1/customers/${id}/standing`, headers: { authorization: `Bearer ${await token(scope)}` } });
+    async standing(id, scope = 'identity:standing', query = '') {
+      const answer = await app.inject({ url: `/internal/v1/customers/${id}/standing${query}`, headers: { authorization: `Bearer ${await token(scope)}` } });
       return answer.statusCode === 200 ? answer.json() : answer.statusCode;
     },
+    window: (id, cookie) => f.standing(id, undefined, '?window=' + windowKey(cookie)),
+    signOut: async cookie => assert.equal((await app.inject({ method: 'DELETE', url: '/v1/session', headers: { origin, cookie } })).statusCode, 204),
     who: async cookie => { const answer = await app.inject({ url: '/v1/session', headers: { cookie } }); return answer.statusCode === 200 ? answer.json() : answer.statusCode; },
     rows: async id => (await pool.query('SELECT opened_by_voucher,revoked_at IS NOT NULL AS ended FROM customer_sessions WHERE customer_id=$1 ORDER BY created_at', [id])).rows,
     async cleanup() {
@@ -268,6 +272,76 @@ test('one guest opens twenty times a day, also when many ask at once', { skip: !
     assert.equal((await f.open(owner.id, windows[answers.findIndex(answer => answer.statusCode === 200)].cookie)).statusCode, 200);
     await f.pool.query("UPDATE customer_sessions SET created_at=now()-interval '25 hours' WHERE customer_id=$1", [owner.id]);
     assert.equal((await f.open(owner.id, refused[0][1].cookie)).statusCode, 200);
+  } finally { await f.cleanup(); }
+});
+
+test('a bundle for several phones opens as many times more a day', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const owner = await f.guest(), window = await f.guest(), ask = more => f.open(owner.id, window.cookie, undefined, undefined, more);
+    const before = count => f.pool.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,opened_by_voucher) SELECT sha256(gen_random_uuid()::text::bytea),$1,now()+interval '1 day',true FROM generate_series(1,$2)", [owner.id, count]);
+    await before(20);
+    for (const more of [undefined, { phones: 1 }]) assert.deepEqual((await ask(more)).json(), { error: 'too_many' });
+    await before(39);
+    assert.deepEqual((await ask({ phones: 2 })).json(), { error: 'too_many' });
+    assert.equal((await ask({ phones: 3 })).statusCode, 200, 'the sixtieth');
+    const next = await f.guest();
+    assert.deepEqual((await f.open(owner.id, next.cookie, undefined, undefined, { phones: 3 })).json(), { error: 'too_many' });
+    assert.equal((await f.open(owner.id, next.cookie, undefined, undefined, { phones: 5 })).statusCode, 200);
+    const last = await f.guest();
+    for (const phones of [0, 6, 2.5, -1, 'many', [2, 3]]) assert.equal((await f.open(owner.id, last.cookie, undefined, undefined, { phones })).statusCode, 400, String(phones));
+    assert.equal((await f.open(owner.id, last.cookie, undefined, undefined, { phone: 2 })).statusCode, 400);
+    assert.deepEqual(await f.who(last.cookie), { customerId: last.id, guest: true });
+  } finally { await f.cleanup(); }
+});
+
+test('standing says what became of one window', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const guest = await f.guest(), other = await f.guest(), first = await f.opened(guest.id), second = await f.opened(guest.id);
+    for (const cookie of [guest.cookie, first, second]) assert.deepEqual(await f.window(guest.id, cookie), { open: true, window: 'open' });
+    // A cookie that is renewed for another thirty days stays the same window.
+    assert.equal((await f.app.inject({ method: 'POST', url: '/v1/session', headers: { origin, cookie: first } })).statusCode, 200);
+    assert.deepEqual(await f.window(guest.id, first), { open: true, window: 'open' });
+    // The owner pays: the windows that a code opened end, with the time.
+    await f.endOthers(guest.cookie);
+    const ended = (await f.pool.query('SELECT revoked_at FROM customer_sessions WHERE token_hash=$1', [hash(first.split('=')[1])])).rows[0].revoked_at;
+    assert.deepEqual(await f.window(guest.id, first), { open: true, window: 'ended', endedAt: ended.toISOString() });
+    assert.deepEqual(await f.window(guest.id, guest.cookie), { open: true, window: 'open' });
+    // The window in which the bundle was bought is not told apart from an open one. The last one leaves nobody signed in.
+    await f.signOut(guest.cookie);
+    assert.deepEqual(await f.window(guest.id, guest.cookie), { open: false, window: 'open' });
+    // An expired one has not been ended by anybody, and after 31 days nothing is known any more.
+    await f.pool.query("UPDATE customer_sessions SET revoked_at=NULL,expires_at=now()-interval '30 days' WHERE customer_id=$1", [guest.id]);
+    assert.deepEqual(await f.window(guest.id, second), { open: false, window: 'open' });
+    await f.pool.query("UPDATE customer_sessions SET expires_at=now()-interval '32 days' WHERE customer_id=$1", [guest.id]);
+    assert.deepEqual(await f.window(guest.id, second), { open: false });
+    // Somebody else's window, one that nobody has, and anything that is no key add nothing.
+    const key = windowKey(other.cookie);
+    for (const query of ['?window=' + key, '?window=' + randomBytes(32).toString('hex')]) assert.deepEqual(await f.standing(guest.id, undefined, query), { open: false });
+    for (const query of ['?window=', '?window=' + key.toUpperCase(), '?window=' + key + '0', `?window=${key}&window=${key}`, '?windows=' + key,
+      '?window=' + hash(other.cookie.split('=')[1]).toString('hex')]) assert.deepEqual(await f.standing(other.id, undefined, query), { open: true }, query);
+    assert.deepEqual(await f.standing(randomUUID(), undefined, '?window=' + key), { open: false });
+  } finally { await f.cleanup(); }
+});
+
+test('standing says which window of a customer with a login was signed out', { skip: !url }, async () => {
+  const f = await setup();
+  try {
+    const account = await f.guest(); await f.link(account.id);
+    const day = "now()+interval '1 day'", kept = await f.member(account.id, day, day), plain = await f.member(account.id);
+    const out = await f.member(account.id, day, day), reset = await f.member(account.id, day, "now()-interval '1 minute'"), past = `'${new Date(Date.now() - 3600_000).toISOString()}'`, over = await f.member(account.id, past, past);
+    await f.pool.query('UPDATE customer_onesa_sessions SET revoked_at=now() WHERE token_hash=$1', [hash(out.split('=')[1])]);
+    for (const cookie of [kept, plain]) assert.deepEqual(await f.window(account.id, cookie), { open: true, window: 'open' });
+    assert.deepEqual(await f.window(account.id, out), { open: true, window: 'signed-out' });
+    assert.deepEqual(await f.window(account.id, reset), { open: true, window: 'signed-out' }, 'its renewal ended early');
+    assert.deepEqual(await f.window(account.id, over), { open: true, window: 'open' }, 'its time was simply over');
+    const byKey = `pamofi_demo_session=${fresh()}`;
+    await f.pool.query("INSERT INTO customer_sessions(token_hash,customer_id,expires_at,recovered) VALUES($1,$2,now()+interval '1 day',true)", [hash(byKey.split('=')[1]), account.id]);
+    assert.deepEqual(await f.window(account.id, byKey), { open: true, window: 'open' });
+    await f.pool.query('UPDATE customer_sessions SET revoked_at=now() WHERE customer_id=$1', [account.id]);
+    assert.deepEqual(await f.window(account.id, byKey), { open: true, window: 'signed-out' });
+    assert.deepEqual(await f.window(account.id, account.cookie), { open: true, window: 'open' }, 'the guest window from before the login');
   } finally { await f.cleanup(); }
 });
 
