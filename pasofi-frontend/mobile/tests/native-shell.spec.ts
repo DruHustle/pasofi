@@ -222,19 +222,47 @@ test('Android keeps submitting the router form itself', async ({ page, appURL })
 
 // WebKit drops the click when content appears while a finger is down. Chromium
 // never does, so these send the touch without its click, as the iPhone does.
-async function touch(page: Page, selector: string, { hold = 60, moveBy = 0, scroll = false } = {}) {
-  await page.locator(selector).evaluate(async (target, { hold, moveBy, scroll }) => {
+// `during` happens while the finger is down; `busy` keeps the app from seeing the
+// finger rise until that much later, as a slow phone does.
+type Touch = { hold?: number; moveBy?: number; during?: 'page scrolls' | 'map scrolls'; busy?: number; late?: number };
+async function touch(page: Page, selector: string, { hold = 60, moveBy = 0, during, busy = 0, late = 0 }: Touch = {}) {
+  await page.locator(selector).evaluate(async (target, { hold, moveBy, during, busy, late }) => {
     const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
-    const send = (type: string, dx: number) => {
+    const make = (type: string, dx: number) => {
       const point = new Touch({ identifier: 1, target, clientX: x + dx, clientY: y });
-      target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point], touches: type === 'touchend' ? [] : [point] }));
+      return new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point], touches: type === 'touchend' ? [] : [point] });
     };
-    send('touchstart', 0);
-    if (moveBy) send('touchmove', moveBy);
-    if (scroll) document.dispatchEvent(new Event('scroll'));
-    await new Promise(done => setTimeout(done, hold));
-    send('touchend', moveBy);
-  }, { hold, moveBy, scroll });
+    const wait = (time: number) => new Promise(done => setTimeout(done, time));
+    const block = (time: number) => { const until = performance.now() + time; while (performance.now() < until); };
+    const down = make('touchstart', 0);
+    if (late) await wait(hold); else target.dispatchEvent(down);
+    if (moveBy) target.dispatchEvent(make('touchmove', moveBy));
+    if (during) {
+      const scroller = during === 'map scrolls' ? document.querySelector('#map')! : document.scrollingElement!;
+      const arrived = new Promise(done => document.addEventListener('scroll', done, { capture: true, once: true }));
+      scroller.scrollBy(0, 40); await arrived;
+    }
+    if (!late) await wait(hold);
+    const up = make('touchend', moveBy);
+    block(busy);
+    if (late) target.dispatchEvent(down);
+    target.dispatchEvent(up);
+  }, { hold, moveBy, during, busy, late });
+}
+/** A finger pushes the page: WebKit takes the touch away and the page glides on, with a scroll in every frame. */
+async function pushPage(page: Page, selector: string) {
+  await page.evaluate(async selector => {
+    const from = document.querySelector('main')!, target = document.querySelector(selector)!;
+    const send = (target: Element, type: string, x: number, y: number) => {
+      const point = new Touch({ identifier: 1, target, clientX: x, clientY: y });
+      target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point], touches: /end|cancel/.test(type) ? [] : [point] }));
+    };
+    const frame = () => new Promise(done => requestAnimationFrame(done));
+    send(from, 'touchstart', 200, 600); send(from, 'touchmove', 200, 570); send(from, 'touchcancel', 200, 570);
+    for (let step = 0; step < 12; step++) { document.scrollingElement!.scrollBy(0, 12); await frame(); }
+    const box = target.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+    send(target, 'touchstart', x, y); await new Promise(done => setTimeout(done, 60)); send(target, 'touchend', x, y);
+  }, selector);
 }
 async function probe(page: Page) {
   await expect(nav(page, 'Main navigation')).toBeVisible();
@@ -279,8 +307,11 @@ test.describe('taps on a phone', () => {
     await page.goto(appURL);
     const clicks = await probe(page);
     await touch(page, '#probe', { moveBy: 24 });
-    await touch(page, '#probe', { scroll: true }); await page.waitForTimeout(150);
+    await touch(page, '#probe', { moveBy: 8, during: 'page scrolls' }); await page.waitForTimeout(150); // The list follows the finger.
+    await pushPage(page, '#probe'); // This touch only stops the gliding page.
+    expect(await clicks()).toBe(0);
     await touch(page, '#probe', { hold: 1700 });
+    await touch(page, '#probe', { hold: 1700, late: 1 }); // Held as long, but the busy app sees both ends at once.
     expect(await clicks()).toBe(0);
     await page.locator('#probe').evaluate(button => { (button as HTMLButtonElement).disabled = true; });
     await touch(page, '#probe');
@@ -291,6 +322,58 @@ test.describe('taps on a phone', () => {
     });
     await touch(page, '#probe');
     expect(await clicks()).toBe(0);
+  });
+
+  const appScrolls = (page: Page) => page.evaluate(() => new Promise(done => { document.addEventListener('scroll', done, { capture: true, once: true }); window.scrollBy(0, 40); }));
+  for (const [when, press] of [
+    ['while the app scrolls the page', page => touch(page, '#probe', { during: 'page scrolls' })],
+    ['while a map in the page moves', page => touch(page, '#probe', { during: 'map scrolls' })],
+    ['just after the app scrolled the page', async page => { await appScrolls(page); await touch(page, '#probe'); }],
+    ['whose end a busy phone reports late', page => touch(page, '#probe', { busy: 1700 })],
+  ] as [string, (page: Page) => Promise<void>][]) test(`iPhone answers a short, still press ${when}`, async ({ page, appURL }) => {
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    const clicks = await probe(page);
+    await page.evaluate(() => {
+      const map = document.createElement('div'); map.id = 'map'; map.style.cssText = 'position:fixed;top:80px;left:0;width:120px;height:60px;overflow:auto;z-index:99999';
+      map.innerHTML = '<p style="height:900px"></p>'; document.body.append(map);
+    });
+    await press(page);
+    expect(await clicks()).toBe(1);
+  });
+
+  test('iPhone acts once when a button keeps the phone busy before its late click arrives', async ({ page, appURL }) => {
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    const clicks = await probe(page);
+    await page.locator('#probe').evaluate(button => button.addEventListener('click', () => {
+      const until = performance.now() + 1200; while (performance.now() < until);
+    }));
+    await touch(page, '#probe');
+    await page.waitForTimeout(160);
+    await page.mouse.click(60, 30);
+    expect(await clicks()).toBe(1);
+  });
+
+  test('iPhone returns Home from the map that a scrolled Help page has just opened', async ({ page, appURL }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    await nativeApp(page, 'ios');
+    await page.goto(appURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).tap();
+    const locations = page.getByRole('button', { name: 'Find Wi-Fi locations', exact: true });
+    await expect(locations).toBeVisible();
+    expect(await page.evaluate(() => { scrollTo(0, document.body.scrollHeight); return scrollY; })).toBeGreaterThan(0);
+    await locations.evaluate(async button => {
+      (button as HTMLButtonElement).click(); // Opening the map takes the page back to its top.
+      await new Promise(done => document.addEventListener('scroll', done, { capture: true, once: true }));
+      const target = document.querySelector('button[aria-label="PasoFi home"]')!, box = target.getBoundingClientRect();
+      for (const type of ['touchstart', 'touchend']) {
+        const point = new Touch({ identifier: 1, target, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 });
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point], touches: type === 'touchend' ? [] : [point] }));
+        await new Promise(done => setTimeout(done, 60));
+      }
+    });
+    await expect(page.getByRole('button', { name: 'Browse bundles', exact: true })).toBeVisible();
   });
 
   test('Android taps are left to the phone', async ({ page, appURL }) => {
