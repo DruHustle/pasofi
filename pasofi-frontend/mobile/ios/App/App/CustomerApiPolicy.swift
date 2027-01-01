@@ -26,6 +26,8 @@ struct CustomerApiRequest {
         (path == "/api/session" && ["POST", "DELETE"].contains(method)) ||
             (method == "POST" && ["/api/recovery", "/api/handoff/redeem", "/api/onesa/native-session"].contains(path))
     }
+    /// A voucher code may bring back the guest who holds its bundle. Only then does its answer carry a new session.
+    var redeemsVoucher: Bool { method == "POST" && ["/api/vouchers/redeem", "/api/v2/vouchers/redeem"].contains(path) }
     var isPublicRead: Bool {
         (method == "GET" && ["/api/capabilities", "/api/bundles", "/api/v2/bundles", "/api/sites", "/api/help", "/api/help/chat/availability", "/api/payments/methods", "/api/v2/payments/methods"].contains(pathname)) ||
             (method == "POST" && ["/api/agent-checkouts/preview", "/api/v2/agent-checkouts/preview", "/api/help/chat"].contains(pathname))
@@ -234,7 +236,9 @@ struct CustomerSessionState: Codable, Equatable {
         let create = request.method == "POST" && request.path == "/api/session" && [200, 201].contains(status)
         let recover = request.method == "POST" && ["/api/recovery", "/api/handoff/redeem", "/api/onesa/native-session"].contains(request.path) && status == 200
         let logout = request.method == "DELETE" && request.path == "/api/session" && status == 204
-        guard cookie == nil || create || recover || logout else { throw CustomerApiFailure.response }
+        let opened = request.redeemsVoucher && status == 200 && cookie != nil
+        guard cookie == nil || create || recover || opened || logout else { throw CustomerApiFailure.response }
+        guard !opened || !logoutPending else { throw CustomerApiFailure.logout }
         if request.method == "GET" && request.path == "/api/session" && status == 401 && token != nil {
             if (body as? [String: Any])?["error"] as? String == "onesa_sign_in_required" { return }
             // A definitive rejection retires a previously accepted credential.
@@ -251,7 +255,7 @@ struct CustomerSessionState: Codable, Equatable {
             clear(); return
         }
         if request.changesIdentity && (200...299).contains(status) && !create && !recover { throw CustomerApiFailure.response }
-        if create || recover {
+        if create || recover || opened {
             guard let id = (body as? [String: Any])?["customerId"] as? String, CustomerApiPolicy.matches(id, CustomerApiPolicy.uuid) else { throw CustomerApiFailure.response }
             if let cookie {
                 let parsed = try CustomerSessionCookie.parse(cookie, clearing: false, now: now)

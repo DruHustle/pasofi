@@ -37,6 +37,8 @@ final class CustomerApiPolicy {
         boolean sessionRead() { return method.equals("GET") && basePath.equals("/api/session"); }
         boolean recovery() { return method.equals("POST") && (basePath.equals("/api/recovery") || basePath.equals("/api/handoff/redeem") || basePath.equals("/api/onesa/native-session")); }
         boolean changesIdentity() { return creation() || logout() || recovery(); }
+        /** A voucher code may bring back the guest who holds its bundle. Only then does its answer carry a new session. */
+        boolean redeemsVoucher() { return method.equals("POST") && (basePath.equals("/api/vouchers/redeem") || basePath.equals("/api/v2/vouchers/redeem")); }
         boolean helpChat() { return method.equals("POST") && path.equals("/api/help/chat"); }
         int timeoutSeconds() { return helpChat() ? 30 : 10; }
         boolean publicRead() { return (method.equals("GET") && basePath.matches("^/api/(capabilities|bundles|sites|help|help/chat/availability|payments/methods|v2/bundles|v2/payments/methods)$")) || (method.equals("POST") && (basePath.equals("/api/agent-checkouts/preview") || basePath.equals("/api/v2/agent-checkouts/preview") || basePath.equals("/api/help/chat"))); }
@@ -170,7 +172,7 @@ final class CustomerApiPolicy {
         if (expiry != null && expires < 0) throw new IllegalArgumentException("invalid_cookie");
         if (options.logout() && status == 204 && value.isEmpty() && (age == null || age.equals("0")) &&
             ("0".equals(age) || (expiry != null && expires <= now))) return new CookieUpdate(null, 0);
-        boolean creating = (options.creation() && (status == 200 || status == 201)) || (options.recovery() && status == 200);
+        boolean creating = (options.creation() && (status == 200 || status == 201)) || ((options.recovery() || options.redeemsVoucher()) && status == 200);
         if (!creating || !validToken(value) || age == null || !age.matches("[1-9][0-9]{0,6}")) throw new IllegalArgumentException("invalid_cookie");
         long seconds = Long.parseLong(age);
         if (seconds > 30L * 86400 || (expiry != null && expires <= now)) throw new IllegalArgumentException("invalid_cookie");

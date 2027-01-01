@@ -344,7 +344,9 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
         long delay = retry.size() == 1 ? CustomerApiPolicy.retryAfter(retry.get(0), System.currentTimeMillis()) : 0;
         synchronized (gate) {
             requireCurrent(pending);
-            boolean identitySuccess = (pending.options.creation() && (status == 200 || status == 201)) || (pending.options.recovery() && status == 200);
+            // The policy lets only a successful redemption bring a cookie here.
+            boolean opened = pending.options.redeemsVoucher() && update != null;
+            boolean identitySuccess = opened || (pending.options.creation() && (status == 200 || status == 201)) || (pending.options.recovery() && status == 200);
             if (identitySuccess) commit(state.identityResult(pending.options, update, customerId(data), System.currentTimeMillis()));
             else if (pending.options.logout() && status == 204) commit(CustomerSessionState.empty());
             else if (pending.options.sessionRead() && status == 200) commit(state.confirmed(customerId(data), System.currentTimeMillis()));
@@ -353,6 +355,8 @@ public final class PasoFiCustomerApiPlugin extends Plugin {
                 commit(state.unauthenticated());
             }
             else if (pending.options.creation() && status == 409 && data instanceof JSONObject && "session_retry_expired".equals(((JSONObject) data).optString("error"))) commit(state.retryExpired());
+            // What is still under way was asked for the guest who was here. Its late answer must not end the new session.
+            if (opened) for (Pending old : new ArrayList<>(tasks.values())) if (old != pending) cancelLocked(old, "request_cancelled");
             if (pending.logoutRecovery) {
                 if (status != 204) throw new Failure("logout_pending");
                 status = 401; data = new JSONObject().put("error", "not_authenticated"); type = "application/json";
