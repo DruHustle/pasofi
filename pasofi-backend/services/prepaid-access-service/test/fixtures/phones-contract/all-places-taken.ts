@@ -2,7 +2,7 @@
 // them: test/phones-contract.integration.test.mjs compares every field with the running service.
 // This window has no connection, and every place of the bundle is taken by other phones.
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const online = { id: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', name: 'Online' };
+const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic current hotspot' };
 
 const bundle = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 export function allPlacesTaken(now = Date.now()) {
@@ -11,7 +11,8 @@ export function allPlacesTaken(now = Date.now()) {
   const phones = { allowed: 3, inUse: 3, thisPhone: false };
   const metered = { bundleCount: 1, allowanceBytes: '20000000000', usedBytes: '4250000000', remainingBytes: '15750000000' };
   const none = { bundleCount: 0, allowanceBytes: '0', usedBytes: '0', remainingBytes: '0' };
-  const notConnected = { status: 'ready', site: online, source: 'sole_qualified_site' };
+  // The other phones are all at one site, so a purchase is recorded there. Otherwise it is recorded online.
+  const ready = { status: 'ready', site, source: 'network_session' };
   return {
     /** GET /v2/access */
     access: { customerId, entitlements: [{
@@ -28,7 +29,7 @@ export function allPlacesTaken(now = Date.now()) {
       contractVersion: 2,
     },
     /** GET /v1/network/session */
-    session: { customerId, session: null, phones, purchaseContext: { asOf, cash: { status: 'unavailable', reason: 'no_qualified_site' }, online: notConnected } },
+    session: { customerId, session: null, phones, purchaseContext: { asOf, cash: ready, online: ready } },
     /** GET /v2/usage?view=activity as a guest */
     activity: { customerId, asOf, scope: 'session', availability: 'none', session: null },
   };

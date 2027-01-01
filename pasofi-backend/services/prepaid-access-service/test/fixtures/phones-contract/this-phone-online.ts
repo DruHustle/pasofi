@@ -13,7 +13,7 @@ export function thisPhoneOnline(now = Date.now()) {
   const metered = { bundleCount: 1, allowanceBytes: '20000000000', usedBytes: '4250000000', remainingBytes: '15750000000' };
   const none = { bundleCount: 0, allowanceBytes: '0', usedBytes: '0', remainingBytes: '0' };
   const session = {
-    grantId, entitlementId: bundle, siteId: site.id, nasId, state: 'active', issuedAt: at(-3600), deadline: at(started + week),
+    grantId, entitlementId: bundle, siteId: site.id, nasId, state: 'active', issuedAt: at(-3600), deadline: at(82_800),
     lastAccountingAt: at(-30), allowanceType: 'metered', reservedBytes: '16500000000', chargedBytes: '250000000',
     // Never more than the bundle has left: the other phone uses it too.
     reservationOutstandingBytes: '15750000000',
@@ -37,7 +37,7 @@ export function thisPhoneOnline(now = Date.now()) {
     },
     /** GET /v1/network/session */
     session: { customerId, session: {
-      id: grantId, siteId: site.id, nasId, state: 'active', accountedAt: at(-30), deadline: at(started + week), chargedBytes: '250000000',
+      id: grantId, siteId: site.id, nasId, state: 'active', accountedAt: at(-30), deadline: at(82_800), chargedBytes: '250000000',
       disconnectRequested: false, connected: true, allowanceType: 'metered', accessContractVersion: 2,
     }, phones, purchaseContext: { asOf, cash: ready, online: ready } },
     /** GET /v2/usage?view=activity as a guest. An account gets its history, without connections of other phones on shared bundles. */
