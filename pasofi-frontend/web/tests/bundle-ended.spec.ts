@@ -129,7 +129,7 @@ test('an end held back while the customer connects is not told once the next bun
   await page.goto('/#wifi'); await settled(page, state); await expect(popUp(page)).toBeHidden();
   const now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString(); state.end = { running: true, ended: null };
   await page.route('**/api/usage*', route => json(route, { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }));
-  await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+  await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
   // Nothing asks the service on the way to Home, so only the balance can have taken the news back.
   const asked = state.asked; await page.evaluate(() => { location.hash = 'home'; }); await expect(page.locator('.connection-state')).toHaveCount(0);
   await expect(popUp(page)).toBeHidden(); expect(state.asked).toBe(asked);

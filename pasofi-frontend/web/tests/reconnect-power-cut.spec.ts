@@ -93,16 +93,17 @@ test('when nothing helps, one large button says what to do next', async ({ page 
   state.refusals = []; await connect.click(); await expect(online(page)).toBeVisible();
 });
 
-// The router lets a phone it knows back in by itself. Then this page has nothing left to do, and no button may cut that connection.
-for (const [when, before] of [['while this page waits', -60], ['a moment before this page opened', 20]] as const) test(`the page says so when the router let the phone back in ${when}`, async ({ page }) => {
+// The router lets a phone it knows back in by itself. Then this page has nothing left to do. It cannot tell this phone from another one, so it says only what it knows.
+for (const [when, before] of [['while this page waits', -60], ['a moment before this page opened', 20]] as const) test(`the page stops waiting when the router let the phone back in ${when}`, async ({ page }) => {
   const state = await service(page);
   if (before > 0) state.open = { reports: true, issuedAt: await clock(page) - before * 1_000 };
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
   if (before < 0) { await pass(page, -before); state.open = { reports: true, issuedAt: await clock(page) }; }
   await pass(page, 30);
-  await expect(shown(page)).toHaveText('Connected'); await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByText('another connection', { exact: false })).toHaveCount(0);
+  await expect(shown(page)).toHaveText('Your bundle is in use'); await expect(page.getByText('If this phone is online, there is nothing to do.', { exact: false })).toBeVisible();
+  await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByText(/another (phone|connection)/)).toHaveCount(0);
   await pass(page, 130);
-  await expect(shown(page)).toHaveText('Connected'); await expect(page.locator('.feedback')).toHaveCount(0);
+  await expect(shown(page)).toHaveText('Your bundle is in use'); await expect(page.locator('.feedback')).toHaveCount(0);
   expect(state.credentials).toEqual([]);
 });
 
@@ -110,7 +111,8 @@ test('a bundle that is online elsewhere ends the wait early, with the choice to 
   const state = await service(page); state.open!.reports = true;
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
   await pass(page, 35);
-  await expect(page.getByText('possibly this phone before it changed its private Wi-Fi address', { exact: false })).toBeVisible();
+  // The router sent this phone here to sign in, and the connection runs on without it.
+  await expect(shown(page)).toHaveText('Your bundle is in use on another phone'); await expect(page.getByText('It may also be this phone’s old connection.', { exact: false })).toBeVisible();
   await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeEnabled();
   expect(state.credentials).toEqual([]);
 });

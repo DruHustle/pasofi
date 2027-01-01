@@ -110,7 +110,7 @@ for (const how of ['a tap', 'a connection made elsewhere'] as const) test(`the s
   await page.goto(routerLogin); await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu'); await expect(paused).toBeVisible({ timeout: 15_000 });
   // A manual sign-in leaves this page open.
   if (how === 'a tap') { await page.getByRole('button', { name: 'Sign in manually instead' }).click(); await expect(page.getByRole('heading', { name: 'Finish hotspot sign-in' })).toBeVisible(); }
-  state.session = 'active'; await check.click(); await expect(shown).toHaveText('Connected'); await expect(paused).toHaveCount(0);
+  state.session = 'active'; await check.click(); await expect(shown).toHaveText(how === 'a tap' ? 'Connected' : 'Your bundle is in use'); await expect(paused).toHaveCount(0);
   if (how === 'a tap') { state.session = 'none'; await check.click(); await expect(shown).toHaveText('Not connected'); await expect(paused).toHaveCount(0); }
 });
 
@@ -151,7 +151,8 @@ test('a connected customer can move the bundle without the router link', async (
   await page.goto('/#wifi');
   const move = page.getByRole('button', { name: 'Move my Wi-Fi to this phone' });
   await expect(move).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Not online on this phone?', { exact: false })).toBeVisible();
+  // The page did not make this connection, so it does not say whose it is.
+  await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
   await move.click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
   expect(state.disconnects).toHaveLength(1);

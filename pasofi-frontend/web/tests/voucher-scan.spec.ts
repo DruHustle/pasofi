@@ -250,7 +250,7 @@ test('a phone that is online already stays online', async ({ page }) => {
   const state = await phone(page, { connected: true });
   await page.goto(fromRouterPage); await scan(page).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
-  await expect(page.locator('.connection-state')).toHaveText('Connected');
+  await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
   await page.waitForTimeout(1_500);
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);

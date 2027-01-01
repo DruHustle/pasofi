@@ -129,7 +129,7 @@ for (const screen of ['wifi', 'usage']) test(`a confirmed connection is remember
   const { context, page } = await phone(browser, safari);
   await setup(page, { connectedAt: kuwadzana.nasId });
   await page.goto('/#' + screen);
-  await expect(screen === 'wifi' ? page.getByText('Connected') : page.getByTestId('live-usage')).toBeVisible({ timeout: 15_000 });
+  await expect(screen === 'wifi' ? page.getByText('Your bundle is in use', { exact: true }) : page.getByTestId('live-usage')).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas)).toBe(kuwadzana.nasId);
   await context.close();
 });

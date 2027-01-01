@@ -119,6 +119,9 @@
 .customer-workspace :is(.network-automatic,.network-move){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px}
 .customer-workspace :is(.network-automatic,.network-move) p{flex:1 1 220px;margin:0}
 .customer-workspace .network-move{border:1px dashed #c9d9cf;border-radius:12px;padding:12px 14px;color:#4e655a;font-size:13px}
+.customer-workspace .network-in-use{display:grid;justify-items:start;gap:12px;margin:0 0 18px;color:#4e655a;font-size:14px;line-height:1.5}
+.customer-workspace .network-in-use p{margin:0}
+.customer-workspace .network-in-use .primary{width:100%;min-height:56px;font-size:16px}
 .customer-workspace .network-iphone-hint{margin:12px 0 0;color:#4e655a;font-size:13px}
 .customer-workspace .form-grid{gap:18px;max-width:100%}
 .customer-workspace .form-grid fieldset{gap:18px}
