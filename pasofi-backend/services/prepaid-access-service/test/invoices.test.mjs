@@ -119,3 +119,9 @@ test('only approved runtime data identifies a legal invoice seller',async()=>{
  assert.equal(invoiceIssuer('malformed',false).issuerConfirmed,false);
  assert.equal(invoiceIssuer(JSON.stringify(approved),true).name,'Example PasoFi Merchant');
 });
+
+test('the PDF names the number of phones only when the invoice holds one',async()=>{
+ const withLine=line=>({...sampleInvoice,line:{...sampleInvoice.line,...line}}),words=async line=>renderedText(await PDFDocument.load(await renderInvoicePdf(withLine(line)))).words;
+ assert.match(await words({phones:5}),/ - 5 phones at once/);assert.doesNotMatch(await words({}),/phones at once/);
+ for(const phones of [0,1,6,2.5,'3',null])await assert.rejects(renderInvoicePdf(withLine({phones})),/invalid_invoice_allowance/,String(phones));
+});
