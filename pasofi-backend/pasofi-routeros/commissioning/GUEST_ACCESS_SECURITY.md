@@ -35,9 +35,17 @@ purchase. **Disconnect stops only the return by itself.** The router's page offe
 somebody with the copied address can lift the pause with one tap, and can start the
 customer's next, unused bundle. It ends when nobody is signed in with that bundle any
 more, when the bundle is used on another phone, when the account is deleted, or after 30
-days without a connection. The server's switch `PASOFI_KNOWN_PHONES=off` ends it at all
-sites at once. The router decides nothing by itself: RADIUS answers every time, with an empty
-password, and a silent authority means no access.
+days without a connection. The router decides nothing by itself: RADIUS answers every
+time, with an empty password, and a silent authority means no access.
+
+**To stop sign-in by address in an emergency, set both switches on the server to `off`.**
+Each site has its own, and it works only after that site's RADIUS listener is recreated:
+
+- Kuwadzana: `PASOFI_KNOWN_PHONES=off`, then recreate `radius-api`.
+- Goromonzi: `PASOFI_RADIUS_SITE02_KNOWN_PHONES=off`, then recreate `radius-api-site02`.
+
+From then on nobody new gets in by address. Phones that are already online that way stay
+until their connection ends, at most a day; to end one sooner, remove it at the router.
 
 The preflight reports these as `policy-exception`, preserves the current
 settings, and requires an owner decision. If strict paid-only access is the

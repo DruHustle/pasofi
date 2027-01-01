@@ -4,8 +4,8 @@ A phone with a running bundle comes back online by itself after a dropout, a pow
 a closed browser window. The router asks PasoFi about each phone by its Wi-Fi address as
 soon as the phone appears. PasoFi answers yes only for a phone that used its bundle at this
 site before, and says why if not (see [the first page](../welcome/README.md#what-the-first-page-does)).
-The router itself knows nothing: without an answer, or with the server's switch off, every
-phone is treated as today.
+The router itself knows nothing: without an answer, or with its site's switch on the server
+off, every phone is treated as today.
 
 `known-phones-on.rsc` changes three settings:
 
@@ -27,13 +27,25 @@ account, shows no name and buys nothing. Disconnect stops only the return by its
 router's page, whoever holds the address can still tap **Connect**, or **Start my next
 bundle** if the customer has an unused one. It ends when nobody is signed in with that bundle
 any more, when the bundle is used on another phone, when the account is deleted, or after 30
-days without a connection. The server's switch `PASOFI_KNOWN_PHONES` turns it off for all
-sites at once, without touching a router.
+days without a connection. A switch on the server turns it off without touching a router.
+
+## The switch on the server
+
+Each site has its own. A change works only after that site's RADIUS listener is recreated; a
+restart keeps the old value.
+
+| Site | Setting | Then recreate |
+|---|---|---|
+| Kuwadzana (K0) | `PASOFI_KNOWN_PHONES` | `radius-api` |
+| Goromonzi (G0) | `PASOFI_RADIUS_SITE02_KNOWN_PHONES` | `radius-api-site02` |
+
+**In an emergency set both to `off`.** From then on nobody new gets in by address. Phones that
+are already online that way stay until their connection ends, at most a day.
 
 ## Before you start
 
-1. The server and the website of this release are live, and `PASOFI_KNOWN_PHONES` is
-   `learn` or `on`. With an older server nothing breaks: every question is refused.
+1. The server and the website of this release are live, and [this site's
+   switch](#the-switch-on-the-server) is `learn` or `on`. With an older server nothing breaks: every question is refused.
 2. The [new pages](../welcome/README.md) are in their new folder on this router. They are
    switched on **after** these settings.
 3. `/radius print` shows `timeout=3s` for the PasoFi entry. PasoFi holds a refusal back for
@@ -138,8 +150,9 @@ same, the first page asks once for the phone's own bundle, and the phone does no
 
 ## Undo
 
-The quickest way needs no router: set `PASOFI_KNOWN_PHONES=off` on the server. To take the
-settings back as well, upload `known-phones-off.rsc`, then:
+The quickest way needs no router: set [the switch on the server](#the-switch-on-the-server)
+to `off`, for each site that is to stop. To take a router's settings back as well, upload
+`known-phones-off.rsc`, then:
 
 ```
 :global pasofiRouter "K0"
