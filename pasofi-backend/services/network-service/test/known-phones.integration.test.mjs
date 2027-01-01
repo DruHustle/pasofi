@@ -195,7 +195,7 @@ at('a router has 1,500 questions a minute, and beyond that a known phone asks ag
  for(let i=0;i<10;i++)assert.equal(await phone.back(),'PF:wait');
  // An ordinary sign-in is not limited, and other phones have the rest of the minute.
  const others=Array.from({length:20},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
- for(let i=0;i<74;i++)for(const answer of await Promise.all(others.map(other=>other.back())))assert.equal(answer,'PF:wait');
+ for(let i=0;i<296;i++)for(const answer of await Promise.all(others.slice(i%4*5,i%4*5+5).map(other=>other.back())))assert.equal(answer,'PF:wait');
  // The 1,501st question. The ledger would now say "none", so it was not asked.
  s.identity.open=false;
  for(const word of ['','again-','start-'])assert.equal(await next.back(word),'PF:wait');
