@@ -40,11 +40,13 @@ export function noteSignInHere(customerId: string, from: number) {
 function whose({ customerId, asOf, session }: UsageSnapshot, openedAt: number | null): ThisPhone {
   if (!session) return 'unknown';
   const note = read(customerId);
+  // The router's word comes first: this phone stood before its sign-in page while the connection went on.
+  if (note.elsewhere === session.grantId) return 'no';
   if (note.mine === session.grantId) return 'yes';
   // Only its age counts, because this phone's clock can be wrong.
   const began = Date.now() - (Date.parse(asOf) - Date.parse(session.issuedAt));
   if (began >= note.from! && began <= note.until!) return 'yes';
-  return note.elsewhere === session.grantId || openedAt !== null && began < openedAt ? 'no' : 'unknown';
+  return openedAt !== null && began < openedAt ? 'no' : 'unknown';
 }
 /**
  * `openedAt`: when a voucher code opened this customer here. The function takes a connection that turned out not to
@@ -55,8 +57,10 @@ export function useThisPhone(usage: UsageSnapshot | null, openedAt: number | nul
   const phone = useMemo(() => usage ? whose(usage, openedAt) : 'unknown', [usage?.asOf, customerId, grantId, openedAt, found]);
   useEffect(() => {
     if (!customerId || !grantId || phone === 'unknown') return;
-    const note = read(customerId), key = phone === 'yes' ? 'mine' : 'elsewhere';
-    if (note[key] !== grantId) write({ ...note, [key]: grantId });
+    const note = read(customerId);
+    // One sign-in makes one connection. The next one that begins may already be another phone's.
+    if (phone === 'yes') { if (note.mine !== grantId) write({ customerId, mine: grantId }); }
+    else if (note.elsewhere !== grantId) write({ ...note, elsewhere: grantId });
   }, [customerId, grantId, phone]);
   const notHere = useCallback((id: string) => { if (customerId) write({ ...read(customerId), elsewhere: id }); setFound(id); }, [customerId]);
   return [phone, notHere];

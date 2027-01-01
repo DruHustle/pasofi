@@ -2228,7 +2228,7 @@ for (const platform of ['android', 'ios'] as const) test(`${platform}: a connect
   const look = async () => { await page.goto(appURL); await page.evaluate(() => sessionStorage.clear()); await page.goto(appURL); await openAccount(page); await openWifi(page); };
   for (const _ of [1, 2]) { await look(); await expect(shown(page)).toHaveText('Connected'); await expect(shown(page)).toHaveClass(/connected/); }
   await page.screenshot({ path: info.outputPath(`connected-here-${platform}-390.png`) });
-  line.now = online(orderId, 5, customerId); await page.getByRole('button', { name: 'Check connection' }).click();
+  line.now = online(orderId, 0, customerId); await page.getByRole('button', { name: 'Check connection' }).click();
   await expect(shown(page)).toHaveText('Your bundle is in use'); await notConnectedHere(page);
 });
 

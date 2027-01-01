@@ -107,8 +107,9 @@ for (const [when, before] of [['while this page waits', -60], ['a moment before 
   expect(state.credentials).toEqual([]);
 });
 
-test('a bundle that is online elsewhere ends the wait early, with the choice to move it', async ({ page }) => {
+for (const before of ['', ', also when it was made on this phone once']) test(`a bundle that is online elsewhere ends the wait early, with the choice to move it${before}`, async ({ page }) => {
   const state = await service(page); state.open!.reports = true;
+  if (before) await page.addInitScript(note => localStorage.setItem('pasofi.thisPhone.v1', note), JSON.stringify({ customerId, mine: `33333333-3333-4333-8333-${String(state.open!.issuedAt).slice(-12)}` }));
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
   await pass(page, 35);
   // The router sent this phone here to sign in, and the connection runs on without it.

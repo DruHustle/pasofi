@@ -142,8 +142,8 @@ test('a connection made here stays this phone’s, and the next one it did not m
   await page.goto('/#wifi'); await expect(shown(page)).toHaveText('Connected');
   await page.screenshot({ path: info.outputPath('connected-here-390.png') });
   await expect(page.getByText('Not online on this phone?', { exact: false })).toBeVisible();
-  // The line dropped, and the router let this phone in again by itself. Or another phone took the bundle.
-  state.connection = { id: 3, since: ago(-300_000), reports: true };
+  // The line dropped, and the router let this phone in again by itself. Or another phone took the bundle a moment later.
+  state.connection = { id: 3, since: ago(0), reports: true };
   await again(page); await expect(shown(page)).toHaveText('Your bundle is in use'); await connectedHere(page);
 });
 
