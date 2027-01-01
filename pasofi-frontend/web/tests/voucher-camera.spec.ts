@@ -87,7 +87,9 @@ for (const asks of [false, true]) test(`a voucher opened by the phone’s camera
   // The router's page names that button differently before, during and after the free time.
   await expect(page.getByText('If a PasoFi Wi-Fi page opens, tap the button that says you have a bundle, or “Sign in or sign up”.', { exact: true })).toBeVisible();
   // The button leaves this page, and nobody can tell here whether the phone is on PasoFi Wi-Fi.
-  await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first.', { exact: true })).toBeVisible();
+  await expect(page.getByText('One more step: tap Connect now.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first', { exact: false })).toHaveCount(0);
   // Nothing else here asks the customer to decide.
   await expect(page.getByLabel('Where are you?')).toHaveCount(0);
   for (const [width, height] of [[320, 568], [375, 812], [820, 1180]]) {
@@ -111,9 +113,20 @@ for (const [what, start] of [['does not reach the router', { router: false }], [
   await redeem(page);
   await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible({ timeout: 10_000 });
   // Said once.
-  await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('One more step', { exact: false })).toHaveCount(0);
   await connect(page).click(); await page.waitForTimeout(1_000); await expect(connect(page)).toBeEnabled();
   expect(state.opened).toEqual([]); await expect(shown(page)).toHaveText('Not connected yet');
+});
+
+test('the line drops with the tap on Connect now: once it is back the router’s page opens by itself', async ({ page }) => {
+  const state = await phone(page); let down = false;
+  await page.route(url => url.origin === login || url.pathname.startsWith('/portal-api/'), route => down ? route.abort('connectionreset') : route.fallback());
+  await redeem(page); await expect(connect(page)).toBeEnabled();
+  down = true; await connect(page).click(); await page.waitForTimeout(4_000);
+  // The tap is never answered with a dead page.
+  expect(state.opened).toEqual([]); expect(page.url()).toContain(origin);
+  down = false; await expect(page.getByRole('heading', { name: 'Your free time is active' })).toBeVisible({ timeout: 11_000 });
+  expect(state.opened).toEqual(['GET /status']);
 });
 
 test('away from PasoFi Wi-Fi nobody is kept waiting for an earlier connection to end', async ({ page }) => {

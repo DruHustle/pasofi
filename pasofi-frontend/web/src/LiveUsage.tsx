@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { noteBundleInUse } from './bundle-end';
-import { api, ApiError } from './api';
+import { api, ApiError, unanswered } from './api';
+import { isLeavingPage } from './page-leaving';
 import { localDate } from './business';
 import { dataAmount, validityLabel } from './usage-format';
 export { dataAmount } from './usage-format';
@@ -17,6 +18,11 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   const [snapshot, setSnapshot] = useState<UsageSnapshot | null>(null), [refreshing, setRefreshing] = useState(false), [failed, setFailed] = useState(false);
   // `failed` also covers a balance that only needs checking again, such as after a pause. This one is a read that went wrong.
   const [readFailed, setReadFailed] = useState(false);
+  // A balance request has really failed since the customer last opened or asked for something. A request that
+  // was stopped, or one that is still under way after coming back, is not a failure.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // That read got no answer at all, as when the line drops. The service did not refuse anything.
+  const [lineLost, setLineLost] = useState(false);
   const [online, setOnline] = useState(navigator.onLine), [visible, setVisible] = useState(!document.hidden), [clock, setClock] = useState(performance.now());
   const receivedAt = useRef<number | null>(null), generation = useRef(0);
   const latest = useRef({ customerId, active, entitlementIds, onSnapshot, onSessionInvalid, blockedByUpgrade }); latest.current = { customerId, active, entitlementIds, onSnapshot, onSessionInvalid, blockedByUpgrade };
@@ -25,12 +31,12 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   useEffect(() => {
     const owner = customerId, epoch = ++generation.current;
     let requestNumber = 0, controller: AbortController | null = null, inFlight = false, stopped = false, failures = 0, retryAt = 0;
-    receivedAt.current = null; setSnapshot(null); setFailed(false); setReadFailed(false); setRefreshing(false); setUpgradeRequired(false);
+    receivedAt.current = null; setSnapshot(null); setFailed(false); setReadFailed(false); setUnconfirmed(false); setLineLost(false); setRefreshing(false); setUpgradeRequired(false);
     const current = () => generation.current === epoch && latest.current.customerId === owner && !stopped;
     const pause = () => { ++requestNumber; controller?.abort(); controller = null; inFlight = false; if (current()) setRefreshing(false); };
     const run = async (force = false) => {
       if (!owner || !current() || latest.current.blockedByUpgrade || (!latest.current.active && !force) || !navigator.onLine || document.hidden) return;
-      if (force) { failures = 0; retryAt = 0; }
+      if (force) { failures = 0; retryAt = 0; setUnconfirmed(false); }
       else if (performance.now() < retryAt) return;
       if (inFlight && !force) return;
       // A manual or post-mutation refresh supersedes any read that began before the mutation.
@@ -44,10 +50,12 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         if (!accepts()) return;
         if (record(result) && typeof result.customerId === 'string' && result.customerId !== owner) throw new ApiError(401, 'session_changed');
         if (!validUsageSnapshot(result, contractVersion)) throw Error('invalid_usage_snapshot');
-        receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); latest.current.onSnapshot(result);
+        receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); setUnconfirmed(false); setLineLost(false); latest.current.onSnapshot(result);
         noteBundleInUse(BigInt(result.active.remainingBytes) > 0n || !!result.timeOnly?.active.length);
       } catch (error) {
         if (!accepts()) return;
+        const noAnswer = unanswered(error) && !(error instanceof ApiError);
+        if (noAnswer && isLeavingPage()) return;
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) {
           stopped = true; ++requestNumber; abort.abort(); receivedAt.current = null; setSnapshot(null); setRefreshing(false); setUpgradeRequired(true);
         } else if (error instanceof ApiError && error.status === 401) {
@@ -55,7 +63,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         } else {
           ++failures;
           retryAt = performance.now() + Math.max(Math.min(5_000 * 2 ** Math.min(failures - 1, 4), 60_000), error instanceof ApiError ? error.retryAfterMs ?? (error.status === 429 ? 60_000 : 0) : 0);
-          setReadFailed(true); setFailed(true); // Keep the last good snapshot, explicitly stale, through malformed or failed reads.
+          setReadFailed(true); setUnconfirmed(true); setLineLost(noAnswer); setFailed(true); // Keep the last good snapshot, explicitly stale, through malformed or failed reads.
         }
       } finally {
         if (accepts()) { inFlight = false; controller = null; setRefreshing(false); }
@@ -83,7 +91,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
   const currentSnapshot = snapshot?.customerId === customerId ? snapshot : null;
   const ageSeconds = receivedAt.current === null ? null : Math.max(0, (clock - receivedAt.current) / 1000);
   const status = upgradeRequired || blockedByUpgrade ? 'upgrade' : !online ? 'offline' : !visible || !active ? 'paused' : failed || (ageSeconds !== null && ageSeconds >= 15) ? 'stale' : currentSnapshot ? 'ready' : 'loading';
-  return { snapshot: currentSnapshot, refreshing, refresh, readFailed, upgradeRequired, status, fresh: status === 'ready', ageSeconds };
+  return { snapshot: currentSnapshot, refreshing, refresh, readFailed, unconfirmed, lineLost, upgradeRequired, status, fresh: status === 'ready', ageSeconds };
 }
 
 

@@ -513,6 +513,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     return () => { live.current = false; ++generation.current; ++profileRequest.current; clearInterval(timer); };
   }, []);
   const askWhoIsHere = useKeepAsking(!!unanswered, openAccount);
+  // Somebody tapped Connect and the line went before this page knew who they are. They wait for it, so it is asked sooner.
+  useEffect(() => {
+    if (!connect || !unanswered) return;
+    const timer = setInterval(askWhoIsHere, 4_000);
+    return () => clearInterval(timer);
+  }, [connect, unanswered]);
   const askForBundles = useKeepAsking(bundleListUnavailable && !!owner && !upgradeRequired, async quick => {
     if (!owner || readingList.current) return;
     try { await loadAccess(owner, generation.current, false, quick); }
@@ -1215,7 +1221,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
   // Connect to Wi-Fi shows no balance card, so the connection panel carries the balance state and the way to buy.
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reconnect={reconnect} onReconnectHandled={onReconnectHandled} connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} onOnline={() => setMessage(shown => shown === success ? '' : shown)} />;
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.unconfirmed || usage.status === 'offline'} lineLost={usage.lineLost} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reconnect={reconnect} onReconnectHandled={onReconnectHandled} connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} onOnline={() => setMessage(shown => shown === success ? '' : shown)} />;
   const confirmLine = owner && unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />;
   // In the iPhone's Wi-Fi sign-in window a Safari purchase is invisible: the window
   // keeps its own cookies. Send the customer to Safari, where the bundle is, with a

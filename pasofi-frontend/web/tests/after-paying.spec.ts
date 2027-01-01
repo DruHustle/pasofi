@@ -85,3 +85,32 @@ for (const closed of [false, true]) test(`Buy shows the unsold code for the same
   await openAgain(page, `/#receipt?bundle=${mini.id}`);
   await expect(getCode(page)).toBeEnabled(); await expect(shownCode(page)).toHaveCount(0);
 });
+
+const noBalance = 'We can’t confirm your balance right now';
+test('a balance that is being read again is not called a failure', async ({ page }) => {
+  let slow = false;
+  await paidPhone(page, { bundle: waiting(), before: async path => { if (slow && path === '/api/usage') await new Promise(done => setTimeout(done, 2_500)); return false; } });
+  await page.addInitScript(text => { const look = () => { if (document.body?.innerText.includes(text)) (window as unknown as { told: boolean }).told = true; requestAnimationFrame(look); }; look(); }, noBalance);
+  await page.goto('/#usage'); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await page.goto('/#history'); await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+  // What was read on Usage is out of date as Connect opens, and the next answer takes its time.
+  slow = true; await page.goto('/#wifi'); await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
+  await expect(page.getByText('Not connected', { exact: true })).toBeVisible({ timeout: 10_000 });
+  expect(await page.evaluate(() => (window as unknown as { told?: boolean }).told ?? false)).toBe(false);
+});
+
+test('a balance request that stops because the phone goes to the router is not called a failure', async ({ page }) => {
+  let held = false, form = false;
+  const phone = await paidPhone(page, { bundle: waiting(), before: async path => { if (path === '/api/network/credentials') held = true; if (held && path === '/api/usage') await new Promise(() => {}); return false; } });
+  await page.addInitScript(text => { const look = () => { if (document.body?.innerText.includes(text)) console.error('told'); requestAnimationFrame(look); }; look(); }, noBalance);
+  const told: string[] = []; page.on('console', message => { if (message.text() === 'told') told.push(message.text()); });
+  await page.route(routerLogin, async route => { form = true; await new Promise(done => setTimeout(done, 2_000)); await route.fulfill({ contentType: 'text/html', body: '<h1>You are online</h1>' }); });
+  await page.goto(`/connect#wifi?${atFarm}`); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await online(page); expect(form).toBe(true); expect(phone.credentials).toHaveLength(1); expect(told).toEqual([]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a balance that really could not be read is still said', async ({ page }) => {
+  await paidPhone(page, { bundle: waiting(), before: (path, route) => { if (path !== '/api/usage') return false; void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true; } });
+  await page.goto('/#wifi'); await expect(page.getByText(noBalance, { exact: false })).toBeVisible({ timeout: 15_000 });
+});
