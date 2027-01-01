@@ -2,6 +2,6 @@
 .customer-workspace .return-code p { margin: 0; }
 /* The code stays in one piece where it fits, and breaks only with very large letters. */
 .customer-workspace .return-code strong { display: inline-block; max-width: 100%; color: #103c35; font: 700 1.07em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .5px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
-.customer-workspace .return-code-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
+.customer-workspace .return-code-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin-top: 6px; }
 .customer-workspace .return-code-qr { display: inline-block; margin-top: 12px; padding: 8px; border-radius: 14px; background: #fff; line-height: 0; }
 .customer-workspace .return-code-qr svg { max-width: 100%; height: auto; }
