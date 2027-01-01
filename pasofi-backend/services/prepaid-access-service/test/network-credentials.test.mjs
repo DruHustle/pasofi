@@ -33,7 +33,7 @@ async function fixture(t,work){
     assert.ok(sql.endsWith('FOR UPDATE'));assert.deepEqual(values,[customerId]);state.log.push('grant-lock');
     const row=grant();return {rowCount:row?1:0,rows:row?[row]:[]};
    }
-   if(sql.startsWith('SELECT id,allowance_type FROM purchase_entitlements')){
+   if(/^SELECT id,allowance_type(,phones,added_at,activated_at)? FROM purchase_entitlements/.test(sql)){
     assert.ok(sql.endsWith('FOR SHARE'));
     assert.deepEqual(values,grant()?[grant().entitlement_id,customerId]:[customerId,siteId]);
     state.log.push(grant()?'bound-entitlement-lock':'entitlement-lock');

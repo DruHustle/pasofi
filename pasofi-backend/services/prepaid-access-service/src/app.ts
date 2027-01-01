@@ -8,6 +8,7 @@ import { SignJWT } from 'jose';
 import pg from 'pg';
 import type Stripe from 'stripe';
 import { registerRadiusInternal } from './radius-internal.js';
+import {phonesMode} from './grants.js';
 import {registerCommerce} from './commerce.js';
 import {registerCheckout,paymentConfiguration} from './checkout.js';
 import {registerCustomerNetwork} from './network-lifecycle.js';
@@ -21,6 +22,8 @@ import {AgentCheckoutError,agentCheckoutSourceSchema,parseAgentCheckoutSource,ag
 const { Pool } = pg;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function buildApp(demoStripeClient?: Stripe) {
+  // A misspelt switch must stop the start, not quietly mean `off`.
+  phonesMode();
   const app = Fastify({ logger: false, bodyLimit: 16384, trustProxy:trustedProxyCidrs() });
   // Default 10, plus the outbox dispatcher's own connection (server.ts), stays
   // within the runtime role's CONNECTION LIMIT 12.

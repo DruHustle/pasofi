@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool,PoolClient} from 'pg';
 import type {ClientRateLimits} from './client-rate-limits.js';
-import {extendQueuedStartBy,settlementQuietMs} from './grants.js';
+import {extendQueuedStartBy,phonesMode,settlementQuietMs} from './grants.js';
 import {rowCounters} from './accounting.js';
 import {cardSerialSql} from './voucher-cards.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -30,7 +30,10 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   if(g.state!=='uncertain'&&hold?.grant_id!==g.id)throw new NetworkReviewError('review_not_required');
   // Resolve each independently fenced session under the customer lock. The
   // grant carrying the account hold must be the last one to settle.
-  if((!hold || hold.grant_id===g.id) && (await client.query("SELECT 1 FROM access_grants WHERE customer_id=$1 AND id<>$2 AND state<>'closed'",[g.customer_id,g.id])).rowCount)throw new NetworkReviewError('another_session_unresolved');
+  // Where several phones share a bundle only the connection with the hold waits, and only
+  // for those of its own bundle: the others of a family stay online during a review.
+  const perPhone=phonesMode()==='on'||g.shared;
+  if((perPhone?hold?.grant_id===g.id:!hold||hold.grant_id===g.id) && (await client.query("SELECT 1 FROM access_grants WHERE customer_id=$1 AND id<>$2 AND state<>'closed' AND (NOT $4::boolean OR entitlement_id=$3)",[g.customer_id,g.id,g.entitlement_id,perPhone])).rowCount)throw new NetworkReviewError('another_session_unresolved');
   const late=(await client.query("SELECT MAX((detail->>'upload')::numeric)::text AS upload,MAX((detail->>'download')::numeric)::text AS download,MAX(observed_at) AS observed_at FROM grant_reconciliation_events WHERE grant_id=$1 AND kind='late_usage'",[grantId])).rows[0];
   const requiredAt=Math.max(g.issued_at.getTime(),g.last_accounting_at?.getTime()??0,late.observed_at?.getTime()??0);
   if(!g.fresh||!g.absent_verified_at||!g.credential_fenced_at||g.credential_fenced_at.getTime()<g.issued_at.getTime()||g.credential_fenced_at.getTime()>g.absent_verified_at.getTime()||g.absent_verified_at.getTime()<requiredAt)throw new NetworkReviewError('fresh_independent_absence_required');
