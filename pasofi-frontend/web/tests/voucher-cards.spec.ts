@@ -252,11 +252,14 @@ test('agent can type the card code when the camera is unavailable, and sold card
   expect(state.sales).toEqual([]);
 });
 
-for (const { terms, headline } of [
+for (const { terms, headline, phones = '' } of [
   { terms: { validitySeconds: 604800, byteLimit: '5000000000', allowanceType: 'metered' }, headline: '5 GB · 7 days' },
-  // The longest headline that is sold must fit the same card.
+  { terms: { validitySeconds: 604800, byteLimit: '10000000000', allowanceType: 'metered', phones: 1 }, headline: '10 GB · 7 days' },
+  { terms: { validitySeconds: 604800, byteLimit: '10000000000', allowanceType: 'metered', phones: 3 }, headline: '10 GB · 7 days', phones: '3 phones at once' },
+  // The longest headlines that are sold must fit the same card.
   { terms: { validitySeconds: 1800, byteLimit: null, allowanceType: 'time_only' }, headline: 'Unlimited data · 30 minutes' },
-]) test(`administrator prints ten ${headline} cards per A4 sheet and never reprints sold codes`, async ({ page }) => {
+  { terms: { validitySeconds: 2592000, byteLimit: null, allowanceType: 'time_only', phones: 5 }, headline: 'Unlimited data · 30 days', phones: '5 phones at once' },
+]) test(`administrator prints ten ${headline}${'phones' in terms ? ` · phones ${terms.phones}` : ''} cards per A4 sheet and never reprints sold codes`, async ({ page }) => {
   const created: unknown[] = [];
   const cards = Array.from({ length: 12 }, (_, index) => ({ number: index + 1, serial: `7K3Q-${String(index + 1).padStart(3, '0')}`,
     state: index === 0 ? 'sold' : 'printed', code: index === 0 ? null : `ABCD-EFGH-JKLM-${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}${'NPQRSTUVWXYZ'[index]}` }));
@@ -270,6 +273,7 @@ for (const { terms, headline } of [
       document.body.dataset.printed = JSON.stringify({
         sheets: sheets.length, cards: articles.length, text: articles.map(article => article.textContent),
         qrs: document.querySelectorAll('.voucher-card-print .voucher-card-qr').length,
+        phones: articles.map(article => article.querySelector('.voucher-card-phones')?.textContent ?? null),
         plans: articles.map(article => article.querySelector('.voucher-card-plan')?.textContent),
         // Nothing may be cut off at the edge of a card, or lie on top of something else.
         cutOff: articles.flatMap(article => {
@@ -310,6 +314,10 @@ for (const { terms, headline } of [
   const printed = JSON.parse((await page.locator('body').getAttribute('data-printed'))!);
   expect(printed).toMatchObject({ sheets: 2, cards: 11, qrs: 11, cutOff: [], plans: Array(11).fill(headline) });
   expect(printed.text.join('\n')).not.toContain('FLEX');
+  // How many phones, and how the others come in. A card for one phone says nothing about it, as before.
+  expect(printed.phones).toEqual(Array(11).fill(phones || null));
+  for (const text of printed.text) expect(text.includes('Enter the same code on each phone.')).toBe(phones !== '');
+  if (!phones) expect(printed.text.join('\n')).not.toMatch(/phone/i);
   expect(printed.widthMm).toBeCloseTo(95, 0);
   expect(printed.heightMm).toBeCloseTo(54, 0);
   expect(printed.text.join('\n')).not.toContain('7K3Q-001');

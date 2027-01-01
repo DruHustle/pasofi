@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Receipt } from './AgentWorkspace';
+import { severalPhones } from './phones';
 
 type Channel = 'email' | 'download' | 'whatsapp';
 
@@ -27,7 +28,8 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
   const [note, setNote] = useState('');
   const address = emailAddress(email);
   const number = internationalNumber(phone);
-  const message = `PasoFi ${receipt.sale.simulation ? 'demo ' : ''}voucher\n${receipt.voucher.code}\n\nJoin PasoFi Wi-Fi, choose Redeem voucher, then enter the code. Keep it private.\n`;
+  const phones = severalPhones(receipt.sale);
+  const message = `PasoFi ${receipt.sale.simulation ? 'demo ' : ''}voucher\n${receipt.voucher.code}\n\nJoin PasoFi Wi-Fi, choose Redeem voucher, then enter the code.${phones ? ` Same code on up to ${phones} phones.` : ''} Keep it private.\n`;
 
   function select(channel: Channel, checked: boolean) {
     setSelected(current => ({ ...current, [channel]: checked }));
