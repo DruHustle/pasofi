@@ -11,8 +11,8 @@ const codeUrl = (code: string) => `https://hotspot.pasofi.mobile.onesa.eu/connec
  * The one code to keep: that of the bundle that is used last, because each of a guest's codes brings all of them back.
  * `alone`: the code does it by itself. Next to a bundle without a code, such as one paid by card, it takes a call to PasoFi.
  */
-export function returnCodeOf(bundles: Bundle[], asOf: string): { code: string; alone: boolean } | null {
-  const now = Date.parse(asOf), unfinished = bundles.filter(item => !item.revoked_at && !(item.byte_limit && BigInt(item.consumed_bytes) >= BigInt(item.byte_limit))
+export function returnCodeOf(bundles: Bundle[], now: number): { code: string; alone: boolean } | null {
+  const unfinished = bundles.filter(item => !item.revoked_at && !(item.byte_limit && BigInt(item.consumed_bytes) >= BigInt(item.byte_limit))
     && (item.activated_at ? Date.parse(item.activated_at) + item.validity_seconds * 1000 > now : Date.parse(item.start_by) > now));
   const readable = (item: Bundle) => typeof item.returnCode === 'string' && voucherCharacters.test(normalizePrintedVoucher(item.returnCode));
   const code = unfinished.filter(readable).pop()?.returnCode;

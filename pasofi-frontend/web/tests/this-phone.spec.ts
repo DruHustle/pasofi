@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { usageSnapshot } from './usage-fixture';
 import { voucherField } from './voucher-field';
 
@@ -55,6 +55,12 @@ const inUse = 'Your bundle is in use on another phone', nobodyKnows = 'If this p
 const connectedHere = async (page: Page) => { await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await expect(page.locator('.connection-state.connected, .success-mark')).toHaveCount(0); };
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 const again = (page: Page) => page.getByRole('button', { name: 'Check connection' }).click();
+/** Enlarges every text, as a phone set to large text does, and names the parts that are then cut or wider than the phone. */
+const spoiltAt = (part: Locator, scale: number) => part.evaluate((part, scale) => {
+  const all = [part, ...part.querySelectorAll<HTMLElement>('*')] as HTMLElement[], sizes = all.map(item => parseFloat(getComputedStyle(item).fontSize));
+  all.forEach((item, index) => { item.style.fontSize = `${sizes[index] * scale}px`; });
+  return all.filter(item => item instanceof HTMLElement && item.clientWidth > 0 && (item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth)).map(item => item.textContent);
+}, scale);
 /** In sight without scrolling: inside the screen, and nothing such as the menu at the bottom lies over it. */
 const inSight = (page: Page) => move(page).evaluate(button => { const { top, left, right, bottom } = button.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight && [top + 2, bottom - 2].every(y => button.contains(document.elementFromPoint((left + right) / 2, y))); });
 
@@ -84,6 +90,13 @@ test('a code whose bundle runs on another phone says so, with one button in sigh
   await expect.poll(() => state.disconnects).toEqual([{ grantId: '33333333-3333-4333-8333-333333333331', move: true }]);
   await expect(page.getByText('Waiting for your earlier connection to end, then connecting this phone…')).toBeVisible();
   await connectedHere(page); await expect(move(page)).toHaveCount(0);
+});
+
+for (const scale of [1.5, 2]) test(`the button to move stays whole with letters at ${scale * 100} percent`, async ({ page }, info) => {
+  await phone(page, { who: empty, connection: elsewhere() }); await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto('/#voucher'); await enterCode(page); await expect(shown(page)).toHaveText(inUse);
+  expect(await spoiltAt(page.locator('.customer-detail-grid'), scale)).toEqual([]);
+  await move(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`code-elsewhere-large-${scale}.png`) });
 });
 
 test('the phone’s own old connection ends by itself, and the phone goes online', async ({ page }) => {

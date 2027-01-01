@@ -1292,7 +1292,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   </section>;
   // Connect to Wi-Fi shows no balance card, so the connection panel carries the balance state and the way to buy.
   // Only a guest's window gets lost. An account is opened by signing in, and a code never opens it.
-  const returnCode = owner && guestSession && capabilities.vouchers && usable && balance ? returnCodeOf(access, balance.asOf) : null;
+  const returnCode = owner && guestSession && capabilities.vouchers ? returnCodeOf(access, balance ? Date.parse(balance.asOf) : now) : null;
   const returnCodeLine = returnCode && <ReturnCode key={returnCode.code} code={returnCode.code} alone={returnCode.alone} copy={text => navigator.clipboard.writeText(text)} />;
   // The bundle may be online on another phone. Then "Your bundle is back" is not the first thing to know, and not a success yet.
   const notOnlineHere = tab === 'wifi' && balance?.session?.connected === true && thisPhone !== 'yes';

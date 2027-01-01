@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { paidPhone, waiting } from './paid-phone';
 import { usageSnapshot } from './usage-fixture';
 
@@ -29,6 +29,12 @@ async function phone(page: Page, { guest = true, bundles = [] as Bundle[], vouch
     return json(route, { error: 'not_found' }, 404);
   });
 }
+/** Enlarges every text, as a phone set to large text does, and names the parts that are then cut or wider than the phone. */
+const spoiltAt = (part: Locator, scale: number) => part.evaluate((part, scale) => {
+  const all = [part, ...part.querySelectorAll<HTMLElement>('*')] as HTMLElement[], sizes = all.map(item => parseFloat(getComputedStyle(item).fontSize));
+  all.forEach((item, index) => { item.style.fontSize = `${sizes[index] * scale}px`; });
+  return all.filter(item => item instanceof HTMLElement && item.clientWidth > 0 && (item.scrollWidth > item.clientWidth + 1 || item.getBoundingClientRect().right > innerWidth)).map(item => item.textContent);
+}, scale);
 const line = (page: Page) => page.getByTestId('return-code');
 
 test('Usage shows the code of a bundle in one line, to copy or to scan', async ({ page, context }, info) => {
@@ -56,6 +62,13 @@ test('Usage shows the code of a bundle in one line, to copy or to scan', async (
   // The phone keeps the code nowhere, and no address carries it.
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, performance.getEntriesByType('resource').map(entry => entry.name)]))).not.toContain('ABCD');
   for (const hash of ['wifi', 'home', 'account', 'history']) { await page.evaluate(to => { location.hash = to; }, hash); await expect(line(page), hash).toHaveCount(0); }
+});
+
+for (const scale of [1.5, 2]) test(`the code and its QR stay whole with letters at ${scale * 100} percent`, async ({ page }, info) => {
+  await phone(page, { bundles: [bundle(first, code, { activated_at: inDays(-1) })] }); await page.setViewportSize({ width: 320, height: 760 });
+  await page.goto('/#usage'); await line(page).getByRole('button', { name: 'Show QR code' }).click(); await expect(line(page).getByRole('img')).toBeVisible();
+  expect(await spoiltAt(line(page), scale)).toEqual([]);
+  await line(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`usage-code-large-${scale}.png`) });
 });
 
 test('with several bundles it is one code: the one that lasts longest', async ({ page }) => {
