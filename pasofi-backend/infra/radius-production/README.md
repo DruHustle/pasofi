@@ -27,7 +27,9 @@ physical hotspot or establish commercial readiness.
 - The authority uses only the network database **runtime** role and a scoped
   service token over the existing private HTTPS connection to prepaid. It has
   no direct prepaid database access and no migration credential.
-- Authentication remains unavailable when the authority fails; an accounting
+- Authentication remains unavailable when the authority fails. Only the question of
+  the router's first page by Wi-Fi address then gets words with its refusal,
+  `PasoFi is not responding`, so that the page does not say "no bundle". An accounting
   response is sent only after the authority acknowledges the request. Actual
   durable ledger behavior remains the responsibility of the existing network/
   prepaid services and their full integration tests.
