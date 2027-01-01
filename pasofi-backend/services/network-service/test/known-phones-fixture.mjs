@@ -42,12 +42,13 @@ export async function site({switchedTo='on',ledger:standIn}={}){
  const dir=mkdtempSync(join(tmpdir(),'pasofi-known-phones-')),c=certificates(dir);
  const network=new pg.Pool({connectionString:networkUrl,max:3,connectionTimeoutMillis:2000}),prepaid=new pg.Pool({connectionString:prepaidDb,max:6});
  const siteId=randomUUID(),nasId=randomUUID(),clientName=`phones_${randomUUID().replaceAll('-','')}`,customers=[],orders=[],lines=[];
+ // First of all: if the database does not answer, no server is left open and the test ends.
+ await network.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nasId,siteId,clientName]);
  const identity={open:true,up:true};
  const identityServer=createServer((_request,reply)=>{reply.writeHead(identity.up?200:503,{'content-type':'application/json'}).end(JSON.stringify({open:identity.open}));});
  await new Promise(resolve=>identityServer.listen(0,'127.0.0.1',resolve));process.env.IDENTITY_URL=`http://127.0.0.1:${identityServer.address().port}`;
  const ledgerApp=Fastify();if(standIn)standIn(ledgerApp);else registerRadiusInternal(ledgerApp,prepaid,true);
  const ledgerUrl=await ledgerApp.listen({host:'127.0.0.1',port:0});
- await network.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nasId,siteId,clientName]);
  const tls={ca:c['ca.crt'],cert:c['server.crt'],key:c['server.key']},listeners=[];
  async function listen({port=0,seen,...options}={}){
   const app=buildRadiusApp({pool:network,tls,clientFingerprint:new X509Certificate(c['radius.crt']).fingerprint256,prepaidUrl:ledgerUrl,networkSecret:secret,report:line=>lines.push(line),...options});

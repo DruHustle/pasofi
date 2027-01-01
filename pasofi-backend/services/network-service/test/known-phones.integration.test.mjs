@@ -6,7 +6,7 @@ import {addressLimits,addressQuestion,addressTally,forgetOldPhones,knownPhonesMo
 import {issueRadiusCredential} from '../dist/credentials.js';
 import {madeUpAddress,networkUrl,prepaidDb,site} from './known-phones-fixture.mjs';
 
-const at=(name,work,options)=>test(name,{skip:!networkUrl||!prepaidDb,timeout:60000},async t=>{const s=await site(options);try{await work(s,t);}finally{await s.close();}});
+const at=(name,work,{timeout=60000,...options}={})=>test(name,{skip:!networkUrl||!prepaidDb,timeout},async t=>{const s=await site(options);try{await work(s,t);}finally{await s.close();}});
 const ends=/^PF:ends=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
 test('only an address, alone or behind again- and start-, is a question',()=>{
@@ -188,22 +188,27 @@ at('every reason of the ledger reaches the router, and nothing else does',async 
  await s.flush();assert.match(s.lines.at(-1),/unavailable 2, not supported by the ledger 1, refused 4$/);
 });
 
-at('a router has 1,500 questions a minute, and beyond that a known phone asks again; one phone is let in ten times',async s=>{
+at('a router has 1,500 questions a minute, and beyond that a known phone asks again; one phone is let in ten times',async(s,t)=>{
  const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
  for(let i=0;i<70;i++)assert.equal(await s.phone().back(),'PF:none');
- for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
- for(let i=0;i<10;i++)assert.equal(await phone.back(),'PF:wait');
  // An ordinary sign-in is not limited, and other phones have the rest of the minute.
  const others=Array.from({length:20},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
+ // Sixteen hundred real questions can take a busy computer more than a minute, so the minute waits for them.
+ t.mock.timers.enable({apis:['Date'],now:Date.now()});
+ for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
+ for(let i=0;i<10;i++)assert.equal(await phone.back(),'PF:wait');
  for(let i=0;i<296;i++)for(const answer of await Promise.all(others.slice(i%4*5,i%4*5+5).map(other=>other.back())))assert.equal(answer,'PF:wait');
  // The 1,501st question. The ledger would now say "none", so it was not asked.
  s.identity.open=false;
  for(const word of ['','again-','start-'])assert.equal(await next.back(word),'PF:wait');
  assert.equal(await s.phone().back(),'PF:none','a phone nobody knows is still told so');
- s.identity.open=true;
+ s.identity.open=true;t.mock.timers.reset();
  await s.round();assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited either');
- await s.flush();assert.match(s.lines.at(-1),/unknown phone 71, accepted 10, too many 13, wait 1480$/);
-});
+ await s.flush();
+ // There is one line for every minute that this took.
+ const counted=what=>s.lines.reduce((sum,line)=>sum+Number(new RegExp(`[:,] ${what} (\\d+)`).exec(line)?.[1]??0),0);
+ assert.deepEqual(['unknown phone','accepted','too many','wait'].map(counted),[71,10,13,1480]);
+},{timeout:240000});
 
 at('a phone that was let in ten times is told to wait, never that it has no bundle',async s=>{
  const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
