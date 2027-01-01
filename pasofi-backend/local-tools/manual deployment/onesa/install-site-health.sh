@@ -4,9 +4,11 @@
 #   bash 'pasofi-backend/local-tools/manual deployment/onesa/install-site-health.sh'
 # Every three minutes: K0 (site01) and G0 (site02) WireGuard handshake age and
 # ping, both sites' RADIUS containers and ensure timers, remote router access
-# (only where the owner tunnel guard is installed), and the read-only queue
-# checker. It also makes that guard wait for Tailscale when it starts. Daily: RADIUS transport certificate expiry. Failures use the
-# installed PasoFi alert unit, which sends at most one alert per unit per 6 h.
+# (only where the owner tunnel guard is installed), the free time by line speed
+# (only where infra/free-time is installed), and the read-only queue checker.
+# It also makes that guard wait for Tailscale when it starts. Daily: RADIUS
+# transport certificate expiry. Failures use the installed PasoFi alert unit,
+# which sends at most one alert per unit per 6 h.
 # Re-running is safe: it replaces only files it installed, never edits
 # /etc/pasofi/site-health.env after creating it, and refuses foreign files.
 set -euo pipefail
@@ -138,6 +140,7 @@ sudo -n systemd-analyze verify "$units/pasofi-site-health@.service" "$units/paso
 if (( changed_units )); then sudo -n systemctl daemon-reload </dev/null; fi
 instances=(site01 site02)
 (( ! guard )) || instances+=(router-access)
+[[ ! -f "$units/pasofi-free-time.service" ]] || instances+=(free-time)
 (( ! queues )) || instances+=(queues)
 for instance in "${instances[@]}"; do
     sudo -n systemctl enable --now "pasofi-site-health@$instance.timer" </dev/null

@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
 import {buildPlan,validatePlan} from './plan.mjs';
 
 export const fixture=()=>({serverEndpoint:'1.1.1.1',port:51821,serverPublicKey:Buffer.alloc(32,1).toString('base64'),routerPublicKey:Buffer.alloc(32,2).toString('base64'),serverTunnelIp:'10.77.254.1',routerTunnelIp:'10.77.254.2',serverInterface:'pfi-site01',routerNetworks:['192.168.0.0/24','192.168.88.0/24'],serverNetworks:['172.20.0.0/16']});
@@ -66,6 +67,37 @@ test('Oracle firewall limits traffic before Docker DNAT and after source NAT',()
   assert.match(text,/udp sport \{ 1812, 1813 \} ct state established,related accept/);
   assert.match(text,/incoming iifname "pfi-site01" drop/);assert.match(text,/outgoing oifname "pfi-site01" drop/);
   assert.doesNotMatch(text,/^flush\b|0\.0\.0\.0\/0|masquerade/m);
+});
+test('the speed question of the free time passes both guards, and nothing beside it',()=>{
+  const p=fixture(),files=buildPlan(p),router=files['router-service.rsc.review'],text=files['oracle-firewall.nft.review'];
+  const added=(chain)=>router.split('\n').filter(line=>line.startsWith(':if ([:len [/ip firewall filter')&&line.includes(`chain=${chain} `)).map(line=>line.match(/ add (.*?) place-before/)[1]);
+  const question='chain=output action=accept out-interface="pamofi-service" src-address=10.77.254.2/32 dst-address=10.77.254.1/32 protocol=tcp dst-port=8110 comment="PamoFi site: speed question"';
+  const answers='chain=input action=accept in-interface="pamofi-service" src-address=10.77.254.1/32 dst-address=10.77.254.2/32 protocol=tcp src-port=8110 connection-state=established,related comment="PamoFi site: speed answers"';
+  // Every rule goes to the top of its chain, so the drop must be written first to end up last.
+  for(const [chain,rule] of [['output',question],['input',answers]]){
+    const rules=added(chain);assert.ok(rules.includes(rule),rules.join('\n'));
+    assert.match(rules[0],new RegExp(`action=drop .* deny other service ${chain}`));assert.equal(rules.filter(x=>x.includes('8110')).length,1);
+  }
+  const rules=text.split('\n').filter(line=>line.startsWith('add rule')&&line.includes('8110'));
+  assert.deepEqual(rules,[
+    'add rule inet pfi_site01 incoming iifname != "pfi-site01" ip daddr 10.77.254.1 tcp dport 8110 drop',
+    'add rule inet pfi_site01 incoming iifname "pfi-site01" ip saddr 10.77.254.2 ip daddr 10.77.254.1 tcp dport 8110 ct state new,established accept',
+    'add rule inet pfi_site01 outgoing oifname "pfi-site01" ip saddr 10.77.254.1 ip daddr 10.77.254.2 tcp sport 8110 ct state established,related accept']);
+  for(const chain of ['incoming iifname','outgoing oifname'])assert.ok(text.indexOf(rules.at(chain.startsWith('in')?1:2))<text.indexOf(`${chain} "pfi-site01" drop`));
+});
+test('a guest cannot borrow the router\'s own address through the proxy of the HotSpot',()=>{
+  const router=buildPlan(fixture())['router-service.rsc.review'];
+  assert.match(router,/chain=pre-hs-input action=reject reject-with=tcp-reset protocol=tcp dst-port=64874 hotspot=auth comment="PamoFi site: no customer use of the HotSpot proxy"/);
+});
+test('the host guards are pinned to the batches this plan writes',async()=>{
+  for(const [site,port,serverTunnelIp,routerTunnelIp] of [['01',51821,'10.77.254.1','10.77.254.2'],['02',51823,'10.77.254.4','10.77.254.5']]){
+    const text=buildPlan({...fixture(),port,serverTunnelIp,routerTunnelIp,serverInterface:`pfi-site${site}`})['oracle-firewall.nft.review'];
+    const script=await readFile(new URL(`./site${site}-firewall.sh`,import.meta.url),'utf8');
+    const printed=spawnSync(process.execPath,[fileURLToPath(new URL('./guard-batch.mjs',import.meta.url)),site],{encoding:'utf8'});assert.equal(printed.status,0,printed.stderr);assert.equal(printed.stdout,text);
+    assert.equal(script.match(/^readonly nft_sha256=(\w+)$/m)[1],createHash('sha256').update(text).digest('hex'),`site${site}-firewall.sh`);
+    assert.ok(script.includes(`question=(-i "$interface" -s ${routerTunnelIp}/32 -d ${serverTunnelIp}/32 -p tcp --dport 8110 -m comment --comment pamofi-site${site}-speed-question -j ACCEPT)`));
+    assert.match(await readFile(new URL(`./zz-pasofi-site${site}-transport.conf`,import.meta.url),'utf8'),new RegExp(`^ExecStartPost=-/usr/bin/bash /usr/local/lib/pamofi/site${site}-firewall.sh reconcile$`,'m'));
+  }
 });
 test('unsafe keys endpoints networks and injection are rejected before output',()=>{
   for(const update of [

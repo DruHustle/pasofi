@@ -36,7 +36,7 @@ Pasofi's current RADIUS authority accepts `User-Name`, `User-Password` (PAP) and
 Prepare a **trusted HTTPS-only paid customer login** for the later hardware test: the selected HotSpot profile must include `https` in `login-by`, its matching `ssl-certificate`, `use-radius=yes` and the exact registered HTTPS `/login` address. Keep customer credentials in the HTTPS POST body. The web and mobile clients either open that registered page for manual entry or, when separately allowed, POST the same username/password fields directly. They do not calculate a CHAP response. RouterOS's default `http-chap,cookie` profile does not match this contract; plaintext `http-pap` is not an acceptable substitute. Cookie login stays off. Sign-in by Wi-Fi address (`mac`) is allowed only as set by the [known phones scripts](portal/known-phones/README.md): RADIUS decides every time, with an empty password and a running bundle behind it. The router never lets a phone in by itself.
 
 The owner's optional free time (2 to 10 minutes, once per device per 24 hours) is a separate, bounded RouterOS trial.
-Its length can [follow the line](portal/free-time/README.md): 2 minutes while it is slow, 10 while it is fast.
+Its length can [follow the line](portal/free-time/README.md): about one minute for each Mbit/s the line can give at that moment, from 2 to 10.
 Follow the [welcome policy and acceptance steps](portal/welcome/README.md) when
 adding `trial` to the selected profile. Keep its own time/rate limits and
 isolation, and do not create a paid entitlement or treat trial success as paid

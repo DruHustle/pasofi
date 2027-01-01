@@ -24,6 +24,9 @@ STUBS = {
     'systemctl': '#!/bin/sh\n[ "$1" = is-active ] || exit 9\n[ -f "$FAKE/active/$3" ]\n',
     'ip': '#!/bin/sh\n[ -f "$FAKE/link/$5" ] || exit 1\ncat "$FAKE/link/$5"\n',
     'nft': '#!/bin/sh\n[ -f "$FAKE/nft" ] || exit 1\ncat "$FAKE/nft"\n',
+    # journalctl --unit UNIT --since @SECONDS ...; missing = not readable.
+    'journalctl': ('#!/bin/sh\n[ "$1 $2 $3" = "--unit pasofi-free-time.service --since" ] || exit 9\n[ -f "$FAKE/journal" ] || exit 1\n'
+                   'awk -v since="${4#@}" \'$1 >= since\' "$FAKE/journal"\n'),
     'timeout': '#!/bin/sh\nshift\nexec "$@"\n',
     'fake-node': '#!/bin/sh\necho "$@" >"$FAKE/node-args"\ncat "$FAKE/node-output"\nexit "$(cat "$FAKE/node-status")"\n',
 }
@@ -55,8 +58,9 @@ class SiteHealth(unittest.TestCase):
             self.state(name, 'running healthy' if 'api' in name else 'running none')
         for timer in ('pamofi-radius-ensure.timer', 'pasofi-radius-site02-ensure.timer'):
             (self.fake / 'active' / timer).write_text('')
-        for unit in ROUTER_ACCESS:
+        for unit in ROUTER_ACCESS + ('pasofi-free-time.service',):
             (self.fake / 'active' / unit).write_text('')
+        (self.fake / 'journal').write_text('')
         (self.fake / 'link' / 'pfi-owner-hub').write_text('7: pfi-owner-hub: <POINTOPOINT,NOARP,UP,LOWER_UP>\n')
         (self.fake / 'nft').write_text('accept comment "pasofi-k0-controller-egress"\naccept comment "pasofi-g0-controller-egress"\n')
         (self.fake / 'wg' / 'pfi-owner-hub.allowed-ips').write_text(
@@ -149,6 +153,75 @@ class SiteHealth(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         (self.fake / 'wg' / 'pfi-site01.allowed-ips').unlink()
         self.assertEqual(self.run_check('router-access', PASOFI_SITE_FAILURES_BEFORE_ALERT='1').returncode, 0)
+
+    def measured(self, **minutes_ago):
+        """The journal as infra/free-time/free-time-server.py writes it."""
+        now, lines = time.time(), []
+        for site, minutes in minutes_ago.items():
+            for counts, later in ((True, 0), (False, 0.5)):    # a test that does not count follows
+                if minutes - later > 0:
+                    text = json.dumps({'site': site, 'mbit': 5.0, 'bytes': 250000, 'spoiled': not counts, 'counts': counts})
+                    lines.append(f'{now - (minutes - later) * 60:.6f} vm pasofi-free-time[77]: {text}\n')
+            lines.append(f'{now - 1:.6f} vm pasofi-free-time[77]: {json.dumps({"site": site, "minutes": 5, "before": None, "middle": 5.0})}\n')
+        (self.fake / 'journal').write_text(''.join(sorted(lines)))
+
+    def free_time(self, **extra):
+        return self.run_check('free-time', PASOFI_SITE_FAILURES_BEFORE_ALERT='1', **extra)
+
+    def test_free_time_is_silent_until_a_router_has_asked(self):
+        for _ in range(3):
+            result = self.free_time()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([p.name for p in (self.root / 'state').iterdir()], [])
+        self.measured(K0=3)    # G0 has still never asked
+        self.assertEqual(self.free_time().returncode, 0)
+        self.assertEqual([p.name for p in (self.root / 'state').iterdir()], ['free-time.K0'])
+
+    def test_free_time_reports_a_site_without_measurements_on_the_second_run(self):
+        self.measured(K0=50, G0=3)
+        first = self.run_check('free-time')
+        self.assertEqual(first.returncode, 0)
+        self.assertIn('failure 1 of 2', first.stdout)
+        second = self.run_check('free-time')
+        self.assertEqual(second.returncode, 1)
+        self.assertRegex(second.stderr, r'Kuwadzana is online but its line was last measured 50 minutes ago \(limit 45\)')
+        self.assertNotIn('Goromonzi', second.stderr)
+        self.measured(K0=1, G0=3)
+        self.assertEqual(self.run_check('free-time').returncode, 0)
+        self.assertFalse((self.root / 'state' / 'free-time.failures').exists())
+        # Long silent: the journal window holds nothing any more, the state file still knows.
+        (self.root / 'state' / 'free-time.G0').write_text(f'{int(time.time()) - 9000}\n')
+        self.measured(K0=1)
+        self.assertRegex(self.free_time().stderr, r'Goromonzi is online but its line was last measured 150 minutes ago')
+        self.assertEqual(self.free_time(PASOFI_FREE_TIME_MAX_MINUTES='200').returncode, 0)
+        self.assertEqual(self.free_time(PASOFI_FREE_TIME_MAX_MINUTES='x').returncode, 2)
+
+    def test_free_time_leaves_an_offline_site_to_its_own_alert_and_gives_it_time_afterwards(self):
+        self.measured(K0=50)
+        self.assertEqual(self.free_time().returncode, 1)
+        handshake = self.fake / 'wg' / 'pfi-site01.latest-handshakes'
+        handshake.write_text(f'KEYK0=\t{int(time.time()) - 3000}\nKEYK1=\t0\n')
+        self.assertEqual(self.free_time().returncode, 0)
+        handshake.write_text(f'KEYK0=\t{int(time.time())}\nKEYK1=\t0\n')
+        self.assertEqual(self.free_time().returncode, 0)
+        self.assertLess(time.time() - int((self.root / 'state' / 'free-time.K0').read_text()), 60)
+
+    def test_free_time_reports_a_stopped_service_and_an_unreadable_journal_once_each(self):
+        (self.fake / 'active' / 'pasofi-free-time.service').unlink()
+        self.assertIn('pasofi-free-time.service is not active', self.free_time().stderr)
+        (self.fake / 'active' / 'pasofi-free-time.service').write_text('')
+        (self.fake / 'journal').unlink()
+        self.assertIn('the journal of pasofi-free-time.service is not readable', self.free_time().stderr)
+
+    def test_free_time_switched_off_at_a_router_is_taken_out_and_starts_silent_again(self):
+        self.measured(K0=50, G0=50)
+        off = self.free_time(PASOFI_FREE_TIME_SITES='G0')
+        self.assertNotIn('Kuwadzana', off.stderr)
+        self.assertIn('Goromonzi', off.stderr)
+        self.assertEqual(self.free_time(PASOFI_FREE_TIME_SITES='').returncode, 0)
+        self.assertEqual([p.name for p in (self.root / 'state').iterdir()], [])
+        self.measured()
+        self.assertEqual(self.free_time().returncode, 0)
 
     def test_queue_check_passes_thresholds_and_reports_problem_codes(self):
         (self.fake / 'node-output').write_text(json.dumps({'ok': True, 'problems': []}))
@@ -255,6 +328,17 @@ class Installer(unittest.TestCase):
         # The running guard is never restarted; the wait applies at its next start.
         self.assertNotRegex(commands, r'(re)?start [^\n]*owner-hub')
         self.assertEqual((units / 'pasofi-owner-hub-guard.service').read_text(), '[Service]\n')
+
+    def test_free_time_is_watched_only_beside_its_service(self):
+        units = self.root / 'etc/systemd/system'
+        (units / 'pasofi-alert@.service').write_text('[Service]\n')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertNotIn('free-time', self.log.read_text())
+        (units / 'pasofi-free-time.service').write_text('[Service]\n')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('enable --now pasofi-site-health@free-time.timer', self.log.read_text())
+        self.assertNotRegex(self.log.read_text(), r'(re)?start pasofi-free-time')
 
     def test_install_is_idempotent_keeps_operator_settings_and_refuses_foreign_files(self):
         (self.root / 'etc/systemd/system/pasofi-alert@.service').write_text('[Service]\n')

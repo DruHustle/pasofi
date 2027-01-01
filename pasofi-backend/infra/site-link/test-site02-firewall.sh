@@ -65,34 +65,41 @@ nft list table inet pfi_site02 >/dev/null
 iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT
 if bash "$guard_script" start >/dev/null 2>&1; then echo 'Guard accepted a duplicate start.' >&2; exit 1; fi
 
-# Reconcile after the shared chain is rebuilt: restore only this rule, first,
-# once, and only while the interface and the guard table both exist.
+# Reconcile after the shared chain is rebuilt: restore only this site's two rules,
+# ahead of the drop, once, and only while the interface and the guard table both exist.
 site_rule=(-i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT)
+speed_rule=(-i pfi-site02 -s 10.77.254.5/32 -d 10.77.254.4/32 -p tcp --dport 8110 -m comment --comment pamofi-site02-speed-question -j ACCEPT)
+iptables -C ONESA_WORKER_INPUT "${speed_rule[@]}"
 iptables -F ONESA_WORKER_INPUT
 iptables -A ONESA_WORKER_INPUT -j DROP
 bash "$guard_script" reconcile >/dev/null
-if iptables -C ONESA_WORKER_INPUT "${site_rule[@]}" 2>/dev/null; then
-  echo 'Reconcile opened the transport without the interface.' >&2; exit 1
+if [[ $(iptables -S ONESA_WORKER_INPUT) == *pamofi-site02* ]]; then
+  echo 'Reconcile opened the transport or the speed question without the interface.' >&2; exit 1
 fi
 ip link add pfi-site02 type dummy
 bash "$guard_script" reconcile >/dev/null
-if [[ $(iptables -S ONESA_WORKER_INPUT | sed -n 2p) != *pamofi-site02-wireguard* ]]; then
-  echo 'Reconcile did not restore the transport rule ahead of the drop.' >&2; exit 1
+if [[ $(iptables -S ONESA_WORKER_INPUT | sed -n '2,3p' | grep -c pamofi-site02-) != 2 || $(iptables -S ONESA_WORKER_INPUT | sed -n 4p) != *DROP ]]; then
+  echo 'Reconcile did not restore the two rules ahead of the drop.' >&2; exit 1
 fi
 bash "$guard_script" reconcile >/dev/null
-if [[ $(iptables -S ONESA_WORKER_INPUT | grep -c pamofi-site02-wireguard) != 1 ]]; then
-  echo 'Reconcile duplicated the transport rule.' >&2; exit 1
+if [[ $(iptables -S ONESA_WORKER_INPUT | grep -c pamofi-site02-) != 2 ]]; then
+  echo 'Reconcile duplicated a rule.' >&2; exit 1
 fi
+iptables -D ONESA_WORKER_INPUT "${speed_rule[@]}"
+bash "$guard_script" reconcile >/dev/null
+iptables -C ONESA_WORKER_INPUT "${speed_rule[@]}"
 iptables -D ONESA_WORKER_INPUT "${site_rule[@]}"
+iptables -D ONESA_WORKER_INPUT "${speed_rule[@]}"
 nft delete table inet pfi_site02
 if bash "$guard_script" reconcile >/dev/null 2>&1; then
   echo 'Reconcile accepted a missing guard table.' >&2; exit 1
 fi
-if iptables -C ONESA_WORKER_INPUT "${site_rule[@]}" 2>/dev/null; then
-  echo 'Reconcile opened the transport without its guard table.' >&2; exit 1
+if [[ $(iptables -S ONESA_WORKER_INPUT) == *pamofi-site02* ]]; then
+  echo 'Reconcile opened the transport or the speed question without the guard table.' >&2; exit 1
 fi
 nft -f "$PAMOFI_SITE02_NFT_FILE"
 iptables -I ONESA_WORKER_INPUT 1 "${site_rule[@]}"
+iptables -I ONESA_WORKER_INPUT 1 "${speed_rule[@]}"
 ip link delete pfi-site02
 
 iptables -D ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT
@@ -116,6 +123,9 @@ bash "$guard_script" stop
 if nft list table inet pfi_site02 >/dev/null 2>&1; then echo 'Guard table remained after removal.' >&2; exit 1; fi
 if iptables -C ONESA_WORKER_INPUT -i enp0s6 -p udp --dport 51823 -m comment --comment pamofi-site02-wireguard -j ACCEPT 2>/dev/null; then
   echo 'Guard transport rule remained after removal.' >&2; exit 1
+fi
+if [[ $(iptables -S ONESA_WORKER_INPUT) == *pamofi-site02* ]]; then
+  echo 'The speed question stayed open after removal.' >&2; exit 1
 fi
 iptables -C ONESA_WORKER_INPUT -j DROP
 echo 'Site-02 guard checks passed in an isolated network namespace.'

@@ -51,8 +51,8 @@ Run everything under `sudo flock /var/lib/onesa/portfolio-deploy.lock`.
    - `/etc/wireguard/pfi-site02.conf` (the prepared config, 0600).
 
    Then enable and start the guard and `wg-quick@pfi-site02`. The guard adds
-   only its own `pfi_site02` table and one tagged `ONESA_WORKER_INPUT` accept
-   for UDP 51823.
+   only its own `pfi_site02` table and tagged `ONESA_WORKER_INPUT` accepts for
+   UDP 51823 and for the router's free-time question (TCP 8110).
 3. **OCI ingress.** UDP 51823 must be allowed in the VM's OCI security list or
    NSG. This couldn't be checked from the workstation. The first G0 handshake
    shows whether it is open.
@@ -78,8 +78,8 @@ Run everything under `sudo flock /var/lib/onesa/portfolio-deploy.lock`.
    would silently drop the site-02 UDP 51823 accept. Install
    `infra/site-link/zz-pasofi-site02-transport.conf` as a drop-in for both
    `docker.service` and `onesa-worker-firewall.service`. It runs
-   `site02-firewall.sh reconcile`, which re-adds only the tagged site-02 rule,
-   and only while `pfi-site02` and the `pfi_site02` guard table both exist.
+   `site02-firewall.sh reconcile`, which re-adds only the tagged site-02 rules
+   (since January 2027 also TCP 8110 for the free time by line speed), and only while `pfi-site02` and the `pfi_site02` guard table both exist.
    If the table is missing it fails and leaves the transport closed.
 5. **Site-02 project.** Set up `/etc/pamofi/site02/project`:
    - the repo `site02.compose.yaml`;

@@ -1,17 +1,12 @@
-# PasoFi free time follows the line: 2 minutes while it is slow, 10 minutes while it is fast.
+# PasoFi free time follows the line: one free minute per Mbit/s it can give right now, 2 to 10 minutes.
+# The server half (free-time-server.py) measures and decides, the router asks it every minute.
 # Read README.md first. Safe to run twice. Undo: free-time-off.rsc
 # First say at which router you are: :global pasofiRouter "K0"   (or "G0")
 {
 # free-time-on.rsc is the same file with "true" here: it changes the free time.
 :local change false
-:local probe 1.1.1.1
-# One test is 10 pings. Slow: above slowAvg or slowLoss for slowWait. Fast: below fastAvg and fastLoss for fastWait.
-:local slowAvg 300ms; :local slowLoss 10; :local slowWait 3m
-:local fastAvg 150ms; :local fastLoss 3; :local fastWait 10m
-:local every 30s
-# The third test only knows "no answer at all" (it waits ten seconds, for a very full line). Such a time
-# is not slow time: slowWait begins when the answers are back. A dead line changes nothing.
-# In the first ten minutes after a restart nothing changes either: the clock can still jump, and "since" with it.
+:local servers {"K0"=10.77.254.1;"G0"=10.77.254.4}
+:local port 8110; :local every 1m; :local low 2; :local high 10; :local calm 10m
 :global pasofiRouter
 :local stop "Nothing changed: "
 :if ($pasofiRouter != "K0" and $pasofiRouter != "G0") do={ :error ($stop . "first say which router this is, see README.md") }
@@ -20,25 +15,23 @@
 :local p [/ip hotspot profile find where dns-name="login.pasofi.mobile.onesa.eu"]
 :if ([:len $p] != 1) do={ :error ($stop . "expected one HotSpot profile for the PasoFi login name") }
 :local limit [/ip hotspot profile get $p trial-uptime-limit]
-:if ($limit != 2m and $limit != 10m) do={ :error ($stop . "free time is " . $limit . ", run trial-policy.rsc first") }
-:if ([/ping $probe count=3] = 0) do={ :error ($stop . $probe . " does not answer this router") }
+:if ($limit < ($low * 1m) or $limit > ($high * 1m)) do={ :error ($stop . "free time is " . $limit . ", run trial-policy.rsc first") }
+# Does the server half answer at all? Any answer counts, also "no opinion".
+:local server ($servers->$pasofiRouter)
+/tool netwatch remove [find where comment="PasoFi speed server: try"]
+/tool netwatch add comment="PasoFi speed server: try" host=$server port=$port type=tcp-conn interval=10s timeout=3s startup-delay=0s
+:local up "unknown"; :local i 0
+:while ($up = "unknown" and $i < 10) do={ :delay 1s; :set i ($i + 1); :set up [/tool netwatch get [find where comment="PasoFi speed server: try"] status] }
+/tool netwatch remove [find where comment="PasoFi speed server: try"]
+:if ($up != "up") do={ :error ($stop . "the speed server " . $server . " port " . $port . " does not answer this router") }
 :put ("Before: " . $name . ", profile " . [/ip hotspot profile get $p name] . ", free time " . $limit . ", " . [:len [/tool netwatch find where comment~"^PasoFi free time:"]] . " tests")
 /tool netwatch remove [find where comment~"^PasoFi free time:"]
-:local head ":local p [/ip hotspot profile find where dns-name=\"login.pasofi.mobile.onesa.eu\"]; :local now [:totime ([/system clock get date] . \" \" . [/system clock get time])]; :local held (\$now-[:totime [/tool netwatch get [find where comment=\"PasoFi free time: "
-# For a slow line the shorter of two times counts: how long it is slow, and how long it answers.
-:local both ":local line [/tool netwatch get [find where comment=\"PasoFi free time: any answer\"]]; :local back (\$now-[:totime (\$line->\"since\")]); :if (\$back<\$held) do={:set held \$back}; "
-:local now "[/ip hotspot profile get \$p trial-uptime-limit]!=\$want"
-:local write "/ip hotspot profile set \$p trial-uptime-limit=\$want; "
-:local word ""
-:local nowSlow $now; :local nowFast $now
-# Only writing to the log, nothing remembers the last answer. So it is written once, when the waiting time is over.
-:if (!$change) do={ :set write ""; :set word "would be "; :set nowSlow ("\$held<" . ($slowWait + $every)); :set nowFast ("\$held<" . ($fastWait + $every)) }
-:local tail (" and [/system resource get uptime]>=" . $fastWait . ") do={:local ms \"over 1000\"; :if (\$\"loss-percent\"<1000) do={:set ms (\$\"rtt-avg\"/1000)}; " . $write . ":log info (\"PasoFi: free time " . $word . "\" . \$want . \", line \" . \$ms . \" ms, loss \" . (\$\"loss-percent\"/10) . \" percent\")}")
-:local slow (":local want 2m; " . $head . "slow line\"] since]]); " . $both . ":if (\$status=\"down\" and (\$line->\"status\")=\"up\" and \$held>=" . $slowWait . " and " . $nowSlow . $tail)
-:local fast (":local want 10m; " . $head . "fast line\"] since]]); :if (\$status=\"up\" and \$held>=" . $fastWait . " and " . $nowFast . $tail)
-/tool netwatch add comment="PasoFi free time: any answer" host=$probe type=icmp interval=$every packet-count=10 packet-interval=100ms timeout=10s startup-delay=1m thr-avg=11s thr-max=11s thr-stdev=11s thr-jitter=11s thr-loss-percent=99
-/tool netwatch add comment="PasoFi free time: slow line" host=$probe type=icmp interval=$every packet-count=10 packet-interval=100ms startup-delay=1m thr-avg=$slowAvg thr-max=5s thr-stdev=5s thr-jitter=5s thr-loss-percent=$slowLoss test-script=$slow
-/tool netwatch add comment="PasoFi free time: fast line" host=$probe type=icmp interval=$every packet-count=10 packet-interval=100ms startup-delay=1m thr-avg=$fastAvg thr-max=5s thr-stdev=5s thr-jitter=5s thr-loss-percent=$fastLoss test-script=$fast
-:if ([:len [/tool netwatch find where comment~"^PasoFi free time:" host=$probe]] != 3) do={ :error "Not finished: expected three tests. Run free-time-off.rsc" }
-:if ($change) do={ :put ("Done: free time at " . $pasofiRouter . " follows the line, 2 or 10 minutes. It is " . $limit . " now") } else={ :put ("Done: " . $pasofiRouter . " only writes to the log what free time would be. It stays " . $limit) }
+# The answer is 900 + minutes. Anything else (no opinion, a measurement, another server, no answer) changes nothing.
+:local ask (":local m ([:tonum \$\"http-status-code\"] - 900); :if (\$m >= " . $low . " and \$m <= " . $high . " and [/system resource get uptime] >= " . $calm . ") do={")
+:local set ":local p [/ip hotspot profile find where dns-name=\"login.pasofi.mobile.onesa.eu\"]; :local old [/ip hotspot profile get \$p trial-uptime-limit]; :if (\$old != (\$m * 1m)) do={/ip hotspot profile set \$p trial-uptime-limit=(\$m * 1m); :log info (\"PasoFi: free time \" . \$m . \" minutes, before \" . \$old)}}"
+# Only writing to the log: one line when the number is not the one of the last line.
+:if (!$change) do={ :set set ":local w (\"PasoFi: free time would be \" . \$m . \" minutes\"); :local l [/log find where message~\"^PasoFi: free time would be\"]; :local last \"\"; :if ([:len \$l] > 0) do={:set last [/log get (\$l->([:len \$l] - 1)) message]}; :if (\$last != \$w) do={:log info \$w}}" }
+/tool netwatch add comment="PasoFi free time: ask the speed server" host=$server port=$port type=http-get interval=$every timeout=10s thr-http-time=10s startup-delay=1m test-script=($ask . $set)
+:if ([:len [/tool netwatch find where comment~"^PasoFi free time:" host=$server]] != 1) do={ :error "Not finished: expected one test. Run free-time-off.rsc" }
+:if ($change) do={ :put ("Done: free time at " . $pasofiRouter . " follows the line, " . $low . " to " . $high . " minutes. It is " . $limit . " now") } else={ :put ("Done: " . $pasofiRouter . " only writes to the log what free time would be. It stays " . $limit) }
 }
