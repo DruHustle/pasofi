@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool,PoolClient} from 'pg';
 import type {ClientRateLimits} from './client-rate-limits.js';
-import {extendQueuedStartBy,phonesMode,settlementQuietMs} from './grants.js';
+import {cutEmptyBundle,extendQueuedStartBy,phonesMode,settlementQuietMs} from './grants.js';
 import {rowCounters} from './accounting.js';
 import {phonesOnlineSql} from './own-phone.js';
 import {cardSerialSql} from './voucher-cards.js';
@@ -68,6 +68,8 @@ export async function resolveNetworkReview(pool:Pool,grantId:string,actorId:stri
   await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2,activated_at=CASE WHEN $3::boolean THEN COALESCE(activated_at,$4) ELSE activated_at END WHERE id=$1',[g.entitlement_id,delta.toString(),total>0n,g.issued_at]);
   if(total>0n&&!entitlement.activated_at)await extendQueuedStartBy(client,g.entitlement_id);
   const closed=(await client.query("UPDATE access_grants SET state='closed',closed_at=COALESCE(closed_at,now()),upload_high=$2,download_high=$3,charged_bytes=$4 WHERE id=$1 RETURNING review_version::text AS version",[grantId,up.toString(),down.toString(),charge.toString()])).rows[0];
+  // The other phones may still be online with what this one has now used up.
+  await cutEmptyBundle(client,g.entitlement_id);
   await client.query('DELETE FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,grantId]);
   await client.query('INSERT INTO network_operator_resolutions(id,actor_id,request_key,grant_id,request_hash,previous_version,resolved_version,final_upload,final_download,additional_bytes,reason,evidence_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',[randomUUID(),actorId,key,grantId,hash,input.expectedVersion,closed.version,finalUpload.toString(),finalDownload.toString(),delta.toString(),input.reason.trim(),input.evidenceReference.trim()]);
   await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'operator_resolution',now(),$3)",[randomUUID(),grantId,JSON.stringify({actorId,requestId:key,previousVersion:input.expectedVersion,finalUpload:finalUpload.toString(),finalDownload:finalDownload.toString(),additionalBytes:delta.toString(),reason:input.reason.trim(),evidenceReference:input.evidenceReference.trim()})]);

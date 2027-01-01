@@ -244,6 +244,37 @@ withFamily('staff settle one phone while the others stay online',async f=>{
  assert.equal((await f.row(a)).state,'active');assert.equal(typeof await f.ask('b'),'object');
 });
 
+withFamily('staff settle one phone with the last of the data: the others go offline too',async f=>{
+ const bundle=await f.buy(3),[a,b]=await f.online(['a','b']),c=await f.join('c');
+ await f.packet(a,'interim',1n*GB);await f.packet(b,'interim',1n*GB);
+ // Clean-up closed a without its Stop. Then a report of 4 GB arrives: a person has to look.
+ await f.closedEarly(a);await f.packet(a,'interim',4n*GB);
+ assert.deepEqual([(await f.row(a)).accounting_anomaly,cut(await f.row(b)),await f.used(bundle)],[true,false,2n*GB]);
+ const settled=async bytes=>{await f.pool.query("UPDATE access_grants SET issued_at=issued_at-interval '10 minutes' WHERE id=$1",[a.grant.id]);await f.router(a);return f.settle(a,bytes);};
+ assert.equal(await settled(4n*GB),'settled');assert.equal(await f.used(bundle),5n*GB);
+ assert.deepEqual([cut(await f.row(b)),cut(await f.row(c))],[true,true],'online or just signing in');
+ // What b uses until the router has ended it is stored and is nobody's debt.
+ await f.packet(b,'stop',1200000000n);const row=await f.row(b);
+ assert.deepEqual([row.accounting_anomaly,row.charged_bytes,await f.used(bundle),await f.held()],[false,String(GB),5n*GB,null]);
+});
+withFamily('staff settle one phone and data is left: nobody goes offline',async f=>{
+ const bundle=await f.buy(3),[a,b]=await f.online(['a','b']);
+ await f.packet(a,'interim',1n*GB);await f.closedEarly(a);await f.packet(a,'interim',4n*GB);
+ await f.pool.query("UPDATE access_grants SET issued_at=issued_at-interval '10 minutes' WHERE id=$1",[a.grant.id]);await f.router(a);
+ assert.equal(await f.settle(a,4n*GB),'settled');assert.equal(await f.used(bundle),4n*GB);assert.equal(cut(await f.row(b)),false);
+});
+
+for(const mode of ['on','off'])withFamily(`a report on a bundle that is empty already takes every phone offline, though nothing is charged (${mode})`,async f=>{
+ const bundle=await f.buy(3),[a,b,c]=await f.online(['a','b','c']);
+ // The release before charged them: it knows no shared sum, so each went on up to its own reservation.
+ for(const phone of [a,b])await f.pool.query("UPDATE access_grants SET download_high=0,upload_high=$2,charged_bytes=$2,last_accounting_at=now() WHERE id=$1",[phone.grant.id,String(4n*GB)]);
+ await f.pool.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2 WHERE id=$1',[bundle,String(8n*GB)]);
+ assert.equal(await f.used(bundle),5n*GB);assert.deepEqual((await Promise.all([a,b,c].map(f.row))).map(cut),[false,false,false]);
+ await withSwitch(mode,()=>f.packet(b,'interim',4n*GB));
+ const rows=await Promise.all([a,b,c].map(f.row));assert.deepEqual(rows.map(cut),[true,true,true]);
+ assert.deepEqual([rows[1].charged_bytes,rows[1].accounting_anomaly,await f.used(bundle),await f.held()],[String(4n*GB),false,5n*GB,null]);
+});
+
 withFamily('a reversed payment: one hold, all phones offline, and the one with the hold is settled last',async f=>{
  const bundle=await f.buy(3),phones=await f.online(['a','b','c']),[first,...others]=phones;
  await f.pool.query('UPDATE purchase_entitlements SET revoked_at=now() WHERE id=$1',[bundle]);

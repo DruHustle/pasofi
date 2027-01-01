@@ -283,13 +283,14 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       stop_download=CASE WHEN $7 AND stop_received_at IS NULL THEN $3 ELSE stop_download END
       WHERE id=$1 RETURNING state,charged_bytes::text AS "chargedBytes"`,
       [grant.id,up.toString(),down.toString(),toCharge.toString(),state,Boolean(anomaly),event.kind==='stop']);
-    if(toCharge>0n)await cutEmptyBundle(client,grant.entitlement_id);
+    // Also when nothing was left to charge: the release before, which knows no shared sum, may have emptied it.
+    if(rest!==null&&toCharge>=rest)await cutEmptyBundle(client,grant.entitlement_id);
     return updated.rows[0];
   });
 }
 
 /** All phones end together: what one of them used last was everybody's. */
-async function cutEmptyBundle(client:PoolClient,entitlementId:string) {
+export async function cutEmptyBundle(client:PoolClient,entitlementId:string) {
   await client.query(`UPDATE access_grants g SET disconnect_requested_at=now() FROM purchase_entitlements e
     WHERE e.id=$1 AND g.entitlement_id=e.id AND e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit
       AND g.state<>'closed' AND g.disconnect_requested_at IS NULL`,[entitlementId]);
