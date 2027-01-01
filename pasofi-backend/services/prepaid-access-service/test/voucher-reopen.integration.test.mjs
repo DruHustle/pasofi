@@ -317,6 +317,114 @@ test('a code entered at the very moment the guest begins to pay opens nothing',{
  }finally{await f.cleanup();}
 });
 
+test('a new voucher ends the other windows that an older code opened',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const state=async voucher=>(await f.pool.query('SELECT state FROM issued_vouchers WHERE id=$1',[voucher.id])).rows[0].state;
+  // In the usual window with and without the new field, and with a code that was bought with a cash
+  // code and is entered in an empty window.
+  for(const [way,extra] of [['own',{reopen:true}],['own',{}],['paired',{reopen:true}]]){
+   const {guest,before,voucher}=await f.lost({started:hour}),known=await f.opened(voucher),stranger=await f.lost({started:hour}),elsewhere=await f.opened(stranger.voucher);
+   // The older code itself is over by now; the window it opened is not.
+   await f.use(voucher,{started:20*day});refused(await f.redeem(f.window(),voucher.code),'voucher_used_up');assert.ok(f.lives(known));
+   const fresh=await f.voucher(way==='paired'?{paired:guest}:{}),window=way==='own'?before:f.window();
+   f.ended.length=0;let saved;f.state.ending=async()=>{saved=[await state(fresh),await f.owner(fresh)];};
+   const answer=await f.redeem(window,fresh.code,extra);f.state.ending=null;
+   assert.deepEqual([answer.statusCode,answer.json().replayed],[200,false],answer.body);assert.deepEqual(await f.owner(fresh),[guest]);
+   assert.deepEqual(saved,['valid',[]],'nothing was saved yet when the others ended');
+   const mine=way==='own'?before:{cookie:answer.headers['set-cookie'].split(';')[0]};
+   assert.deepEqual([mine,known,before,elsewhere].map(f.lives),[true,false,true,true],way);
+   // An honest second window comes back with the new code, and the same code again ends nothing.
+   const second=await f.opened(fresh);assert.equal(second.customer,guest);
+   const again=await f.redeem(window,fresh.code,extra);
+   assert.deepEqual([again.statusCode,again.json().replayed],[200,true]);assert.equal(f.ended.length,1);assert.deepEqual([mine,second].map(f.lives),[true,true]);
+  }
+  // A code that is worth nothing ends nothing either.
+  const {before,voucher}=await f.lost({started:hour}),known=await f.opened(voucher),worthless=[await f.voucher({startBy:-60}),(await f.lost({started:hour})).voucher,{code:'ABCD-EFGH-JKLM-NPQR'}];
+  f.ended.length=0;
+  for(const {code} of worthless)assert.equal((await f.redeem(before,code,{})).statusCode,409);
+  assert.deepEqual([f.ended,f.lives(known)],[[],true]);
+ }finally{await f.cleanup();}
+});
+
+test('a new voucher keeps its worth when the other windows could not be ended, or this one has ended',{skip:!url},async()=>{
+ const f=await setup();
+ try{
+  const state=async voucher=>(await f.pool.query('SELECT state FROM issued_vouchers WHERE id=$1',[voucher.id])).rows[0].state;
+  const {guest,voucher}=await f.lost({started:hour});
+  for(const [way,extra] of [['own',{reopen:true}],['own',{}],['paired',{reopen:true}]]){
+   const window=way==='own'?await f.opened(voucher):f.window(),fresh=await f.voucher(way==='paired'?{paired:guest}:{});
+   f.state.ending=async()=>false;refused(await f.redeem(window,fresh.code,extra),'identity_unavailable',503);f.state.ending=null;
+   assert.deepEqual([await state(fresh),await f.owner(fresh)],['valid',[]],way);
+   // The same request works as soon as identity answers, also when the empty window has become the guest's by then.
+   const answer=await f.redeem(window,fresh.code,extra);assert.equal(answer.statusCode,200,answer.body);assert.deepEqual(await f.owner(fresh),[guest]);
+  }
+  // Of two windows that redeem at once one ends the other, whose code stays good.
+  const windows=[await f.opened(voucher),await f.opened(voucher)],codes=[await f.voucher(),await f.voucher()];
+  const answers=await Promise.all(windows.map((who,index)=>f.redeem(who,codes[index].code)));
+  assert.deepEqual(answers.map(answer=>answer.statusCode).sort(),[200,401]);
+  assert.deepEqual(windows.map(f.lives),answers.map(answer=>answer.statusCode===200));
+  assert.deepEqual(await Promise.all(codes.map(state)),answers.map(answer=>answer.statusCode===200?'redeemed':'valid'));
+  // A double tap is one bundle, and ends the other windows once.
+  const only=f.window(),tapped=await f.voucher();f.ended.length=0;
+  assert.deepEqual((await Promise.all([f.redeem(only,tapped.code),f.redeem(only,tapped.code)])).map(answer=>[answer.statusCode,answer.json().replayed]).sort(),[[200,false],[200,true]]);
+  assert.equal(f.ended.length,1);
+ }finally{await f.cleanup();}
+});
+
+test('vouchers, payments and opened windows of one guest take turns and never wait for each other for ever',{skip:!url},async()=>{
+ const f=await setup(),pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const deadlocks=async()=>{await f.pool.query('SELECT pg_stat_clear_snapshot()');return Number((await f.pool.query('SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()')).rows[0].deadlocks);};
+ const inTime=(work,ms=20000)=>{let timer;return Promise.race([work,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('still waiting')),ms);})]).finally(()=>clearTimeout(timer));};
+ try{
+  const before=await deadlocks();
+  // Whoever still waits for a voucher or an order does not hold the guest yet. So nobody who holds
+  // the guest can be waiting for one of them.
+  const held=await f.pool.connect();
+  try{
+   for(const [table,start] of [['issued_vouchers',async guest=>{const {id,code}=await f.voucher();return [id,()=>f.redeem(guest.before,code,{})];}],
+    ['issued_vouchers',async guest=>[guest.voucher.id,()=>f.redeem(f.window(),guest.voucher.code)]],
+    ['purchase_orders',async guest=>{const id=await f.order(guest.before);return [id,()=>f.checkout(guest.before,id)];}]]){
+    const guest=await f.lost({started:hour}),[id,request]=await start(guest);
+    await held.query('BEGIN');const {pid}=(await held.query(`SELECT pg_backend_pid() AS pid FROM ${table} WHERE id=$1 FOR UPDATE`,[id])).rows[0];
+    const answer=request();
+    await inTime((async()=>{while(!(await f.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))',[pid])).rowCount)await pause(20);})());
+    assert.equal((await f.pool.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS free',['guest-windows:'+guest.guest])).rows[0].free,true,table);
+    await held.query('ROLLBACK');assert.equal((await inTime(answer)).statusCode,200);
+   }
+  }finally{await held.query('ROLLBACK');held.release();}
+  // While the first one holds the guest and identity thinks, the others arrive. Each way round.
+  const work={
+   voucher:async guest=>f.redeem(guest.before,(await f.voucher()).code),
+   payment:async guest=>f.checkout(guest.before,await f.order(guest.before)),
+   opened:async guest=>f.redeem(f.window(),(await f.voucher({paired:guest.guest})).code),
+  };
+  for(const first of Object.keys(work)){
+   const guest=await f.lost({started:hour}),later=[];
+   f.state.ending=async()=>{f.state.ending=null;for(const [name,start] of Object.entries(work))if(name!==first)later.push(start(guest).then(answer=>[name,answer]));await pause(300);};
+   const answers=await inTime(work[first](guest).then(async answer=>[[first,answer],...await Promise.all(later)]));
+   assert.equal(answers.length,3);
+   // Once the guest pays, a code opens nothing more; everything else succeeds.
+   for(const [name,answer] of answers)assert.ok(answer.statusCode===200||(name==='opened'&&answer.json().error==='voucher_needs_help'),`${first} first, ${name}: ${answer.body}`);
+   assert.ok(f.lives(guest.before));
+  }
+  // Everything of one guest at the same moment, several times over.
+  f.state.ending=()=>pause(5);
+  for(let round=0;round<4;round++){
+   const {guest,before:mine,voucher}=await f.lost({started:hour}),orders=[await f.order(mine),await f.order(mine)];
+   const fresh=await Promise.all([{},{},{paired:guest},{paired:guest}].map(options=>f.voucher(options)));
+   const answers=await inTime(Promise.all([
+    f.redeem(mine,fresh[0].code),f.redeem(mine,fresh[1].code,{}),f.redeem(f.window(),fresh[2].code),f.redeem(f.window(),fresh[3].code),
+    ...orders.map(order=>f.checkout(mine,order)),f.askCashCode(mine),f.redeem(f.window(),voucher.code),f.redeem(f.window(),voucher.code),f.redeem(f.window(),fresh[2].code)]));
+   // 503 would be a broken deadlock or a used-up pool.
+   for(const answer of answers)assert.ok([200,201,401,409].includes(answer.statusCode),answer.body);
+   assert.deepEqual(answers.slice(0,2).map(answer=>answer.statusCode),[200,200]);assert.deepEqual(answers.slice(4,7).map(answer=>answer.statusCode),[200,200,201]);
+   assert.ok(f.lives(mine));
+  }
+  assert.equal(await deadlocks(),before);
+ }finally{await f.cleanup();}
+});
+
 test('a window with something of its own keeps its guest',{skip:!url},async()=>{
  const f=await setup();
  try{

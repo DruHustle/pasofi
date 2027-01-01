@@ -22,9 +22,10 @@ async function ask(path:string,scope:string,demo:boolean,cookie:string|undefined
 }
 
 /**
- * A guest is about to pay. Ends this guest's other windows that were opened with a voucher code,
- * because a code shows what codes paid for and never this purchase. Call it before anything can
- * become a payment: when it throws, nothing may be paid. Signed-in customers have no such windows.
+ * A guest is about to pay or to redeem a new voucher. Ends this guest's other windows that were opened
+ * with a voucher code, because whoever entered that code gets its bundle and never this one. Call it
+ * before anything can become a payment or a bundle: when it throws, nothing may be paid or redeemed.
+ * Signed-in customers have no such windows.
  */
 export async function endOtherWindows(request:Browser,demo:boolean):Promise<void>{
  const {status,answer}=await ask('/internal/v1/guest-sessions/end-others','identity:end-others',demo,request.headers.cookie??'').catch(()=>({status:0,answer:null}));

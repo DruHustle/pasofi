@@ -185,7 +185,12 @@ async function lockVoucher(client:PoolClient,codeHash:Buffer,demo:boolean):Promi
  if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
  return v;
 }
-export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false,version:AllowanceContractVersion=1) {
+/**
+ * `endOthers` ends the guest's other windows that a code opened, so that whoever knows an older code
+ * does not use this bundle too. It runs for a new code only, last before the bundle is written: when
+ * it throws, the code keeps its worth.
+ */
+export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false,version:AllowanceContractVersion=1,endOthers?:()=>Promise<void>) {
  const codeHash=voucherHash(raw);
  return tx(pool,async client=>{
   const v=await lockVoucher(client,codeHash,demo);
@@ -197,6 +202,7 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
     return {entitlementId:prior.rows[0].id,replayed:true};
   }
   if(v.state!=='valid' || !v.usable) throw new VoucherError('invalid_or_used');
+  if(endOthers){await lockGuestWindows(client,customerId);await endOthers();}
   const entitlementId=randomUUID();
   await client.query(`INSERT INTO purchase_entitlements (id,order_id,source_voucher_id,customer_id,bundle_id,byte_limit,validity_seconds,purchased_at,start_by,allowance_type)
     VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9)`,[entitlementId,v.id,customerId,v.bundle_id,v.allowance,v.validity_seconds,v.sold_at,v.start_by,allowanceType(v)]);
@@ -222,8 +228,9 @@ async function possessions(client:PoolClient,customerId:string):Promise<{usable:
 }
 /**
  * Until this transaction ends, nobody finds out whether a code may open this guest. A new payment
- * takes this lock before it ends the guest's other windows, so a window opened just then either
- * ends with them or sees the payment.
+ * and a new voucher take this lock before they end the guest's other windows, so a window opened
+ * just then either ends with them or sees the payment. Take it last: a payment holds its order by
+ * then and a voucher its own row, and nobody who holds this lock waits for one of those.
  */
 export const lockGuestWindows=(client:PoolClient,customerId:string)=>client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['guest-windows:'+customerId]);
 /**

@@ -153,8 +153,8 @@ paths:
           description: Identity unavailable
   /internal/v1/guest-sessions/end-others:
     post:
-      summary: End the other windows of a guest that a voucher code opened, before the guest pays
-      description: Service JWT scope identity:end-others. prepaid-access forwards the cookie of the paying browser. The forwarded session, sessions that no voucher opened and signed-in customers stay as they are. Without the answer 200 no payment may start.
+      summary: End the other windows of a guest that a voucher code opened, before the guest pays or redeems a new voucher
+      description: Service JWT scope identity:end-others. prepaid-access forwards the cookie of the paying or redeeming browser. The forwarded session, sessions that no voucher opened and signed-in customers stay as they are. Without the answer 200 no payment may start and no new voucher is redeemed.
       security:
         - serviceToken: []
       responses:

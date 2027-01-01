@@ -903,7 +903,7 @@ paths:
     post:
       security: [{CustomerSession: []}]
       summary: Redeem one voucher into the current customer account
-      description: Exact origin required, with 10 requests per minute. Paired vouchers belong only to the paired customer. Redemption queues the entitlement. With global sales disabled, pre-existing vouchers can be redeemed only when the independent voucher-recovery flag is explicitly enabled; no new payment/sale is allowed. Simulated inbound EcoCash codes can be redeemed only in demo mode and their entitlements cannot authorize a network session. With reopen true, a browser whose guest has nothing left to use becomes the guest who holds the code. Every answer without it stays as it was.
+      description: Exact origin required, with 10 requests per minute. Paired vouchers belong only to the paired customer. Redemption queues the entitlement. With global sales disabled, pre-existing vouchers can be redeemed only when the independent voucher-recovery flag is explicitly enabled; no new payment/sale is allowed. Simulated inbound EcoCash codes can be redeemed only in demo mode and their entitlements cannot authorize a network session. With reopen true, a browser whose guest has nothing left to use becomes the guest who holds the code. Before a new voucher is redeemed, with or without reopen, the guest's other windows that a voucher code opened end; a repeated code ends nothing.
       requestBody:
         required: true
         content:
@@ -929,6 +929,7 @@ paths:
             voucher_needs_help (the guest also has a bundle that was not paid with a code) and
             voucher_open_limit (opened twenty times within a day).
         '429': {description: Request rate exceeded}
+        '503': {description: 'identity_unavailable: the voucher was not redeemed, send it again'}
   /internal/v1/deliveries/{id}:
     parameters:
       - {$ref: '#/components/parameters/Id'}

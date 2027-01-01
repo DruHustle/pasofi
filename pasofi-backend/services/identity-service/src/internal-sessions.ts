@@ -83,8 +83,8 @@ export function registerInternalSessions(app: FastifyInstance, options: { pool: 
     finally { client.release(); }
   });
 
-  // A guest is about to pay. Whoever came in with a voucher code may see what codes paid for,
-  // not this purchase, so the guest's other windows opened that way end first.
+  // A guest is about to pay or to redeem a new voucher. Whoever came in with an older code may see
+  // what that code paid for, not this, so the guest's other windows opened that way end first.
   app.post('/internal/v1/guest-sessions/end-others', { onRequest: only('identity:end-others') }, async (request, reply) => {
     const presented = request.cookies[cookieName];
     if (!isOpaque(presented)) return reply.code(401).send({ error: 'not_authenticated' });

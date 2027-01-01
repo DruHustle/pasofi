@@ -362,7 +362,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   const holder=await voucherHolder(pool!,who?.customerId??null,code,demo,version);
   if(!holder){
    if(!who)throw new VoucherError('invalid_or_used');
-   const own=await redeemVoucher(pool!,who.customerId,code,demo,version);
+   const own=await redeemVoucher(pool!,who.customerId,code,demo,version,()=>endOtherWindows(request,demo));
    return who.guest?{...own,customerId:who.customerId}:own;
   }
   // Identity opens nothing for a signed-in customer, and says so.
@@ -375,7 +375,9 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   if('refused' in answer)throw new VoucherError(refused==='member_session'?'voucher_signed_in':refused==='too_many'?'voucher_open_limit':'not_authenticated');
   // This guest may have begun to pay in another window while identity answered.
   if((await voucherHolder(pool!,who?.customerId??null,code,demo,version))?.boughtMore)throw new VoucherError('voucher_needs_help');
-  const redeemed=await redeemVoucher(pool!,holder.guestId,code,demo,version);
+  // This browser's own cookie has ended by now. Identity knows the window by the one it just gave.
+  const opened={headers:{cookie:answer.setCookie.split(';')[0]}};
+  const redeemed=await redeemVoucher(pool!,holder.guestId,code,demo,version,()=>endOtherWindows(opened,demo));
   reply.header('Set-Cookie',answer.setCookie);
   return {...redeemed,customerId:holder.guestId,...(redeemed.replayed?{firstUsedAt:holder.firstUsedAt}:{})};
  }
@@ -393,7 +395,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
   const limit=await checkRedemptionRate(request);
   if(!limit.isAllowed&&limit.isExceeded)return reply.header('Retry-After',limit.ttlInSeconds).code(429).send({error:'voucher_redemption_rate_limited'});
   if(typeof b.code!=='string'||b.code.length>64)return reply.code(400).send({error:'invalid_or_used'});
-  try{return reopen?await redeemOrReopen(request,reply,who,b.code,version):await redeemVoucher(pool!,id!,b.code,demo,version);}
+  try{return reopen?await redeemOrReopen(request,reply,who,b.code,version):await redeemVoucher(pool!,id!,b.code,demo,version,()=>endOtherWindows(request,demo));}
   catch(error){
    // A window without a session learns nothing about a code.
    const known=error instanceof VoucherError||error instanceof AllowanceError;
