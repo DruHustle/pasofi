@@ -18,11 +18,13 @@
 /* A used code is only read out to the person who bought it. */
 .workspace .private-receipt .used-code-button { display: block; margin: 0 0 16px; }
 .workspace .used-code-note { margin: 8px 0 14px; }
-/* All sixteen characters of a voucher code stay readable on a small phone. */
+/* All sixteen characters of a voucher code stay readable on a small phone. Letters of one width, because a code may be all W and M. */
+.workspace .private-receipt input[readonly] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0; }
 @media (max-width: 380px) {
   .sale-detail > td { padding-inline: 2px; }
   .workspace .sale-opened .private-receipt { padding: 14px; }
   .workspace .sale-detail .private-receipt { padding: 14px 8px; }
   .workspace .sale-opened .private-receipt input[readonly], .workspace .sale-detail .private-receipt input[readonly], .workspace .voucher-code-entry input { padding-inline: 7px; }
 }
-@media (max-width: 340px) { .workspace .sale-opened .private-receipt input[readonly], .workspace .sale-detail .private-receipt input[readonly] { font-size: 12px; } }
+/* A phone whose browser enlarges the page has fewer pixels, not smaller letters. */
+@media (max-width: 300px) { .workspace .private-receipt input[readonly] { font-size: 10px; } }

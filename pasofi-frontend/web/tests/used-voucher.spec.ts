@@ -75,12 +75,14 @@ for (const [as, way] of [['agent', 'ask an administrator. The code can’t help 
   if (as === 'administrator') { await openAdminPage(page, 'Wi-Fi sessions'); await expect(page.getByRole('heading', { name: 'Wi-Fi sessions to review' })).toBeVisible(); }
 });
 
-for (const width of [390, 320]) for (const as of ['agent', 'administrator'] as const) test(`the code of a used voucher fits a phone of ${width} px for an ${as}`, async ({ page }) => {
+// 260 px: a phone of 390 px whose browser shows everything half as large again.
+for (const width of [430, 390, 320, 260]) for (const as of ['agent', 'administrator'] as const) test(`the code of a used voucher fits a phone of ${width} px for an ${as}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 740 }); await open(page, as, { salesSearch: true }); await view(page, byCard);
   const ask = receipt(page).getByRole('button', { name: show }); const at = (await ask.boundingBox())!; expect(at.height).toBeGreaterThanOrEqual(44);
   expect((await receipt(page).getByText('5 GB · 7 days · $1.00').boundingBox())!.y - at.y - at.height).toBeGreaterThanOrEqual(12); await ask.click();
-  expect(await codeField(page).evaluate((input: HTMLInputElement) => input.scrollWidth - input.clientWidth)).toBe(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  // Also the widest code there can be.
+  for (const text of [code, 'WMWM-WMWM-WMWM-WMWM']) expect(await codeField(page).evaluate((input: HTMLInputElement, text) => { input.value = text; return input.scrollWidth - input.clientWidth; }, text), text).toBe(0);
+  if (width >= 320) expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
 test('the scan code of a used voucher leads to the same page as the one on a card', async ({ page }) => {
