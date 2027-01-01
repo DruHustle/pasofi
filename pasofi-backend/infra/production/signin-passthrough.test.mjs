@@ -291,9 +291,13 @@ test('one address can hold 200 passed connections, and PasoFi stays reachable be
 });
 
 // Everyone at a site can open the sign-in page or download the app while the link is
-// weak. The gateway runs with the memory and socket limits from the Compose files.
+// weak. The gateway runs with the socket limits from the Compose files.
 test('phones that stop reading cannot use up the gateway, from two sites at their limits', { skip }, async () => {
   const gateway = (await compose(['ps', '-q', 'on'])).stdout.trim(), inspect = async () => JSON.parse((await run('docker', ['inspect', gateway])).stdout)[0];
+  // The Compose limit is meant for the Onesa sites, which onesa-sites.test.mjs measures. Without
+  // them the gateway must still manage with the 512 MB that a running server may have kept.
+  assert.equal((await inspect()).HostConfig.Memory, 1024 * 1024 * 1024);
+  await run('docker', ['update', '--memory', '512m', '--memory-swap', '1g', gateway]);
   assert.equal((await inspect()).HostConfig.Memory, 512 * 1024 * 1024);
   assert.equal((await shell('on', 'cat /proc/sys/net/ipv4/tcp_wmem')).stdout.trim().split(/\s+/).join(), '4096,16384,524288');
   await compose(['up', '-d', 'second'], { timeout: 60000 });
