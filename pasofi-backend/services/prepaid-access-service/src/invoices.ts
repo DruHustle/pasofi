@@ -4,6 +4,7 @@ import type {PoolClient} from 'pg';
 import {loadDeliveryKeys,seal,unseal,type DeliveryKeys} from './delivery-crypto.js';
 import type {InvoiceSnapshot} from './invoice-pdf.js';
 import {allowanceByteLimit,allowanceType} from './allowances.js';
+import {phonesField} from './own-phone.js';
 
 export class InvoiceError extends Error{constructor(public readonly code:string){super(code);}}
 export type InvoiceDelivery={channel:'download'}|{channel:'email'|'sms';recipient:string};
@@ -80,14 +81,14 @@ function invoiceAllowance(row:Record<string,any>):InvoiceAllowance{
  if(mode==='metered'&&typeof bytes==='string')return {allowanceType:'metered',byteLimit:bytes};
  throw new InvoiceError('invalid_invoice_allowance');
 }
-type InvoiceSource={type:'cash'|'digital';id:string;customerId:string|null;agentId:string|null;siteId:string|null;siteName:string|null;paidAt:Date;priceMinor:number;currency:string;bundleId:string;validitySeconds:number;simulation:boolean;payment:InvoiceSnapshot['payment']}&InvoiceAllowance;
+type InvoiceSource={type:'cash'|'digital';id:string;customerId:string|null;agentId:string|null;siteId:string|null;siteName:string|null;paidAt:Date;priceMinor:number;currency:string;bundleId:string;validitySeconds:number;simulation:boolean;payment:InvoiceSnapshot['payment'];phones?:number}&InvoiceAllowance;
 async function issue(client:PoolClient,source:InvoiceSource,delivery:InvoiceDelivery,keys:DeliveryKeys|null){
  const prior=(await client.query('SELECT id,number FROM paid_invoices WHERE sale_id=$1 OR order_id=$2',[source.type==='cash'?source.id:null,source.type==='digital'?source.id:null])).rows[0];
  if(prior)return prior as {id:string;number:string};
  if(delivery.channel!=='download'&&!keys)throw new InvoiceError('invoice_delivery_unavailable');
  const clock=(await client.query("SELECT nextval('paid_invoice_number_seq')::text AS serial,now() AS issued_at")).rows[0];
  const id=randomUUID(),number=`PFI-${clock.serial.padStart(10,'0')}`,issuedAt=(clock.issued_at as Date).toISOString();
- const line={bundleId:source.bundleId,description:'Prepaid Wi-Fi data',quantity:1 as const,validitySeconds:source.validitySeconds,unitAmountMinor:source.priceMinor,totalMinor:source.priceMinor};
+ const line={bundleId:source.bundleId,description:'Prepaid Wi-Fi data',quantity:1 as const,validitySeconds:source.validitySeconds,unitAmountMinor:source.priceMinor,totalMinor:source.priceMinor,...((source.phones??1)>1?{phones:source.phones}:{})};
  const terms=source.allowanceType==='time_only'
   ?{schemaVersion:2 as const,line:{...line,allowanceType:'time_only' as const,byteLimit:null}}
   :{schemaVersion:1 as const,line:{...line,byteLimit:source.byteLimit}};
@@ -110,7 +111,7 @@ export async function issueCashInvoice(client:PoolClient,saleId:string,input:unk
  const sale=(await client.query(`SELECT s.*,d.paired_customer_id FROM agent_sales s LEFT JOIN agent_sale_deliveries d ON d.sale_id=s.id
   WHERE s.id=$1 AND s.payment_method='cash' AND s.cash_received_minor=s.price_minor AND s.cash_confirmed_at IS NOT NULL`,[saleId])).rows[0];
  if(!sale)throw new InvoiceError('invoice_payment_unconfirmed');
- return issue(client,{type:'cash',id:sale.id,customerId:sale.paired_customer_id??null,agentId:sale.agent_id,siteId:sale.site_id,siteName:sale.site_name||null,paidAt:sale.cash_confirmed_at,priceMinor:sale.price_minor,currency:sale.currency,bundleId:sale.bundle_id,...invoiceAllowance(sale),validitySeconds:sale.validity_seconds,simulation:sale.simulation,payment:{method:'cash',evidence:'agent_attestation',reference:sale.id,provider:null}},delivery,keys);
+ return issue(client,{type:'cash',id:sale.id,customerId:sale.paired_customer_id??null,agentId:sale.agent_id,siteId:sale.site_id,siteName:sale.site_name||null,paidAt:sale.cash_confirmed_at,priceMinor:sale.price_minor,currency:sale.currency,bundleId:sale.bundle_id,...invoiceAllowance(sale),...phonesField(sale),validitySeconds:sale.validity_seconds,simulation:sale.simulation,payment:{method:'cash',evidence:'agent_attestation',reference:sale.id,provider:null}},delivery,keys);
 }
 // Call only after the verified charge and the exact entitlement are linked in
 // the fulfillment transaction. Pending/failed/browser-return paths never call it.
@@ -122,7 +123,7 @@ export async function issueDigitalInvoice(client:PoolClient,chargeId:string){
   WHERE c.id=$1 AND c.state='succeeded' AND c.amount_minor=o.price_minor AND c.currency=o.currency AND o.status='payment_confirmed'
    AND ROW(e.bundle_id,e.byte_limit,e.validity_seconds,e.allowance_type) IS NOT DISTINCT FROM ROW(o.bundle_id,o.byte_limit,o.validity_seconds,o.allowance_type)`,[chargeId])).rows[0];
  if(!row)throw new InvoiceError('invoice_payment_unconfirmed');
- return issue(client,{type:'digital',id:row.id,customerId:row.customer_id,agentId:null,siteId:row.site_id,siteName:null,paidAt:row.paid_at,priceMinor:row.price_minor,currency:row.currency,bundleId:row.bundle_id,...invoiceAllowance(row),validitySeconds:row.validity_seconds,simulation:SIMULATED_PROVIDERS.includes(row.provider)||row.purchase_mode==='demo',payment:row.approval_code
+ return issue(client,{type:'digital',id:row.id,customerId:row.customer_id,agentId:null,siteId:row.site_id,siteName:null,paidAt:row.paid_at,priceMinor:row.price_minor,currency:row.currency,bundleId:row.bundle_id,...invoiceAllowance(row),...phonesField(row),validitySeconds:row.validity_seconds,simulation:SIMULATED_PROVIDERS.includes(row.provider)||row.purchase_mode==='demo',payment:row.approval_code
   // The approval code is how the customer and the wallet history name this payment.
   ?{method:row.method_code,evidence:'wallet_checked',reference:row.approval_code,provider:row.provider}
   :{method:row.method_code,evidence:'provider_verified',reference:row.provider_reference,provider:row.provider}},await orderDelivery(client,row.id),loadDeliveryKeys());

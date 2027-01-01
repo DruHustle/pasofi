@@ -34,12 +34,24 @@ const canStartSession = `e.revoked_at IS NULL AND ${allowanceAvailable} AND
     OR e.activated_at+make_interval(secs=>e.validity_seconds)>=statement_timestamp()+interval '31 seconds')`;
 
 export function selectNetworkEntitlement(client:PoolClient, customerId:string, siteId:string) {
-  return client.query(`SELECT id,allowance_type FROM purchase_entitlements e WHERE e.customer_id=$1 AND ${networkSource} AND ${canStartSession}
+  return client.query(`SELECT id,allowance_type,phones,added_at,activated_at FROM purchase_entitlements e WHERE e.customer_id=$1 AND ${networkSource} AND ${canStartSession}
     AND NOT EXISTS(SELECT 1 FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
       WHERE v.id=e.source_voucher_id AND b.site_id<>$2::uuid)
     ORDER BY (e.activated_at IS NULL),e.purchased_at,e.id LIMIT 1 FOR SHARE`,[customerId,siteId]);
 }
-export class GrantError extends Error { constructor(public readonly code: string) { super(code); } }
+export class GrantError extends Error { constructor(public readonly code: string,public readonly phones?:number) { super(code); } }
+/** `learn` stores which phone and window a connection belongs to, `on` lets several phones use one bundle. */
+export type PhonesMode='off'|'learn'|'on';
+export function phonesMode(value=process.env.PASOFI_PHONES_PER_BUNDLE):PhonesMode {
+  if(value===undefined||value==='')return 'off';
+  if(value==='off'||value==='learn'||value==='on')return value;
+  throw new Error('invalid_phones_per_bundle_setting');
+}
+export type Origin={phoneKey?:string;windowKey?:string};
+/** The connection is over for the router and for the books. It does not take a place any more. */
+export const takesPlace=(grant:QueryResultRow)=>!stopAgrees(grant);
+export const ofPhone=(priorKeys:string[],phoneKey?:string)=>(grant:QueryResultRow)=>
+  priorKeys.includes(grant.request_key)||!!phoneKey&&Buffer.isBuffer(grant.phone_key)&&grant.phone_key.toString('hex')===phoneKey;
 // A queued bundle cannot start while an earlier one is current, so its start-by
 // window must not run out in the meantime. When a bundle activates, every other
 // unexpired, unactivated bundle of the customer keeps its full start window from
@@ -88,17 +100,17 @@ export async function networkAccessEligible(client:PoolClient, customerId:string
           AND g.accounting_started_at IS NULL AND g.last_accounting_at IS NULL AND NOT g.accounting_anomaly
           AND g.access_contract_version=$5 AND g.allowance_type=e.allowance_type
           AND g.charged_bytes=0 AND ((g.allowance_type='time_only' AND g.reserved_bytes IS NULL)
-            OR (g.allowance_type='metered' AND g.reserved_bytes<=e.byte_limit-e.consumed_bytes))))
+            OR (g.allowance_type='metered' AND g.reserved_bytes IS NOT NULL AND (g.shared OR g.reserved_bytes<=e.byte_limit-e.consumed_bytes)))))
       AND ($4::timestamptz IS NULL OR $4::timestamptz>clock_timestamp())`,
     [entitlementId,customerId,grantId,credentialExpiresAt,version]);
   return result.rowCount===1;
 }
 /** `priorKeys`: the request keys of the same phone's earlier sign-ins at this router. */
-export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1,priorKeys:string[]=[]) {
-  return transaction(pool, client => issueGrantWithin(client,customerId,siteId,nasId,requestKey,sessionId,version,priorKeys));
+export async function issueGrant(pool:Pool, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion=1,priorKeys:string[]=[],origin:Origin={}) {
+  return transaction(pool, client => issueGrantWithin(client,customerId,siteId,nasId,requestKey,sessionId,version,priorKeys,origin));
 }
 /** The same inside the caller's transaction, which must end when this throws. */
-export async function issueGrantWithin(client:PoolClient, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion,priorKeys:string[]=[]) {
+export async function issueGrantWithin(client:PoolClient, customerId:string, siteId:string, nasId:string, requestKey:string, sessionId:string,version:AccessContractVersion,priorKeys:string[]=[],origin:Origin={}) {
   if(typeof sessionId!=='string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(sessionId)) throw new GrantError('invalid_session');
   if(version!==1&&version!==2)throw new GrantError('invalid_access_contract');
   try {
@@ -106,7 +118,7 @@ export async function issueGrantWithin(client:PoolClient, customerId:string, sit
     // protect against two first grants for the same customer.
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',[customerId]);
     if((await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[customerId])).rowCount) throw new GrantError('accounting_review_required');
-    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,g.reserved_bytes::text,g.issued_at,g.deadline,g.entitlement_id,g.allowance_type,g.access_contract_version,
+    const replay=await client.query(`SELECT g.id,g.generation,g.site_id,g.nas_id,g.accounting_session_id,LEAST(g.reserved_bytes,e.byte_limit-e.consumed_bytes)::bigint::text AS reserved_bytes,e.phones,g.issued_at,g.deadline,g.entitlement_id,g.allowance_type,g.access_contract_version,
         COALESCE(e.activated_at,g.issued_at)+make_interval(secs=>e.validity_seconds) AS ends_at
       FROM access_grants g JOIN purchase_entitlements e ON e.id=g.entitlement_id
       WHERE g.customer_id=$1 AND g.request_key=$2 FOR UPDATE OF g FOR SHARE OF e`,[customerId,requestKey]);
@@ -118,30 +130,43 @@ export async function issueGrantWithin(client:PoolClient, customerId:string, sit
       // An Access-Request retry can recover a lost initial reply. Once accounting
       // starts, sending the original byte limit again could reset the NAS quota.
       if(!await networkAccessEligible(client,customerId,grant.entitlement_id,grant.id,null,version)) throw new GrantError('grant_not_replayable');
-      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version,ends_at:grant.ends_at};
+      return {id:grant.id,generation:grant.generation,site_id:grant.site_id,nas_id:grant.nas_id,reserved_bytes:grant.reserved_bytes,issued_at:grant.issued_at,deadline:grant.deadline,allowance_type:grant.allowance_type,access_contract_version:grant.access_contract_version,ends_at:grant.ends_at,phones:grant.phones};
     }
     const existing=(await client.query("SELECT * FROM access_grants WHERE customer_id=$1 AND state <> 'closed' FOR UPDATE",[customerId])).rows;
     // The phone may have come back by its address while the website already held
     // these sign-in details. The router ends that connection before it uses them.
-    if(!existing.every(grant=>priorKeys.includes(grant.request_key) && stopAgrees(grant))) throw new GrantError('session_pending_or_active');
-    await closeStopped(client,existing);
+    const mode=phonesMode(),shared=mode==='on'&&!!origin.phoneKey;
+    const mine=shared?existing.filter(ofPhone(priorKeys,origin.phoneKey)):existing;
+    // Contradictory counters of this phone's earlier connection stay with a person, without holding up a new bundle.
+    if(!mine.every(grant=>(shared||priorKeys.includes(grant.request_key)) && stopAgrees(grant) || shared&&grant.accounting_anomaly)) throw new GrantError('session_pending_or_active');
+    await closeStopped(client,mine.filter(stopAgrees));
     const chosen=await selectNetworkEntitlement(client,customerId,siteId);
     if(!chosen.rowCount) throw new GrantError('no_usable_entitlement');
     requireNetworkAllowance(chosen.rows[0].allowance_type,version,siteId);
+    const phones:number=chosen.rows[0].phones;
+    if(shared) {
+      if(mine.some(grant=>grant.accounting_anomaly&&grant.entitlement_id===chosen.rows[0].id)) throw new GrantError('accounting_review_required');
+      const others=existing.filter(grant=>!mine.includes(grant)&&grant.entitlement_id===chosen.rows[0].id);
+      if(others.filter(takesPlace).length>=phones) throw new GrantError('phones_in_use',phones);
+      // Its rules from now on are those of a shared bundle, also for connections from before.
+      if(others.some(grant=>!grant.shared)) await client.query("UPDATE access_grants SET shared=true WHERE entitlement_id=$1 AND state<>'closed'",[chosen.rows[0].id]);
+    }
     // octet_labels_reversed keeps its default (true) on purpose. The release
     // before migration 052 stores and compares counters in those labels, so an
     // open session survives a rollback without a second charge.
     // Recheck on a fresh statement clock after acquiring the entitlement lock.
     // An expiring bundle must not leave a reservation the router cannot accept.
     const result=await client.query(`INSERT INTO access_grants
-      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version)
+      (id,customer_id,entitlement_id,site_id,nas_id,request_key,generation,state,reserved_bytes,issued_at,deadline,accounting_session_id,allowance_type,access_contract_version,phone_key,window_key,shared)
       SELECT $1,e.customer_id,e.id,$3,$4,$5,$6,'pending',CASE WHEN e.allowance_type='time_only' THEN NULL ELSE e.byte_limit-e.consumed_bytes END,statement_timestamp(),
-        LEAST(COALESCE(e.activated_at,statement_timestamp())+make_interval(secs=>e.validity_seconds),
-          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9
+        LEAST(COALESCE(e.activated_at,(SELECT min(g.issued_at) FROM access_grants g WHERE g.entitlement_id=e.id AND g.state<>'closed'),statement_timestamp())+make_interval(secs=>e.validity_seconds),
+          statement_timestamp()+make_interval(secs=>$8)), $7,e.allowance_type,$9,$10,$11,$12
       FROM purchase_entitlements e WHERE e.id=$2 AND ${networkSource} AND ${canStartSession}
       RETURNING id,generation,site_id,nas_id,reserved_bytes::text,issued_at,deadline,allowance_type,access_contract_version,
-        (SELECT COALESCE(e.activated_at,issued_at)+make_interval(secs=>e.validity_seconds) FROM purchase_entitlements e WHERE e.id=entitlement_id) AS ends_at`,
-      [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version]);
+        (SELECT COALESCE(e.activated_at,issued_at)+make_interval(secs=>e.validity_seconds) FROM purchase_entitlements e WHERE e.id=entitlement_id) AS ends_at,
+        (SELECT e.phones FROM purchase_entitlements e WHERE e.id=entitlement_id) AS phones`,
+      [randomUUID(),chosen.rows[0].id,siteId,nasId,requestKey,randomUUID(),sessionId,maxSessionSeconds,version,
+       mode!=='off'&&origin.phoneKey?Buffer.from(origin.phoneKey,'hex'):null,mode!=='off'&&origin.windowKey?Buffer.from(origin.windowKey,'hex'):null,shared]);
     if(!result.rowCount) throw new GrantError('no_usable_entitlement');
     return result.rows[0];
   } catch(error) {
@@ -183,6 +208,9 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       return {state:grant.state,chargedBytes:grant.charged};
     }
     const oldUp=BigInt(grant.upload), oldDown=BigInt(grant.download);
+    const bundle=(await client.query(`SELECT phones,allowance_type,(byte_limit-consumed_bytes)::text AS left
+      FROM purchase_entitlements e WHERE e.id=$1 FOR UPDATE`,[grant.entitlement_id])).rows[0];
+    const shared=phonesMode()==='on'||grant.shared;
     // RADIUS runs over UDP: an Interim can arrive after the Stop that overtook
     // it. Counters at or below the Stop's add nothing and contradict nothing.
     if(event.kind==='interim' && grant.state!=='closed' && grant.stop_received_at &&
@@ -191,10 +219,32 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     }
     if(grant.state==='closed') {
       if(seen.upload>oldUp || seen.download>oldDown) {
+        const late=JSON.stringify({upload:seen.upload.toString(),download:seen.download.toString()});
+        if(shared) {
+          const first=event.kind==='stop'&&!grant.stop_received_at&&!grant.accounting_anomaly&&seen.upload>=oldUp&&seen.download>=oldDown;
+          const more=(seen.upload>oldUp?seen.upload-oldUp:0n)+(seen.download>oldDown?seen.download-oldDown:0n);
+          const charge=!first?0n:bundle.allowance_type==='time_only'?more:[more,BigInt(grant.reserved)-BigInt(grant.charged),BigInt(bundle.left)].reduce((a,b)=>a<b?a:b);
+          if(first&&!grant.accounting_started_at) {
+            await client.query('UPDATE access_grants SET accounting_started_at=now() WHERE id=$1',[grant.id]);
+            const activated=await client.query('UPDATE purchase_entitlements SET activated_at=$2 WHERE id=$1 AND activated_at IS NULL',[grant.entitlement_id,grant.issued_at]);
+            if(activated.rowCount) await extendQueuedStartBy(client,grant.entitlement_id);
+          }
+          if(charge>0n)await client.query('UPDATE purchase_entitlements SET consumed_bytes=consumed_bytes+$2 WHERE id=$1',[grant.entitlement_id,charge.toString()]);
+          await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at,detail) VALUES($1,$2,'late_usage',now(),$3)",[randomUUID(),grant.id,late]);
+          if(first) {
+            const settled=await client.query(`UPDATE access_grants SET upload_high=$2,download_high=$3,charged_bytes=charged_bytes+$4,stop_received_at=now(),stop_upload=$2,stop_download=$3,last_accounting_at=now()
+              WHERE id=$1 RETURNING state,charged_bytes::text AS "chargedBytes"`,[grant.id,seen.upload.toString(),seen.download.toString(),charge.toString()]);
+            await cutEmptyBundle(client,grant.entitlement_id);
+            return settled.rows[0];
+          }
+          await client.query(`UPDATE access_grants SET state='uncertain',accounting_anomaly=true,
+            disconnect_requested_at=COALESCE(disconnect_requested_at,now()),absent_verified_at=NULL,closed_at=NULL,last_accounting_at=now() WHERE id=$1`,[grant.id]);
+          return {state:'uncertain',chargedBytes:grant.charged};
+        }
         // Contradictory traffic after final settlement is an incident, never an
         // ignored packet or a second debit against a newly reserved allowance.
         await client.query(`INSERT INTO network_account_holds(customer_id,grant_id,reason) VALUES($1,$2,'usage_after_final_stop') ON CONFLICT(customer_id) DO NOTHING`,[grant.customer_id,grant.id]);
-        await client.query("UPDATE access_grants SET state='uncertain',accounting_anomaly=true,disconnect_requested_at=COALESCE(disconnect_requested_at,now()) WHERE customer_id=$1 AND state<>'closed'",[grant.customer_id]);
+        await client.query("UPDATE access_grants SET state='uncertain',accounting_anomaly=true,disconnect_requested_at=COALESCE(disconnect_requested_at,now()) WHERE customer_id=$1 AND state<>'closed' AND NOT shared",[grant.customer_id]);
         // Reopen this exact closed grant even if the customer hold already points
         // at another uncertain session. Retain its original reservation until
         // an operator reconciles final counters; the account hold prevents any
@@ -209,7 +259,8 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
     }
     const up=seen.upload>oldUp?seen.upload:oldUp, down=seen.download>oldDown?seen.download:oldDown;
     const delta=(up-oldUp)+(down-oldDown),available=grant.allowance_type==='time_only'?null:BigInt(grant.reserved)-BigInt(grant.charged);
-    const toCharge=available!==null&&delta>available?available:delta;
+    const own=available!==null&&delta>available?available:delta,rest=bundle.left===null?null:BigInt(bundle.left);
+    const toCharge=rest!==null&&own>rest?rest:own;
     const overrun=grant.allowance_type==='time_only'?0n:up+down-BigInt(grant.reserved);
     const anomaly=seen.upload<oldUp || seen.download<oldDown || (available!==null&&delta>available&&overrun>quotaOverrunToleranceBytes) || (grant.stop_received_at && (seen.upload>BigInt(grant.stop_upload) || seen.download>BigInt(grant.stop_download)));
     const uncertain=grant.state==='uncertain' || anomaly;
@@ -232,8 +283,17 @@ export async function recordAccounting(pool:Pool, event:TrustedAccounting) {
       stop_download=CASE WHEN $7 AND stop_received_at IS NULL THEN $3 ELSE stop_download END
       WHERE id=$1 RETURNING state,charged_bytes::text AS "chargedBytes"`,
       [grant.id,up.toString(),down.toString(),toCharge.toString(),state,Boolean(anomaly),event.kind==='stop']);
+    // Also when nothing was left to charge: the release before, which knows no shared sum, may have emptied it.
+    if(rest!==null&&toCharge>=rest)await cutEmptyBundle(client,grant.entitlement_id);
     return updated.rows[0];
   });
+}
+
+/** All phones end together: what one of them used last was everybody's. */
+export async function cutEmptyBundle(client:PoolClient,entitlementId:string) {
+  await client.query(`UPDATE access_grants g SET disconnect_requested_at=now() FROM purchase_entitlements e
+    WHERE e.id=$1 AND g.entitlement_id=e.id AND e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit
+      AND g.state<>'closed' AND g.disconnect_requested_at IS NULL`,[entitlementId]);
 }
 
 export type AbsenceEvidence={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;observationId:string;observedAt:string;credentialRevokedAt:string;absent:boolean};
@@ -245,7 +305,7 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
     if(!owner.rowCount)throw new GrantError('unknown_grant');
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[owner.rows[0].customer_id]);
     const result=await client.query('SELECT * FROM access_grants WHERE id=$1 FOR UPDATE',[evidence.grantId]);
-    const g=result.rows[0];
+    const g=result.rows[0],shared=phonesMode()==='on'||g.shared;
     if(g.site_id!==evidence.siteId||g.nas_id!==evidence.nasId||g.generation!==evidence.generation||g.accounting_session_id!==evidence.sessionId)throw new GrantError('grant_context_mismatch');
     if(observed<g.issued_at.getTime()||revoked<g.issued_at.getTime())throw new GrantError('invalid_evidence_time');
     const previous=await client.query('SELECT grant_id,kind,observed_at,detail FROM grant_reconciliation_events WHERE id=$1',[evidence.observationId]);
@@ -253,7 +313,7 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
       const p=previous.rows[0];
       if(p.grant_id!==g.id||p.kind!==(evidence.absent?'absent':'present')||p.observed_at.getTime()!==observed||Date.parse(p.detail.credentialRevokedAt)!==revoked)throw new GrantError('evidence_conflict');
       const hold=await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,g.id]);
-      if(hold.rowCount)return {state:'uncertain',closed:false,reviewRequired:true};
+      if(hold.rowCount||shared&&g.state!=='closed'&&g.accounting_anomaly)return {state:'uncertain',closed:false,reviewRequired:true};
       return {state:g.state,closed:g.state==='closed'};
     }
     // A committed observation can be acknowledged again without refreshing its evidence.
@@ -274,11 +334,13 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
       // increase. Never silently clear the proof and allow a newer session.
       if(!evidence.absent) {
         if(!g.absent_verified_at || observed>=g.absent_verified_at.getTime()) {
+          if(!shared) {
           await client.query(`INSERT INTO network_account_holds(customer_id,grant_id,reason)
             VALUES($1,$2,'session_present_after_closure') ON CONFLICT(customer_id) DO NOTHING`,[g.customer_id,g.id]);
           await client.query(`UPDATE access_grants SET state='uncertain',accounting_anomaly=true,
             disconnect_requested_at=COALESCE(disconnect_requested_at,now())
-            WHERE customer_id=$1 AND state<>'closed'`,[g.customer_id]);
+            WHERE customer_id=$1 AND state<>'closed' AND NOT shared`,[g.customer_id]);
+          }
           // Reopen this exact grant for reconciliation as well. A customer may
           // already have a hold tied to a different grant; ON CONFLICT above
           // must not leave this newly observed router session invisible to the
@@ -305,7 +367,7 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
     // delayed Stop or Interim can contradict the settlement. Anomalies and
     // account holds always stay with an operator.
     const lastEvidence=Math.max(g.issued_at.getTime(),g.last_accounting_at?.getTime()??0);
-    const held=(await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[g.customer_id])).rowCount!==0;
+    const held=(await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1 AND (NOT $3::boolean OR grant_id=$2)',[g.customer_id,g.id,shared])).rowCount!==0;
     const quiet=(ms:number)=>revoked<=observed-ms && lastEvidence<=observed-ms;
     const overdue=Math.max(g.restart_seen_at?.getTime()??0,g.rejoin_asked_at?.getTime()??0)>lastEvidence;
     const settled=!stopped && evidence.absent && !g.stop_received_at && !g.accounting_anomaly && !held &&
@@ -351,9 +413,11 @@ async function absentFor(client:PoolClient,grantId:string,observed:number,ms:num
 // and the packet does not say when the restart was. So it only marks the open
 // connections. Clean-up asks the router and leaves the sessions that are there.
 export async function markNasRestart(pool:Pool,siteId:string,nasId:string) {
-  return transaction(pool,async client=>{
-    const rows=await client.query("UPDATE access_grants SET restart_seen_at=clock_timestamp() WHERE site_id=$1 AND nas_id=$2 AND state<>'closed' RETURNING id",[siteId,nasId]);
-    for(const row of rows.rows)await client.query("INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at) VALUES($1,$2,'nas_restart',now())",[randomUUID(),row.id]);
-    return {affected:rows.rowCount};
-  });
+  // One connection per statement: two rows of one customer held together would wait
+  // for a report that holds them in the other order.
+  const rows=(await pool.query("SELECT id FROM access_grants WHERE site_id=$1 AND nas_id=$2 AND state<>'closed'",[siteId,nasId])).rows;
+  let affected=0;
+  for(const row of rows)affected+=(await pool.query(`WITH marked AS (UPDATE access_grants SET restart_seen_at=clock_timestamp() WHERE id=$1 AND state<>'closed' RETURNING id)
+    INSERT INTO grant_reconciliation_events(id,grant_id,kind,observed_at) SELECT $2,id,'nas_restart',now() FROM marked`,[row.id,randomUUID()])).rowCount??0;
+  return {affected};
 }

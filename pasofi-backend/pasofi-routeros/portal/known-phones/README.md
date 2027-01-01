@@ -13,7 +13,7 @@ off, every phone is treated as today.
 |---|---|---|
 | Sign-in methods of the guest HotSpot profile | `login-by=https,trial` | `login-by=mac,https,trial`, `mac-auth-mode=mac-as-username`, empty `mac-auth-password` |
 | `on-logout` of the user profiles `default` and the one for free time | empty | One second after a session ends, the router forgets that phone. So it asks again about a phone that is still there. Not after Disconnect, and not when a bundle sign-in ends the free time: that sign-in is already on its way. |
-| Up-script of the Netwatch entry that re-binds RADIUS | Re-binds RADIUS | The same, and then three times in two minutes the router forgets the phones that are waiting. They joined while the line was away, when nobody could answer. |
+| Up-script of the Netwatch entry that re-binds RADIUS | Re-binds RADIUS | The same, and then five times in five minutes (at once and after 45, 120, 210 and 300 seconds) the router forgets the phones that are waiting. They joined while the line was away, when nobody could answer. Five times, because after a long cut a slow router needs more than two minutes to end the old connections of a bundle that several phones use. |
 
 Phones that are online are never touched. The scripts write no files, open nothing in the
 firewall or the walled garden and restart nothing. Never add `http-pap` or `cookie` to the
@@ -22,12 +22,16 @@ router decide by itself.
 
 **What this means for security.** The Wi-Fi has no password, and a Wi-Fi address can be
 copied. Somebody at the site who copies the address of a phone that is away can use that
-phone's bundle until its owner is back, one connection at a time. The address opens no
+phone's bundle until its owner is back. Such a phone counts as one of the one to five phones
+that the bundle allows at once, like the phone whose address it is. The address opens no
 account, shows no name and buys nothing. Disconnect stops only the return by itself: on the
-router's page, whoever holds the address can still tap **Connect**, or **Start my next
-bundle** if the customer has an unused one. It ends when nobody is signed in with that bundle
-any more, when the bundle is used on another phone, when the account is deleted, or after 30
-days without a connection. A switch on the server turns it off without touching a router.
+router's page, whoever holds the address can still tap **Connect**, **Start my next
+bundle** if the customer has an unused one, or **Move my Wi-Fi to this phone** if all places are
+taken. It ends when somebody signs out on that phone, when nobody is signed in with that bundle
+any more, when another customer's bundle is used on that phone, when the account is deleted, or
+after 30 days without a connection. A bundle for one phone knows only the latest phone, a bundle
+for more the latest ten at each site. A switch on the server turns it off without touching a
+router.
 
 ## The switch on the server
 
@@ -67,7 +71,7 @@ Do steps 3 and 4 in a quiet hour and tell the agents beforehand:
 
 - If an English page "Internet hotspot" appears, go back and sign in again
   ([why](#good-to-know)). The settings make the router forget its waiting phones, so this can
-  happen in the first two minutes after the import.
+  happen in the first five minutes after the import.
 - If something is refused, try once more after a few seconds.
 
 ## Before you start
@@ -109,6 +113,10 @@ The owner is signed in to WebFig. Import nothing on K1: its phones are K0's gues
 6. **Set [the switch](#the-switch-on-the-server) for K0 to `on`** and recreate `radius-api`. With
    `learn` every question is still refused, so the check would fail.
 7. Do the [check](#check) below.
+
+**If an earlier version of this script is installed,** run this one the same way. It replaces
+its own lines in the Netwatch text, which forgot the waiting phones only three times, and leaves
+the rest as it is. `Before: Netwatch up-script:` shows the old lines.
 
 If the message starts with `Nothing changed`, it names the one thing that is not as
 expected, and nothing was written. If it starts with `Not finished`, run
@@ -154,7 +162,8 @@ The site's switch is `on`. Take one Android phone and one iPhone, mobile data of
 4. **A new phone** sees the first page and gets its free time, about two seconds later than
    before.
 5. **Power cut** (K0, with the owner there): pull the plug for a minute. When the line is
-   back, the phone is online again within about two minutes, without a page.
+   back, the phone is online again within about two minutes, without a page. With a bundle for
+   several phones that were all online, it can take up to five.
 
 On a computer, `/log print where topics~"hotspot"` shows who signed in by `mac`. Keep such a
 log private: it contains addresses of phones.
@@ -167,7 +176,7 @@ PasoFi's first page asks again by itself. A customer who signs in on the website
 second sees RouterOS's own page instead: go back and tap Connect once more. There are two
 such moments:
 
-- three times in the first two minutes after the line was away or these settings were installed, and
+- five times in the first five minutes after the line was away or these settings were installed, and
 - in the first second after the server ended a connection, for example with **Move my Wi-Fi to
   this phone** on the phone that is online itself. On the virtual router a sign-in up to 0.8
   seconds after that end met the page 4 times out of 4, and from 1 second on never. The website
@@ -221,6 +230,12 @@ the RADIUS server, with phones that are made up too:
   the third removal did it, two minutes after the line was back.
 - The same scripts with G0's names, and K0's name said at G0: refused, nothing changed.
 - The older pages with these settings: a known phone is online, a new phone gets its free time.
+- This version over the older one, twice, the undo twice, and this version on a router without
+  it: the same text each time, with the lines of the re-bind as they were. After a loss of the
+  line a waiting phone was forgotten at 4, 50, 125, 215 and 304 seconds, and a line that went
+  twice more in that time did no harm.
+- `take-<address>` and the answers `PF:phones=3`, `PF:wait`, `PF:code` and
+  `PF:ends=…;phones=3`: each reached the page exactly as the server had sent it.
 - Time until the free time of a new phone starts, five runs each:
 
   | Pages | Settings | From joining to free time |

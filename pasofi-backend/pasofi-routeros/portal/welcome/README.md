@@ -8,7 +8,8 @@ credentials are never added to external URLs.
 
 ### What the first page does
 
-`login.html` loads the static `login.js`. On a first view it asks PasoFi once whether
+`login.html` loads two static scripts: `login.js`, and `place.js` with the pop-up for a used-up bundle and
+the two answers about places on a bundle, for which `login.js` has no room. On a first view it asks PasoFi once whether
 this phone has a bundle, and only then starts the free time. The question is an ordinary
 sign-in in the background, `again-<address of the phone>` with an empty password. The
 answer is the text of the refusal, which RouterOS puts into the page:
@@ -20,7 +21,9 @@ answer is the text of the refusal, which RouterOS puts into the page:
 | `PF:used-up` | The pop-up **Your bundle is used up**, with Buy another bundle, Redeem voucher, Start my free time (if there is some) and Close. Free time does not start by itself. |
 | `PF:next` | "Your next bundle is ready." **Start my next bundle** sends `start-<address>`. |
 | `PF:paused` | "Your bundle is waiting." **Connect** sends `start-<address>`. |
-| `PF:wait` | "Reconnecting your bundle. This can take a minute." Asked again every 6 seconds, at most 8 times, then "Not connected yet." with **Try again**. |
+| `PF:wait` | "Reconnecting your bundle. This can take a minute." Asked again after 6 to 9 seconds, at most 8 times, then "Not connected yet." with **Try again**. Each phone draws its own time, so that phones which wait together do not all ask in the same second. |
+| `PF:phones=3` | "Your bundle is in use on 3 phones." (with 1: "on another phone.") **Move my Wi-Fi to this phone** sends `take-<address>`. |
+| `PF:code` | "Your next bundle is ready. Sign in, or enter the code of that bundle." **Open PasoFi** leads to the customer app: this phone was joined with the code of an earlier bundle. |
 | `PF:review` | "Please call PasoFi." |
 | `PF:none`, a `PF:` text that is not named here, or a refusal without a reason | As before: free time starts, or the page for used-up free time. |
 | No answer from PasoFi ("RADIUS server is not responding" from the router, "PasoFi is not responding" from FreeRADIUS, or nothing at all for 20 seconds) | Free time starts at once. Without free minutes left: "Not connected yet." with **Try again**, because nobody can say now whether this phone has a bundle. |
@@ -44,6 +47,11 @@ again too.
 refusal without PasoFi's own words, counts as "wait" as well, and the customer is never told to
 wait for tomorrow. After 8 repeats together the page says "Not connected yet."
 
+**Taking a place.** `take-<address>` asks PasoFi to end the phone that came online last. It is
+always refused, mostly with `PF:wait`, so no connection ever has that name. The page then goes on
+with `start-<address>` until the other phone is offline. If somebody else was quicker, it shows the
+number again. Free time stays one tap away under **Other ways to connect**.
+
 **While PasoFi cannot be reached,** the page waits about nine seconds for its one question: the
 router asks PasoFi three times, three seconds apart. This cannot be shorter. The router
 refuses the free time of a phone ("already authorizing") as long as its question is open.
@@ -53,15 +61,22 @@ router can hold the phone for about ten seconds, because it asks for the phone b
 
 **While "Not connected yet." stands there** and PasoFi has not answered, the page goes on asking every 15
 seconds, without changing its text. So the phone is back soon after PasoFi is, and not only when
-the router next forgets its waiting phones (at once, 45 and 120 seconds after the line is back). The page
-also notices a phone that came online without it: then the router answers "Connected" at once and
+the router next forgets its waiting phones (at once and four more times in the first five minutes after the
+line is back). The page also notices a phone that came online without it: then the router answers "Connected" at once and
 leaves the connection as it is. Only PasoFi's own words change the page, and none do after a tap on **Other
-ways to connect**. It always asks with `again-`, which starts no new bundle and ends no pause.
+ways to connect**. It always asks with `again-`, which starts no new bundle, ends no pause and takes no
+other phone's place. If every place was taken meanwhile, the page says so and offers the move, and then it
+asks no more. A move that takes longer than the 8 repeats ends here too: the page goes on asking quietly, and
+nobody else is moved.
 
 **Other ways to connect** opens the rest of the page under these words as its heading. "Wait for tomorrow or buy
 a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
 
-Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
+**A sign-in from PasoFi's website or an app that is refused** ends on this page. If its refusal is
+one of PasoFi's own words, the page shows that answer at once and asks nothing first: the
+person has just pressed Connect. After `PF:wait` it goes on with `start-<address>`.
+
+Nothing else is sent by itself after a refused sign-in, and not within 15 seconds after an
 accepted one, so the page cannot run in circles when a connection does not hold. One
 exception: `alogin.html` ended a running connection for a sign-in from the website, and that
 sign-in was then refused. The page asks once with `start-<address>`, so that the phone does
@@ -102,7 +117,10 @@ keeps every page under the 4,000-byte RouterOS write limit. In the last minute
 of free time the page says so once. For a bundle the page shows the data left in
 PasoFi's own units (1 GB = 1,000,000,000 bytes, like the website), the end date and the
 time connected. The end date comes from the server's accept text
-(`PF:ends=2027-01-07T16:40:00Z`); without one, for example in a connection from before
+(`PF:ends=2027-01-07T16:40:00Z`). For a bundle that several phones may use at once the number
+follows (`PF:ends=2027-01-07T16:40:00Z;phones=3`). Then the router knows only what this phone has
+used, so instead of the data left the page shows the link **See in PasoFi** to the usage page.
+Without an end date, for example in a connection from before
 the release, the row stays hidden. So any browser on the phone finds the numbers again at
 `login.pasofi.mobile.onesa.eu`, without signing in.
 
@@ -204,6 +222,11 @@ seconds after PasoFi was back. Before the page asked by itself, this took up to 
 page while the ledger or the RADIUS listener was away: no tap needed when they were back. In Chromium
 a silent server for a phone with the note: free time 9.9 seconds after the page opened, "Not
 connected yet." without free minutes, and the bundle when PasoFi answered again meanwhile.
+
+Later that day, for bundles on several phones: taking a place from the notice to the status page, a
+notice after a refused sign-in, `PF:code`, and the status page with the long and the short answer, in
+Chromium and WebKit 320 pixels wide against made-up answers. The virtual router served
+`place.js` and passed every new word on as it came. Not yet with the real server behind it.
 
 Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with
 local HotSpot users, in WebKit and Chromium: free time to bundle in about two
@@ -347,9 +370,14 @@ under 20% with at least 7.5 MB free.
 For the release with `login.js` (January 2027), steps 2 and 3 are needed for
 `pasofi.css`, `status.js`, `login.html`, `flogin.html`, `status.html`, `alogin.html` and
 `logout.html`.
-`login.js` is new: there is no old copy to rename, so upload it and give it its name in the
-new folder. **Do not switch without it:** the first page would then start the free time no
-more by itself. The other files only name the stylesheet with its new mark, and can stay.
+`login.js` and `place.js` are new: there is no old copy to rename, so upload them and give them
+their names in the new folder. **Do not switch without `login.js`:** the first page would then start the free
+time no more by itself. Without `place.js` the first page still works, but nobody can take a place on a
+bundle for several phones. The other files only name the stylesheet with its new mark, and can stay.
+
+These pages must be live at **both** sites before the server's switch `PASOFI_PHONES_PER_BUNDLE` is turned
+`on`: an older status page does not understand the longer end date and would hide it.
+
 Then switch in the order of the [known phones steps](../known-phones/README.md#install-on-g0).
 
 Never rename or replace a page in the folder that is **live**: until the new one has
@@ -376,8 +404,10 @@ at a time. Remove the named file and import part 1 again.
 
 The files are new mode-0600 files; existing files are not overwritten.
 
-`login.js` and `status.js` are served without the lines that hold only a comment. That keeps
-them under 4,000 bytes, and phones load less.
+`place.js`, `login.js` and `status.js` are served without the lines that hold only a comment. That
+keeps them under 4,000 bytes, and phones load less. Put what `login.js` has no room for into `place.js`.
+If only `place.js` does not load, the first page still works: a used-up bundle then shows the page itself
+instead of the pop-up, and nothing starts by itself.
 
 Browsers keep a router's styles and scripts for a year. Each page therefore names them with
 a mark of their contents (`/login.js?v=1a2b3c4d`), which the router ignores and the generator

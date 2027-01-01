@@ -15,7 +15,7 @@ test('actual RADIUS Compose merge keeps contract advertising off and scopes expl
   PAMOFI_RADIUS_QUALIFIED:'false',PAMOFI_RADIUS_TUNNEL_IP:'10.77.254.1',PAMOFI_RADIUS_SECRETS_DIR:'/not-mounted/rollout-radius'};
  for(const key of ['COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES',
   'PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED','PAMOFI_TIME_ONLY_SALES_ENABLED','PAMOFI_TIME_ONLY_NETWORK_ENABLED',
-  'PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON','PAMOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_KNOWN_PHONES'])delete env[key];
+  'PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON','PAMOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_KNOWN_PHONES','PASOFI_PHONES_PER_BUNDLE'])delete env[key];
  for(const service of ['IDENTITY','PREPAID','NETWORK','NOTIFICATION','ASSISTANT','WEB'])env[`PAMOFI_${service}_IMAGE`]='example.invalid/synthetic:never-pulled';
  const render=(overlay,values=env)=>{
   const result=spawnSync('docker',['compose','-p','rollout-config-read-only','--profile','*','-f','compose.yaml',
@@ -48,6 +48,11 @@ test('actual RADIUS Compose merge keeps contract advertising off and scopes expl
  const known=render(true,{...env,PASOFI_KNOWN_PHONES:'on'});
  assert.deepEqual(known.services['radius-api'],{...closed.services['radius-api'],environment:{...closed.services['radius-api'].environment,PASOFI_KNOWN_PHONES:'on'}});
  for(const name of ['prepaid-access','network','radius'])assert.deepEqual(known.services[name],closed.services[name]);
+ // Several phones per bundle: off unless chosen, and only the ledger has the switch.
+ for(const config of [base,closed])assert.equal(config.services['prepaid-access'].environment.PASOFI_PHONES_PER_BUNDLE,'off');
+ const phones=render(true,{...env,PASOFI_PHONES_PER_BUNDLE:'on'});
+ assert.deepEqual(phones.services,{...closed.services,'prepaid-access':{...closed.services['prepaid-access'],
+  environment:{...closed.services['prepaid-access'].environment,PASOFI_PHONES_PER_BUNDLE:'on'}}});
 });
 
 test('standalone Site02 requires explicit transport qualification and keeps customer issuance scoped',

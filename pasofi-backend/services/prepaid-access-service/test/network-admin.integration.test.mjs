@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import pg from 'pg';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
 import {registerNetworkAdmin,resolveNetworkReview} from '../dist/network-admin.js';
+import {phonesOn} from './fixtures/phones.mjs';
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 async function fixture(anomaly = true, allowance = 5000){const pool=new pg.Pool({connectionString:url,max:10}),customer=randomUUID(),order=randomUUID(),entitlement=randomUUID(),site=randomUUID(),nas=randomUUID();await pool.query("INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at) VALUES($1,$2,$3,'mini',50,'USD',$4,3600,'payment_confirmed',now()+interval '15 minutes')",[order,customer,randomUUID(),allowance]);await pool.query("INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by) VALUES($1,$2,$3,'mini',$4,3600,now()+interval '1 day')",[entitlement,order,customer,allowance]);const grant=await issueGrant(pool,customer,site,nas,randomUUID(),`operator-${randomUUID()}`);const row=(await pool.query('SELECT accounting_session_id FROM access_grants WHERE id=$1',[grant.id])).rows[0];const event={grantId:grant.id,siteId:site,nasId:nas,generation:grant.generation,sessionId:row.accounting_session_id,kind:'start',upload:100n,download:200n};await recordAccounting(pool,event);if(anomaly)await recordAccounting(pool,{...event,kind:'interim',upload:50n});const fresh=async()=>{await pool.query('UPDATE access_grants SET absent_verified_at=clock_timestamp(),credential_fenced_at=issued_at WHERE id=$1',[grant.id]);return (await pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[grant.id])).rows[0].version;};const cleanup=async()=>{await pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM network_operator_resolutions WHERE grant_id IN (SELECT id FROM access_grants WHERE customer_id=$1)',[customer]);await pool.query('DELETE FROM access_grants WHERE customer_id=$1',[customer]);await pool.query('DELETE FROM purchase_entitlements WHERE id=$1',[entitlement]);await cleanupInvoiceEvidence(pool,{orderIds:[order]});await pool.query('DELETE FROM purchase_orders WHERE id=$1',[order]);await pool.end();};return {pool,customer,order,entitlement,grant,event,fresh,cleanup,site,nas};}
 const evidence=version=>({expectedVersion:version,finalUpload:'120',finalDownload:'240',reason:'Verified final counters from archived router evidence',evidenceReference:'evidence-lab-final-counters-001'});
@@ -30,7 +31,7 @@ test('only administrators can see open hotspot accounting and stopped sessions d
    return response.json().connections.find(connection => connection.id === f.grant.id);
   };
   const connection = await read();
-  assert.deepEqual(Object.keys(connection).sort(), ['chargedBytes', 'id', 'lastAccountingAt', 'recent', 'siteName', 'startedAt']);
+  assert.deepEqual(Object.keys(connection).sort(), ['chargedBytes', 'id', 'lastAccountingAt', ...(phonesOn ? ['phonesAllowed', 'phonesOnline'] : []), 'recent', 'siteName', 'startedAt']);
   assert.equal(connection.recent, true);
   assert.equal(connection.chargedBytes, '300');
   await recordAccounting(f.pool, {...f.event, kind: 'stop', upload: 120n, download: 240n});
@@ -61,6 +62,12 @@ test('operators can settle separately fenced sessions without prematurely cleari
  await recordAccounting(f.pool,{...context,kind:'start',upload:0n,download:0n});
  await recordAccounting(f.pool,{...f.event,kind:'interim',upload:200n,download:400n});
  const version=await f.fresh();
+ if(phonesOn){
+  // Where several phones may share a bundle the contradiction concerns this one session. It is settled while the other one goes on.
+  assert.equal((await f.pool.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1',[f.customer])).rowCount,0);
+  const settled=await resolve(f.grant.id,version,'200','400');assert.equal(settled.chargedBytes,'600');assert.equal(settled.customerOpenSessions,1);
+  assert.equal((await f.pool.query('SELECT state FROM access_grants WHERE id=$1',[second.id])).rows[0].state,'active');return;
+ }
  await assert.rejects(resolve(f.grant.id.toUpperCase(),version,'200','400'),{code:'another_session_unresolved'});
  const secondaryVersion=async()=>(await f.pool.query('SELECT review_version::text AS version FROM access_grants WHERE id=$1',[second.id])).rows[0].version;
  await assert.rejects(resolve(second.id,await secondaryVersion(),'25','50'),{code:'fresh_independent_absence_required'});

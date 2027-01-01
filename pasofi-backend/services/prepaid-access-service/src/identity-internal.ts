@@ -1,5 +1,6 @@
 import {SignJWT} from 'jose';
 import type {FastifyRequest} from 'fastify';
+import {phonesMode} from './grants.js';
 
 export type GuestOpening={setCookie:string}|{refused:'member_session'|'member_target'|'too_many'|'not_authenticated'};
 const refusals=['member_session','member_target','too_many'] as const;
@@ -37,9 +38,10 @@ export async function endOtherWindows(request:Browser,demo:boolean):Promise<void
  * Asks identity to open a guest in the browser that sent this request. `setCookie` is for that
  * browser. Without `forBrowser` its cookie stays here: nothing can open then, and the answer
  * only tells whether this customer is a guest ('not_authenticated') or has an account.
+ * `phones`: a code for several phones may open more windows in a day.
  */
-export async function openGuest(request:Browser,demo:boolean,customerId:string,forBrowser:boolean):Promise<GuestOpening>{
- const {status,answer}=await ask('/internal/v1/guest-sessions','identity:open-guest',demo,forBrowser?request.headers.cookie??'':undefined,{customerId});
+export async function openGuest(request:Browser,demo:boolean,customerId:string,forBrowser:boolean,phones=1):Promise<GuestOpening>{
+ const {status,answer}=await ask('/internal/v1/guest-sessions','identity:open-guest',demo,forBrowser?request.headers.cookie??'':undefined,{customerId,...(phones>1&&phonesMode()==='on'?{phones}:{})});
  if(status===401&&answer?.error==='not_authenticated')return {refused:'not_authenticated'};
  const refused=status===409&&refusals.find(reason=>reason===answer?.error);
  if(refused)return {refused};

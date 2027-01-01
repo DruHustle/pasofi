@@ -8,6 +8,7 @@ import {readUsageSnapshot} from '../dist/usage.js';
 import {readUsageActivity} from '../dist/usage-activity.js';
 import {onlineLocationId,readCustomerSites} from '../dist/customer-sites.js';
 import {issueGrant,recordAccounting,reconcileGrant} from '../dist/grants.js';
+import {phonesOn} from './fixtures/phones.mjs';
 
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 async function fixture(t,{http=false}={}){
@@ -138,7 +139,14 @@ test('usage follows verified accounting once and preserves reservations through 
   assert.deepEqual(snapshot.sessions,[]);
   const next=await issueGrant(f.pool,f.customer,site,nas,randomUUID(),'usage-next-session');
   await recordAccounting(f.pool,{...event,kind:'interim',upload:700n,download:400n});
-  snapshot=await f.snapshot();assert.equal(snapshot.hold.active,true);assert.equal(snapshot.hold.reason,'usage_after_final_stop');
+  snapshot=await f.snapshot();
+  if(phonesOn){
+   // Where several phones may share a bundle the contradiction concerns the earlier connection only, and the newer one goes on.
+   assert.equal(snapshot.hold.active,false);assert.equal(snapshot.totals.usedBytes,'1000');
+   assert.deepEqual(snapshot.sessions.map(session=>session.grantId),snapshot.session?[snapshot.session.grantId]:[],'never more than the own connection');
+   assert.equal((await f.pool.query('SELECT state FROM access_grants WHERE id=$1',[next.id])).rows[0].state,'pending');return;
+  }
+  assert.equal(snapshot.hold.active,true);assert.equal(snapshot.hold.reason,'usage_after_final_stop');
   // An online payment without an issued invoice still names the bundle.
   assert.equal(snapshot.hold.reference.bundleId,'flex');assert.equal(snapshot.hold.reference.invoiceNumber,null);assert.equal(snapshot.hold.reference.cardSerial,null);assert.ok(Date.parse(snapshot.hold.reference.purchasedAt));
   assert.equal(snapshot.connectivity,'held');assert.equal(snapshot.session.grantId,next.id);assert.equal(snapshot.session.state,'uncertain');assert.equal(snapshot.session.connected,false);
@@ -306,7 +314,7 @@ test('guest activity omits stale, revoked, held, closed and ambiguous network se
   await f.pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[f.customer]);
   await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline)
    VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,site,nas,randomUUID()]);
-  const ambiguous=await read();assert.equal(ambiguous.availability,'ambiguous');assert.equal(ambiguous.session,null);
+  const ambiguous=await read();assert.equal(ambiguous.availability,phonesOn?'none':'ambiguous');assert.equal(ambiguous.session,null);
   await f.pool.query("UPDATE access_grants SET state='closed',closed_at=now() WHERE customer_id=$1",[f.customer]);
   const none=await read();assert.equal(none.availability,'none');assert.equal(none.session,null);
   assert.deepEqual(Object.keys(none).sort(),['asOf','availability','customerId','scope','session']);
@@ -344,7 +352,8 @@ test('automatic sales attribution prefers a healthy owned session and never gues
   finally{await f.pool.query('UPDATE sales_locations SET enabled=true WHERE id=$1',[onlineLocationId]);}
   await f.pool.query(`INSERT INTO access_grants(id,customer_id,entitlement_id,site_id,nas_id,generation,state,reserved_bytes,deadline)
    VALUES($1,$2,$3,$4,$5,$6,'uncertain',1000,now()+interval '1 minute')`,[randomUUID(),f.customer,entitlement,sites[0],nas,randomUUID()]);
-  assert.equal((await read(f.customer)).purchaseContext.cash.reason,'ambiguous_session');
+  // Where several phones may share a bundle, two open connections do not keep a family from buying more.
+  assert.equal((await read(f.customer)).purchaseContext.cash.reason,phonesOn?'no_qualified_site':'ambiguous_session');
  }finally{await f.cleanup();await (async()=>{const pool=new pg.Pool({connectionString:url});try{await pool.query('DELETE FROM sales_locations WHERE id=ANY($1::uuid[])',[sites]);}finally{await pool.end();}})();}
 });
 

@@ -9,6 +9,7 @@ import {registerRadiusInternal} from '../dist/radius-internal.js';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
 import {resolveNetworkReview} from '../dist/network-admin.js';
 import {cleanupInvoiceEvidence} from './fixtures/invoices.mjs';
+import {phonesOn} from './fixtures/phones.mjs';
 
 const url=process.env.PAMOFI_TEST_DATABASE_URL;
 const maximum=(1n<<64n)-1n;
@@ -110,8 +111,9 @@ test('time-only regression and late usage still block reconnection until verifie
  await recordAccounting(f.pool,start);await recordAccounting(f.pool,{...start,kind:'stop',upload:100n});
  assert.equal((await reconcileGrant(f.pool,f.evidence(grant))).closed,true);
  assert.equal((await recordAccounting(f.pool,{...start,kind:'interim',upload:101n})).state,'uncertain');
- assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM network_account_holds WHERE customer_id=$1',[f.customer])).rows[0].n,1);
- await assert.rejects(f.issue(),{code:'accounting_review_required'});
+ // Where several phones may share a bundle no account hold is set: this one phone keeps its place until staff settle it.
+ assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM network_account_holds WHERE customer_id=$1',[f.customer])).rows[0].n,phonesOn?0:1);
+ await assert.rejects(f.issue(),{code:phonesOn?'session_pending_or_active':'accounting_review_required'});
  assert.equal((await f.pool.query('SELECT consumed_bytes::text FROM purchase_entitlements WHERE id=$1',[f.entitlement])).rows[0].consumed_bytes,'100','late contradictory traffic remains explicit review evidence, not an unproven second debit');
 });
 

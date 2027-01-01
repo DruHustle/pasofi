@@ -146,6 +146,18 @@ async function main() {
         }
         query(runtimeEnv, 'DELETE FROM ecocash_manual_payments WHERE false', true);
         query(runtimeEnv, 'TRUNCATE ecocash_manual_payments', true);
+        // The number of phones of a bundle: its triggers read and lock other tables with the rights of the writer.
+        const fixtureUrl = new URL(migrationUrl);
+        fixtureUrl.searchParams.set('options', '-c role=' + owner);
+        const phones = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/phones-rights.integration.test.mjs'], {
+          cwd: join(backend, 'services/prepaid-access-service'),
+          env: { ...process.env, PAMOFI_TEST_DATABASE_URL: fixtureUrl.toString(), PAMOFI_TEST_RUNTIME_DATABASE_URL: runtimeUrl.toString() },
+          encoding: 'utf8', timeout: 60000,
+        });
+        if (phones.error || phones.status !== 0) throw Error('Runtime phone limits failed: ' + (phones.error?.code || phones.stdout.slice(-2200)));
+        assert.match(phones.stdout, /# skipped 0\b/);
+        assert.match(phones.stdout, /# pass [1-9]\d*\b/);
+        checks++;
       }
       if (service === 'network') {
         const nas = randomUUID(), site = randomUUID();

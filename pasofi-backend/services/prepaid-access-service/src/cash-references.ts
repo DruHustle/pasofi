@@ -2,6 +2,7 @@ import {allowanceSaleAvailable,allowanceType,assertAllowanceContract,assertAllow
 import {createHash, randomInt, randomUUID} from 'node:crypto';
 import type {Pool} from 'pg';
 import {seal, unseal, type DeliveryKeys} from './delivery-crypto.js';
+import {phonesField} from './own-phone.js';
 import {VoucherError} from './vouchers.js';
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -12,14 +13,14 @@ export function referenceStatus(row: Record<string, any>) {
  return row.sale_id ? 'ready' : row.cancelled_at ? 'cancelled' : row.expires_at.getTime() <= Date.now() ? 'expired' : 'pending';
 }
 export function referenceQuote(row: Record<string, any>,version:AllowanceContractVersion=1,sale?:SaleSite) {
- return row.bundle_id ? {bundleId: row.bundle_id, siteId: row.site_id??sale?.site_id??null, siteName: row.site_name??sale?.site_name??null, priceMinor: row.price_minor, currency: row.currency, ...quoteAllowance(row,version), validitySeconds: row.validity_seconds} : null;
+ return row.bundle_id ? {bundleId: row.bundle_id, siteId: row.site_id??sale?.site_id??null, siteName: row.site_name??sale?.site_name??null, priceMinor: row.price_minor, currency: row.currency, ...quoteAllowance(row,version), validitySeconds: row.validity_seconds, ...phonesField(row)} : null;
 }
 export async function lookupCashReference(pool: Pool, code: string, siteId: string, agentId: string | null,qualified:CashSiteQualifier,version:AllowanceContractVersion=1) {
  // The agent uses this read to decide whether to collect cash. It does not
  // reserve stock. The sale transaction rechecks these conditions under lock.
  const {rows} = await pool.query(`
   SELECT p.sale_id, p.cancelled_at, p.expires_at, p.bundle_id, l.id AS site_id, COALESCE(p.site_name,a.site_name,l.name) AS site_name,
-         p.price_minor, p.currency, p.allowance_type, p.byte_limit, p.validity_seconds,
+         p.price_minor, p.currency, p.allowance_type, p.byte_limit, p.validity_seconds, GREATEST(p.phones,b.phones) AS phones,
          l.enabled, b.published, s.id AS shift_id, i.quantity,
          ROW(p.price_minor,p.currency,p.allowance_type,p.byte_limit,p.validity_seconds)
          IS NOT DISTINCT FROM ROW(b.price_minor,b.currency,b.allowance_type,b.byte_limit,b.validity_seconds) AS current_terms

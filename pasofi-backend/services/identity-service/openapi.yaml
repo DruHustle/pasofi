@@ -115,9 +115,17 @@ paths:
           name: id
           required: true
           schema: {type: string, format: uuid}
+        - in: query
+          name: window
+          required: false
+          description: One window of this customer, as a keyed hash of its session's token hash. Any other value is ignored.
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses:
         '200':
-          description: 'open, a boolean: at least one session neither ended nor expired'
+          description: >-
+            open, a boolean: at least one session neither ended nor expired. With a known window also window: open,
+            signed-out, or ended together with endedAt (a window opened by a voucher code that was ended since).
+            Windows that ended more than 31 days ago and those of other customers are not known.
         '401':
           description: Invalid service token
         '403':
@@ -140,6 +148,7 @@ paths:
               additionalProperties: false
               properties:
                 customerId: {type: string, format: uuid}
+                phones: {type: integer, minimum: 1, maximum: 5, default: 1, description: How many phones may use the voucher's bundle at once}
       responses:
         '200':
           description: setCookie, the Set-Cookie value for that browser
@@ -148,7 +157,7 @@ paths:
         '403':
           description: Wrong scope
         '409':
-          description: member_target (the customer has or had a login), member_session (the browser belongs to a signed-in customer) or too_many (twenty openings within 24 hours)
+          description: member_target (the customer has or had a login), member_session (the browser belongs to a signed-in customer) or too_many (twenty openings within 24 hours for each phone of the bundle)
         '503':
           description: Identity unavailable
   /internal/v1/guest-sessions/end-others:

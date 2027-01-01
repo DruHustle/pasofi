@@ -150,9 +150,9 @@ The canonical frontend maps these suffixes to `/api/`; the dedicated customer po
 
 **Required sequence: paid connection → Start/Interim → Stop → independent router absence → closed grant → reconnect with remaining allowance.** A displayed logout, Stop packet, vanished browser window or absence observation alone is insufficient.
 
-Request disconnect through the customer flow. Keep RADIUS, the private tunnel, HTTPS management and the reconciler available. Observe credential revocation, session removal/re-query, a matching final Stop without accounting anomaly and the ledger's transition to `closed`. Until that evidence agrees, the grant remains uncertain/reserved and another connection must be refused. Once closed, reconnect the same account on the same site; the original purchased allowance/validity must continue and usage must not reset or double-charge.
+Request disconnect through the customer flow. Keep RADIUS, the private tunnel, HTTPS management and the reconciler available. Observe credential revocation, session removal/re-query, a matching final Stop without accounting anomaly and the ledger's transition to `closed`. Until that evidence agrees, the grant remains uncertain/reserved and another connection must be refused; with [several phones per bundle](SEVERAL_PHONES_PER_BUNDLE.md) switched on, it keeps its place and only one phone more than the bundle allows is refused. Once closed, reconnect the same account on the same site; the original purchased allowance/validity must continue and usage must not reset or double-charge.
 
-Then qualify the second site's complete stages 1–6. Move that **same account** there after the first session closes and show the remaining allowance follows it. Attempt simultaneous use at the two sites and verify the one-open-grant restriction. Record deliberate disconnect/device handoff in both directions. A two-site sales list or router dashboard is not cross-site acceptance.
+Then qualify the second site's complete stages 1–6. Move that **same account** there after the first session closes and show the remaining allowance follows it. Attempt simultaneous use at the two sites and verify that no more phones are online than the bundle allows, one while several phones per bundle are not switched on. Record deliberate disconnect/device handoff in both directions. A two-site sales list or router dashboard is not cross-site acceptance.
 
 Use clearly identified controlled test allowances and observed transfers to prove:
 
@@ -200,7 +200,7 @@ All rows begin **pending**. Attach timestamped private evidence references, resp
 | Real controlled cash receipt/PDF, retry and owned redemption | Pending | Pending |
 | Paid Start/Interim, measured totals, quota/time enforcement | Pending | Pending |
 | Stop → absence → closed → reconnect | Pending | Pending |
-| Same account across both sites; simultaneous-use rejection | Pending | Pending |
+| Same account across both sites; one phone too many is refused | Pending | Pending |
 | Uplink/tunnel/router fault recovery and measured stable capacity | Pending | Pending |
 | Monitoring/alerts, backup/restore, controlled pause and reopening | Pending | Pending |
 

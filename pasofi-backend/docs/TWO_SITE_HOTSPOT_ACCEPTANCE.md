@@ -26,11 +26,28 @@ After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and th
 | 5 | Use a small bundle up with the PasoFi page open | The pop-up **Your bundle is used up** appears. |
 | 6 | The same with every window closed, then open the sign-in page | The same pop-up comes before the free time. Free time starts only after a tap. |
 | 7 | Buy a second bundle before the first has ended, and use the first up | The page offers the next bundle, and one tap starts it. |
-| 8 | Sign out on the website, on every phone that is signed in with this bundle. Another time: use the bundle on a second phone | The first phone no longer comes back, by itself or with a tap. |
+| 8 | Sign out on the website, on every phone that is signed in with this bundle. Another time: use a bundle for one phone on a second phone | The first phone no longer comes back, by itself or with a tap. |
 | 9 | Join with a phone that was never there | Its free time starts after about four to five seconds, without an error page. |
 | 10 | Where the [free time follows the line](../pasofi-routeros/portal/free-time/README.md): start it while the router's limit is 2 minutes, and another phone while it is 10 | Each countdown starts at that number, and the connection ends with it. |
-| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it and the other one no longer does. |
+| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it. With a bundle for one phone the other site no longer does; with one for more phones both do. |
 | 12 | On a phone that came back online by itself, open PasoFi's website and connect the bundle again there, also with **Move my Wi-Fi to this phone** | A PasoFi page opens, and the phone is online. RouterOS's own page ("Internet hotspot - Log in") does not appear. |
+
+### Several phones on one bundle, at both sites
+
+After [`PASOFI_PHONES_PER_BUNDLE`](SEVERAL_PHONES_PER_BUNDLE.md) is `on`. Three phones, one test customer, a bundle for two phones
+and one for three. Write down the time of each step.
+
+| # | What to do | What passes |
+| --- | --- | --- |
+| 1 | Connect two phones with the bundle for two | Both are online, and each page says that two phones may use it. |
+| 2 | Connect the third phone | The router's page says that the bundle is in use on two phones, and offers to move it. |
+| 3 | Tap **Move my Wi-Fi to this phone** there | The third phone is online. The phone that came online last before it is offline within about half a minute. |
+| 4 | Download on both phones, then compare | The data used is the sum of both phones, and both pages show the same rest. |
+| 5 | Take the other phones offline from one phone | That phone stays online. The others go offline and do not come back by themselves; **Connect** brings them back. |
+| 6 | Pull the router's plug for a minute while three phones are online | All three are online again without a page, within about five minutes. |
+| 7 | Use the bundle up while three phones are online | All of them go offline within about half a minute, and nothing is waiting under Network reviews. |
+| 8 | One phone at the other site | It takes one of the places. One phone too many is refused there as well. |
+| 9 | Repeat step 2 with a bundle for one phone | As before: the page says that the bundle is in use on another phone. |
 
 Measure the intended simultaneous customer load and memory/uptime on the actual routers before assigning a capacity limit. Inspect and deliberately replace any old isolated pilot forwarding policy through a reviewed site-specific plan; never remove all pilot drops simply to obtain internet access.
 

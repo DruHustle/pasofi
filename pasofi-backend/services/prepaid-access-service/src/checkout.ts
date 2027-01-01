@@ -1,4 +1,4 @@
-import {allowanceType,allowanceRow,assertAllowanceContract,assertAllowanceSale,allowanceFailure} from './allowances.js';
+import {allowanceType,assertAllowanceContract,assertAllowanceSale,allowanceFailure} from './allowances.js';
 import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
@@ -14,6 +14,7 @@ import {SIMULATED_PROVIDERS} from './payment-provider.js';
 import {clientRateLimits} from './client-rate-limits.js';
 import {endOtherWindows,IdentityError} from './identity-internal.js';
 import {lockGuestWindows} from './vouchers.js';
+import {withPhones} from './own-phone.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Configuration={enabled:boolean;mode:'disabled'|'mock'|'sandbox'|'production'};
 type Customer=(request:FastifyRequest)=>Promise<string|null>;
@@ -192,7 +193,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
   const id=await account(request,reply);if(!id)return;
   if(!uuid.test(request.params.id))return reply.code(404).send({error:'order_not_found'});
   try {
-   const order=(await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,status,created_at,quote_expires_at,purchase_mode,expired_unused_at FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
+   const order=(await pool.query('SELECT id,bundle_id,price_minor,currency,byte_limit::text,validity_seconds,allowance_type,phones,status,created_at,quote_expires_at,purchase_mode,expired_unused_at FROM purchase_orders WHERE id=$1 AND customer_id=$2',[request.params.id,id])).rows[0];
    if(!order)return reply.code(404).send({error:'order_not_found'});
    const attempts=(await pool.query('SELECT id,provider,state,initiation_failure_code AS "failureCode",created_at AS "createdAt",updated_at AS "updatedAt" FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2 ORDER BY created_at DESC LIMIT 10',[order.id,id])).rows;
    const provenance=(await pool.query("SELECT COALESCE(bool_and(provider=ANY($3::text[])),false) AS simulated FROM provider_payment_attempts WHERE order_id=$1 AND customer_id=$2",[order.id,id,SIMULATED_PROVIDERS])).rows[0];
@@ -201,7 +202,7 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    const review=(await pool.query("SELECT 1 FROM payment_reviews WHERE order_id=$1 AND resolved_at IS NULL AND reason<>'partial_refund' LIMIT 1",[order.id])).rowCount;
    const charges=(await pool.query('SELECT state,fulfilled_entitlement_id FROM verified_charges WHERE order_id=$1',[order.id])).rows;
    const fulfillmentState=review?'pending_review':e?.revoked_at?'reversed':charges.some(c=>c.state==='succeeded'&&c.fulfilled_entitlement_id===e?.id)?'fulfilled':charges.some(c=>c.state==='reversed')?'reversed':'unconfirmed';
-   return {order:(await withAgentCheckoutSources(pool,[allowanceRow(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,
+   return {order:(await withAgentCheckoutSources(pool,[withPhones(order,version)]))[0],attempts,entitlementId:e&&!e.revoked_at?e.id:null,entitlementRevokedAt:e?.revoked_at??null,fulfillmentState,safeToRequote:!!order.expired_unused_at,
     ...(attempts.some(a=>a.provider.startsWith('ecocash_manual'))?{ecocashManual:await ecocashManualPresentation(pool,manual,id,order.id)}:{}),simulation:order.purchase_mode==='demo'||provenance.simulated};
   }catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'payment_unavailable'});}
  });
