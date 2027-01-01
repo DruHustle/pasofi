@@ -256,7 +256,19 @@ times.
 | 10 or 20 Mbit/s, filled by other downloads, long queue | 2 by the rule | 0.0 to 0.8; one more download really got 0.0 to 0.4 |
 | 10 Mbit/s shared fairly with 1 download | 5 by the rule | 4.8 to 6.0; really 4.7 |
 
-RERUN_PLACEHOLDER
+The table was measured with the first finished version of the service. The version in this folder
+differs in its two listeners, not in how it measures. It was run through the whole table once
+more, on a computer that was very busy with other work:
+
+- 1, 2, 3, 5, 7, 10 and 20 Mbit/s gave the same minutes. 4 gave 4, 4, 5 and 6 gave 6, 7, 7.
+- **8 and 9 Mbit/s came out too low, 2 to 4 minutes.** Measured in turn afterwards, both versions
+  scattered alike through the virtual router. Without it both read the line well on the same busy
+  computer: 7.7 on 8 Mbit/s and 8.5 on 9 (middle of twelve). So the busy virtual router is the
+  likely reason, but 8 and 9 minutes are confirmed only once.
+- A router that is itself very busy may therefore give too few minutes. Look at its CPU load
+  during the days with the log-only script.
+
+The other checks:
 
 - Nothing changed while the line was dead for 150 seconds, the server half stopped, or something
   else answered: pages, other codes, silence, endless data.
