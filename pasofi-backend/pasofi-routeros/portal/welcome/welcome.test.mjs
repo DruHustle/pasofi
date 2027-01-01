@@ -418,6 +418,19 @@ test('the scripts and styles suit old phones, load nothing from outside and hold
   for (const [rule] of css.matchAll(/[^{}]*::backdrop[^{}]*\{/g)) assert.doesNotMatch(rule, /,/);
   for (const page of Object.values(await buildPages())) assert.doesNotMatch(page, /<(?:img|iframe|script|link)[^>]+(?:src|href)="(?!\/(?:pasofi\.css|place\.js|login\.js|status\.js)\?v=[0-9a-f]{8}")/);
 });
+test('a first page whose script got lost on the way is loaded once more, and only once', async () => {
+  // The router drops every connection of a phone when it forgets the phone, also the one that carries login.js.
+  // Without the script nobody asks for the bundle, and a phone with a bundle stays offline on a page about free minutes.
+  const [, lost] = /<script src="\/login\.js" onerror="([^"]+)">/.exec(await read('login.html')), run = address => {
+    // A browser goes to the new address as soon as the script changes this one.
+    const location = new URL(address, 'https://login.pasofi.mobile.onesa.eu'), waits = [], window = vm.createContext({ location, setTimeout: (work, after) => waits.push({ work, after }) });
+    vm.runInContext(lost, window);
+    for (const { work, after } of waits) { assert.ok(after >= 1000, 'a moment later the router listens again'); vm.runInContext(work, window); }
+    return [waits.length, location.pathname + location.search + location.hash];
+  };
+  assert.deepEqual(run('/login'), [1, '/login?1']); assert.deepEqual(run('/login#connect'), [1, '/login?1#connect']);
+  for (const again of ['/login?1', '/login?1#connect']) assert.deepEqual(run(again), [0, again], 'if the file is missing for good, the page stays and can be used');
+});
 test('the first page works without its script, and names no number of free minutes as a promise', async () => {
   const source = await read('login.html');
   const eligible = render(source, { trial: 'yes', mac: phoneAddress });
@@ -427,7 +440,7 @@ test('the first page works without its script, and names no number of free minut
   assert.match(eligible, /Free time depends on how busy the network is: 2 to 10 minutes per device every 24 hours\. No payment or account needed\./);
   assert.match(eligible, /id="welcome" action="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/login" method="post"/);
   assert.match(eligible, /<main data-mac="AA:BB:CC:DD:EE:FF" data-error="">/);
-  assert.match(eligible, /<script src="\/place\.js"><\/script><script src="\/login\.js"><\/script><\/head>/); assert.equal(source.match(/<script/g).length, 2);
+  assert.match(eligible, /<script src="\/place\.js"><\/script><script src="\/login\.js" onerror="[^"]+"><\/script><\/head>/); assert.equal(source.match(/<script/g).length, 2);
   const used = render(source, { trial: 'no' });
   assert.doesNotMatch(used, /Start my free time|id="welcome"/);
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(used, new RegExp(label));
@@ -658,7 +671,7 @@ test('default welcome output preserves the existing templates byte for byte', as
   for (const [name, content] of Object.entries(pages)) assert.equal(content, marked(await file(fallback[name] ?? name)), name);
   // Only whole lines are left out, and no line of a page's text begins like a comment.
   for (const name of ['place.js', 'login.js', 'status.js']) { assert.doesNotMatch(pages[name], /^\s*\/\//m); assert.doesNotMatch(await read(name), /`/); }
-  for (const name of ['login.html', 'flogin.html']) assert.match(pages[name], /href="\/pasofi\.css\?v=[0-9a-f]{8}"><script src="\/place\.js\?v=[0-9a-f]{8}"><\/script><script src="\/login\.js\?v=[0-9a-f]{8}">/);
+  for (const name of ['login.html', 'flogin.html']) assert.match(pages[name], /href="\/pasofi\.css\?v=[0-9a-f]{8}"><script src="\/place\.js\?v=[0-9a-f]{8}"><\/script><script src="\/login\.js\?v=[0-9a-f]{8}" onerror="/);
   assert.match(pages['status.html'], /<script src="\/status\.js\?v=[0-9a-f]{8}"><\/script><\/body>/);
 });
 

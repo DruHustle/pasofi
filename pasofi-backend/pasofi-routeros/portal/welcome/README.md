@@ -9,7 +9,9 @@ credentials are never added to external URLs.
 ### What the first page does
 
 `login.html` loads two static scripts: `login.js`, and `place.js` with the pop-up for a used-up bundle and
-the two answers about places on a bundle, for which `login.js` has no room. On a first view it asks PasoFi once whether
+the two answers about places on a bundle, for which `login.js` has no room. If `login.js` does not arrive,
+because the router dropped the phone's connections at that moment, the page loads itself once more after a
+second (`/login?1`). If it is missing then too, the page stays and can be used without it. On a first view it asks PasoFi once whether
 this phone has a bundle, and only then starts the free time. The question is an ordinary
 sign-in in the background, `again-<address of the phone>` with an empty password. The
 answer is the text of the refusal, which RouterOS puts into the page:
