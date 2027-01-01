@@ -18,6 +18,7 @@ const server=createServer({key:readFileSync('/run/secrets/radius_server_key'),ce
     const name=request.headers['x-pamofi-nas'];
     const sessionId = payload['Acct-Session-Id']?.value?.[0];
     record({result:'received',nas:name,path:request.url});
+    if(request.url==='/radius/authorize'&&['CHAP-Challenge','CHAP-Password','Message-Authenticator'].some(raw=>payload[raw]))record({result:'raw-octets'});
     if(name!=='nas_a'){response.writeHead(401,{'content-type':'application/json'});response.end('{"error":"rejected"}');return;}
     if(request.method==='POST'&&request.url==='/radius/authorize'&&payload['User-Name']?.value?.[0]==='fixture_user_123456'&&payload['User-Password']?.value?.[0]==='fixture_password_32_characters_safe'){
       const reply = sessionId === timedSession ? {

@@ -15,7 +15,7 @@ test('actual RADIUS Compose merge keeps contract advertising off and scopes expl
   PAMOFI_RADIUS_QUALIFIED:'false',PAMOFI_RADIUS_TUNNEL_IP:'10.77.254.1',PAMOFI_RADIUS_SECRETS_DIR:'/not-mounted/rollout-radius'};
  for(const key of ['COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES',
   'PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED','PAMOFI_TIME_ONLY_SALES_ENABLED','PAMOFI_TIME_ONLY_NETWORK_ENABLED',
-  'PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON','PAMOFI_CUSTOMER_NETWORK_ENABLED'])delete env[key];
+  'PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON','PAMOFI_CUSTOMER_NETWORK_ENABLED','PASOFI_KNOWN_PHONES'])delete env[key];
  for(const service of ['IDENTITY','PREPAID','NETWORK','NOTIFICATION','ASSISTANT','WEB'])env[`PAMOFI_${service}_IMAGE`]='example.invalid/synthetic:never-pulled';
  const render=(overlay,values=env)=>{
   const result=spawnSync('docker',['compose','-p','rollout-config-read-only','--profile','*','-f','compose.yaml',
@@ -43,6 +43,11 @@ test('actual RADIUS Compose merge keeps contract advertising off and scopes expl
   assert.equal(scoped.services[name].environment.PAMOFI_TIME_ONLY_NETWORK_ENABLED,'true');
   assert.equal(scoped.services[name].environment.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON,sites);
  }
+ // Known phones: off unless chosen, and only the listener that answers the router has the switch.
+ assert.equal(closed.services['radius-api'].environment.PASOFI_KNOWN_PHONES,'off');
+ const known=render(true,{...env,PASOFI_KNOWN_PHONES:'on'});
+ assert.deepEqual(known.services['radius-api'],{...closed.services['radius-api'],environment:{...closed.services['radius-api'].environment,PASOFI_KNOWN_PHONES:'on'}});
+ for(const name of ['prepaid-access','network','radius'])assert.deepEqual(known.services[name],closed.services[name]);
 });
 
 test('standalone Site02 requires explicit transport qualification and keeps customer issuance scoped',
@@ -57,7 +62,8 @@ test('standalone Site02 requires explicit transport qualification and keeps cust
   PASOFI_RADIUS_SITE02_DATABASE_NETWORK:'fixture-database'};
  for(const key of ['COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME','COMPOSE_ENV_FILES',
   'PASOFI_RADIUS_SITE02_QUALIFIED','PASOFI_RADIUS_SITE02_CUSTOMER_NETWORK_ENABLED',
-  'PASOFI_RADIUS_SITE02_TIME_ONLY_ENABLED','PASOFI_RADIUS_SITE02_TIME_ONLY_SITE_IDS_JSON'])delete env[key];
+  'PASOFI_RADIUS_SITE02_TIME_ONLY_ENABLED','PASOFI_RADIUS_SITE02_TIME_ONLY_SITE_IDS_JSON','PASOFI_RADIUS_SITE02_KNOWN_PHONES'])delete env[key];
+ env.PASOFI_KNOWN_PHONES='on';// The first site's choice does not reach this one.
  const render=(values,profile=['--profile','radius-qualified'])=>{
   const result=spawnSync('docker',['compose','-p','site02-config-read-only','-f','site02.compose.yaml',
    ...profile,'config','--format','json'],{cwd:radiusDirectory,env:values,encoding:'utf8',timeout:15000});
@@ -73,6 +79,7 @@ test('standalone Site02 requires explicit transport qualification and keeps cust
  assert.equal(authority.environment.PAMOFI_TIME_ONLY_NETWORK_ENABLED,'false');
  assert.equal(authority.environment.PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON,'[]');
  assert.equal(authority.environment.PAMOFI_ROLE_PREFIX,'pamo_lab');
+ assert.equal(authority.environment.PASOFI_KNOWN_PHONES,'off');
  assert.equal(authority.image,image);
  assert.equal(authority.ports?.length||0,0);
  assert.deepEqual(transport.ports.map(port=>({ip:port.host_ip,target:port.target,published:port.published,protocol:port.protocol})),
@@ -115,4 +122,7 @@ test('standalone Site02 requires explicit transport qualification and keeps cust
   ...authority,environment:{...authority.environment,PAMOFI_RADIUS_QUALIFIED:'true',
    PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'true',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:sites},
  });
+ const known=render({...env,PASOFI_RADIUS_SITE02_KNOWN_PHONES:'learn'});
+ assert.deepEqual(known.services['radius-site02'],transport);
+ assert.deepEqual(known.services['radius-api-site02'],{...authority,environment:{...authority.environment,PASOFI_KNOWN_PHONES:'learn'}});
 });

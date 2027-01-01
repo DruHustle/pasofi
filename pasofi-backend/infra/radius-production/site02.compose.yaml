@@ -40,6 +40,9 @@ services:
       RADIUS_SERVER_KEY_FILE: /run/secrets/radius_server_key
       RADIUS_CLIENT_FINGERPRINT_FILE: /run/secrets/radius_client_fingerprint
       PASOFI_PAID_RADIUS_RATE_LIMIT: ${PASOFI_PAID_RADIUS_RATE_LIMIT-5M/15M}
+      # off | learn (remember phones, let none in by address) | on. One setting
+      # of its own, so each site can be switched separately.
+      PASOFI_KNOWN_PHONES: ${PASOFI_RADIUS_SITE02_KNOWN_PHONES:-off}
       RADIUS_LISTEN_HOST: 0.0.0.0
       RADIUS_LISTEN_PORT: '3443'
     secrets: [network_runtime_url, internal_network_secret, internal_ca, radius_ca, radius_server_cert, radius_server_key, radius_client_fingerprint]

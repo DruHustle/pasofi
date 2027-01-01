@@ -29,6 +29,8 @@ if (service === 'identity') {
   for (const target of ['https://identity.internal/v1/session', 'https://identity.internal/internal/v1/session/extra', 'https://prepaid.internal/v1/bundles', 'https://notification.internal/v1/session', 'https://network.internal/v1/sites']) assert.equal((await get(target)).status, 404);
 }
 if (service === 'prepaid-access') {
+  // The gateway passes on every path the RADIUS listener asks; the service itself refuses the empty body.
+  for (const path of ['grants', 'accounting', 'restart', 'rejoin']) assert.equal((await fetch(`https://prepaid.internal/internal/v1/radius/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(5000), redirect: 'error' })).status, 400);
   const secret = (await readFile(process.env.INTERNAL_DELIVERY_SECRET_FILE, 'utf8')).trim();
   const target = 'https://notification.internal/internal/v1/delivery/capabilities';
   assert.equal((await get(target)).status, 401);
