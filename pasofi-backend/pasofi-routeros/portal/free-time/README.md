@@ -268,6 +268,8 @@ very busy with other work:
   scattered alike through the virtual router. Without it both read the line well on the same busy
   computer: 7.7 on 8 Mbit/s and 8.5 on 9 (middle of twelve). So the busy virtual router is the
   likely reason, but 8 and 9 minutes are confirmed only once.
+- Without the virtual router the version in this folder read every line from 2 to 10 Mbit/s as its
+  own number: 2.3, 3.2, 4.2, 5.0, 5.9, 6.9, 7.9, 8.8 and 9.8 (middle of five).
 - A router that is itself very busy may therefore give too few minutes. Look at its CPU load
   during the days with the log-only script.
 
