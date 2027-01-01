@@ -27,23 +27,27 @@ test('production RADIUS rules: sign-ins by address, raw octets, reasons and the 
   const files={'clients.conf':renderClients({serverTunnelIp:'10.77.254.1',nases:[nas]},{[s.clientName]:secret}).replace('10.77.254.2/32','127.0.0.1/32'),
    'rest.conf':readFileSync(production+'rest.conf','utf8').replaceAll('radius-api:3443',`radius-api:${port}`),radius_bind_ip:'10.77.254.1\n',
    radius_ca:s.certificates['ca.crt'],radius_client_cert:s.certificates['radius.crt'],radius_client_key:s.certificates['radius.key']};
-  mkdirSync(join(dir,'m'));for(const [file,content]of Object.entries(files))writeFileSync(join(dir,'m',file),content,{mode:0o644});
+  mkdirSync(join(dir,'m'));mkdirSync(join(dir,'packets'));for(const [file,content]of Object.entries(files))writeFileSync(join(dir,'m',file),content,{mode:0o644});
   const mount=(from,to)=>['--mount',`type=bind,source=${from},target=${to},readonly`];
   execFileSync('docker',['run','--rm','--detach','--pull','never','--name',name,'--add-host','radius-api:host-gateway','--env','PAMOFI_RADIUS_QUALIFIED=true','--env','PAMOFI_RADIUS_TUNNEL_IP=10.77.254.1',
-   ...mount(production+'entrypoint.sh','/opt/pamofi-radius/entrypoint.sh'),...mount(production+'default.conf','/opt/etc/raddb/sites-enabled/default'),
+   ...mount(join(dir,'packets'),'/packets'),...mount(production+'entrypoint.sh','/opt/pamofi-radius/entrypoint.sh'),...mount(production+'default.conf','/opt/etc/raddb/sites-enabled/default'),
    ...mount(join(dir,'m/rest.conf'),'/opt/etc/raddb/mods-enabled/rest'),...mount(join(dir,'m/clients.conf'),'/opt/etc/raddb/clients.conf'),
    ...['radius_bind_ip','radius_ca','radius_client_cert','radius_client_key'].flatMap(file=>mount(join(dir,'m',file),`/run/secrets/${file}`)),
    '--entrypoint','/bin/sh',image,'/opt/pamofi-radius/entrypoint.sh'],{stdio:'ignore'});started=true;
   for(let i=0;i<60&&!execFileSync('docker',['logs',name],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).includes('Ready to process requests');i++)await new Promise(resolve=>setTimeout(resolve,500));
-  const radius=(kind,lines)=>new Promise(resolve=>{
-   const child=execFile('docker',['exec','-i',name,'/opt/bin/radclient','-x','-r','1','-t','5',`127.0.0.1:${kind==='auth'?1812:1813}`,kind,secret],{encoding:'utf8'},(_error,out,error)=>resolve(out.slice(Math.max(0,out.indexOf('Received')))+error));
-   child.stdin.end(lines.join('\n')+'\n');
+  // From a file: docker exec can cut off the output once its input has ended.
+  let sent=0;
+  const radclient=(kind,packets,...options)=>new Promise(resolve=>{
+   const file=`${++sent}.txt`;writeFileSync(join(dir,'packets',file),packets.map(lines=>lines.join('\n')).join('\n\n')+'\n');
+   execFile('docker',['exec',name,'/opt/bin/radclient','-r','1','-t','5','-f',`/packets/${file}`,...options,`127.0.0.1:${kind==='auth'?1812:1813}`,kind,secret],{encoding:'utf8'},(_error,out,error)=>resolve(out+error));
   });
+  const radius=async(kind,lines)=>{const answer=await radclient(kind,[lines],'-x');return answer.slice(Math.max(0,answer.indexOf('Received')));};
   const unsigned='Message-Authenticator = 0x00000000000000000000000000000000';// radclient computes it
   // What RouterOS sends for a phone: its address as the name, a CHAP pair of raw octets, no password.
   const octets=(n,first)=>'0x'+Buffer.concat([Buffer.from(first),randomBytes(n-first.length)]).toString('hex');
-  const ask=(phone,word='',session=s.sessionNumber())=>radius('auth',[`User-Name = "${word}${phone.address}"`,`CHAP-Challenge = ${octets(16,[0xff,0x22,0x5c,0x00,0x80])}`,`CHAP-Password = ${octets(17,[0x01,0x0a,0x22,0x5c,0xc3,0x28])}`,
-   `Calling-Station-Id = "${phone.address}"`,`Acct-Session-Id = "${session}"`,'NAS-Port-Type = Wireless-802.11',unsigned]);
+  const question=(phone,word='',session=s.sessionNumber())=>[`User-Name = "${word}${phone.address}"`,`CHAP-Challenge = ${octets(16,[0xff,0x22,0x5c,0x00,0x80])}`,`CHAP-Password = ${octets(17,[0x01,0x0a,0x22,0x5c,0xc3,0x28])}`,
+   `Calling-Station-Id = "${phone.address}"`,`Acct-Session-Id = "${session}"`,'NAS-Port-Type = Wireless-802.11',unsigned];
+  const ask=(...one)=>radius('auth',question(...one));
   const signed=answer=>assert.match(answer,/Message-Authenticator = 0x[0-9a-f]{32}/,'the router requires a signed answer');
 
   const person=await s.customer(1000),phone=s.phone();
@@ -70,6 +74,15 @@ test('production RADIUS rules: sign-ins by address, raw octets, reasons and the 
   assert.match(await signIn(`User-Password = "${details.password}"`),/Received Access-Accept[\s\S]*Reply-Message = "PF:ends=/);
   assert.match(await radius('acct',['Acct-Status-Type = Accounting-On',unsigned]),/Received Accounting-Response/);
 
+  // After a power cut the router asks about everybody at once, and repeats a question
+  // without an answer like this: three times, three seconds apart.
+  for(const many of [1,20,40]){
+   const phones=[];for(let i=0;i<many;i++){const one=s.phone();assert.equal(await (await one.signIn(await s.customer())).stop(1,1),204);phones.push(one);}
+   const started=Date.now(),summary=await radclient('auth',phones.map(one=>question(one)),'-s','-p',String(many),'-r','3','-t','3');
+   const accepted=Number(summary.match(/Accepted\s*:\s*(\d+)/)?.[1]);
+   console.log(`${many} phones at once: ${accepted} accepted in ${Date.now()-started} ms`);
+   assert.equal(accepted,many,summary);
+  }
   const questions=seen.filter(body=>body['Calling-Station-Id']&&!body['Acct-Status-Type']);assert.ok(questions.length>=9);
   for(const body of questions)for(const raw of ['CHAP-Challenge','CHAP-Password','Message-Authenticator'])assert.ok(!(raw in body),`${raw} must not leave FreeRADIUS`);
   const log=execFileSync('docker',['logs',name],{encoding:'utf8',stdio:['ignore','pipe','pipe']});

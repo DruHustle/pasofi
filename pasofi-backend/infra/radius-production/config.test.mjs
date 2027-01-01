@@ -14,6 +14,15 @@ test('production RADIUS clients use exact NAS /32 and require authenticated requ
   assert.doesNotMatch(text,/0\.0\.0\.0|127\.0\.0\.1|LAB_ONLY/);
   assert.throws(()=>renderClients(registry,{nas_a:'unsafe" secret'}));
 });
+test('FreeRADIUS can ask about 32 phones at the same moment, in production and in the lab',async()=>{
+  const read=path=>readFile(new URL(path,import.meta.url),'utf8');
+  const [rest,lab]=await Promise.all(['rest.conf','../../pasofi-radius/lab/rest.conf'].map(read));
+  // Only the places of the certificates differ.
+  const same=text=>text.replace(/^(  (?:ca_info|certificate|private_key)_file = ).*$/gm,'$1');
+  assert.equal(same(rest),same(lab));assert.notEqual(rest,lab);
+  const pool=Object.fromEntries(rest.match(/^ pool \{\n([^}]*)^ \}$/m)[1].trim().split('\n').map(line=>line.trim().split(' = ')));
+  assert.deepEqual(pool,{start:'1',min:'1',spare:'1',max:'32',uses:'0',lifetime:'0',idle_timeout:'60'});
+});
 test('NAS registrations are explicit, disabled and reject ambiguous identity or injected material',()=>{
   const original=fixture();assert.equal(validateRegistry(original),original);
   for(const change of [{secret:'x'},{serverTunnelIp:'0.0.0.0'},{serverTunnelIp:'127.0.0.1'},{nases:[]},{nases:[original.nases[0],original.nases[0]]}])assert.throws(()=>validateRegistry({...fixture(),...change}));

@@ -96,7 +96,7 @@ node pasofi-backend/infra/radius-production/run-lab.mjs
 bash 'pasofi-backend/local-tools/manual deployment/test-production-volume-preflight.sh'
 ```
 
-`node --test test/freeradius-lab.mjs` in `pasofi-backend/services/network-service` starts the pinned FreeRADIUS with the production rules in front of the RADIUS listener and the real ledger, and sends sign-ins by Wi-Fi address. It needs Docker Desktop, the two database variables of the integration tests and a free port in `PASOFI_TEST_FREERADIUS_PORT`.
+`node --test test/freeradius-lab.mjs` in `pasofi-backend/services/network-service` starts the pinned FreeRADIUS with the production rules in front of the RADIUS listener and the real ledger, and sends sign-ins by Wi-Fi address, also from 20 and 40 phones at once. It needs Docker Desktop, the two database variables of the integration tests and a free port in `PASOFI_TEST_FREERADIUS_PORT`.
 
 The readiness test holds PostgreSQL's temporary initialization server open and checks that the actual lab health command rejects it, then accepts the final TCP server. The volume-preflight test uses disposable volumes and a real initialized PostgreSQL cluster to reject non-empty new volumes, mismatched cluster identifiers and the incompatible root-level staging layout. The RADIUS lab sends actual RADIUS packets through FreeRADIUS with two simulated NASes. The backup lab performs an encrypted physical backup and WAL-based restore inside a disposable local setup. The staging lab builds the service images, applies migrations, checks private service readiness, and verifies that the catalogue is unpublished, demo checkout is disabled, and a runtime role cannot connect to another service's database.
 
