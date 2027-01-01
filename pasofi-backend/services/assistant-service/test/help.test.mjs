@@ -31,7 +31,8 @@ test('account help covers sign-in on another device, a forgotten password, a sav
     assert.match(answer('other-device'), /Open Account and sign in, or sign up/);
     assert.match(answer('other-device'), /already bought on this device is added to a new account/);
     assert.match(answer('other-device'), /same email and password on the other device/);
-    assert.match(answer('other-device'), /Without an account, a bundle stays on the device where you bought it/);
+    // A voucher code opens its bundle anywhere; a bundle paid by card has no code.
+    assert.match(answer('other-device'), /Without an account, choose Redeem voucher on the other device and enter your voucher code\. A bundle without a voucher code stays on the device where you bought it\.$/);
     // A signed-in customer has no Forgot password button until they sign out.
     assert.match(answer('forgot-password'), /Open Account and choose Forgot password\. If you are still signed in, sign out first\..*choose Reset password.*email with a link to set a new password\..*sign in again on your other devices\.$/s);
     assert.match(answer('sign-out'), /choose Sign out.*bundles stay in your account/s);

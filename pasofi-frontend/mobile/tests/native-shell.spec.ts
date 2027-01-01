@@ -202,6 +202,15 @@ test('iPhone Wi-Fi help is available without the service', async ({ page, appURL
   await expect(page.getByText('turn off Limit IP Address Tracking', { exact: false }).first()).toBeVisible();
 });
 
+test('Help says where the voucher code is, and that it works on another device', async ({ page, appURL }) => {
+  await nativeApp(page, 'android', () => reply({ error: 'unavailable' }, 503));
+  await page.goto(appURL); await page.getByRole('button', { name: 'Help', exact: true }).click();
+  await page.getByText('I lost the connection, or my bundle is gone from my phone. How do I get it back?', { exact: true }).click();
+  await expect(page.getByText('If an agent used a code from your phone to sell you the bundle, your voucher code is on your Usage page, and the agent can show it to you from your receipt.', { exact: false })).toBeVisible();
+  await page.getByText('Can I use more than one device?', { exact: true }).click();
+  await expect(page.getByText('Without an account, choose Redeem voucher on the other device and enter your voucher code. A bundle without a voucher code stays on the device where you bought it.', { exact: false })).toBeVisible();
+});
+
 test('router sign-in uses the native sheet only where the app provides it', async ({ page, appURL }) => {
   const { shell } = await nativeApp(page, 'ios');
   await page.goto(appURL);
