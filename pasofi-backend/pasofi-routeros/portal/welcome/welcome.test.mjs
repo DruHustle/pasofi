@@ -48,7 +48,7 @@ const phoneAddress = 'AA:BB:CC:DD:EE:FF';
 const unescaped = text => text.replaceAll('&amp;', '&');
 // Runs login.js on a rendered login.html with just the parts of a browser it uses. `answers`
 // are the router's pages for the sign-ins it sends, in turn: a reason, true for connected,
-// null for no answer, false for RouterOS's own page instead of ours. The pages themselves were tried in real browsers, see README.md.
+// null for a lost router, 'timeout' for one that answers nothing, false for RouterOS's own page instead of ours. The pages themselves were tried in real browsers, see README.md.
 function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', paid]] : []), session = new Map(), storage = true, now = 1e9, hash = '' } = {}) {
   const done = { sent: [], submitted: 0, left: [], waits: [], notes, session };
   const element = (html = '', attributes = {}) => ({
@@ -77,7 +77,7 @@ function firstPage(page, { answers = [], paid, notes = new Map(paid ? [['paid', 
     ...(storage ? { localStorage: store(notes), sessionStorage: store(session) } : {}),
     location: { hash, replace: url => done.left.push(url) }, Date: { now: () => now }, setTimeout: (callback, wait, value) => done.waits.push({ wait, run: () => callback(value) }),
     XMLHttpRequest: class { open(method, url) { assert.deepEqual([method, url], ['POST', '/login']); } setRequestHeader(name, value) { assert.deepEqual([name, value], ['Content-Type', 'application/x-www-form-urlencoded']); }
-      send(data) { done.sent.push(data); done.answer = said => { if (said === null) return this.onerror(); this.responseText = said === true ? '<title>PasoFi · Connected</title>' : said === false ? '<title>Internet hotspot - Log in</title>' : `<title>PasoFi · Welcome</title><main data-error="${said}">`; this.onload(); }; if (answers.length) done.answer(answers.shift()); } },
+      send(data) { done.sent.push(data); done.answer = said => { if (said === null) return this.onerror(); if (said === 'timeout') return this.ontimeout(); this.responseText = said === true ? '<title>PasoFi · Connected</title>' : said === false ? '<title>Internet hotspot - Log in</title>' : `<title>PasoFi · Welcome</title><main data-error="${said}">`; this.onload(); }; if (answers.length) done.answer(answers.shift()); } },
   };
   vm.runInNewContext(served(loginScript), browser);
   Object.assign(done, { goes: () => browser.location, hidden: root.className === 'js', main, title: () => known.h1.textContent, text: () => known['.hero p'].textContent, one: () => main.className === 'one' ? card.added[''].parts : null, pop: () => body.added[''] });
@@ -93,8 +93,8 @@ test('the first page asks once whether the phone has a bundle, and free time wai
   assert.deepEqual(asked.sent, [again]);
   assert.equal(asked.title(), 'Checking for your bundle…'); assert.equal(asked.main.className, 'busy');
   assert.equal(asked.submitted, 0);
-  // No bundle known here, an older server without a reason, or no RADIUS server at all.
-  for (const said of ['PF:none', 'invalid username or password', 'RADIUS server is not responding', 'PF:something-new']) {
+  // No bundle known here, or an older server without a reason.
+  for (const said of ['PF:none', 'invalid username or password', 'PF:something-new']) {
     const none = await firstVisit('yes', { answers: [said] });
     assert.deepEqual([none.sent.length, none.submitted, none.left, none.waits.length], [1, 1, [], 0], said);
     assert.equal(none.title(), 'Your firstminutes are on us.'); assert.match(none.text(), /getting you online/);
@@ -107,6 +107,25 @@ test('the first page asks once whether the phone has a bundle, and free time wai
   // The phone lost the router: the page offers its buttons, nothing is sent again.
   const lost = await firstVisit('yes', { answers: [null] });
   assert.deepEqual([lost.sent.length, lost.submitted, lost.main.className], [1, 0, '']);
+});
+test('without an answer from PasoFi free time starts at once, and the note is not followed to its website', async () => {
+  for (const said of ['RADIUS server is not responding', 'timeout']) for (const paid of [undefined, '1']) {
+    // The website is as far away as PasoFi itself, so following the note would end on a page that cannot load.
+    const free = await firstVisit('yes', { answers: [said], paid });
+    assert.deepEqual([free.sent.length, free.submitted, typeof free.goes(), free.left, free.waits.length], [1, 1, 'object', [], 0], `${said} ${paid}`);
+    assert.match(free.text(), /getting you online/);
+    // Without free minutes nobody may say "wait for tomorrow or buy": this phone may have a bundle.
+    const used = await firstVisit('no', { answers: [said], paid });
+    assert.deepEqual([used.submitted, typeof used.goes(), used.left, used.title()], [0, 'object', [], 'Not connected yet.'], `${said} ${paid}`);
+    assert.deepEqual(used.one().map(part => part.text), ['Try again', 'Other ways to connect']);
+    // The note stays for the next question, which PasoFi may answer.
+    assert.equal(used.notes.get('paid'), paid);
+    used.one()[0].onclick(); used.answer('PF:none'); assert.deepEqual(used.sent, [again, again]);
+    if (paid) { assert.match(used.goes(), /\/connect#wifi\?reconnect=1/); assert.equal(used.notes.size, 0); } else assert.equal(used.title(), 'You have used up your free minutes for today.');
+  }
+  // The line comes back while the page asks: the same question is answered, and the bundle is there.
+  const back = await firstVisit('yes', { paid: '1' }); assert.deepEqual([back.sent, back.submitted, back.waits.length], [[again], 0, 0]);
+  back.answer(true); assert.deepEqual([back.left, back.submitted], [['/status'], 0]);
 });
 test('a used-up bundle gets the pop-up first, and free time does not start by itself', async () => {
   const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c';
@@ -251,7 +270,7 @@ test('nothing is sent by itself after a refused sign-in, nor right after a conne
 test('the scripts and styles suit old phones, load nothing from outside and hold no router tokens', async () => {
   for (const source of [loginScript, statusScript]) {
     assert.doesNotMatch(source, /\$|https?:|<\/?script/);
-    assert.doesNotMatch(source, /\?\.[a-z(\[]|\?\?|\*\*|catch\s*\{|replaceAll|\.at\(|\.flat|matchAll|AbortController|async |await |globalThis/);
+    assert.doesNotMatch(source, /\?\.[a-z(\[]|\?\?|\*\*|catch\s*\{|replaceAll|\.at\(|\.flat|matchAll|AbortController|AbortSignal|async |await |globalThis/);
   }
   // Older still: the page every phone sees first needs nothing newer than ES5.
   assert.doesNotMatch(loginScript, /=>|`|\b(?:const|let|class|Promise|fetch)\b(?!=)/);
@@ -339,8 +358,11 @@ function statusPage(template, vars, supportsModal = true, notes = new Map(), has
     setInterval: callback => { page.tick = callback; return 42; },
     clearInterval: timer => { page.cancelled = timer; },
   });
-  return Object.assign(page, { source });
+  return Object.assign(page, { source, message: () => elements['connection-message'].textContent,
+    /** Runs the timer that waits, and lets the router's answer arrive. */
+    next: async () => { const { callback, wait } = page.later; page.later = undefined; page.now += wait; callback(); await settled(); return wait; } });
 }
+const settled = () => new Promise(resolve => setImmediate(resolve));
 
 test('the expiry dialog opens once when the trial status page returns to the foreground', async () => {
   const state = statusPage(await read('status.html'),
@@ -363,10 +385,37 @@ test('the expiry dialog opens once when the trial status page returns to the for
   state.events.visibilitychange();
   state.events.pageshow();
   assert.equal(elements['connection-title'].textContent, 'You have used up your free minutes for today.');
-  assert.equal(elements['connection-message'].textContent, 'Wait for tomorrow or buy a bundle to continue.');
   assert.equal(elements['trial-clock'].hidden, true);
   assert.equal(state.cancelled, 42);
+  // The end is half a minute ago, so the router is asked at once.
+  state.router = { captive: true };
+  assert.equal(state.message(), 'Checking for your bundle…'); assert.equal(await state.next(), 0); assert.equal(state.opened, 0);
+  assert.equal(await state.next(), 2000);
+  assert.equal(state.message(), 'Wait for tomorrow or buy a bundle to continue.');
   assert.equal(state.opened, 1);
+  while (state.later) await state.next();
+  assert.deepEqual([state.asked, state.opened, state.left], [6, 1, []], 'asked six times, and the dialog opened once');
+});
+test('after the free time the page asks for a bundle before it says "wait for tomorrow or buy"', async () => {
+  const template = await read('status.html'), ended = (...more) => { const page = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '300' }, ...more); page.now = 300_000; page.tick(); return page; };
+  // The bundle takes over after the first, the second or a later question; also behind the open dialog.
+  for (const asked of [1, 2, 3, 6]) {
+    const page = ended(); page.router = { captive: true };
+    assert.equal(page.elements['connection-title'].textContent, 'You have used up your free minutes for today.'); assert.equal(page.message(), 'Checking for your bundle…');
+    assert.deepEqual([page.asked, page.opened, page.later.wait], [0, 0, 2000], 'at zero the router may still say "online" because of the free time');
+    while (page.asked < asked - 1) await page.next();
+    assert.deepEqual(page.left, []); page.router = { captive: false }; await page.next();
+    assert.deepEqual([page.left, page.opened], [['/status'], asked > 2 ? 1 : 0], `question ${asked}`);
+  }
+  // A router or a line that does not answer: the customer does not wait longer than eight seconds for the dialog.
+  const silent = ended(); silent.router = null; for (let asked = 1; asked <= 3; asked++) { await silent.next(); assert.equal(silent.opened, 0); }
+  await silent.next(); assert.deepEqual([silent.now, silent.opened, silent.message()], [308_000, 1, 'Wait for tomorrow or buy a bundle to continue.']);
+  while (silent.later) await silent.next(); assert.deepEqual([silent.asked, silent.opened, silent.left], [6, 1, []]);
+  // An old browser without dialogs says the same on the page.
+  const old = ended(false); old.router = { captive: true }; await old.next(); await old.next(); assert.equal(old.message(), 'Wait for tomorrow or buy a bundle to continue.');
+  // A connection with a bundle is not asked about here: it has its own way at its end.
+  const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': '300' }); paid.now = 300_000; paid.tick();
+  assert.deepEqual([paid.opened, paid.later.wait, paid.asked], [1, 35_000, 0]);
 });
 
 test('timed sessions prompt while open and untimed sessions stay online', async () => {
@@ -388,8 +437,7 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   timed.elements.expiry.open = false; timed.later.callback(); assert.deepEqual(timed.left, [], 'a dismissed dialog stays dismissed');
   timed.elements.expiry.open = true; timed.later.callback(); assert.deepEqual(timed.left, ['/login']);
   const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
-  assert.equal(fallback.later, undefined);
-  assert.equal(fallback.elements['connection-message'].textContent, 'Wait for tomorrow or buy a bundle to continue.');
+  assert.equal(fallback.message(), 'Checking for your bundle…'); assert.equal(fallback.later.wait, 2000);
   for (const duration of ['', '0', 'invalid']) {
     const untimed = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': duration });
     assert.equal(untimed.tick, undefined);
@@ -397,7 +445,7 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   }
 });
 test('a paid connection leaves a note, and coming back without one leads on to the reason', async () => {
-  const template = await read('status.html'), settled = () => new Promise(resolve => setImmediate(resolve));
+  const template = await read('status.html');
   // Unlimited time on this router and a running countdown alike: data can run out in both.
   for (const left of ['', '7200']) {
     const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': left });
@@ -739,6 +787,8 @@ test('welcome time warns once in its last minute; paid sessions never do', async
   trial.now = 250_000; trial.tick();
   assert.equal(message.textContent, 'unchanged');
   trial.now = 300_000; trial.tick();
+  assert.equal(message.textContent, 'Checking for your bundle…');
+  trial.router = { captive: true }; await trial.next(); await trial.next();
   assert.equal(message.textContent, 'Wait for tomorrow or buy a bundle to continue.');
   assert.equal(trial.opened, 1);
   const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': '90' });

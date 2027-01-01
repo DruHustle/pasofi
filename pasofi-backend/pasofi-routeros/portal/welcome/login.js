@@ -31,7 +31,10 @@ q('#up').focus();
 b[b.length-1].onclick=function(){pop.remove()};
 if(free)b[0].onclick=function(){pop.remove();begin()}}
 function answer(word,said){
-var busy=routerBusy.test(said);
+// "invalid username or password" is a refusal without a reason, for example from an older server.
+// Everything else that is not PasoFi's own word comes from the router alone, such as "RADIUS
+// server is not responding": PasoFi cannot be reached, so nobody knows whether there is a bundle.
+var busy=routerBusy.test(said),told=/^(PF:|invalid)/.test(said);
 if(said==='PF:wait')known=1;
 // After "wait" PasoFi knows this phone. Then a silent moment or a refusal without PasoFi's
 // own words does not mean that there is no bundle.
@@ -39,20 +42,22 @@ var hold=busy||said==='PF:wait'||known&&said.indexOf('PF:');
 if(hold&&tries++<8){if(known)say('Reconnecting your bundle.','This can take a minute.','busy');setTimeout(ask,busy?2000:6000,word);return}
 tries=0;
 var start=function(){ask('start')},paid;
-try{paid=localStorage.paid;delete localStorage.paid}catch(e){}
+try{paid=told&&localStorage.paid;if(told)delete localStorage.paid}catch(e){}
 if(said==='PF:used-up')usedUp();
 else if(said==='PF:next')offer('Your next bundle is ready.','Start it when you want to go online.','Start my next bundle',start);
 else if(said==='PF:paused')offer('Your bundle is waiting.','Tap Connect to go online.','Connect',start);
 else if(said==='PF:review')offer('Please call PasoFi.','We will look at your bundle with you.','Call PasoFi');
-else if(hold||word==='start')offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',function(){ask(word)});
-// No bundle known here, or no answer. status.js leaves a note on a phone with a bundle.
+else if(hold||word==='start'||!told&&!free)offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',function(){ask(word)});
+// No bundle known here. status.js leaves a note on a phone with a bundle. PasoFi's website is as
+// far away as PasoFi itself, so the note leads there only after an answer.
 else if(paid){plain();location=link}
 else if(free)begin();else plain()}
 function ask(word){
 if(!tries)check();
 var x=new XMLHttpRequest();
 x.open('POST','/login');x.timeout=20000;x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-x.onerror=x.ontimeout=function(){known?answer(word,''):plain()};
+x.ontimeout=function(){answer(word,'')};
+x.onerror=function(){known?answer(word,''):plain()};
 x.onload=function(){
 var said=/data-error="([^"]+)"/.exec(x.responseText);
 // When the line is back, the router forgets waiting phones, and answers with a page that is

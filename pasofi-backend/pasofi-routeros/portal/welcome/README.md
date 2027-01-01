@@ -22,7 +22,8 @@ answer is the text of the refusal, which RouterOS puts into the page:
 | `PF:paused` | "Your bundle is waiting." **Connect** sends `start-<address>`. |
 | `PF:wait` | "Reconnecting your bundle. This can take a minute." Asked again every 6 seconds, at most 8 times, then "Not connected yet." with **Try again**. |
 | `PF:review` | "Please call PasoFi." |
-| `PF:none`, a text that is not named here or below, or a silent server | As before: free time starts, or the page for used-up free time. |
+| `PF:none`, a `PF:` text that is not named here, or a refusal without a reason | As before: free time starts, or the page for used-up free time. |
+| No answer from PasoFi ("RADIUS server is not responding", or nothing at all for 20 seconds) | Free time starts at once. Without free minutes left: "Not connected yet." with **Try again**, because nobody can say now whether this phone has a bundle. |
 
 The router sends this text only from PasoFi's own server. An older server refuses without
 a reason, so these pages work with it, and the [known phones
@@ -41,6 +42,13 @@ again too.
 **Once PasoFi said `PF:wait`,** it knows the phone. Then a silent moment on a weak line, or a
 refusal without PasoFi's own words, counts as "wait" as well, and the customer is never told to
 wait for tomorrow. All repeats together are at most 8.
+
+**While PasoFi cannot be reached,** the page waits about nine seconds for its one question: the
+router asks PasoFi three times, three seconds apart. This cannot be shorter. The router
+refuses the free time of a phone ("already authorizing") as long as its question is open.
+The wait is also what brings a bundle back when the line returns just then: the router's second
+or third try is answered, and the phone is online with its bundle. Before the page opens, the
+router can hold the phone for about ten seconds, because it asks for the phone by itself as well.
 
 Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
 accepted one, so the page cannot run in circles when a connection does not hold. One
@@ -88,7 +96,26 @@ the release, the row stays hidden. So any browser on the phone finds the numbers
 
 When a timed connection expires, the open
 status page shows an expiry dialog with bundle and voucher links. A backgrounded
-status page shows it on return. Browsers without modal support still show the
+status page shows it on return.
+
+At the end of the **free time** a bundle may take over by itself: PasoFi could not be reached when
+the phone joined, so it got free time, or a voucher was redeemed in another window. So
+`status.js` first says "You have used up your free minutes for today. Checking for your
+bundle…", which is true for everybody, and its buttons stay there to buy or redeem. From two seconds after the
+end it asks the router's `/api` every two seconds, six times at most, and goes to the status
+page of the bundle as soon as the phone is online. The dialog with "Wait for tomorrow or buy a
+bundle to continue." opens with the second "not online", or after eight seconds without answers.
+
+- Not at once: a customer with a bundle would see a wrong sentence first, and might buy
+  again. On the virtual router the bundle was there 4 to 5 seconds after the end.
+- Not after the first answer: the router holds the first request of a phone it has just
+  forgotten until PasoFi has answered, and the next one can be answered before it.
+- Not from zero: for up to a second the router can still say "online" because of the
+  free time. Only a request after that second makes it ask PasoFi about the phone. Therefore
+  the page also wakes the bundle of a phone that asks for nothing else.
+- A customer without a bundle sees the dialog about 4.3 seconds after the end.
+
+Browsers without modal support still show the
 expiry message and actions on the page. The login and logout pages offer the same links. An unauthenticated
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
@@ -101,8 +128,9 @@ after a countdown ends.
 
 For an older server, which gives no reason, the note from before is kept: a paid status
 page leaves a note (`paid`) in the browser, and the first page uses it once to open PasoFi's own
-connect page, which says that the bundle is used up or connects again. Any answer
-takes the note away. There is no note in a fresh sign-in window or after a refused sign-in.
+connect page, which says that the bundle is used up or connects again. Any answer from PasoFi
+takes the note away. Without an answer it is not followed, because PasoFi's website is then
+out of reach too, and it stays for the next question. There is no note in a fresh sign-in window or after a refused sign-in.
 Disconnect takes the note away on `logout.html`, because that customer chose to stop. The
 website cannot reach the note: after its own Disconnect, the first Reconnect link within an
 hour waits for a tap, in the same browser and on the same address only.
@@ -148,6 +176,11 @@ website sign-in while the page asks and just after the phone came back by its ad
 same one refused, and `/status#connect` with free time, without a connection and with a
 bundle. Real phones and the real server still need a check
 on site.
+
+The same day in Chromium: the end of the free time with a bundle (its page after 4.9 seconds, and 6.5
+when PasoFi needed 2.5 seconds to answer) and without one (dialog after 4.3 seconds). And
+a silent server for a phone with the note: free time 9.9 seconds after the page opened, "Not
+connected yet." without free minutes, and the bundle when PasoFi answered again meanwhile.
 
 Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with
 local HotSpot users, in WebKit and Chromium: free time to bundle in about two

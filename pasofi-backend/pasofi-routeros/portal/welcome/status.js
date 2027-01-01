@@ -18,7 +18,24 @@ if(date&&date>0){ends.lastElementChild.textContent=date.toLocaleString('en-GB',{
 // Data runs out without a countdown: ask the router once when the customer comes back here.
 if(paid)document.addEventListener('visibilitychange',()=>{if(!document.hidden)fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.captive===true)location.replace('/login');}).catch(()=>{});});
 if(!duration||!Number.isSafeInteger(seconds)||seconds<0||(!seconds&&!remaining))return;
-const deadline=Date.now()+seconds*1000;let timer,warned=false,expired=false;
+const deadline=Date.now()+seconds*1000;let timer,warned=false,expired=false,shown=false,asked=0,offline=0;
+// The dialog holds the matching ended-session wording for this login type.
+function show(){
+if(shown)return;
+shown=true;message.textContent=g('expiry-text').textContent;
+if(typeof dialog.showModal==='function')dialog.showModal();
+}
+// The end of the free time need not be the end of the connection: a bundle takes over by itself if
+// PasoFi could not be reached when this phone joined, or if it was bought in another window. About a
+// second after the end the router forgets the phone. It holds the phone's next request until PasoFi
+// has answered, so this question also wakes the bundle of a phone that asks for nothing else.
+// "Wait for tomorrow or buy" must not flash up before that, so the dialog opens with the second
+// "not online", about four seconds after the end, and after eight if there is no answer at all.
+function ask(){
+if(++asked<6)setTimeout(ask,2000);
+if(asked===4)show();
+fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.captive===false)location.replace('/status');else if(++offline===2)show();}).catch(()=>{});
+}
 function update(){
 if(expired||document.hidden)return;
 const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
@@ -28,10 +45,10 @@ if(remaining&&left>0&&left<=60&&!warned){warned=true;message.textContent='Less t
 if(left===0){
 expired=true;clearInterval(timer);
 if(remaining)g('trial-clock').hidden=true;
-// The dialog holds the matching ended-session wording for this login type.
 g('connection-title').textContent=g('expiry-title').textContent;
-message.textContent=g('expiry-text').textContent;
-if(typeof dialog.showModal==='function')dialog.showModal();
+// For up to a second after the end the router can still say "online", because of the free time.
+if(remaining){message.textContent='Checking for your bundle…';setTimeout(ask,Math.max(0,deadline+2000-Date.now()));return;}
+show();
 // The router stops half a minute early; after that PasoFi knows whether the bundle is used up.
 if(paid)setTimeout(()=>{if(dialog.open)location.replace('/login');},35000);
 }}
