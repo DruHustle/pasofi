@@ -77,9 +77,11 @@ export async function openAddressSignIn(pool:Pool,ask:{phone:Buffer;nasId:string
  const id:string=same.rows[0]?.id??randomUUID();
  if(!same.rowCount)await pool.query(`INSERT INTO radius_credentials(id,username,secret_hash,customer_id,nas_id,expires_at,access_contract_version,phone_hash,by_address,radius_session_id)
    VALUES($1,$2,$3,$4,$5,now()+interval '2 minutes',$6,$7,true,$8)`,[id,randomBytes(24).toString('base64url'),randomBytes(32),ask.customerId,ask.nasId,ask.version,ask.phone,ask.sessionId]);
- await pool.query('UPDATE radius_credentials SET revoked_at=now() WHERE nas_id=$1 AND phone_hash=$2 AND id<>$3 AND revoked_at IS NULL',[ask.nasId,ask.phone,id]);
- const earlier=await pool.query('SELECT id FROM radius_credentials WHERE nas_id=$1 AND phone_hash=$2 AND customer_id=$3 AND id<>$4 ORDER BY created_at DESC LIMIT 50',[ask.nasId,ask.phone,ask.customerId,id]);
- return {id,repeated:same.rowCount!==0,priorKeys:earlier.rows.map(row=>row.id)};
+ return {id,repeated:same.rowCount!==0,priorKeys:(await earlierSignIns(pool,ask)).filter(key=>key!==id)};
+}
+/** The request keys of this phone's sign-ins at this router, the latest first. */
+export async function earlierSignIns(pool:Pool,ask:{phone:Buffer;nasId:string;customerId:string}):Promise<string[]> {
+ return (await pool.query('SELECT id FROM radius_credentials WHERE nas_id=$1 AND phone_hash=$2 AND customer_id=$3 ORDER BY created_at DESC LIMIT 50',[ask.nasId,ask.phone,ask.customerId])).rows.map(row=>row.id);
 }
 /** The ledger opened nothing for it, so it is no earlier sign-in of this phone either. */
 export async function dropAddressSignIn(pool:Pool,id:string) {
@@ -88,12 +90,16 @@ export async function dropAddressSignIn(pool:Pool,id:string) {
 /**
  * The last step before the router hears of it; clean-up in reconciler.ts relies on
  * that. False when the sign-in or the router's registration ended in the meantime.
+ * Only now do the phone's earlier sign-ins end. A refused question must not end
+ * them: the phone may still be online, and clean-up would count its quiet time
+ * from the question and settle the connection before its Stop has arrived.
  */
 export async function acceptAddressSignIn(pool:Pool,id:string,nas:{id:string;site_id:string;client_name:string},phone:Buffer):Promise<boolean> {
  const live=await pool.query(`SELECT 1 FROM radius_credentials c JOIN radius_nas n ON n.id=c.nas_id
    WHERE c.id=$1 AND c.revoked_at IS NULL AND c.expires_at>clock_timestamp() AND n.id=$2 AND n.enabled=true AND n.site_id=$3 AND n.client_name=$4`,[id,nas.id,nas.site_id,nas.client_name]);
  if(!live.rowCount)return false;
- await pool.query('UPDATE radius_credentials SET superseded_at=now() WHERE nas_id=$1 AND phone_hash=$2 AND by_address AND id<>$3 AND superseded_at IS NULL',[nas.id,phone,id]);
+ await pool.query(`UPDATE radius_credentials SET revoked_at=COALESCE(revoked_at,now()),superseded_at=CASE WHEN by_address THEN COALESCE(superseded_at,now()) END
+   WHERE nas_id=$1 AND phone_hash=$2 AND id<>$3 AND (revoked_at IS NULL OR by_address AND superseded_at IS NULL)`,[nas.id,phone,id]);
  await pool.query('UPDATE known_phones SET connected_at=now() WHERE phone_hash=$1',[phone]);
  return true;
 }
@@ -111,8 +117,11 @@ function recently(windowMs:number) {
 export function addressLimits() {
  const questions=recently(60_000),accepted=recently(600_000);
  return {
-  /** 60 questions a minute per router get a full answer. */
-  question(nasId:string){const free=questions.count(nasId)<60;if(free)questions.add(nasId);return free;},
+  /**
+   * 600 questions a minute per router get a full answer. After a power cut every
+   * waiting phone asks about eight times a minute, so this is room for 70 of them.
+   */
+  question(nasId:string){const free=questions.count(nasId)<600;if(free)questions.add(nasId);return free;},
   /** A phone is let in at most ten times in ten minutes. */
   mayAccept:(phone:string)=>accepted.count(phone)<10,
   accepted:accepted.add,

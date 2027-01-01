@@ -148,17 +148,75 @@ at('every reason of the ledger reaches the router, and nothing else does',async 
  await s.flush();assert.match(s.lines.at(-1),/unavailable 2, not supported by the ledger 1, refused 4$/);
 });
 
-at('invented addresses do not use up the questions of a router, and one phone is let in ten times',async s=>{
+at('a router has 600 questions a minute, and beyond that a known phone asks again; one phone is let in ten times',async s=>{
  const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
  for(let i=0;i<70;i++)assert.equal(await s.phone().back(),'PF:none');
  for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
  assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
  // An ordinary sign-in is not limited, and other phones have the rest of the minute.
- const next=s.phone();await next.signIn(await s.customer());
- for(let i=0;i<49;i++)assert.equal(await next.back(),'PF:wait');
- assert.deepEqual((await next.ask()).reply,{status:401,body:{error:'rejected'}},'the 61st question of this minute');
- await s.round();assert.ok(await phone.signIn(person));
- await s.flush();assert.match(s.lines.at(-1),/unknown phone 70, accepted 10, too many 2, wait 49$/);
+ const others=Array.from({length:19},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
+ for(let i=0;i<31;i++)for(const answer of await Promise.all(others.map(other=>other.back())))assert.equal(answer,'PF:wait');
+ // The 601st question. The ledger would now say "none", so it was not asked.
+ s.identity.open=false;
+ for(const word of ['','again-','start-'])assert.equal(await next.back(word),'PF:wait');
+ assert.equal(await s.phone().back(),'PF:none','a phone nobody knows is still told so');
+ s.identity.open=true;
+ await s.round();assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited either');
+ await s.flush();assert.match(s.lines.at(-1),/unknown phone 71, accepted 10, too many 4, wait 589$/);
+});
+
+at('after a power cut twenty waiting phones are all back within a minute',async s=>{
+ const people=[];
+ for(let i=0;i<20;i++){const person=await s.customer(),phone=s.phone(),session=await phone.signIn(person);await session.packet('Interim-Update',100,100);people.push({person,phone,session});}
+ await s.wait(90);for(const one of people){one.session.leave();one.session=null;}assert.equal(await s.restart(),204);
+ // The router asks about each phone when it joins. Its page then asks every eight seconds,
+ // and gives up after nine questions or any answer but "wait".
+ for(const {phone} of people)assert.equal(await phone.back(),'PF:wait');
+ let asked=0;
+ for(;asked<9&&people.some(one=>!one.session);asked++){
+  for(const one of people)if(!one.session){const answer=await one.phone.back('again-');if(answer.reply)one.session=answer;else assert.equal(answer,'PF:wait');}
+  await s.round();await s.wait(8);
+ }
+ assert.ok(asked<=6&&people.every(one=>one.session),`all back after ${asked} questions`);
+ for(const {person,session} of people){assert.equal(await session.stop(1,1),204);assert.equal(await person.used(),202);assert.equal(await person.held(),null);}
+});
+
+// The phone stays online while it asks, for example with a second IP number, and is
+// refused. Then the line is away for a while, so that its accounting looks quiet.
+at('a refused question never lets clean-up settle a connection before its Stop has arrived',async s=>{
+ for(const by of ['page','address'])for(const ending of ['the customer disconnects on the website','the phone leaves']){
+  const person=await s.customer(50_000_000),phone=s.phone();let live=await phone.signIn(person),earlier=0;
+  if(by==='address'){await live.stop(1,1);live=await phone.back();earlier=2;}
+  await live.packet('Interim-Update',1000,1000);
+  assert.equal(await phone.back(),'PF:wait');
+  await s.wait(190);
+  if(ending==='the phone leaves')live.leave();
+  else await s.prepaid.query("UPDATE access_grants SET state='uncertain',disconnect_requested_at=now(),customer_ended_at=now() WHERE customer_id=$1 AND state<>'closed'",[person.id]);
+  await s.round();assert.ok(!s.router.active.includes(live.row));
+  // The router's own Stop, a moment after clean-up has asked.
+  assert.equal(await live.packet('Stop',90000,90000),204);await s.round();
+  const now=[await person.held(),await person.open(),await person.used()];
+  assert.deepEqual(now,[null,0,180000+earlier],`${by}: ${ending}`);
+  assert.ok((await phone.back('start-')).reply);
+ }
+ assert.deepEqual(s.problems,[]);
+});
+
+// Website and router wait for the same moment after a dropout. The website had fetched its
+// details when the phone came back by address; the router ends that connection for them.
+at('a website sign-in right after the phone came back by address goes on',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);await s.round();
+ const details=await person.credential(),back=await phone.back();assert.ok(back.reply);await back.packet('Interim-Update',50,50);
+ const page=async(address=phone.address)=>{const asked={address,user:details.username,sessionId:s.sessionNumber()};return {...asked,reply:await s.post('/radius/authorize',s.access(address,details.username,details.password,asked.sessionId))};};
+ assert.deepEqual((await page()).reply,{status:401,body:{error:'rejected'}},'nothing has ended yet');
+ assert.equal(await back.stop(60,60,'User-Request'),204);
+ assert.equal((await page(madeUpAddress())).reply.status,401,'on another phone clean-up decides, as before');
+ const asked=await page();assert.equal(asked.reply.status,200);assert.equal(asked.reply.body['reply:Mikrotik-Total-Limit'],100000-122);
+ const session=await s.online(asked.reply,asked);
+ // Clean-up finds nothing left to do, and the pause of that Disconnect is over.
+ await s.round();assert.ok(s.router.active.includes(session.row));assert.equal(await person.open(),1);
+ assert.equal(await session.stop(5,5),204);assert.ok((await phone.back()).reply);
+ assert.equal(await person.used(),132);assert.equal(await person.held(),null);assert.deepEqual(s.problems,[]);
 });
 
 at('after a power cut the phone is back by itself, and a late Accounting-On cuts nobody off',async s=>{
@@ -195,7 +253,7 @@ at('clean-up during the change from the old to the new session of one phone neve
   const old=await phone.back();assert.ok(old.reply);await old.packet('Interim-Update',10,10);
   await s.prepaid.query("UPDATE access_grants SET disconnect_requested_at=now() WHERE customer_id=$1 AND state<>'closed'",[person.id]);
   let fresh,times=0;
-  s.router[moment]=async()=>{if(++times===work.at){s.router[moment]=async()=>{};await old.stop(20,20);fresh=await phone.back();assert.ok(fresh.reply);}};
+  s.router[moment]=async()=>{if(++times===work.at){s.router[moment]=async()=>{};await old.stop(20,20);fresh=await phone.back('start-');assert.ok(fresh.reply);}};
   await s.round();s.router[moment]=async()=>{};
   assert.ok(fresh,'the change happened during the round');
   assert.ok(s.router.active.includes(fresh.row),'the new session is still there');
@@ -217,7 +275,7 @@ at('a slow answer about a session that was closed properly meanwhile is no contr
  await s.prepaid.query('UPDATE access_grants SET disconnect_requested_at=now() WHERE customer_id=$1',[person.id]);
  let times=0,fresh;
  s.router.before=async()=>{if(++times===2)s.router.active.push(first.row);};// The removal did not work the first time.
- s.router.after=async()=>{if(times===2){s.router.after=async()=>{};await first.stop(7,7);fresh=await phone.back();assert.ok(fresh.reply);}};
+ s.router.after=async()=>{if(times===2){s.router.after=async()=>{};await first.stop(7,7);fresh=await phone.back('start-');assert.ok(fresh.reply);}};
  await s.round();
  assert.ok(fresh);assert.equal(await person.held(),null);assert.equal((await person.grants())[1].state,'active');assert.deepEqual(s.problems,[]);
 });
@@ -257,7 +315,7 @@ at('phones are forgotten after 30 days without a connection',async s=>{
 
 test('the limits count per router and per phone and pass with time',t=>{
  t.mock.timers.enable({apis:['Date'],now:1000000});const limits=addressLimits();
- for(let i=0;i<60;i++)assert.equal(limits.question('r1'),true);
+ for(let i=0;i<600;i++)assert.equal(limits.question('r1'),true);
  assert.equal(limits.question('r1'),false);assert.equal(limits.question('r2'),true);
  t.mock.timers.tick(60001);assert.equal(limits.question('r1'),true);
  for(let i=0;i<10;i++){assert.equal(limits.mayAccept('p1'),true);limits.accepted('p1');}

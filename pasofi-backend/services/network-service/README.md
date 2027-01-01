@@ -72,18 +72,20 @@ with an accept or with HTTP 401 and a `Reply-Message`:
 
 | `Reply-Message` | Meaning |
 | --- | --- |
-| `PF:wait` | The last connection is not settled yet, or a service did not answer clearly; ask again |
+| `PF:wait` | The last connection is not settled yet, the customer is moving to another phone, the router asked too often, or a service did not answer clearly; ask again |
 | `PF:used-up` | The bundle ended and no other one is waiting |
-| `PF:next` | The bundle ended and another one waits; only `start-` begins it |
+| `PF:next` | The bundle ended and another one that works at this site waits; only `start-` begins it |
 | `PF:paused` | The customer pressed Disconnect; only `start-` or an ordinary sign-in ends that |
 | `PF:review` | The account is under review |
-| `PF:none` | Unknown phone, no open account session, or no bundle |
-| none | The switch is off, the names differ, or a limit was reached |
+| `PF:none` | Unknown phone, no open account session, or no bundle for this site |
+| none | The switch is off, the names differ, or the phone was let in too often |
 
 A refusal must stay an HTTP 401: FreeRADIUS turned a 200 with `Auth-Type` Reject
-into an accept. Limits per listener: 60 questions a minute from known phones, and
-ten accepted questions in ten minutes per phone. When there were questions, the
-log has one line a minute per NAS with the number of each outcome:
+into an accept. Limits per listener: 600 questions a minute per router from known
+phones, which is room for about 70 phones that wait after a power cut, and ten
+accepted questions in ten minutes per phone. Beyond the 600 a known phone gets
+`PF:wait` and the ledger is not asked. When there were questions, the log has one
+line a minute per NAS with the number of each outcome:
 
 ```text
 network-radius: sign-ins by Wi-Fi address in the last minute, router <NAS id>: accepted 3, wait 2, unknown phone 5
@@ -91,6 +93,16 @@ network-radius: sign-ins by Wi-Fi address in the last minute, router <NAS id>: a
 
 `wait` many times for the same NAS can mean that one address is online twice.
 `remembered` counts phones stored after an ordinary sign-in.
+
+Earlier sign-ins of a phone end only when a new one is accepted, never with a
+refused question: the phone can still be online. An ordinary sign-in from a known
+phone names the phone's earlier sign-ins to the ledger (`priorKeys`), so that it
+can go on right after a connection by address whose Stop has arrived.
+
+FreeRADIUS asks about up to 32 phones at the same moment (`pool` in
+`infra/radius-production/rest.conf`; `pasofi-radius/lab/rest.conf` is the same
+apart from the certificate paths). The listener shares its three database
+connections among them; 32 and 40 questions at once took it about a second.
 
 | Container | Runs | `INTERNAL_NETWORK_SECRET` | `PASOFI_KNOWN_PHONES` |
 | --- | --- | --- | --- |
@@ -107,7 +119,7 @@ address, and reports a connected phone as absent.
 
 ## Disconnect and reconciliation
 
-The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It polls prepaid-access for up to 50 pending grants, revokes the corresponding credential first, queries the configured RouterOS active HotSpot session by exact generated username, deletes matching session IDs, then queries again. A phone that came back by address is listed under its address, so the worker reads the whole list once and compares hashes. The old and the new session of one phone look the same there; once a newer sign-in of that phone has been accepted, the worker neither deletes nor reports anything for the older one. A successful DELETE alone is never proof of absence. When the first query already shows no session, that answer is the proof, because the credential was revoked before it was asked. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
+The optional worker starts only with `NETWORK_RECONCILER_ENABLED=true`. It polls prepaid-access for up to 50 pending grants, revokes the corresponding credential first, queries the configured RouterOS active HotSpot session by exact generated username, deletes matching session IDs, then queries again. A phone that came back by address is listed under its address, so the worker reads the whole list once and compares hashes. The old and the new session of one phone look the same there; once a newer sign-in of that phone has been accepted, the worker neither deletes nor reports anything for the older one. A successful DELETE alone is never proof of absence. When the first query already shows no session, that answer is the proof, because the credential was revoked before it was asked. The same holds for a quiet connection whose credential had been revoked earlier, for example by a restart notice: a slow router is asked once. Requests use HTTPS with normal certificate validation, bounded responses, 30-second timeouts (a busy hAP lite can take 10–25 seconds for one TLS request) and no redirects.
 
 A pass starts every ten seconds. Each router has at most one pass running, so a slow or unreachable router delays only its own site. When the ledger refuses the evidence for one grant, the worker logs that grant once and continues with the next. A private CA can be supplied per router.
 

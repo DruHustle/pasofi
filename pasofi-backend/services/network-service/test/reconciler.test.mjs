@@ -7,7 +7,7 @@ import {LedgerRefused,reconciliationTick} from '../dist/reconciler.js';
 function fakePool(credentials){
  const statuses=new Map(),revoked=new Set();
  return {statuses,revoked,query:async(sql,params)=>{
-  if(sql.startsWith('SELECT username,by_address,phone_hash FROM radius_credentials')){const c=credentials.get(params[0]);return c&&c.nasId===params[1]?{rowCount:1,rows:[{username:c.username}]}:{rowCount:0,rows:[]};}
+  if(sql.startsWith('SELECT username,by_address,phone_hash,revoked_at FROM radius_credentials')){const c=credentials.get(params[0]);return c&&c.nasId===params[1]?{rowCount:1,rows:[{username:c.username,revoked_at:c.revokedAt??null}]}:{rowCount:0,rows:[]};}
   if(sql.startsWith('UPDATE radius_credentials')){const c=credentials.get(params[0]);if(!c||c.nasId!==params[1])return {rowCount:0,rows:[]};revoked.add(params[0]);c.revokedAt??=new Date();return {rowCount:1,rows:[{username:c.username,revoked_at:c.revokedAt}]};}
   if(sql.startsWith('INSERT INTO router_reconciliation_status')){statuses.set(params[0],params[4]);return {rowCount:1,rows:[]};}
   throw new Error('unexpected query');
@@ -30,6 +30,21 @@ test('quiet accounting leaves a session the router still reports and fences only
  assert.equal(pool.revoked.has(gone),true);
  assert.equal(evidence.length,1);assert.equal(evidence[0].grantId,b.grantId);assert.equal(evidence[0].absent,true);
  assert.equal(pool.statuses.get(b.grantId),'absent');
+});
+
+test('a slow router is asked once about a vanished session whose sign-in details had ended before',async()=>{
+ const nas=randomUUID(),ended=randomUUID(),open=randomUUID(),revokedAt=new Date(Date.now()-60000);
+ const pool=fakePool(new Map([[ended,{nasId:nas,username:'e'.repeat(20),revokedAt}],[open,{nasId:nas,username:'o'.repeat(20)}]]));
+ const questions=[],evidence=[],ask=user=>{questions.push(user[0]);return new Date().toISOString();};
+ const router={sessions:async user=>{ask(user);return [];},disconnect:async user=>({absent:true,observedAt:ask(user)})};
+ const a=grant(nas,ended,true),b=grant(nas,open,true);
+ await reconciliationTick({pool,routers:new Map([[nas,router]]),signal:new AbortController().signal,stopping:()=>false,report:()=>{},
+  ledger:async(path,body)=>{if(path.endsWith('/pending'))return {grants:[a,b]};evidence.push(body);return {};}})();
+ // Details that were still good when the router was asked could have opened a session since.
+ assert.deepEqual(questions,['e','o','o']);
+ assert.deepEqual(evidence.map(one=>[one.grantId,one.absent]),[[a.grantId,true],[b.grantId,true]]);
+ assert.equal(evidence[0].credentialRevokedAt,revokedAt.toISOString());assert.ok(Date.parse(evidence[0].observedAt)>=Date.now()-5000);
+ assert.deepEqual([a,b].map(one=>pool.statuses.get(one.grantId)),['absent','absent']);
 });
 
 test('requested disconnects are fenced without a presence probe',async()=>{

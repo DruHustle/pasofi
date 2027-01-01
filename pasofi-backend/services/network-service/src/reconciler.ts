@@ -8,7 +8,7 @@ export type ReconcilerRouter={
  sessions(owner:SessionOwner,signal?:AbortSignal):Promise<Array<{id:string}>>;
  disconnect(owner:SessionOwner,signal?:AbortSignal,superseded?:()=>Promise<boolean>):Promise<{absent:boolean;observedAt:string}|null>;
 };
-type Credential={username:string;by_address:boolean;phone_hash:Buffer|null};
+type Credential={username:string;by_address:boolean;phone_hash:Buffer|null;revoked_at:Date|null};
 type Pending={grantId:string;siteId:string;nasId:string;generation:string;sessionId:string;credentialId:string;issuedAt?:string;staleOnly?:boolean};
 type Ledger=(path:string,body:unknown)=>Promise<Record<string,unknown>>;
 // The ledger understood the evidence and refused it for this grant alone.
@@ -36,6 +36,7 @@ export function reconciliationTick(deps:ReconcilerDependencies) {
  const owner=(grant:Pending,row:Credential):SessionOwner=>!row.by_address?row.username:
   address=>row.phone_hash!==null&&phoneHash(grant.siteId,address).equals(row.phone_hash);
  async function reconcile(router:ReconcilerRouter,grant:Pending){
+  let evidence:{absent:boolean;observedAt:string}|null=null;
   // Every session of a phone by address looks the same. Read after the router's
   // answer: the newer sign-in is stored before the router hears of it, so a
   // sighting that came without this mark is the session it seems to be. Taken for
@@ -44,15 +45,18 @@ export function reconciliationTick(deps:ReconcilerDependencies) {
   if(grant.staleOnly){
    // Quiet accounting alone is no reason to cut a customer off: leave a session
    // the router still reports, and fence only one that is already gone.
-   const credential=await pool.query('SELECT username,by_address,phone_hash FROM radius_credentials WHERE id=$1 AND nas_id=$2',[grant.credentialId,grant.nasId]);
+   const credential=await pool.query('SELECT username,by_address,phone_hash,revoked_at FROM radius_credentials WHERE id=$1 AND nas_id=$2',[grant.credentialId,grant.nasId]);
    if(credential.rowCount!==1)return;
    const row:Credential=credential.rows[0];
    if((await router.sessions(owner(grant,row),signal)).length){if(!await superseded(row))await status(grant,'present');return;}
+   // A restart notice had revoked the credential before the router was asked, so
+   // this answer is the evidence. A slow router is not asked a second time.
+   if(row.revoked_at)evidence={absent:true,observedAt:new Date().toISOString()};
   }
   // Fence reauthentication before removing an existing router session.
   const rows=await pool.query(`UPDATE radius_credentials SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND nas_id=$2 RETURNING username,revoked_at,by_address,phone_hash`,[grant.credentialId,grant.nasId]);
   if(rows.rowCount!==1)return;
-  const evidence=await router.disconnect(owner(grant,rows.rows[0]),signal,()=>superseded(rows.rows[0]));
+  evidence??=await router.disconnect(owner(grant,rows.rows[0]),signal,()=>superseded(rows.rows[0]));
   if(!evidence)return;
   // A router restart can revoke the credential while its sign-in is still being
   // granted, leaving revoked_at just before the grant's issue time. The

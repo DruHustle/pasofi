@@ -6,7 +6,7 @@ import type { Pool } from 'pg';
 import type { SecureContextOptions } from 'node:tls';
 import type {AccessContractVersion} from './credentials.js';
 import {timeOnlyNetworkSiteEnabled} from './time-only-policy.js';
-import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,findPhone,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
+import {acceptAddressSignIn,addressLimits,addressQuestion,addressTally,dropAddressSignIn,earlierSignIns,findPhone,knownPhonesMode,oneAtATime,openAddressSignIn,phoneHasher,rememberPhone,wifiAddress} from './known-phones.js';
 
 type Attr={value?:unknown};
 export type RadiusInput=Record<string,Attr>;
@@ -135,8 +135,10 @@ export function buildRadiusApp(options:Options) {
   const phone=phoneHash(nas.site_id,question.address),key=phone.toString('hex'),known=await findPhone(options.pool,phone);
   if(!known)throw new RadiusRefused('none','unknown phone');
   // Only known phones are counted, so that invented addresses cannot use up the
-  // router's share. Those cost no more than invented sign-in details do.
-  if(!limits.question(nas.id)||!limits.mayAccept(key))throw new RadiusInvalid('too many');
+  // router's share. Those cost no more than invented sign-in details do. Beyond
+  // the share the page must ask again: a bare refusal would look like no bundle.
+  if(!limits.question(nas.id))throw new RadiusRefused('wait','too many');
+  if(!limits.mayAccept(key))throw new RadiusInvalid('too many');
   return alone(key,async()=>{
    const {customerId,version}=known,signIn=await openAddressSignIn(options.pool,{phone,nasId:nas.id,sessionId,customerId,version});
    let grant:Record<string,unknown>;
@@ -153,11 +155,15 @@ export function buildRadiusApp(options:Options) {
    return answer;
   });
  }
- // Runs beside the answer, so it can neither delay nor fail the sign-in.
- function remember(nas:Nas,body:RadiusInput,credential:{id:string;customerId:string;version:AccessContractVersion}) {
-  if(knownPhones==='off')return;
+ // The phone behind an ordinary sign-in, or null when the router names none.
+ function signingIn(nas:Nas,body:RadiusInput):Buffer|null {
   const station=body['Calling-Station-Id']?.value,address=wifiAddress(Array.isArray(station)?station[0]:null);
-  (address?rememberPhone(options.pool,phoneHash(nas.site_id,address),{...credential,siteId:nas.site_id}):Promise.reject(new RadiusInvalid()))
+  return address?phoneHash(nas.site_id,address):null;
+ }
+ // Runs beside the answer, so it can neither delay nor fail the sign-in.
+ function remember(nas:Nas,phone:Buffer|null,credential:{id:string;customerId:string;version:AccessContractVersion}) {
+  if(knownPhones==='off')return;
+  (phone?rememberPhone(options.pool,phone,{...credential,siteId:nas.site_id}):Promise.reject(new RadiusInvalid()))
    .then(()=>tally.add(nas.id,'remembered'),()=>tally.add(nas.id,'not remembered'));
  }
  app.post<{Body:RadiusInput}>('/radius/authorize',async(request,reply)=>{
@@ -183,7 +189,10 @@ export function buildRadiusApp(options:Options) {
    const credential=rows.rows[0];
    const version:AccessContractVersion=credential.access_contract_version;
    if(version!==1&&version!==2)throw new RadiusInvalid();
-   const grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId});
+   // The phone may have come back by its address a moment ago, and the router has just
+   // ended that connection for this sign-in. An older ledger ignores the field.
+   const phone=signingIn(nas,body),priorKeys=phone&&knownPhones==='on'?await earlierSignIns(options.pool,{phone,nasId:nas.id,customerId:credential.customer_id}):[];
+   const grant=await ledger(`/internal/v${version}/radius/grants`,version===2?'radius:grant:v2':'radius:grant',{customerId:credential.customer_id,siteId:nas.site_id,nasId:nas.id,requestKey:credential.id,sessionId,...(priorKeys.length?{priorKeys}:{})});
    if(process.env.PAMOFI_CUSTOMER_NETWORK_ENABLED!=='true')throw new RadiusInvalid();
    // Revocation, expiry or a NAS registry change can occur while the ledger
    // request is in flight. Recheck the live local authority before emitting
@@ -194,7 +203,7 @@ export function buildRadiusApp(options:Options) {
      [credential.id,credential.customer_id,nas.id,name,actual,nas.site_id,nas.client_name,version]);
    if(live.rowCount!==1)throw new RadiusInvalid();
    const answer=grantRadiusReply(grant,version,nas.site_id);
-   remember(nas,body,{id:credential.id,customerId:credential.customer_id,version});
+   remember(nas,phone,{id:credential.id,customerId:credential.customer_id,version});
    return {...answer,...rateReply};
   } catch(error) {
    // Never a 200 that says "reject": FreeRADIUS turned that into an accept.

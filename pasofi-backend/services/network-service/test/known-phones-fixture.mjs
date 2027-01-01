@@ -39,7 +39,7 @@ export async function site({switchedTo='on'}={}){
   INTERNAL_IDENTITY_SECRET:identitySecret,PASOFI_KNOWN_PHONES:switchedTo,PASOFI_PAID_RADIUS_RATE_LIMIT:'5M/15M'};
  const saved=Object.fromEntries([...Object.keys(env),'IDENTITY_URL'].map(key=>[key,process.env[key]]));Object.assign(process.env,env);
  const dir=mkdtempSync(join(tmpdir(),'pasofi-known-phones-')),c=certificates(dir);
- const network=new pg.Pool({connectionString:networkUrl,max:3}),prepaid=new pg.Pool({connectionString:prepaidDb,max:6});
+ const network=new pg.Pool({connectionString:networkUrl,max:3,connectionTimeoutMillis:2000}),prepaid=new pg.Pool({connectionString:prepaidDb,max:6});
  const siteId=randomUUID(),nasId=randomUUID(),clientName=`phones_${randomUUID().replaceAll('-','')}`,customers=[],orders=[],lines=[];
  const identity={open:true,up:true};
  const identityServer=createServer((_request,reply)=>{reply.writeHead(identity.up?200:503,{'content-type':'application/json'}).end(JSON.stringify({open:identity.open}));});
@@ -129,7 +129,7 @@ export async function site({switchedTo='on'}={}){
  async function wait(seconds){
   const by=[customers,seconds];
   await prepaid.query(`UPDATE access_grants SET issued_at=issued_at-make_interval(secs=>$2),deadline=deadline-make_interval(secs=>$2),last_accounting_at=last_accounting_at-make_interval(secs=>$2),accounting_started_at=accounting_started_at-make_interval(secs=>$2),
-   stop_received_at=stop_received_at-make_interval(secs=>$2),restart_seen_at=restart_seen_at-make_interval(secs=>$2),rejoin_asked_at=rejoin_asked_at-make_interval(secs=>$2),closed_at=closed_at-make_interval(secs=>$2),
+   stop_received_at=stop_received_at-make_interval(secs=>$2),disconnect_requested_at=disconnect_requested_at-make_interval(secs=>$2),customer_ended_at=customer_ended_at-make_interval(secs=>$2),restart_seen_at=restart_seen_at-make_interval(secs=>$2),rejoin_asked_at=rejoin_asked_at-make_interval(secs=>$2),closed_at=closed_at-make_interval(secs=>$2),
    absent_verified_at=absent_verified_at-make_interval(secs=>$2),credential_fenced_at=credential_fenced_at-make_interval(secs=>$2) WHERE customer_id=ANY($1::uuid[])`,by);
   await prepaid.query('UPDATE grant_reconciliation_events SET observed_at=observed_at-make_interval(secs=>$2) WHERE grant_id IN (SELECT id FROM access_grants WHERE customer_id=ANY($1::uuid[]))',by);
   await prepaid.query('UPDATE purchase_entitlements SET activated_at=activated_at-make_interval(secs=>$2) WHERE customer_id=ANY($1::uuid[])',by);
