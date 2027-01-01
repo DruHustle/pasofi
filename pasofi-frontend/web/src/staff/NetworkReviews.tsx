@@ -9,7 +9,9 @@ type Review = { id: string; customerId: string; siteId: string; nasId: string; s
   /** What the customer bought. An older service sends none of these. */
   bundleId?: string | null; purchasedAt?: string | null; invoiceNumber?: string | null; cardSerial?: string | null;
   /** How many sessions of this customer are not settled yet, this one included. An older service does not say. */
-  customerOpenSessions?: number };
+  customerOpenSessions?: number;
+  /** How many other phones of this customer are online now. Only a service with several phones per bundle says so. */
+  otherPhonesOnline?: number };
 type Resolution = { expectedVersion: string; finalUpload: string; finalDownload: string; reason: string; evidenceReference: string };
 const reasons: Record<string, string> = { usage_requires_reconciliation: 'the final usage was never confirmed' };
 // The server answers these after its replay check, so nothing was closed.
@@ -35,6 +37,8 @@ const shortTime = (value: string) => new Date(value).toLocaleString(undefined, {
 /** What the customer still waits for once a session is settled. */
 const afterwards = (left?: number) => left === undefined ? 'This session no longer stops them connecting.' : left === 0 ? 'The customer can connect again.'
   : `${left === 1 ? 'One more session' : `${left} more sessions`} to review before the customer can connect.`;
+/** A review holds one connection. With several phones per bundle the customer's others go on. */
+const othersStay = (review: Review) => !review.otherPhonesOnline ? '' : review.otherPhonesOnline === 1 ? 'The customer’s other phone stays online.' : 'The customer’s other phones stay online.';
 const both = (bytes: string) => `${megabytes(bytes)} (${bytes} bytes)`;
 export default function NetworkReviews({ staff, sites = [], bundleName = planName }: { staff: Staff; sites?: Site[]; bundleName?: (bundleId: string) => string }) {
   const [reviews, setReviews] = useState<Review[]>([]), [offset, setOffset] = useState<number | null>(null), [selected, setSelected] = useState<Review | null>(null);
@@ -106,13 +110,13 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
   return <section className="workspace-card"><div className="workspace-section-head"><div><h3>Wi-Fi sessions to review</h3><p>These customers can’t start a new connection until you confirm how much data their last one used. Use the router’s final counters, never an estimate.</p></div><button className="secondary" disabled={busy} onClick={() => load()}>Refresh network reviews</button></div>
     {message && !selected && <p className="feedback" role="status">{message}</p>}
     {!loaded ? !message && <p role="status">Loading sessions…</p> : reviews.length === 0 ? <p>No sessions need a review.</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>{reviews.some(review => review.bundleId) ? 'Customer' : 'Site'}</th><th>Recorded usage</th><th>Router check</th><th>Review</th></tr></thead><tbody>{reviews.map(review => <tr key={review.id}>
-      <td data-label={purchase(review) ? 'Customer' : 'Site'}><strong>{purchase(review) || siteName(review.siteId)}</strong>{purchase(review) && <small>{siteName(review.siteId)}</small>}{otherSessions(review)}<details className="session-details"><summary>Session details</summary><small>{references(review)}</small></details></td>
+      <td data-label={purchase(review) ? 'Customer' : 'Site'}><strong>{purchase(review) || siteName(review.siteId)}</strong>{purchase(review) && <small>{siteName(review.siteId)}</small>}{othersStay(review) && <small>{othersStay(review)}</small>}{otherSessions(review)}<details className="session-details"><summary>Session details</summary><small>{references(review)}</small></details></td>
       <td data-label="Recorded usage">Upload {both(review.uploadHigh)}<small>Download {both(review.downloadHigh)}</small><small>{review.reservedBytes === null ? 'Unlimited bundle' : `Held for this session: ${both(review.reservedBytes)}`}</small></td>
       <td data-label="Router check">{review.absentVerifiedAt ? `Off the router since ${staffDate(review.absentVerifiedAt)}` : 'Not confirmed off the router yet'}<small>{review.credentialFencedAt ? 'Old sign-in blocked' : 'Old sign-in not blocked yet'}</small></td>
       <td data-label="Review"><button className="secondary" disabled={busy} onClick={() => select(review)}>Review final accounting</button></td></tr>)}</tbody></table></div>}
     {offset !== null && <button className="secondary" disabled={busy} onClick={() => load(true)}>Load more network reviews</button>}
     {selected && <form className="form-grid network-review-form" onSubmit={resolve}><h4 ref={heading} tabIndex={-1}>Confirm final usage at {siteName(selected.siteId)}</h4>
-      <p>This customer cannot connect. Last recorded use: {used(BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh))}.{purchase(selected) && <small>{purchase(selected)}</small>}</p>
+      <p>{othersStay(selected) || 'This customer cannot connect.'} Last recorded use: {used(BigInt(selected.uploadHigh) + BigInt(selected.downloadHigh))}.{purchase(selected) && <small>{purchase(selected)}</small>}</p>
       {before(selected) > 0 && <p className="notice">This customer’s other {before(selected) === 1 ? 'session has' : 'sessions have'} to be reviewed first. {before(selected) === 1 ? 'It is' : 'They are'} above this one in the list.</p>}
       <details className="session-details"><summary>Session details</summary><p>Why it’s here: {reasons[selected.reason] ?? selected.reason.replace(/_/g, ' ')}. {references(selected)}</p></details>
       <p>Router counters: bytes-in and Acct-Input are the customer's upload. bytes-out and Acct-Output are their download.</p>

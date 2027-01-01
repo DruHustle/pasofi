@@ -4,10 +4,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import { lastSellingSite, pausedSales, pausedSiteId, sellingSiteId } from './selling-site';
+import { type PhoneTerms, termsWithPhones } from './phones';
 import { verifyStaff } from './staff-session';
 
 type Stock = { bundleId: string; quantity: number };
-type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
+type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & PhoneTerms & CamelAllowanceTerms;
 type Checkout = {
   id: string; orderId: string | null; quote: Quote; createdAt: string; expiresAt: string; paidAt: string | null;
   simulation: boolean; stockState: 'none' | 'reserved' | 'consumed' | 'released';
@@ -61,7 +62,7 @@ const refusedLink: Record<string, string> = {
 };
 
 export default function AgentDigitalSales({ staff, capabilities, sites, products, stock, onInventoryChanged, refreshVersion = 0, showing, selectedSiteId, openShiftSites, onSite }: {
-  staff: Staff; capabilities: DigitalCapabilities | null; sites: Site[]; products: Product[]; stock: Stock[]; onInventoryChanged: () => void; refreshVersion?: number;
+  staff: Staff; capabilities: DigitalCapabilities | null; sites: Site[]; products: (Product & PhoneTerms)[]; stock: Stock[]; onInventoryChanged: () => void; refreshVersion?: number;
   /** False while another section is showing; its payment is then not checked in the background. */
   showing: boolean; selectedSiteId: string; openShiftSites: string[]; onSite: (siteId: string) => void;
 }) {
@@ -217,8 +218,8 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <fieldset disabled={busy || pending || !selling}>
         <label>Selling at<select required value={siteId} onChange={event => onSite(event.target.value)}><option value="">Choose where you are</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
         {pausedSite && <p className="notice">{pausedSales(sites, pausedSite)}</p>}
-        <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id} disabled={cashOnly(item)}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{cashOnly(item) ? ' · cash only' : ''}</option>)}</select></label>
-        {product && <div className="summary-tile"><small>The customer pays</small><strong>{money(product.price_minor, product.currency)}</strong><span>{bundleTerms(product, product.validity_seconds)} · {available} in stock</span></div>}
+        <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id} disabled={cashOnly(item)}>{termsWithPhones(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{cashOnly(item) ? ' · cash only' : ''}</option>)}</select></label>
+        {product && <div className="summary-tile"><small>The customer pays</small><strong>{money(product.price_minor, product.currency)}</strong><span>{termsWithPhones(product, product.validity_seconds)} · {available} in stock</span></div>}
       </fieldset>
       {pending && <p className="notice">One link is not confirmed yet. Trying again gives you the same link.</p>}
       {message && <p className="feedback" role="status">{message}</p>}
@@ -227,7 +228,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       <small>These sales do not add cash to your shift.</small>
     </form>}
     {current && <><div ref={panel} className="summary-tile" aria-label="Selected card or wallet sale">
-      <small>{bundleTerms(current.quote, current.quote.validitySeconds)} · {current.quote.siteName}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
+      <small>{termsWithPhones(current.quote, current.quote.validitySeconds)} · {current.quote.siteName}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
       <span role="status">{statusLabels[current.status]}</span>{current.simulation && <p className="notice">Test payment · no real money is collected.</p>}
       {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy payment link</button><small>The customer opens it on their own phone. It works for {linkMinutes(current)} minutes after it was made.</small></>}
       {current.stockState === 'reserved' && <p>One bundle is held while this payment is checked. Ask the customer to resume their saved checkout instead of paying again.</p>}

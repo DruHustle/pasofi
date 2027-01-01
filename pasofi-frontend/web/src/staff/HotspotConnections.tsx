@@ -9,6 +9,9 @@ type Connection = {
   lastAccountingAt: string | null;
   chargedBytes: string;
   recent: boolean;
+  /** Of the bundle this connection uses. Only a service with several phones per bundle says so. */
+  phonesAllowed?: number;
+  phonesOnline?: number;
 };
 type Snapshot = { connections: Connection[]; truncated: boolean };
 
@@ -44,6 +47,7 @@ export default function HotspotConnections() {
       {snapshot.connections.map(connection => <li key={connection.id}><div>
         <strong>{connection.siteName ?? 'Unregistered site'}</strong>
         <span>{connection.recent ? 'Recent accounting' : 'No recent accounting'}</span>
+        {(connection.phonesAllowed ?? 1) > 1 && <span>{connection.phonesOnline ?? 0} of {connection.phonesAllowed} phones online</span>}
         <small>Connected {staffDate(connection.startedAt)} · Last report {staffDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
         <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>
       </div></li>)}

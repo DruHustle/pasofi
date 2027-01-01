@@ -15,7 +15,9 @@ import { type Capabilities, type Product, type Site, type Staff, type CashEviden
 import { bundleLabel, saleKind, sentBySms as smsDelivery, siteTakesCash, voucherAdvice } from './labels';
 import { lastSellingSite, pausedSales, pausedSiteId, rememberSellingSite, rememberSiteNames, sellingSiteId } from './selling-site';
 import { isFirstTry, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
+import { type PhoneTerms, phonesAtOnce, termsWithPhones } from './phones';
 import PrinterCenter from './PrinterCenter';
+import { PhonesOnline } from './OpenedSale';
 import ReceiptCode, { codeReadable } from './ReceiptCode';
 import ReceiptPrintControls from './ReceiptPrintControls';
 import VoucherShare from './VoucherShare';
@@ -29,11 +31,13 @@ import { cashReceiptPaid, listPrinters, nativeReceiptRoute, printEligible, print
 
 // One pool per agent, usable at whichever site the agent records for the sale.
 type Stock = { agentId: string; bundleId: string; quantity: number };
-export type Sale = { id: string; agentId: string; siteId: string; siteName: string; bundleId: string; priceMinor: number; commissionMinor: number; commissionBps: number; currency: string; validitySeconds: number; soldAt: string; startBy: string; delivery: string; cardSerial?: string; simulation: boolean; payment?: CashEvidence } & CamelAllowanceTerms;
+export type Sale = { id: string; agentId: string; siteId: string; siteName: string; bundleId: string; priceMinor: number; commissionMinor: number; commissionBps: number; currency: string; validitySeconds: number; soldAt: string; startBy: string; delivery: string; cardSerial?: string; simulation: boolean; payment?: CashEvidence;
+  /** With several phones per bundle, in the list of sales: how many are online now. */
+  phonesOnline?: number } & PhoneTerms & CamelAllowanceTerms;
 type SalePayload = { siteId: string; bundleId: string; delivery: 'receipt' | 'sms' | 'both' | 'paper' | 'card'; pairingCode?: string; phone?: string; cardCode?: string; invoiceDelivery?: InvoiceDelivery; payment?: { method: 'cash'; confirmed: true; amountMinor: number; currency: string } };
 // A customer's code works for five minutes, counted here from its lookup.
 const cashReferenceLifetimeMs = 5 * 60_000;
-type CashReference = { code: string; status: string; expiresAt: string; openUntil: number; quote: { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms };
+type CashReference = { code: string; status: string; expiresAt: string; openUntil: number; quote: { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & PhoneTerms & CamelAllowanceTerms };
 export type Receipt = { sale: Sale; voucher: { id: string; code: string; state: string } };
 const pairedDelivery = (delivery: string) => delivery === 'receipt' || delivery === 'both';
 // A sale being prepared, kept while the agent signs in again. Never the cash tick.
@@ -73,7 +77,7 @@ function NotLoaded({ busy, again, children }: { busy: boolean; again: () => void
 }
 
 export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
-  const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
+  const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<(Product & PhoneTerms)[]>([]), [stock, setStock] = useState<Stock[]>([]);
   // True after a sale whose new stock could not be read, until it is known again.
   const [stockLost, setStockLost] = useState(false);
   function showStock(inventory: Stock[]) { setStock(inventory); setStockLost(false); }
@@ -237,6 +241,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   // With several bundles nothing is preselected, so a wrong price is never one tap away.
   function onlyBundle() { return ready && products.length === 1 ? products[0].id : ''; }
   const product = products.find(item => item.id === bundleId), available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
+  // A printed card or a customer's code may allow more phones than a new voucher of today.
+  const soldPhones = phonesAtOnce((delivery === 'card' ? card : pairedDelivery(delivery) ? cashReference?.quote : null) ?? product ?? {});
   async function readStock() { const result = await api<{ inventory: Stock[] }>('/api/staff/inventory'); if (live.current) showStock(result.inventory); }
   /** The service says there is less than this page shows, so its numbers are read again. */
   function recountStock() { void readStock().catch(() => { if (live.current) setStockLost(true); }); }
@@ -574,7 +580,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     {receipt && <section className="private-receipt">
       <div className="workspace-section-head"><h3 ref={receiptHeading} tabIndex={-1}>Customer’s receipt</h3><button className="secondary" onClick={closeSale}>Hide receipt</button></div>
       <ReceiptCode voucher={receipt.voucher} qr asked={codeAsked} onAsk={() => setCodeAsked(true)} />
-      <strong>{bundleTerms(receipt.sale, receipt.sale.validitySeconds)} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</strong>
+      <strong>{termsWithPhones(receipt.sale, receipt.sale.validitySeconds)} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</strong>
+      <PhonesOnline sale={sales.concat(foundSales ?? []).find(sale => sale.id === receipt.sale.id)} />
       {voucherAdvice(receipt).map(text => <p key={text}>{text}</p>)}
       <div className="purchase-actions">
         {codeReadable(receipt.voucher, codeAsked) && <button className="secondary" onClick={copyVoucher}>Copy voucher</button>}
@@ -622,7 +629,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
           {codeAnswer.saleId && <button type="button" className="secondary" disabled={busy} onClick={event => { saleOpener.current = event.currentTarget; void reveal({ id: codeAnswer.saleId! }); }}>Open this sale</button>}
           {codeAnswer.saleId && saleProblem?.id === codeAnswer.saleId && <ActionResult text={saleProblem.text} />}
         </CodeEntry>
-        {ready && handSales && <label className="sale-bundle">Or sell a new voucher<select disabled={busy} value={handDelivery ? bundleId : ''} onChange={event => chooseBundle(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{stock.some(entry => entry.bundleId === item.id && entry.quantity > 0) ? '' : ' · none left'}</option>)}</select></label>}
+        {ready && handSales && <label className="sale-bundle">Or sell a new voucher<select disabled={busy} value={handDelivery ? bundleId : ''} onChange={event => chooseBundle(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{termsWithPhones(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{stock.some(entry => entry.bundleId === item.id && entry.quantity > 0) ? '' : ' · none left'}</option>)}</select></label>}
       </>}
       {notLoaded || (!ready || (scannedCode && (loading || (shiftDecidesSite && siteCashApproved)))) && <p className="sale-waits" role="status">{scannedCode ? 'The code is kept and checked in a moment.' : loaded ? 'Checking whether sales are open…' : 'Loading sites…'}</p>}
       {!loaded && recovering && unconfirmedSale}
@@ -630,7 +637,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {recovering && unconfirmedSale}
         <div role="status">{chosen && product && <div className="summary-tile">
           <small>{recovering ? 'Not confirmed yet' : noStock ? 'Not in your stock' : takesCash ? 'Take exactly' : 'Price'}</small><strong>{money(product.price_minor, product.currency)}</strong>
-          <span>{bundleTerms(product, product.validity_seconds)}</span>
+          <span>{bundleTerms(product, product.validity_seconds)}</span>{soldPhones && <span>{soldPhones}</span>}
           {delivery === 'card' ? <span>{card ? `Card ${card.serial}` : `Voucher code ${cardCode}`}</span>
             : pairedDelivery(delivery) ? <span>Customer’s code {pairingCode}{cashReference && ` · valid until ${staffDate(cashReference.expiresAt)}`}</span>
               : <span>{available} in stock</span>}

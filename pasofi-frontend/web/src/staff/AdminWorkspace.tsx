@@ -22,7 +22,11 @@ import VoucherCards from './VoucherCards';
 import { failedMessage, isFirstTry, signInCheckMessage, staffSessionEnded, stoppedBySignInCheck, useReturnedForm, useStaffTab, verifyStaff } from './staff-session';
 import { nativeReceiptRoute } from './receipt-printing';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
+import { type PhoneTerms, mostPhones, termsWithPhones } from './phones';
 const RouterFleet = lazy(() => import('./RouterFleet'));
+
+/** A bundle version as administrators see it. Only a newer service says how many phones may use it at once. */
+type Version = Product & PhoneTerms & { published: boolean };
 
 type Access = Pick<Staff, 'status' | 'role' | 'siteIds'>;
 type Audit = { id: string; actorStaffId: string | null; targetStaffId: string; action: string; reason: string; createdAt: string; newVersion: number; before?: Access | null; after?: Access | null };
@@ -75,6 +79,7 @@ const tabPurpose: Record<AdminTab, string> = {
   routers: 'Site routers and their configuration changes.',
   network: 'Customer Wi-Fi sessions that need a review, and live hotspot connections.',
 };
+const phoneNumbers = Array.from({ length: mostPhones }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>);
 const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 // Grouped by the owner's jobs: selling every day, setting the business up, and the network.
 const tabGroups: { name: string | null; tabs: AdminTab[] }[] = [
@@ -97,7 +102,7 @@ function withPage(team: Staff[], page: Staff[]) {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 // What waits for the administrator outside the setup lists. A list may hold more than its first page.
-type Waiting = { ecocash: number; refunds: number; approvedRefunds: number; moreRefunds: boolean; requests: number; codeNeeded: boolean; blocked: number; moreBlocked: boolean; shifts: Shift[]; failed: string[] };
+type Waiting = { ecocash: number; refunds: number; approvedRefunds: number; moreRefunds: boolean; requests: number; codeNeeded: boolean; blocked: number; moreBlocked: boolean; /** One of them is still online with another phone. */ partlyOnline: boolean; shifts: Shift[]; failed: string[] };
 async function readWaiting(demo: boolean, ecocash: boolean): Promise<Waiting> {
   const failed: string[] = []; let codeNeeded = false;
   const read = async <T,>(name: string, path: string, none: T) => {
@@ -111,7 +116,7 @@ async function readWaiting(demo: boolean, ecocash: boolean): Promise<Waiting> {
   const [refunds, shifts, reviews, access, payments] = await Promise.all([
     read<{ refunds: { state: string }[]; nextCursor?: string | null }>('Refunds', cashListUrl('/api/staff/cash-refunds', true, null), { refunds: [] }),
     read<{ shifts: Shift[] }>('Cash shifts', cashListUrl('/api/staff/cash-shifts', true, null), { shifts: [] }),
-    read<{ reviews: { customerId: string }[]; hasMore: boolean }>('Wi-Fi sessions', '/api/admin/network/reviews', { reviews: [], hasMore: false }),
+    read<{ reviews: { customerId: string; otherPhonesOnline?: number }[]; hasMore: boolean }>('Wi-Fi sessions', '/api/admin/network/reviews', { reviews: [], hasMore: false }),
     demo ? { requests: [] } : read<{ requests: { status: string }[] }>('Access requests', '/api/staff/administration', { requests: [] }),
     ecocash ? read<{ waitingCount: number }>('EcoCash payments', '/api/staff/ecocash-payments?view=waiting&limit=1', { waitingCount: 0 }) : { waitingCount: 0 },
   ]);
@@ -119,12 +124,12 @@ async function readWaiting(demo: boolean, ecocash: boolean): Promise<Waiting> {
     ecocash: payments.waitingCount, moreRefunds: !!refunds.nextCursor, refunds: refunds.refunds.filter(refund => refund.state === 'requested').length,
     approvedRefunds: refunds.refunds.filter(refund => refund.state === 'approved' || refund.state === 'paying').length,
     requests: access.requests.filter(request => request.status === 'pending').length, codeNeeded,
-    blocked: new Set(reviews.reviews.map(review => review.customerId)).size, moreBlocked: reviews.hasMore, shifts: shifts.shifts.filter(forgottenShift), failed,
+    blocked: new Set(reviews.reviews.map(review => review.customerId)).size, moreBlocked: reviews.hasMore, partlyOnline: reviews.reviews.some(review => !!review.otherPhonesOnline), shifts: shifts.shifts.filter(forgottenShift), failed,
   };
 }
 
 function AdminOverview({ users, morePeople, sites, products, stock, failures, waiting, savedStock, capabilities, busy, open, review, retry, askForCode }: {
-  users: Staff[]; morePeople: boolean; sites: Site[]; products: (Product & { published: boolean })[]; stock: Stock[];
+  users: Staff[]; morePeople: boolean; sites: Site[]; products: Version[]; stock: Stock[];
   failures: Partial<Record<SetupSection, string>>; waiting: Waiting | null; savedStock: boolean; capabilities: Capabilities | null; busy: boolean;
   open: (tab: AdminTab) => void; review: (user: Staff) => void; retry: () => void; askForCode: () => void;
 }) {
@@ -135,7 +140,7 @@ function AdminOverview({ users, morePeople, sites, products, stock, failures, wa
   const withoutStock = agents.filter(agent => !stock.some(item => item.agentId === agent.staffId && item.quantity > 0)).length;
   const items: { key: string; text: string; tab: AdminTab; action: string; user?: Staff }[] = [];
   // Customers first, then money, then people.
-  if (waiting?.blocked) items.push({ key: 'blocked', text: `${waiting.blocked}${waiting.moreBlocked ? '+' : ''} ${waiting.blocked === 1 && !waiting.moreBlocked ? 'customer' : 'customers'} cannot connect`, tab: 'network', action: 'Review sessions' });
+  if (waiting?.blocked) items.push({ key: 'blocked', text: `${waiting.blocked}${waiting.moreBlocked ? '+' : ''} ${waiting.blocked === 1 && !waiting.moreBlocked ? 'customer' : 'customers'} ${waiting.partlyOnline ? 'to review' : 'cannot connect'}`, tab: 'network', action: 'Review sessions' });
   if (waiting?.ecocash) items.push({ key: 'ecocash', text: `${plural(waiting.ecocash, 'EcoCash payment')} to check`, tab: 'ecocash', action: 'Check payments' });
   if (waiting?.refunds) items.push({ key: 'refunds', text: `${waiting.refunds}${waiting.moreRefunds ? '+' : ''} ${waiting.refunds === 1 && !waiting.moreRefunds ? 'refund' : 'refunds'} to decide`, tab: 'cash', action: 'Decide refunds' });
   if (savedStock) items.push({ key: 'saved-stock', text: 'One stock request has no answer yet', tab: 'inventory', action: 'Check stock' });
@@ -187,17 +192,17 @@ function PurchaseAvailability({ capabilities }: { capabilities: Capabilities | n
   </section>;
 }
 export default function AdminWorkspace({ staff, capabilities, askForCode }: { staff: Staff; capabilities: Capabilities | null; askForCode: () => void }) {
-  const [tab, openTab] = useStaffTab(staff.staffId, Object.keys(tabLabels) as AdminTab[], () => 'overview', () => { setMenuOpen(false); setMessage(''); say(''); setPublishingId(''); setPublicationReason(''); });
+  const [tab, openTab] = useStaffTab(staff.staffId, Object.keys(tabLabels) as AdminTab[], () => 'overview', () => { setMenuOpen(false); setMessage(''); say(''); openVersion('', 'publication'); });
   const [menuOpen, setMenuOpen] = useState(false), [waiting, setWaiting] = useState<Waiting | null>(null), [invoicesShown, setInvoicesShown] = useState(false);
-  const [publishingId, setPublishingId] = useState(''), [historyShown, setHistoryShown] = useState(false);
+  const [publishingId, setPublishingId] = useState(''), [versionChange, setVersionChange] = useState<'publication' | 'phones'>('publication'), [phones, setPhones] = useState('1'), [historyShown, setHistoryShown] = useState(false);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [users, setUsers] = useState<Staff[]>([]), [cursor, setCursor] = useState<string | null>(null);
-  const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<(Product & { published: boolean })[]>([]), [stock, setStock] = useState<Stock[]>([]);
+  const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Version[]>([]), [stock, setStock] = useState<Stock[]>([]);
   const [events, setEvents] = useState<Audit[]>([]), [auditCursor, setAuditCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState(''), [decision, setDecision] = useState<'approved' | 'rejected' | 'disabled' | 'revoke_sessions' | 'recover_mfa'>('approved');
   const [role, setRole] = useState<'agent' | 'support' | 'admin'>('agent'), [assigned, setAssigned] = useState<string[]>([]), [reason, setReason] = useState(''), [adminConfirmed, setAdminConfirmed] = useState(false), [recoveryConfirmed, setRecoveryConfirmed] = useState(false);
   const [agentId, setAgentId] = useState(''), [bundleId, setBundleId] = useState(''), [quantity, setQuantity] = useState('1'), [allocationReason, setAllocationReason] = useState('');
-  const [newBundleId, setNewBundleId] = useState(''), [newPrice, setNewPrice] = useState(''), [newCurrency, setNewCurrency] = useState('USD'), [cashCurrencies, setCashCurrencies] = useState<string[]>([]), [newData, setNewData] = useState(''), [newDays, setNewDays] = useState(''), [catalogueReason, setCatalogueReason] = useState(''), [publicationReason, setPublicationReason] = useState('');
+  const [newBundleId, setNewBundleId] = useState(''), [newPrice, setNewPrice] = useState(''), [newCurrency, setNewCurrency] = useState('USD'), [cashCurrencies, setCashCurrencies] = useState<string[]>([]), [newData, setNewData] = useState(''), [newDays, setNewDays] = useState(''), [newPhones, setNewPhones] = useState('1'), [catalogueReason, setCatalogueReason] = useState(''), [publicationReason, setPublicationReason] = useState('');
   const [newAllowanceType, setNewAllowanceType] = useState<'metered' | 'time_only'>('metered');
   const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
   const [siteName, setSiteName] = useState(''), [siteRequestId, setSiteRequestId] = useState(() => crypto.randomUUID());
@@ -211,19 +216,19 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
   // Many of these changes need a recent verification, which leaves the page.
   // Bring the unsaved form back; its confirmation ticks must be given again.
   const returned = useReturnedForm(staff.staffId, () => ({
-    selectedId, decision, role, assigned, reason, publishingId, publicationReason, siteName, siteRequestId,
-    newBundleId, newPrice, newCurrency, newData, newDays, catalogueReason, newAllowanceType, validityUnit,
+    selectedId, decision, role, assigned, reason, publishingId, versionChange, phones, publicationReason, siteName, siteRequestId,
+    newBundleId, newPrice, newCurrency, newData, newDays, newPhones, catalogueReason, newAllowanceType, validityUnit,
     agentId, bundleId, quantity, allocationReason,
   }));
   useEffect(() => {
     if (!returned) return;
     const { selectedId, decision, role, assigned, reason, publishingId, publicationReason, siteName, siteRequestId } = returned;
     if (selectedId) { setSelectedId(selectedId); if (decision) setDecision(decision); if (role) setRole(role); if (Array.isArray(assigned)) setAssigned(assigned); setReason(reason ?? ''); }
-    if (publishingId) { setPublishingId(publishingId); setPublicationReason(publicationReason ?? ''); }
+    if (publishingId) { openVersion(publishingId, returned.versionChange === 'phones' ? 'phones' : 'publication', returned.phones); setPublicationReason(publicationReason ?? ''); }
     if (siteName && siteRequestId) { setSiteName(siteName); setSiteRequestId(siteRequestId); }
     if (returned.agentId || returned.bundleId) { setAgentId(returned.agentId ?? ''); setBundleId(returned.bundleId ?? ''); setQuantity(returned.quantity ?? '1'); setAllocationReason(returned.allocationReason ?? ''); }
     setNewBundleId(returned.newBundleId ?? ''); setNewPrice(returned.newPrice ?? ''); if (returned.newCurrency) setNewCurrency(returned.newCurrency);
-    setNewData(returned.newData ?? ''); setNewDays(returned.newDays ?? ''); setCatalogueReason(returned.catalogueReason ?? '');
+    setNewData(returned.newData ?? ''); setNewDays(returned.newDays ?? ''); if (returned.newPhones) setNewPhones(returned.newPhones); setCatalogueReason(returned.catalogueReason ?? '');
     if (returned.newAllowanceType) setNewAllowanceType(returned.newAllowanceType); if (returned.validityUnit) setValidityUnit(returned.validityUnit);
   }, []);
   // People are waiting for these, so the overview counts them each time it opens.
@@ -235,6 +240,10 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     return () => { current = false; };
   }, [tab, loaded, busy, capabilities?.demo, capabilities?.ecocashManualReview]);
   const bundleName = (id: string) => bundleLabel(products, id);
+  // An older service has no such number, and would refuse one.
+  const phonesListed = products.some(product => product.phones !== undefined);
+  /** One bundle version at a time is published, taken off sale or given another number of phones. */
+  function openVersion(id: string, change: typeof versionChange, number = '1') { setPublishingId(id); setVersionChange(change); setPhones(number); setPublicationReason(''); }
   const physicalSites = sites.filter(site => site.kind !== 'online');
   const selected = users.find(user => user.staffId === selectedId), ownRow = selectedId === staff.staffId, agents = users.filter(user => user.status === 'approved' && user.role === 'agent');
   const canAllocate = capabilities?.inventoryAllocation ?? capabilities?.staffSales ?? false;
@@ -266,7 +275,7 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       await ask(verify);
       const [people, locations, catalogue, inventory] = await Promise.allSettled([
         ask(() => api<TeamPage>('/api/staff/users')), ask(() => api<{ sites: Site[] }>('/api/staff/sites')),
-        ask(() => api<{ products: (Product & { published: boolean })[]; currencies?: string[] }>('/api/admin/bundles')), ask(() => api<{ inventory: Stock[] }>('/api/staff/inventory')),
+        ask(() => api<{ products: Version[]; currencies?: string[] }>('/api/admin/bundles')), ask(() => api<{ inventory: Stock[] }>('/api/staff/inventory')),
       ]);
       if (!current()) return;
       setMessage('');
@@ -383,21 +392,31 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
     if (!cashCurrencies.includes(newCurrency) || !Number.isSafeInteger(priceMinor) || priceMinor < 1 || (byteLimit !== null && BigInt(byteLimit) < 1n) || (newAllowanceType === 'time_only' && capabilities?.allowanceContractVersion !== 2) || !Number.isSafeInteger(validitySeconds) || validitySeconds < (capabilities?.allowanceContractVersion === 2 ? 60 : 86400)) { say('bundle', 'Price, data allowance, and validity must be positive, valid values.'); return; }
     setBusy(true); setMessage(''); say('bundle');
     try {
-      await verify(); await api('/api/admin/bundles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: newBundleId.trim(), priceMinor, currency: newCurrency, ...(capabilities?.allowanceContractVersion === 2 ? { allowanceType: newAllowanceType } : {}), byteLimit, validitySeconds, published: false, reason: catalogueReason.trim() }) });
+      await verify(); await api('/api/admin/bundles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: newBundleId.trim(), priceMinor, currency: newCurrency, ...(capabilities?.allowanceContractVersion === 2 ? { allowanceType: newAllowanceType } : {}), byteLimit, validitySeconds, ...(phonesListed ? { phones: Number(newPhones) } : {}), published: false, reason: catalogueReason.trim() }) });
       if (!live.current) return;
-      setNewBundleId(''); setNewPrice(''); setNewData(''); setNewDays(''); setCatalogueReason('');
-      try { const catalogue = await api<{ products: (Product & { published: boolean })[] }>('/api/admin/bundles'); if (live.current) { setProducts(catalogue.products); say('bundle', 'Draft saved. Check it in the list, then publish it.'); } }
+      setNewBundleId(''); setNewPrice(''); setNewData(''); setNewDays(''); setNewPhones('1'); setCatalogueReason('');
+      try { const catalogue = await api<{ products: Version[] }>('/api/admin/bundles'); if (live.current) { setProducts(catalogue.products); say('bundle', 'Draft saved. Check it in the list, then publish it.'); } }
       catch { if (live.current) say('bundle', 'Draft saved. The list could not be loaded again. Choose Refresh to see it.'); }
     } catch (error) { if (live.current) say('bundle', failedMessage(error)); }
     finally { if (live.current) setBusy(false); }
   }
-  async function publish(product: Product & { published: boolean }) {
+  async function publish(product: Version) {
     const at = `publish:${product.id}`;
     if (busy || publicationReason.trim().length < 10) { say(at, 'Enter a reason of at least 10 characters.'); return; }
     setBusy(true); setMessage(''); say(at);
     try {
       await verify(); await api(`/api/admin/bundles/${encodeURIComponent(product.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ published: !product.published, reason: publicationReason.trim() }) });
-      if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, published: !product.published } : item)); setPublicationReason(''); setPublishingId(''); say(at, product.published ? 'Off sale now. Customers who bought it keep it.' : 'On sale now. Customers can buy it.'); }
+      if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, published: !product.published } : item)); openVersion('', 'publication'); say(at, product.published ? 'Off sale now. Customers who bought it keep it.' : 'On sale now. Customers can buy it.'); }
+    } catch (error) { if (live.current) say(at, failedMessage(error)); }
+    finally { if (live.current) setBusy(false); }
+  }
+  async function changePhones(product: Version) {
+    const at = `publish:${product.id}`;
+    if (busy || publicationReason.trim().length < 10) { say(at, 'Enter a reason of at least 10 characters.'); return; }
+    setBusy(true); setMessage(''); say(at);
+    try {
+      await verify(); const saved = (await api<{ product: { phones: number } }>(`/api/admin/bundles/${encodeURIComponent(product.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phones: Number(phones), reason: publicationReason.trim() }) })).product;
+      if (live.current) { setProducts(previous => previous.map(item => item.id === product.id ? { ...item, phones: saved.phones } : item)); openVersion('', 'publication'); say(at, `Saved. New sales: ${saved.phones === 1 ? '1 phone' : `${saved.phones} phones`} at once.`); }
     } catch (error) { if (live.current) say(at, failedMessage(error)); }
     finally { if (live.current) setBusy(false); }
   }
@@ -457,16 +476,18 @@ export default function AdminWorkspace({ staff, capabilities, askForCode }: { st
       <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.filter(product => product.published).map(product => <option value={product.id} key={product.id}>{pricedBundle(products, product.id)}</option>)}</select></label>
       <label>Quantity<input type="number" required min={1} max={10000} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} /></label><label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={allocationReason} onChange={event => setAllocationReason(event.target.value)} /></label>
     </fieldset><button className="primary" disabled={busy || !canAllocate || listWaits || (!pendingAllocation && (!agentId || !bundleId))}>{pendingAllocation ? 'Send it again' : 'Give stock'}</button>{answer('stock')}</form>{cursor && <button className="secondary" disabled={busy} onClick={moreUsers}>Load more agents</button>}</section><section className="workspace-card"><h3>Stock by agent</h3><p>Agents sell their stock at any active site and record the site with each sale.</p>{stock.length === 0 ? <p>No stock given yet.</p> : <ul className="inventory-list">{stock.map(item => <li key={`${item.agentId}:${item.bundleId}`}><div><strong>{pricedBundle(products, item.bundleId)}</strong><span>{staffName(item.agentId)}</span></div><strong>{item.quantity}</strong></li>)}</ul>}</section></div>}
-    {loaded && tab === 'catalogue' && !sectionErrors.catalogue && <><section className="workspace-card"><h3>Bundle versions</h3><p>Currencies are configured by the operator. Purchased terms are immutable; create a new version ID to change price, data, or validity.</p><div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Price</th><th>Publication</th></tr></thead><tbody>{products.map(product => <Fragment key={product.id}><tr><td data-label="Bundle"><strong>{bundleTerms(product, product.validity_seconds)}</strong><small>{product.id}</small><span className={`status-pill ${product.published ? 'status-approved' : 'status-pending'}`}>{product.published ? 'Published' : 'Draft'}</span></td><td data-label="Price">{money(product.price_minor, product.currency)}</td><td data-label="Publication"><button className="secondary" disabled={busy || publishingId === product.id} aria-expanded={publishingId === product.id} aria-label={`${product.published ? 'Unpublish' : 'Publish'} ${product.id}`} onClick={() => { setPublishingId(product.id); setPublicationReason(''); setMessage(''); say(''); }}>{product.published ? 'Unpublish' : 'Publish'}</button></td></tr>
-      {publishingProduct?.id === product.id && <tr className="publication-row"><td colSpan={3}><form className="form-grid publication-confirm" aria-labelledby="publication-heading" onSubmit={event => { event.preventDefault(); void publish(publishingProduct); }}>
-        <h4 id="publication-heading">{publishingProduct.published ? 'Unpublish' : 'Publish'} {bundleTerms(publishingProduct, publishingProduct.validity_seconds)} · {money(publishingProduct.price_minor, publishingProduct.currency)}</h4>
-        <p>{publishingProduct.published ? 'Customers will no longer be able to buy this version. Existing purchases keep their terms.' : 'Customers can buy this version as soon as it is published.'}</p>
-        <label>Publication reason<textarea required minLength={10} maxLength={500} rows={2} autoFocus value={publicationReason} onChange={event => setPublicationReason(event.target.value)} aria-describedby="publication-reason-hint" /></label>
+    {loaded && tab === 'catalogue' && !sectionErrors.catalogue && <><section className="workspace-card"><h3>Bundle versions</h3><p>Currencies are configured by the operator. Purchased terms are immutable; create a new version ID to change price, data, or validity.</p><div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Price</th>{phonesListed && <th>Phones at once</th>}<th>Publication</th></tr></thead><tbody>{products.map(product => <Fragment key={product.id}><tr><td data-label="Bundle"><strong>{bundleTerms(product, product.validity_seconds)}</strong><small>{product.id}</small><span className={`status-pill ${product.published ? 'status-approved' : 'status-pending'}`}>{product.published ? 'Published' : 'Draft'}</span></td><td data-label="Price">{money(product.price_minor, product.currency)}</td>{phonesListed && <td data-label="Phones at once">{product.phones ?? 1}</td>}<td data-label="Publication"><div className="button-row">{(['publication', ...(product.phones === undefined ? [] : ['phones' as const])] as const).map(change => { const open = publishingId === product.id && versionChange === change, label = change === 'phones' ? 'Change phones' : product.published ? 'Unpublish' : 'Publish';
+        return <button key={change} type="button" className="secondary" disabled={busy || open} aria-expanded={open} aria-label={`${label} ${product.id}`} onClick={() => { openVersion(product.id, change, String(product.phones ?? 1)); setMessage(''); say(''); }}>{label}</button>; })}</div></td></tr>
+      {publishingProduct?.id === product.id && <tr className="publication-row"><td colSpan={phonesListed ? 4 : 3}><form className="form-grid publication-confirm" aria-labelledby="publication-heading" onSubmit={event => { event.preventDefault(); void (versionChange === 'phones' ? changePhones : publish)(publishingProduct); }}>
+        <h4 id="publication-heading">{versionChange === 'phones' ? <>{bundleTerms(publishingProduct, publishingProduct.validity_seconds)}</> : <>{publishingProduct.published ? 'Unpublish' : 'Publish'} {termsWithPhones(publishingProduct, publishingProduct.validity_seconds)}</>} · {money(publishingProduct.price_minor, publishingProduct.currency)}</h4>
+        {versionChange === 'phones' ? <label>Phones at once<select value={phones} autoFocus disabled={busy} aria-describedby="phones-hint" onChange={event => setPhones(event.target.value)}>{phoneNumbers}</select><small id="phones-hint">A new number counts for new sales. Bundles already sold keep theirs or get more.</small></label>
+          : <p>{publishingProduct.published ? 'Customers will no longer be able to buy this version. Existing purchases keep their terms.' : 'Customers can buy this version as soon as it is published.'}</p>}
+        <label>{versionChange === 'phones' ? 'Reason' : 'Publication reason'}<textarea required minLength={10} maxLength={500} rows={2} autoFocus={versionChange === 'publication'} value={publicationReason} onChange={event => setPublicationReason(event.target.value)} aria-describedby="publication-reason-hint" /></label>
         <p id="publication-reason-hint">At least 10 characters. It is saved in the audit history.</p>
-        <div className="button-row"><button className="primary" disabled={busy || publicationReason.trim().length < 10}>{publishingProduct.published ? 'Unpublish bundle' : 'Publish bundle'}</button><button type="button" className="secondary" disabled={busy} onClick={() => { setPublishingId(''); setPublicationReason(''); }}>Cancel</button></div>
+        <div className="button-row"><button className="primary" disabled={busy || publicationReason.trim().length < 10 || (versionChange === 'phones' && Number(phones) === publishingProduct.phones)}>{versionChange === 'phones' ? 'Save number' : publishingProduct.published ? 'Unpublish bundle' : 'Publish bundle'}</button><button type="button" className="secondary" disabled={busy} onClick={() => openVersion('', 'publication')}>Cancel</button></div>
         {answer(`publish:${product.id}`)}
       </form></td></tr>}
-      {publishingId !== product.id && result.at === `publish:${product.id}` && result.text && <tr className="publication-row"><td colSpan={3}>{answer(result.at)}</td></tr>}</Fragment>)}</tbody></table></div></section><section className="workspace-card"><h3>Create a draft bundle version</h3><form className="form-grid bundle-draft-form" onSubmit={createBundle}><fieldset disabled={busy}><label>Unique version ID<input required pattern="[a-z][a-z0-9\-]{0,39}" title="Small letters, numbers and hyphens, starting with a letter" maxLength={40} value={newBundleId} onChange={event => setNewBundleId(event.target.value.toLowerCase())} placeholder="week-v2" /></label><label>Currency<select required value={newCurrency} onChange={event => setNewCurrency(event.target.value)}><option value="">No configured currency</option>{cashCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}</select></label><label>Price<input required inputMode="decimal" value={newPrice} onChange={event => setNewPrice(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Allowance type<select value={newAllowanceType} onChange={event => setNewAllowanceType(event.target.value as 'metered' | 'time_only')}><option value="metered">Fixed data</option><option value="time_only">Unlimited data for a fixed time</option></select></label>}{newAllowanceType === 'metered' && <label>Data allowance in GB<input required inputMode="decimal" value={newData} onChange={event => setNewData(event.target.value)} /></label>}<label>Validity in {validityUnit}<input required type="number" min={1} step={1} value={newDays} onChange={event => setNewDays(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Validity unit<select value={validityUnit} onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>}<label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={catalogueReason} onChange={event => setCatalogueReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || !newCurrency}>Save draft bundle</button>{answer('bundle')}</form></section></>}
+      {publishingId !== product.id && result.at === `publish:${product.id}` && result.text && <tr className="publication-row"><td colSpan={phonesListed ? 4 : 3}>{answer(result.at)}</td></tr>}</Fragment>)}</tbody></table></div></section><section className="workspace-card"><h3>Create a draft bundle version</h3><form className="form-grid bundle-draft-form" onSubmit={createBundle}><fieldset disabled={busy}><label>Unique version ID<input required pattern="[a-z][a-z0-9\-]{0,39}" title="Small letters, numbers and hyphens, starting with a letter" maxLength={40} value={newBundleId} onChange={event => setNewBundleId(event.target.value.toLowerCase())} placeholder="week-v2" /></label><label>Currency<select required value={newCurrency} onChange={event => setNewCurrency(event.target.value)}><option value="">No configured currency</option>{cashCurrencies.map(currency => <option key={currency} value={currency}>{currency}</option>)}</select></label><label>Price<input required inputMode="decimal" value={newPrice} onChange={event => setNewPrice(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Allowance type<select value={newAllowanceType} onChange={event => setNewAllowanceType(event.target.value as 'metered' | 'time_only')}><option value="metered">Fixed data</option><option value="time_only">Unlimited data for a fixed time</option></select></label>}{newAllowanceType === 'metered' && <label>Data allowance in GB<input required inputMode="decimal" value={newData} onChange={event => setNewData(event.target.value)} /></label>}<label>Validity in {validityUnit}<input required type="number" min={1} step={1} value={newDays} onChange={event => setNewDays(event.target.value)} /></label>{capabilities?.allowanceContractVersion === 2 && <label>Validity unit<select value={validityUnit} onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}><option value="minutes">Minutes</option><option value="hours">Hours</option><option value="days">Days</option></select></label>}{phonesListed && <label>Phones at once<select value={newPhones} onChange={event => setNewPhones(event.target.value)}>{phoneNumbers}</select></label>}<label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={catalogueReason} onChange={event => setCatalogueReason(event.target.value)} /></label></fieldset><button className="primary" disabled={busy || !newCurrency}>Save draft bundle</button>{answer('bundle')}</form></section></>}
     {tab === 'sites' && loaded && !sectionErrors.sites && <div className="workspace-columns"><SalesLocationStatus key={`${staff.staffId}:${staff.version}`} staff={staff} sites={sites} capabilities={capabilities} onSites={setSites} /><section className="workspace-card"><h3>Add a site</h3><p>This adds the site to PasoFi. Its router and network are set up separately.</p><form className="form-grid" onSubmit={createSite}><label>Site name<input required minLength={2} maxLength={100} value={siteName} onChange={event => setSiteName(event.target.value)} /></label><button className="primary" disabled={busy}>Create site</button>{answer('site')}</form></section></div>}
     {loaded && tab === 'printers' && capabilities?.receiptPrinting && !sectionErrors.sites
       && <PrinterCenter staff={staff} users={users} sites={sites} verify={verify} nativeEnabled={nativeReceiptRoute(capabilities)} />}
