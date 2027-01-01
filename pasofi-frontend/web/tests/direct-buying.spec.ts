@@ -60,6 +60,8 @@ for (const guest of [false, true]) test(`a ${guest ? 'returning guest' : 'new cu
 
 test('buying and redeeming in the Wi-Fi sign-in window start without account notices', async ({ browser }) => {
   const context = await browser.newContext({ userAgent: captiveSheet, viewport: { width: 390, height: 844 } }), page = await context.newPage();
+  // The sign-in window of an iPhone has no camera for a page; this browser has one.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }));
   await shop(page);
   for (const [address, ready] of [['/#receipt?bundle=flex', 'Get a code for the agent'], ['/#checkout?bundle=flex', 'Continue to pay $5.00'], ['/#voucher', 'Redeem voucher']]) {
     await page.goto('about:blank'); await page.goto(address);

@@ -74,6 +74,7 @@ export function recordAutomaticReconnect(now = Date.now()) {
   try { sessionStorage.setItem(guardKey, String(now)); } catch { /* Memory-only guard. */ }
 }
 
+const androidWindow = (userAgent: string) => /\bAndroid\b/.test(userAgent) && /;\s*wv\)/.test(userAgent);
 /**
  * Best-effort detection of a system captive-portal sheet or an embedded
  * browser. These windows can drop their cookies when they close, so a guest
@@ -84,5 +85,11 @@ export function captiveBrowser(userAgent = navigator.userAgent, standalone = (na
   const apple = /\b(?:iPhone|iPad|iPod|Macintosh)\b/.test(userAgent) && /AppleWebKit\//.test(userAgent);
   const otherIosBrowser = /\b(?:CriOS|FxiOS|EdgiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo)\//.test(userAgent);
   if (apple && !/\bSafari\//.test(userAgent) && !otherIosBrowser) return true;
-  return /\bAndroid\b/.test(userAgent) && /;\s*wv\)/.test(userAgent);
+  return androidWindow(userAgent);
 }
+
+/**
+ * Android's Wi-Fi sign-in window refuses every camera, and a page opened inside another app cannot be
+ * told from it, so neither offers one. On an iPhone such a window itself says whether it has a camera.
+ */
+export const windowMayFilm = (userAgent = navigator.userAgent) => !androidWindow(userAgent);

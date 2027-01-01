@@ -2276,12 +2276,18 @@ test('a camera that is not allowed leaves the code field, and Back closes the ca
   await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Scan voucher' })).toHaveCount(0);
   expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(0);
+  // The large button stays in its place above the field.
+  const scan = page.getByRole('button', { name: 'Scan voucher', exact: true }), card = (await page.locator('.customer-voucher-scan').boundingBox())!, box = (await scan.boundingBox())!;
+  await expect(scan).toHaveClass('primary'); expect(box.height).toBeGreaterThanOrEqual(52); expect(Math.abs(box.width - card.width)).toBeLessThan(1); expect(Math.abs(box.y - card.y)).toBeLessThan(1);
   // Allowed now: the camera is open, sees nothing yet, and Android's Back closes only the camera.
   await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { const canvas = document.createElement('canvas'); canvas.getContext('2d')!.fillRect(0, 0, 9, 9); return canvas.captureStream(5); }; });
-  await page.getByRole('button', { name: 'Scan the voucher instead', exact: true }).click();
+  await scan.click();
   const camera = page.getByRole('dialog', { name: 'Scan voucher' }); await expect(camera).toBeVisible();
   await page.evaluate(() => (window as any).pressBack({ canGoBack: false })); await expect(camera).toHaveCount(0);
-  await expect(page.getByLabel('Voucher code', { exact: true })).toBeVisible();
+  const field = page.getByLabel('Voucher code', { exact: true }); await expect(field).toBeFocused(); await expect(scan).toHaveClass('primary');
+  // With a code in the field redeeming comes first; the scan button is still there, full size.
+  await field.fill('ABCD'); await expect(scan).toHaveClass('secondary'); expect((await scan.boundingBox())!.height).toBeGreaterThanOrEqual(52);
+  await expect(page.locator('.customer-voucher-form').getByRole('button', { name: 'Redeem voucher', exact: true })).toHaveClass('primary');
 });
 
 test('closing the staff page keeps the way back to it on every screen, for staff only', async ({ page, appURL }) => {

@@ -3,7 +3,8 @@ import { staffSignInAddress, takeStaffSignInWish } from './staff-sign-in-wish';
 import { usePageRestored } from './page-restored';
 import { useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, ApiError, hotspotPortal } from './api';
+import { api, ApiError, hotspotPortal, readPatiently } from './api';
+import { useKeepAsking } from './keep-asking';
 import { waitingCashCode } from './cash-code';
 import { followOnesaLogout, onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 import { type Capabilities, type Staff, discardStaffDrafts, announceStaffSession, onStaffSessionChange, messageFor } from './business';
@@ -48,7 +49,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
   async function load() {
     const requestGeneration = ++generation.current;
     setBusy(true); setMessage('');
-    try { const current = await api<Staff>('/api/staff/session'); if (isCurrent(requestGeneration)) accept(current); }
+    try { const current = await readPatiently(() => api<Staff>('/api/staff/session'), () => !isCurrent(requestGeneration)); if (isCurrent(requestGeneration)) accept(current); }
     catch (error) {
       if (!isCurrent(requestGeneration)) return;
       if (error instanceof ApiError && error.status === 401) staffSignInEnded();
@@ -79,6 +80,13 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
     const unsubscribe = onStaffSessionChange((kind, staffId) => { generation.current++; setBusy(false); setExpiresAt(0); setStaff(null); setReauthenticate(null); setUnconfirmed([]); setSecret(''); setEnrollmentUri(''); setCode(''); setResetCode(''); setPassword(''); setPasswordConfirmation(''); challengeOwner.current = null; if (kind === 'signed_in') discardStaffDrafts(staffId); else keepOnlyUnconfirmedRequests(); setStep('login'); setMessage('The staff account changed in another tab. Sign in again or refresh this workspace before continuing.'); });
     return () => { generation.current++; live.current = false; window.removeEventListener('pasofi:staff-mfa-required', requireMfa); window.removeEventListener(staffConfirmed, confirmed); window.removeEventListener(staffStepLeft, confirmed); window.removeEventListener(staffSessionEnded, sessionEnded); unsubscribe(); };
   }, []);
+  // Without an answer the page keeps asking quietly, so the workspace opens by itself once the line is back.
+  useKeepAsking(step === 'unavailable' && !busy, async () => {
+    const requestGeneration = generation.current;
+    const current = await api<Staff>('/api/staff/session').catch(error => { if (error instanceof ApiError && error.status === 401) return null; throw error; });
+    if (!isCurrent(requestGeneration)) return;
+    setMessage(''); if (current) accept(current); else { staffSignInEnded(); setStep('login'); }
+  });
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;

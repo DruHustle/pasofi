@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from '../api';
+import { api, ApiError, unanswered } from '../api';
 import { type Staff, type Site, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
+import { useKeepAsking } from '../keep-asking';
 import { forgottenShift, shortDay } from './labels';
 import { lastSellingSite, sellingSiteId } from './selling-site';
 import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useSignInText, verifyStaff } from './staff-session';
@@ -37,6 +38,8 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const [draft, setDraft] = useState<Draft | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [showOpening, setShowOpening] = useState(returned?.showOpening === true), [readState, setReadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [activeOnly, setActiveOnly] = useState(false), [nextCursor, setNextCursor] = useState<string | null>(null), [canFilter, setCanFilter] = useState(false);
+  // The very first read got no answer, so nothing here is known yet.
+  const everRead = useRef(false), [unread, setUnread] = useState(false);
   const live = useRef(false), readRevision = useRef(0), writing = useRef(false), formHeading = useRef<HTMLHeadingElement>(null);
   const owner = `staff:${staff.staffId}`, agentView = staff.role === 'agent';
   const siteId = sellingSiteId(sites, sharedSiteId ?? ownSiteId, undefined, undefined, agentView ? lastSellingSite(staff.staffId) : '');
@@ -61,9 +64,9 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
       setRefundOptions(options); setRefund(selected => options.find(option => option.siteId === selected?.siteId && option.currency === selected.currency) ?? null);
       setCurrencies(result.currencies); setSites(locations.sites); setCurrency(value => value || result.currencies[0] || '');
       if (!before) reportOpen(result.shifts);
-      setReadState('ready');
+      everRead.current = true; setUnread(false); setReadState('ready');
     } catch (error) {
-      if (live.current && revision === readRevision.current) { setReadState('failed'); clearOnAccessLoss(error); if (!before) onShifts?.(null); }
+      if (live.current && revision === readRevision.current) { setReadState('failed'); setUnread(!everRead.current && unanswered(error)); clearOnAccessLoss(error); if (!before) onShifts?.(null); }
       throw error;
     }
   }
@@ -80,19 +83,20 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
     const saved = sessionStorage.getItem(`pamofi.operation:${owner}:cash-shift`);
     if (saved) setDraft(JSON.parse(JSON.parse(saved).payload) as Draft);
   }
-  async function load() {
+  async function load(): Promise<unknown> {
     setBusy(true); setMessage('');
     try { await refresh(); if (live.current) restoreSaved(); }
-    catch (error) { if (live.current) setMessage(messageFor(error)); }
+    catch (error) { if (live.current) setMessage(messageFor(error)); return error; }
     finally { if (live.current) setBusy(false); }
   }
   useEffect(() => { live.current = true; void load(); return () => { live.current = false; ++readRevision.current; }; }, [staff.staffId, staff.version]);
+  useKeepAsking(unread, async () => { if (busy) return; const error = await load(); if (error) throw error; });
   // Sales and refunds change the expected cash after this section first loads.
   const shown = useRef({ active, salesVersion });
   useEffect(() => {
     const previous = shown.current; shown.current = { active, salesVersion };
     if ((active && !previous.active) || salesVersion !== previous.salesVersion) {
-      if (!writing.current) void refresh().catch(() => { /* The read status below reports it. */ });
+      if (!writing.current) void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
     }
   }, [active, salesVersion]);
   useEffect(() => { if (openRequest) { setShowOpening(true); setClosing(null); setRefund(null); setConfirmed(false); } }, [openRequest]);

@@ -242,7 +242,9 @@ test('agent can type the card code when the camera is unavailable, and sold card
   await entry.fill('abcd efgh jklm npqr'); await entry.press('Enter');
   await expect(page.getByText('Card 7K3Q-001', { exact: true })).toBeVisible();
   sold = true;
-  await page.getByRole('button', { name: 'Start again', exact: true }).click();
+  // It starts again and opens the camera at once. Without a camera the scan button and the field are back.
+  await page.getByRole('button', { name: 'Scan another', exact: true }).click();
+  await expect(page.getByText('The camera is blocked.', { exact: false })).toBeVisible(); await expect(scanButton(page)).toBeFocused();
   await expect(entry).toHaveValue(''); await entry.fill(code); await check.click();
   await expect(page.getByText('Card 7K3Q-001 is already activated', { exact: false })).toBeVisible(); await expect(page.locator('.feedback-failed .failure-mark')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Confirm cash and activate card' })).toHaveCount(0);
