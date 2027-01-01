@@ -125,9 +125,11 @@ jobs:
       - *node
       - *databases
       - *dependencies
-      - name: Build the services for the role and migration checks
+      - name: Build the services and the website that the production labs start
+        env:
+          NODE_ENV: production
         run: |
-          for project in pasofi-backend/services/*-service; do
+          for project in pasofi-backend/services/*-service pasofi-frontend/web; do
             (cd "$project" && npm run build)
           done
       - *ubuntu-mirror
