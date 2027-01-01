@@ -15,7 +15,17 @@ function runnerFor(source, job) {
 }
 
 test('full product qualification retains isolated hosted Linux', () => {
-  assert.equal(runnerFor(workflow('verify.yml'), 'verify'), "    runs-on: ubuntu-latest");
+  for (const job of ['application', 'infrastructure', 'verify']) assert.equal(runnerFor(workflow('verify.yml'), job), "    runs-on: ubuntu-latest");
+});
+test('the required check covers every part of the product gate', () => {
+  const source = workflow('verify.yml'), runner = readFileSync(new URL('verify.mjs', import.meta.url), 'utf8');
+  const parts = /^const parts = \[(.*)\];$/m.exec(runner)[1].replaceAll("'", '');
+  assert.ok(source.includes(`        part: [${parts}]\n`), 'CI runs each part of verify.mjs');
+  const gate = source.slice(source.indexOf('\n  verify:\n'), source.indexOf('\n  mac-deployment:\n'));
+  assert.match(gate, /^    needs: \[application, infrastructure\]$/m);
+  assert.match(gate, /^    if: always\(\)$/m);
+  assert.match(gate, /\[\[ "\$APPLICATION" == success && "\$INFRASTRUCTURE" == success \]\]/);
+  assert.doesNotMatch(source, /continue-on-error/);
 });
 test('iOS qualification retains Intel default and explicit Xcode 27 path', () => {
   assert.equal(runnerFor(workflow('mobile.yml'), 'ios'), "    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.ios_toolchain == '27.2' && 'xcode-27' || 'macos-26-intel' }}");
