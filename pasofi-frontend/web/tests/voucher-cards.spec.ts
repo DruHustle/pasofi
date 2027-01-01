@@ -237,7 +237,7 @@ test('agent can type the card code when the camera is unavailable, and sold card
   await expect(page.getByText('The camera is blocked. Allow the camera for this website in your browser, then scan again. Or type the code.', { exact: true })).toBeVisible();
   // The short number at the top of the card is not the code.
   await entry.fill('7K3Q-001'); await check.click();
-  await expect(page.getByText('That code is not complete. A voucher card has 16 letters and numbers; a customer’s phone shows 10.', { exact: true })).toBeVisible();
+  await expect(page.getByText('That code is not complete. A card has 16 letters and numbers, a customer’s phone shows 10.', { exact: true })).toBeVisible();
   expect(state.lookups).toEqual([]);
   await entry.fill('abcd efgh jklm npqr'); await entry.press('Enter');
   await expect(page.getByText('Card 7K3Q-001', { exact: true })).toBeVisible();

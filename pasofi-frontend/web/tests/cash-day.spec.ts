@@ -99,7 +99,7 @@ for (const failure of ['offline', 503] as const) test(`a day that cannot be read
     if (failure === 503) return answer(route, { error: 'unavailable' }, 503); await route.abort('internetdisconnected'); return true;
   });
   await openAdminPage(page, 'Cash and refunds'); await expect(card(page).getByText('Today’s cash could not be loaded.', { exact: true })).toBeVisible(); await expect(headline(page)).toHaveCount(0);
-  await expect(shifts(page)).toBeVisible(); await expect(page.getByText('No cash shifts yet. An agent opens one before taking cash.', { exact: true })).toBeVisible();
+  await expect(shifts(page)).toBeVisible(); await expect(page.getByText('No cash shifts yet.', { exact: true })).toBeVisible();
   broken = false; await card(page).getByRole('button', { name: 'Try again' }).click(); await expect(headline(page)).toHaveText(['Today: 24 sales, $31.50']); await expect(card(page).getByRole('button', { name: 'Try again' })).toHaveCount(0);
   // Another day that fails shows neither its own nor the earlier numbers, and the choice stays.
   broken = true; await previous(page).click(); await expect(card(page).getByText('The cash of this day could not be loaded.', { exact: false })).toBeVisible(); await expect(headline(page)).toHaveCount(0); await expect(field(page)).toHaveValue('2026-12-27');
@@ -121,7 +121,7 @@ test('Refresh shifts reads the chosen day again', async ({ page }) => {
 
 for (const flag of [undefined, false]) test(`an older service (cashDay ${flag}) shows refunds and shifts only`, async ({ page }) => {
   const reads: string[] = []; await openAdmin(page, service({}, reads), { cashDay: flag }); await openAdminPage(page, 'Cash and refunds');
-  await expect(shifts(page)).toBeVisible(); await expect(card(page)).toHaveCount(0); await expect(page.getByText('Refunds to decide, and the agents’ cash shifts.', { exact: true })).toBeVisible(); expect(reads).toEqual([]);
+  await expect(shifts(page)).toBeVisible(); await expect(card(page)).toHaveCount(0); expect(reads).toEqual([]);
 });
 
 for (const width of [360, 320]) test(`the day total fits a phone of ${width} px`, async ({ page }) => {

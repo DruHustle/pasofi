@@ -217,7 +217,7 @@ test('support can reject a code but cannot reverse, and agents never see the pag
 test('a lost answer is sent again with the same key, and a refused one is cleared', async ({ page }) => {
   const f = await staffPage(page, 'support'); f.failNext('lost');
   await page.getByRole('button', { name: 'Found it' }).click(); await page.getByLabel('Amount in the EcoCash history (USD)').fill('1.00'); await page.getByRole('button', { name: 'Confirm payment' }).click();
-  await expect(page.getByText(`PasoFi has not confirmed your decision on ${code} yet.`, { exact: false })).toBeVisible();
+  await expect(page.getByText(`No answer yet for ${code}.`, { exact: false })).toBeVisible();
   await page.reload(); await page.getByRole('button', { name: 'Send again' }).click();
   await expect(page.getByText(`${code} is confirmed.`, { exact: false })).toBeVisible(); expect(f.decisions).toHaveLength(2); expect(f.decisions[1].key).toBe(f.decisions[0].key);
   f.set([payment({ submission: 2 })]); await page.getByRole('button', { name: 'Refresh payments' }).click(); f.failNext('ecocash_code_changed');

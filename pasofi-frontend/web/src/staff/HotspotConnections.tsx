@@ -37,8 +37,7 @@ export default function HotspotConnections() {
     setChecking(true); setError(''); setAttempt(value => value + 1);
   }
   return <section className="workspace-card" aria-labelledby="hotspot-connections-heading">
-    <div className="workspace-section-head"><div><h3 id="hotspot-connections-heading">Hotspot connections</h3>
-      <p>Connections reported by PasoFi hotspot accounting.</p></div>
+    <div className="workspace-section-head"><h3 id="hotspot-connections-heading">Hotspot connections</h3>
       <button className="secondary" onClick={refresh} disabled={checking}>Refresh connections</button>
     </div>
     {checking && <p role="status">Checking hotspot connections…</p>}
@@ -51,7 +50,7 @@ export default function HotspotConnections() {
         <small>Connected {staffDate(connection.startedAt)} · Last report {staffDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
         <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>
       </div></li>)}
-    </ul> : <p>No open hotspot connections have been reported.</p>)}
-    {snapshot?.truncated && <p>Showing the 100 most recently reported connections.</p>}
+    </ul> : <p>Nobody is connected right now.</p>)}
+    {snapshot?.truncated && <p>Only the newest 100 are shown.</p>}
   </section>;
 }

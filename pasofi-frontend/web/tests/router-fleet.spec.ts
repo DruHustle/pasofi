@@ -97,7 +97,7 @@ async function apply(page: Page) {
 for (const available of [true, false]) test(`the page is called Routers once, ${available ? 'with' : 'without'} router management`, async ({ page }) => {
   await mock(page, available ? undefined : async (route, path) => { if (path !== '/api/capabilities') return false; await json(route, { ...capabilities, routerFleet: false }); return true; }); await open(page);
   await expect(page.getByRole('region', { name: 'Routers', exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: /^Refresh routers|^Checking…/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Routers' })).toHaveCount(1); await expect(page.getByText('Site routers and their configuration changes.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Routers' })).toHaveCount(1);
 });
 
 for (const width of [320, 390, 768, 1280]) test(`router selection and review fit a ${width}px viewport`, async ({ page }, testInfo) => {
@@ -163,9 +163,9 @@ test('a whitelist addition is reviewed for the selected hotspot and uses a MAC o
   await page.getByRole('button', { name: 'Manage Market router at Market Square' }).click();
   await expect(page.getByRole('list', { name: 'Whitelisted devices' })).toContainText(existing);
   await page.getByLabel('Device MAC address').fill('ff:ff:ff:ff:ff:ff');
-  await expect(page.getByRole('button', { name: 'Add device for review' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add device' })).toBeDisabled();
   await page.getByLabel('Device MAC address').fill(next.replaceAll(':', '-'));
-  await page.getByRole('button', { name: 'Add device for review' }).click();
+  await page.getByRole('button', { name: 'Add device' }).click();
   await page.getByLabel('Change reason').fill('Provision the approved test device.');
   await page.getByRole('button', { name: 'Review change', exact: true }).click();
   await expect(page.getByTestId('router-change-review')).toContainText('Device whitelist · guest-hotspot');
@@ -180,11 +180,11 @@ test('old services remain discoverable and read-only qualification is independen
   await expect(page.getByRole('list', { name: 'Registered routers' })).toHaveCount(0);
   state.caps.routerFleet = true; state.caps.routerFleetWrite = false;
   await page.getByRole('button', { name: 'Refresh routers', exact: true }).click(); await selectMarket(page);
-  await expect(page.getByText('Configuration changes are disabled for this router.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Changes are switched off for this router.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Configuration area')).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Review change', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Manage New router at Market Square' }).click();
-  await expect(page.getByText('Private management is not configured for this router.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This router is not connected to PasoFi yet.', { exact: false })).toBeVisible();
   expect(state.posts).toHaveLength(0);
 });
 
@@ -198,7 +198,7 @@ test('unreachable routers can be retried and a late prior selection cannot repla
     return false;
   });
   await open(page); await page.getByRole('button', { name: 'Manage Market router at Market Square' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'private connection' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'This router can’t be reached' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Manage Market router at Market Square' })).toContainText('Unreachable');
   unavailable = false; await page.getByRole('button', { name: 'Refresh router', exact: true }).click();
   await expect(page.getByLabel('Router name', { exact: false })).toHaveValue('PasoFi Market');
@@ -266,7 +266,7 @@ test('the warning about a lost answer goes away once the change is verified', as
   });
   await open(page); await selectMarket(page); await preview(page); await apply(page);
   await expect(page.getByTestId('router-change-review')).toContainText('Applied and verified');
-  await expect(page.getByText('The apply response was interrupted.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('The router may already be changed.', { exact: false })).toHaveCount(0);
 });
 
 test('rollback prepares a new inverse change and still requires explicit review and apply', async ({ page }) => {
@@ -306,7 +306,7 @@ test('a stale revision requires a fresh inspection before a new preview', async 
   await page.getByLabel('Router name', { exact: false }).fill('PasoFi Market East');
   await page.getByLabel('Change reason', { exact: true }).fill('Make the site name easier to identify.');
   await page.getByRole('button', { name: 'Review change', exact: true }).click();
-  await expect(page.getByText('The router settings changed after this view was captured.', { exact: false })).toBeVisible();
+  await expect(page.getByText('The router settings have changed since.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Review change', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Refresh router', exact: true }).click(); await preview(page);
   await expect(page.getByTestId('router-change-review')).toContainText('Ready for review');

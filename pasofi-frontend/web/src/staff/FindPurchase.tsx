@@ -24,9 +24,9 @@ function hits({ sales, invoices }: Found): Hit[] {
 }
 function answer(found: Found) {
   const count = hits(found).length, more = found.nextSales !== null || found.nextInvoices !== null;
-  if (count) return `${count}${more ? '+' : ''} ${count === 1 && !more ? 'purchase' : 'purchases'} found.${found.incomplete ? ' Older ones may be missing. Use a card or invoice number to find them.' : ''}`;
-  if (found.incomplete) return 'Nothing found in the newest purchases. For an older one, use its card or invoice number.';
-  return found.search.includes('@') ? 'Nothing found. An email address is only known when the invoice was sent to it. Try the card or invoice number.' : `Nothing found. ${checkNumber(found.search)}`;
+  if (count) return `${count}${more ? '+' : ''} ${count === 1 && !more ? 'purchase' : 'purchases'} found.${found.incomplete ? ' For older ones, use the card or invoice number.' : ''}`;
+  if (found.incomplete) return 'Nothing found in the newest purchases. For older ones, use the card or invoice number.';
+  return found.search.includes('@') ? 'Nothing found. Try the card or invoice number.' : `Nothing found. ${checkNumber(found.search)}`;
 }
 
 /** An administrator's search over the agents' cash sales and the online payments together. Without it, or with an empty field, the usual lists are shown. */

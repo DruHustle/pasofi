@@ -65,7 +65,7 @@ export default function StaffAccessRequests({ staff, users, askForCode }: { staf
       setEmail('');
     } catch (error) {
       setNotice(error instanceof ApiError && error.code === 'staff_invitation_unavailable'
-        ? 'This email already has an Onesa account. If their staff access was removed, use Restore staff access below. Otherwise ask them to request staff access from PasoFi Staff or their Onesa account.'
+        ? 'This email already has an account. If their access was removed, choose Restore staff access below. Otherwise ask them to request staff access.'
         : messageFor(error, 'The invitation could not be created.'));
     } finally { setBusy(false); }
   }
@@ -79,12 +79,12 @@ export default function StaffAccessRequests({ staff, users, askForCode }: { staf
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'review', id: request.id, revision: request.revision, kind: request.kind, status }),
       });
-      setNotice(status === 'revoked' ? `${name}: access removed. They can no longer sign in here. Use Restore staff access to give it back.`
+      setNotice(status === 'revoked' ? `${name}: access removed.`
         : status === 'rejected' ? `${name}: request declined.`
-        : request.status === 'revoked' ? `${name}: access restored. They can sign in again.`
-        : request.kind === 'staff' ? `Approved. Ask ${name} to sign in once. Then finish here: choose Review access beside their name.` : `${name}: administrator access approved.`);
+        : request.status === 'revoked' ? `${name}: access restored.`
+        : request.kind === 'staff' ? `Approved. Once ${name} has signed in, choose Review access beside their name.` : `${name}: administrator access approved.`);
       await load();
-    } catch (error) { setNotice(messageFor(error, 'The decision could not be saved. Refresh the access requests and try again.')); }
+    } catch (error) { setNotice(messageFor(error, 'Not saved. Refresh access requests, then try again.')); }
     finally { setBusy(false); }
   }
 
@@ -106,7 +106,7 @@ export default function StaffAccessRequests({ staff, users, askForCode }: { staf
     </div>}
     <ActionResult text={notice} />
     {unread && <p className="feedback" role="status">{unread}</p>}
-    {codeNeeded && <div className="quiet-bar"><p>Confirm with your password and code to see access requests.</p><button type="button" className="secondary" onClick={askForCode}>Use password and code</button></div>}
+    {codeNeeded && <button type="button" className="secondary" onClick={askForCode}>Show access requests</button>}
     {!codeNeeded && requests?.length === 0 && <p>No access requests.</p>}
     {!codeNeeded && requests && requests.length > 0 && <ul className="inventory-list request-list">
       {requests.map(request => <li key={rowId(request)}>

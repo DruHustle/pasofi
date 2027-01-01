@@ -26,22 +26,21 @@ function DeviceWhitelist({ current, proposed, onChoose }: { current: string; pro
     && (parseInt(mac.slice(0, 2), 16) & 1) === 0 && mac !== '00:00:00:00:00:00';
   const staged = current !== proposed;
   return <div className="router-config-fields">
-    <p>Whitelisted devices can use this network without signing in to the captive portal.</p>
     {existing.length > 0 ? <ul aria-label="Whitelisted devices">
       {existing.map(device => <li key={device}><code>{device}</code>{' '}
-        {!next.includes(device) ? <span>Removal ready for review</span>
+        {!next.includes(device) ? <span>Will be removed</span>
           : <button className="secondary" type="button" aria-label={`Remove ${device}`} disabled={staged}
               onClick={() => onChoose(existing.filter(value => value !== device).join(','))}>Remove</button>}
       </li>)}
-    </ul> : <p>No devices are whitelisted here.</p>}
+    </ul> : <p>No devices yet.</p>}
     {staged ? <div>
-      {next.filter(device => !existing.includes(device)).map(device => <p key={device}><code>{device}</code> ready for review</p>)}
+      {next.filter(device => !existing.includes(device)).map(device => <p key={device}><code>{device}</code> will be added</p>)}
       <button type="button" className="secondary" onClick={() => onChoose(current)}>Undo selection</button>
     </div> : <>
       <label>Device MAC address<input autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={17}
         placeholder="02:00:00:00:00:01" value={address} onChange={event => setAddress(event.target.value)} /></label>
       <button type="button" className="secondary" disabled={!valid || existing.includes(mac) || existing.length >= 32}
-        onClick={() => { onChoose([...existing, mac].sort().join(',')); setAddress(''); }}>Add device for review</button>
+        onClick={() => { onChoose([...existing, mac].sort().join(',')); setAddress(''); }}>Add device</button>
     </>}
   </div>;
 }
@@ -97,7 +96,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
       setSelectedId(value => result.some(router => router.id === value) ? value : result.length === 1 ? result[0].id : '');
     } catch (error) {
       if (!live.current || listGeneration.current !== generation || controller.signal.aborted) return;
-      if (!rejectAccess(error)) setListError(routerMessage(error, 'The router list could not be loaded. Retry to check the registered routers.'));
+      if (!rejectAccess(error)) setListError(routerMessage(error, 'The routers could not be loaded. Choose Refresh routers.'));
     } finally { if (live.current && listGeneration.current === generation) setListLoading(false); }
   }
   async function refreshService() {
@@ -176,11 +175,11 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
         const known = records.status === 'fulfilled' ? records.value.find(value => value.id === remembered) : undefined;
         const restored = known ?? parseRouterChange(await api<unknown>(routerChangePath(routerId, remembered), { signal: controller.signal }), routerId, remembered);
         acceptChange(restored, generation);
-        if (current(generation) && pending && !routerChangeSettled(restored)) setFeedback('A previous apply is awaiting verification. Check its recorded outcome before starting another change.');
+        if (current(generation) && pending && !routerChangeSettled(restored)) setFeedback('The last change is not confirmed yet. Choose Check outcome.');
       }
     } catch (error) {
       if (!current(generation) || controller.signal.aborted) return;
-      if (!rejectAccess(error)) setFeedback(routerMessage(error, 'The saved change could not be loaded. Refresh its recorded outcome before making another change.'));
+      if (!rejectAccess(error)) setFeedback(routerMessage(error, 'The last change could not be loaded. Choose Refresh router.'));
     } finally { if (current(generation)) { setSnapshotLoading(false); setHistoryLoading(false); } }
   }
 
@@ -248,13 +247,13 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
       }), saved.routerId);
       if (!current(generation)) return;
       previewRequest.current = null; setPreviewSaved(false); acceptChange(next, generation);
-      setFeedback('Review the recorded before and after values, then confirm this change.');
+      setFeedback('');
     } catch (error) {
       if (!current(generation) || signal?.aborted) return;
       if (rejectAccess(error)) return;
       if (knownRejection(error)) { previewRequest.current = null; setPreviewSaved(false); }
       if (error instanceof ApiError && error.code === 'revision_conflict') setSnapshot(null);
-      setFeedback(routerMessage(error, 'The preview response was interrupted. Retry the saved preview or check change history; no apply was requested.'));
+      setFeedback(routerMessage(error, 'No answer yet. Nothing was changed. Try the preview again.'));
     } finally { if (current(generation)) setAction(null); }
   }
   async function apply() {
@@ -271,7 +270,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
     } catch (error) {
       if (!current(generation) || signal?.aborted) return;
       if (rejectAccess(error)) return;
-      setFeedback(routerMessage(error, 'The apply response was interrupted. Its outcome is not confirmed; check the recorded change before doing anything else.'));
+      setFeedback(routerMessage(error, 'No answer yet. The router may already be changed. Choose Check outcome.'));
       // This is a read of the same durable change. Never retry the apply POST.
       try {
         const next = parseRouterChange(await api<unknown>(routerChangePath(original.nasId, original.id), { signal }), original.nasId, original.id);
@@ -327,11 +326,11 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
       }), saved.routerId);
       if (!current(generation)) return;
       rollbackRequest.current = null; setRollbackSaved(false); setRollbackOpen(false); setRollbackReason(''); acceptChange(next, generation);
-      setFeedback('Rollback preview prepared. Review and apply this inverse change separately.');
+      setFeedback('');
     } catch (error) {
       if (!current(generation) || signal?.aborted || rejectAccess(error)) return;
       if (knownRejection(error)) { rollbackRequest.current = null; setRollbackSaved(false); }
-      setFeedback(routerMessage(error, 'The rollback preview response was interrupted. Retry the saved preview or check change history; no rollback apply was requested.'));
+      setFeedback(routerMessage(error, 'No answer yet. Nothing was rolled back. Try the preview again.'));
     } finally { if (current(generation)) setAction(null); }
   }
   function anotherChange() {
@@ -348,30 +347,30 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
     <div className="router-fleet-heading">
       <button className="secondary" disabled={listLoading || serviceLoading || busy} onClick={refreshService}>{serviceLoading || listLoading ? 'Checking…' : 'Refresh routers'}</button></div>
     {accessError ? <p className="notice" role="alert">{accessError} Use Refresh staff access or sign in again.</p> : <>
-      {!service.available && <div className="router-service-note" role="status"><strong>{service.known ? 'Router management is not enabled yet.' : 'Router management needs the service update.'}</strong><p>Registered routers appear here after their private management service is configured.</p></div>}
+      {!service.available && <div className="router-service-note" role="status"><strong>{service.known ? 'Router management is switched off.' : 'Router management needs the service update.'}</strong></div>}
       {listError && <p className="feedback" role="alert">{listError}</p>}
       {service.available && <>
         <div className="router-fleet-toolbar"><label>Find a router<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Router or site" /></label>
           <label>Router site<select value={siteFilter} onChange={event => setSiteFilter(event.target.value)}><option value="">All sites</option>{sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label></div>
         <p className="router-fleet-count" role="status">{listLoading && routers.length === 0 ? 'Loading registered routers…' : `${routers.length} registered · ${routers.filter(router => router.configured).length} configured · ${routers.filter(router => !router.configured).length} need setup`}</p>
-        {!listLoading && !listError && routers.length === 0 && <p className="router-service-note">No routers are registered yet. An operator must add each existing router and its private management connection.</p>}
+        {!listLoading && !listError && routers.length === 0 && <p className="router-service-note">No routers yet.</p>}
         {routers.length > 0 && <div className="router-fleet-layout"><div className="router-fleet-list"><ul className="router-list" aria-label="Registered routers">
           {visibleRouters.map(router => <li key={router.id}><button type="button" disabled={busy} aria-pressed={selectedId === router.id} className={`router-row${selectedId === router.id ? ' selected' : ''}`}
             onClick={() => setSelectedId(router.id)} aria-label={`Manage ${router.clientName} at ${router.siteName}`}><span className="router-row-main"><strong>{router.clientName}</strong><small>{router.siteName}</small></span>
             <span className={`router-state ${observations[router.id]?.state ?? 'unchecked'}`}>{reachability(router)}</span></button></li>)}
         </ul>{visibleRouters.length === 0 && <p className="router-service-note">No routers match this filter.</p>}</div>
-        <div className="router-detail">{!selected ? <p className="router-service-note">Select a router to inspect its status and supported settings.</p> : <>
+        <div className="router-detail">{!selected ? <p className="router-service-note">Choose a router.</p> : <>
           <div className="router-detail-heading"><div><h4>{selected.clientName}</h4><p>{selected.siteName}</p></div><button className="secondary" disabled={busy || snapshotLoading || historyLoading} onClick={() => loadSelection(selected.id)}>Refresh router</button></div>
           <div className="router-status-strip"><span className={`router-state ${observations[selected.id]?.state ?? 'unchecked'}`}>{snapshotLoading ? 'Checking router…' : reachability(selected)}</span><span>{capabilities?.networkAccess && selected.customerNetworkEnabled ? 'Customer access permitted' : 'Customer access paused'}</span></div>
-          {!selected.configured && <p className="router-service-note">Private management is not configured for this router. An operator must register its connection before it can be inspected.</p>}
+          {!selected.configured && <p className="router-service-note">This router is not connected to PasoFi yet.</p>}
           {snapshotError && <p className="feedback" role="alert">{snapshotError}</p>}
           {snapshot && <><dl className="router-device-summary"><div><dt>Model</dt><dd>{snapshot.device.model || 'Not reported'}</dd></div><div><dt>RouterOS</dt><dd>{snapshot.device.version || 'Not reported'}</dd></div><div><dt>Last verified check</dt><dd><time dateTime={snapshot.observedAt}>{staffDate(snapshot.observedAt)}</time></dd></div></dl>
             <details className="router-device-more"><summary>Device details</summary><dl><div><dt>Identity</dt><dd>{snapshot.device.identity || 'Not reported'}</dd></div><div><dt>Serial</dt><dd>{snapshot.device.serial || 'Not reported'}</dd></div><div><dt>Router record</dt><dd>{selected.id}</dd></div></dl></details>
-            {!writable && <p className="router-service-note">Configuration changes are disabled for this router. Its verified status and recorded history remain available.</p>}</>}
+            {!writable && <p className="router-service-note">Changes are switched off for this router.</p>}</>}
           {feedback && <p className="feedback" role="status">{shownFeedback}</p>}
-          {pendingElsewhere && <div className="router-service-note" role="status"><p>A previous apply still needs verification before another change can start.</p><button className="secondary" disabled={busy} onClick={() => openChange(pendingChangeId!)}>Open pending change</button></div>}
+          {pendingElsewhere && <div className="router-service-note" role="status"><p>The last change is not confirmed yet.</p><button className="secondary" disabled={busy} onClick={() => openChange(pendingChangeId!)}>Open pending change</button></div>}
           {snapshot && !change && !pendingElsewhere && <form className="router-config-form" onSubmit={prepare}>
-            <h4>Configuration</h4>{snapshot.targets.length === 0 ? <p>No supported configuration areas are registered for this router.</p> : <>
+            <h4>Configuration</h4>{snapshot.targets.length === 0 ? <p>Nothing can be changed on this router.</p> : <>
               <label>Configuration area<select disabled={busy || previewSaved || unresolved} value={targetKey} onChange={event => { setTargetKey(event.target.value); setReason(''); setFeedback(''); }}>
                 {snapshot.targets.map(value => <option key={value.key} value={value.key}>{value.name ? `${routerKindLabel[value.kind]} · ${value.name}` : routerKindLabel[value.kind]}</option>)}</select></label>
               <fieldset disabled={busy || previewSaved || !writable || unresolved}>
@@ -381,7 +380,7 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
                   ? <label className="router-check" key={field.key}><input type="checkbox" checked={draft[field.key] === true} onChange={event => setDraft(previous => ({ ...previous, [field.key]: event.target.checked }))} /><span>{field.label}{field.help && <small>{field.help}</small>}</span></label>
                   : <label key={field.key}>{field.label}<input type="text" required={!['comment', 'rate-limit'].includes(field.key)} maxLength={field.maxLength} value={typeof draft[field.key] === 'string' ? draft[field.key] as string : ''}
                     autoComplete="off" onChange={event => setDraft(previous => ({ ...previous, [field.key]: event.target.value }))} />{field.help && <small>{field.help}</small>}</label>)}</div>}
-                <label>Change reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={event => setReason(event.target.value)} placeholder="Why is this change needed?" /></label>
+                <label>Change reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={event => setReason(event.target.value)} /></label>
               </fieldset><button className="primary" disabled={busy || !writable || unresolved || !target}>{action === 'preview' ? 'Preparing preview…' : previewSaved ? 'Retry saved preview' : 'Review change'}</button>
             </>}
           </form>}
@@ -391,12 +390,12 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
             <dl className="router-diff">{delta.map(key => <div key={key}><dt>{selectedTarget?.fields.find(field => field.key === key)?.label ?? key}</dt><dd><span>Before<strong>{routerValueText(key, change.before[key])}</strong></span><span>After<strong>{routerValueText(key, change.after[key])}</strong></span></dd></div>)}</dl>
             <p className="router-change-reason"><strong>Reason:</strong> {change.reason}</p>
             {change.status === 'prepared' && !expired && <p className="router-change-note">Review expires <time dateTime={change.expiresAt}>{staffDate(change.expiresAt)}</time>.</p>}
-            {expired && <p className="router-service-note">This preview’s review period has ended. Refresh its recorded status and prepare a new change.</p>}
+            {expired && <p className="router-service-note">This preview has expired. Choose Edit settings.</p>}
             {change.status === 'prepared' && !ownChange && <p className="router-service-note">Only the administrator who prepared this change can apply it.</p>}
-            {(pendingChangeId === change.id || routerChangePending(change)) && <div className="router-service-note" role="status"><p>The recorded outcome must be verified before another change is applied.</p>
-              {change.reconcileAfter && now < Date.parse(change.reconcileAfter) && <p>A fresh router verification is available after <time dateTime={change.reconcileAfter}>{staffDate(change.reconcileAfter)}</time>. You can refresh the recorded status meanwhile.</p>}</div>}
-            {change.status === 'diverged' && <p className="router-service-note">The router differs from both reviewed versions. Refresh and inspect its current settings before preparing another change.</p>}
-            {change.errorCode && <p className="router-change-note">{routerMessage(new ApiError(409, change.errorCode), 'The service could not verify this change. Inspect the router and its recorded history.')}</p>}
+            {(pendingChangeId === change.id || routerChangePending(change)) && <div className="router-service-note" role="status"><p>The change is not confirmed yet.</p>
+              {change.reconcileAfter && now < Date.parse(change.reconcileAfter) && <p>Check again after <time dateTime={change.reconcileAfter}>{staffDate(change.reconcileAfter)}</time>.</p>}</div>}
+            {change.status === 'diverged' && <p className="router-service-note">The router has other settings than both versions. Refresh it before the next change.</p>}
+            {change.errorCode && <p className="router-change-note">{routerMessage(new ApiError(409, change.errorCode), 'This change could not be confirmed. Check the router.')}</p>}
             {canApply && <label className="router-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} /><span>I reviewed these changes for {selected.clientName}.</span></label>}
             <div className="router-change-actions">
               {canApply && <button className="primary" disabled={busy || !confirmed} onClick={apply}>{action === 'apply' ? 'Applying…' : 'Apply reviewed change'}</button>}
@@ -404,13 +403,13 @@ export default function RouterFleet({ staff, capabilities }: { staff: Staff; cap
               {!unresolved && <button className="secondary" disabled={busy} onClick={anotherChange}>{change.status === 'prepared' ? 'Edit settings' : 'Refresh and edit settings'}</button>}
               {change.status === 'applied' && writable && !unresolved && !rollbackOpen && <button className="secondary" disabled={busy} onClick={() => { setRollbackOpen(true); setRollbackReason(''); }}>Prepare rollback</button>}
             </div>
-            {rollbackOpen && change.status === 'applied' && <form className="router-rollback-form" onSubmit={prepareRollback}><p>Rollback opens a new inverse change for review and application.</p><label>Rollback reason<textarea required minLength={10} maxLength={500} rows={2} disabled={busy || rollbackSaved || !writable} value={rollbackReason} onChange={event => setRollbackReason(event.target.value)} /></label>
+            {rollbackOpen && change.status === 'applied' && <form className="router-rollback-form" onSubmit={prepareRollback}><label>Rollback reason<textarea required minLength={10} maxLength={500} rows={2} disabled={busy || rollbackSaved || !writable} value={rollbackReason} onChange={event => setRollbackReason(event.target.value)} /></label>
               <div className="router-change-actions"><button className="primary" disabled={busy || !writable || unresolved}>{action === 'rollback' ? 'Preparing…' : rollbackSaved ? 'Retry saved rollback preview' : 'Review rollback'}</button><button type="button" className="secondary" disabled={busy || rollbackSaved} onClick={() => setRollbackOpen(false)}>Cancel</button></div></form>}
             <details className="router-change-record"><summary>Change record</summary><dl><div><dt>Reference</dt><dd>{change.id}</dd></div><div><dt>Prepared</dt><dd>{at(change.createdAt)}</dd></div><div><dt>Last updated</dt><dd>{at(change.updatedAt)}</dd></div><div><dt>Administrator</dt><dd>{change.actorId === staff.staffId ? 'You' : change.actorId}</dd></div>{change.appliedAt && <div><dt>Verified application</dt><dd>{at(change.appliedAt)}</dd></div>}</dl></details>
           </section>}
           <details className="router-history"><summary>Change history {history.length > 0 ? `(${history.length})` : ''}</summary>
             {historyLoading && <p role="status">Loading change history…</p>}{historyError && <p className="feedback" role="alert">{historyError}</p>}
-            {!historyLoading && !historyError && history.length === 0 && <p>No recorded changes for this router.</p>}
+            {!historyLoading && !historyError && history.length === 0 && <p>No changes yet.</p>}
             <ol>{history.map(item => <li key={item.id}><button disabled={busy} onClick={() => openChange(item.id)} aria-label={`Review change ${item.id}`}>
               <span><strong>{item.targetName || routerKindLabel[item.targetKind]}</strong><small>{staffDate(item.createdAt)}</small></span><span>{routerChangeLabel[item.status]}</span></button></li>)}</ol>
             {history.length === 50 && <p className="router-change-note">Showing the 50 most recent changes.</p>}

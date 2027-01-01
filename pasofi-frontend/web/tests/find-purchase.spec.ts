@@ -136,11 +136,11 @@ test('nothing found and an address search that could not compare everything say 
   await find(page, 'PFI-999'); await expectAnswer(page, 'Nothing found. Check the number and try again.');
   // The number can be right: this card was printed but never activated.
   await find(page, '7k3q 999'); await expectAnswer(page, 'Nothing found. Check the number. A card that is not activated yet has no sale.');
-  await find(page, buyer); await expectAnswer(page, 'Nothing found. An email address is only known when the invoice was sent to it. Try the card or invoice number.');
+  await find(page, buyer); await expectAnswer(page, 'Nothing found. Try the card or invoice number.');
   searchIncomplete = true;
-  await find(page, buyer); await expectAnswer(page, 'Nothing found in the newest purchases. For an older one, use its card or invoice number.');
+  await find(page, buyer); await expectAnswer(page, 'Nothing found in the newest purchases. For older ones, use the card or invoice number.');
   hit = true;
-  await find(page, buyer); await expectAnswer(page, '1 purchase found. Older ones may be missing. Use a card or invoice number to find them.');
+  await find(page, buyer); await expectAnswer(page, '1 purchase found. For older ones, use the card or invoice number.');
 });
 
 for (const { name, status, error, text } of [
@@ -230,7 +230,7 @@ test('an agent finds one of their own sales under Recent sales, with the usual a
   await expect(field(page)).toHaveAccessibleDescription('Card number or invoice number');
   const list = page.locator('.sale-list > li'); await expect(list).toHaveCount(2); await expect(list.nth(0)).toContainText(`Kuwadzana · Card ${serial}`);
   // Only an administrator may search by address, so it is not even sent.
-  await find(page, buyer); await expectAnswer(page, 'Only an administrator can search by email. Type the card or invoice number.'); expect(asked).toEqual([]);
+  await find(page, buyer); await expectAnswer(page, 'Type the card or invoice number. Only administrators can search by email.'); expect(asked).toEqual([]);
   await find(page, serial); await expectAnswer(page, '1 sale found.'); expect(asked).toEqual([{ search: serial, limit: 50, offset: 0 }]);
   await expect(list).toHaveCount(1); await expect(list.getByRole('button', { name: /refund/i })).toBeVisible();
   await list.getByRole('button', { name: 'View receipt' }).click(); await expect(list).toContainText(`Card ${serial}`); await expect(list.locator('.sale-opened, .private-receipt').first()).toBeVisible();
@@ -286,7 +286,7 @@ for (const { name, status, error, text } of [
   await open(page, admin, async (route, path) => { if (path !== '/api/staff/voucher-cards/lookup') return false; if (!status) { await route.abort(); return true; } return respond(route, { error }, status); });
   await openSales(page, 'Voucher cards');
   const entry = checkCard(page).getByLabel('Or type the 16-character code'), check = checkCard(page).getByRole('button', { name: 'Check code' }), answer = checkCard(page).getByRole('status');
-  await entry.fill(serial); await check.click(); await expect(answer).toHaveText('That is the number of the card. Type the 16-character code printed below it, or find its purchase under Sales.');
+  await entry.fill(serial); await check.click(); await expect(answer).toHaveText('That is the card’s number. Type the 16-character code below it, or find its purchase under Sales.');
   await entry.fill(code); await expect(answer).toHaveCount(0); await check.click();
   await expect(answer).toHaveText(text);
   await expect(checkCard(page).getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
@@ -300,7 +300,7 @@ test('an agent opens the sale of a card they already sold', async ({ page }) => 
   await expect(page.locator('.card-scan-actions .feedback')).toHaveCount(2); await openSale.click();
   await expect(page.locator('.private-receipt')).toContainText(`Card ${serial}`);
   // Only here is it known that the card was used, so only here the way back is named.
-  await expect(page.locator('.private-receipt')).toContainText('Used: the customer has added it to their phone or account.'); await expect(page.locator('.private-receipt')).toContainText('The customer can enter the same code again on the PasoFi website, or sign in if they have an account.');
+  await expect(page.locator('.private-receipt')).toContainText('Used.'); await expect(page.locator('.private-receipt')).toContainText('The customer enters the same code again. With an account, they only sign in.');
   // A new code starts afresh.
   await codeEntry(page).fill('ABCD'); await expect(openSale).toHaveCount(0);
 });

@@ -106,7 +106,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       if (rejected) finishMutation(owner, 'ecocash-check');
       if (!live.current) return;
       if (rejected) { setDraft(null); setChoice(null); await read(view, search.trim()).catch(() => undefined); }
-      if (live.current) setMessage(messageFor(error, 'PasoFi has not confirmed this decision. Send it again; it is only counted once.'));
+      if (live.current) setMessage(messageFor(error, 'No answer yet. Send it again; it is only counted once.'));
     } finally { if (live.current) setBusy(false); }
   }
   const amount = toMinor(received), price = choice?.payment.amountMinor ?? 0, tooLow = amount !== null && amount < price;
@@ -123,7 +123,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
     {choice.action === 'confirm' && <>
       <label>Amount in the EcoCash history ({choice.payment.currency})<input ref={firstField} required inputMode="decimal" autoComplete="off" value={received} onChange={event => setReceived(event.target.value)} aria-describedby={`amount-help-${choice.payment.id}`} /></label>
       <small id={`amount-help-${choice.payment.id}`} role="status">{tooLow ? `This is less than ${money(price, choice.payment.currency)}. Choose Not found, then “${reasons.wrong_amount}”.`
-        : amount !== null && amount > price ? `This is ${money(amount - price, choice.payment.currency)} more than the price. The customer still gets the bundle they chose.` : `Type the amount you see. The price is ${money(price, choice.payment.currency)}.`}</small>
+        : amount !== null && amount > price ? `This is ${money(amount - price, choice.payment.currency)} more than the price. The customer gets the bundle they chose.` : `The price is ${money(price, choice.payment.currency)}.`}</small>
       <div className="button-row"><button className="primary" disabled={amount === null || tooLow}>Confirm payment</button><button type="button" className="secondary" onClick={() => setChoice(null)}>Back</button></div>
     </>}
     {choice.action === 'not-found' && <>
@@ -135,7 +135,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       <fieldset className="ecocash-reasons"><legend>Why? The bundle stops working.</legend>
         <label className="check-label"><input ref={firstField} type="radio" name="ecocash-reversal" required checked={kind === 'money_returned'} onChange={() => setKind('money_returned')} />I have already sent the money back with EcoCash</label>
         <label className="check-label"><input type="radio" name="ecocash-reversal" required checked={kind === 'confirmed_by_mistake'} onChange={() => setKind('confirmed_by_mistake')} />It was confirmed by mistake; no money came in</label></fieldset>
-      <label>Note<textarea required minLength={10} maxLength={500} rows={2} value={note} onChange={event => setNote(event.target.value)} /><small>At least 10 characters. For money sent back, include its approval code.</small></label>
+      <label>Note<textarea required minLength={10} maxLength={500} rows={2} value={note} onChange={event => setNote(event.target.value)} /><small>{kind === 'money_returned' ? 'At least 10 characters, with the approval code.' : 'At least 10 characters.'}</small></label>
       <div className="button-row"><button className="primary" disabled={!kind || note.trim().length < 10}>Reverse payment</button><button type="button" className="secondary" onClick={() => setChoice(null)}>Back</button></div>
     </>}
   </fieldset></form>;
@@ -156,23 +156,23 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
   </li>;
 
   return <section className="workspace-card ecocash-checks">
-    <div className="workspace-section-head"><div><h3>EcoCash to check</h3><p>Open the history of the EcoCash account and look for the code. Confirm only what you see there, never a message or picture from a customer.</p></div>
+    <div className="workspace-section-head"><div><h3>EcoCash to check</h3><p>Confirm only what the EcoCash history shows, never a customer’s message or picture.</p></div>
       <button className="secondary" disabled={busy} onClick={() => void show(view, search.trim())}>Refresh payments</button></div>
-    {page?.simulation && <p className="notice">These are test payments. No real money is involved.</p>}
-    {page && !page.open && <p className="notice">New EcoCash payments are switched off. Payments that were already sent still need checking.</p>}
+    {page?.simulation && <p className="notice">Test payments. No real money.</p>}
+    {page && !page.open && <p className="notice">New EcoCash payments are switched off.</p>}
     <div className="button-row ecocash-views" role="group" aria-label="Show payments">
       <button className="secondary" aria-pressed={view === 'waiting'} disabled={busy} onClick={() => void show('waiting')}>Waiting{page ? ` (${page.waitingCount})` : ''}</button>
       <button className="secondary" aria-pressed={view === 'checked'} disabled={busy} onClick={() => void show('checked')}>Checked</button>
       <form onSubmit={event => { event.preventDefault(); if (search.trim()) void show('search', search.trim()); }}><input type="search" aria-label="Approval code" placeholder="Approval code" minLength={4} maxLength={64} autoComplete="off" spellCheck={false} value={search} onChange={event => setSearch(event.target.value)} /><button className="secondary" disabled={busy || !search.trim()}>Find</button></form>
     </div>
-    {draft && !busy && <div className="notice"><p>PasoFi has not confirmed your decision on {draft.code} yet. Send it again; it is only counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
+    {draft && !busy && <div className="notice"><p>No answer yet for {draft.code}. Send it again; it is only counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
     {message && <p className="feedback" role="status">{shownMessage}</p>}
     {failed && page && <p className="notice" role="status">This list could not be refreshed. It may be out of date.</p>}
     {!page && !failed && <p role="status">Loading EcoCash payments…</p>}
-    {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals to compare with the EcoCash account</summary>
+    {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals</summary>
       <div className="table-scroll"><table className="stack-table"><thead><tr><th>Day</th><th>Payments</th><th>Received</th><th>Sent back</th></tr></thead><tbody>{page.days.map(day => <tr key={day.day}>
         <td data-label="Day">{new Date(`${day.day}T12:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</td><td data-label="Payments">{day.payments}</td><td data-label="Received">{money(Number(day.receivedMinor))}</td><td data-label="Sent back">{money(Number(day.returnedMinor))}</td></tr>)}</tbody></table></div></details>}
-    {page && (payments.length ? <ul className="ecocash-check-list">{payments.map(card)}</ul> : <p>{view === 'waiting' ? 'Nothing to check. New payments appear here by themselves.' : view === 'checked' ? 'No payments have been checked yet.' : 'No payment has this code.'}</p>)}
+    {page && (payments.length ? <ul className="ecocash-check-list">{payments.map(card)}</ul> : <p>{view === 'waiting' ? 'Nothing to check.' : view === 'checked' ? 'No payments have been checked yet.' : 'No payment has this code.'}</p>)}
     {page?.nextCursor && <button className="secondary" disabled={busy} onClick={() => void show('checked', '', page.nextCursor)}>Load more</button>}
   </section>;
 }
