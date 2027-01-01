@@ -218,6 +218,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     watchPayment(orderId, kind);
     try { sessionStorage.setItem(`pamofi.operation:customer:${ownerRef.current}:payment-sent`, JSON.stringify({ orderId, kind, at: Date.now() })); } catch { /* A reload then asks the service alone. */ }
   }
+  /** It is decided, or never began. */
+  function forgetSentPayment() { if (ownerRef.current) finishMutation(`customer:${ownerRef.current}`, 'payment-sent'); }
   function sentCardPayment(id: string, orderId: string): { kind: 'submitted' | 'uncertain'; at: number } | null {
     try {
       const note = JSON.parse(sessionStorage.getItem(`pamofi.operation:customer:${id}:payment-sent`) ?? 'null') as { orderId?: unknown; kind?: unknown; at?: unknown } | null;
@@ -903,12 +905,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (result.order.id !== original.id || result.order.id !== orderId || result.order.bundle_id !== original.bundle_id || result.order.price_minor !== original.price_minor || result.order.currency !== original.currency
         || !sameAgentSource(result.order.agentCheckout, original.agentCheckout)) throw new ApiError(409, 'agent_checkout_source_mismatch');
       paymentReads.current.applied = read; setFailedReads(0); orderRecord.current = result.order; setOrder(result.order);
-      if (cardPaymentNotStarted(result)) { setPayment(null); setPaymentWatch(null); showProblem(paymentNotStartedMessage); return; }
+      if (cardPaymentNotStarted(result)) { forgetSentPayment(); setPayment(null); setPaymentWatch(null); showProblem(paymentNotStartedMessage); return; }
       setPayment(result); applyEcoCashManual(result.ecocashManual);
       const paid = result.fulfillmentState === 'fulfilled' && !!result.entitlementId;
       if (paid) setRecoveryReminder(true);
       const settled = paymentIsSettled(result);
-      if (settled && ownerRef.current) { clearAgentPurchase(); finishMutation(`customer:${ownerRef.current}`, `order:${result.order.bundle_id}`); finishMutation(`customer:${ownerRef.current}`, `checkout:${result.order.id}`); finishMutation(`customer:${ownerRef.current}`, 'purchase-details'); finishMutation(`customer:${ownerRef.current}`, 'payment-sent'); setCheckoutPending(false); setRedirectUrl(''); setStripePayment(null); setEcocashPayment(null); }
+      if (settled && ownerRef.current) { clearAgentPurchase(); finishMutation(`customer:${ownerRef.current}`, `order:${result.order.bundle_id}`); finishMutation(`customer:${ownerRef.current}`, `checkout:${result.order.id}`); finishMutation(`customer:${ownerRef.current}`, 'purchase-details'); forgetSentPayment(); setCheckoutPending(false); setRedirectUrl(''); setStripePayment(null); setEcocashPayment(null); }
       if (paid && paidOrder.current !== orderId) { paidOrder.current = orderId; paymentArrived(result.simulation, paymentWatch?.kind !== 'restored'); }
       if (result.entitlementId || result.fulfillmentState === 'reversed' || result.fulfillmentState === 'pending_review') { setRedirectUrl(''); setStripePayment(null); setEcocashPayment(null); try { await refreshAccess(); await usage.refresh(); } catch (error) {
         if (isCurrent(revision)) setBundleListUnavailable(true);
@@ -1009,7 +1011,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (!isCurrent(revision) || ownerRef.current !== id) return;
       finishMutation(`customer:${id}`, `order:${order.bundle_id}`); finishMutation(`customer:${id}`, `checkout:${order.id}`); finishMutation(`customer:${id}`, 'purchase-details');
       if (isCurrent(revision)) { orderRecord.current = null; clearAgentPurchase(); setCheckoutPending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setEcocashManual(null); setMessage(ecocashManual ? 'Your order was cancelled. If you already sent the money, choose the same bundle again and enter your approval code.' : 'Your unpaid checkout was cancelled. Nothing was charged. You can choose another bundle or pay cash with an agent.'); }
-    } catch (error) { if (isCurrent(revision)) showProblem(customerMessage(error, 'Quote closure could not be verified. The original purchase details are preserved; retry this same closure or check payment status.')); }
+    } catch (error) {
+      if (!isCurrent(revision)) return;
+      showProblem(customerMessage(error, 'Quote closure could not be verified. The original purchase details are preserved; retry this same closure or check payment status.'));
+      if (!(error instanceof ApiError) || error.status !== 409) return;
+      // The payment may have gone through although this page was told otherwise, so the service is asked what became of it.
+      if (error.code === 'payment_in_progress' && !ecocashManual) { setStripePayment(null); cardPaymentSent(order.id, 'submitted'); }
+      await checkPayment(order.id).catch(() => { /* The message above stays. */ });
+    }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   async function checkout(event: React.FormEvent) {
@@ -1083,7 +1092,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
           // rejected before a payment existed and release the saved checkout.
           await checkPayment(created.order.id);
         } else if (result.state === 'failed' && !result.failureCode && details.methodCode === 'STRIPE_CARD' && !result.stripe && !result.redirectUrl) {
-          finishMutation(purchaseOwner, `checkout:${created.order.id}`);
+          finishMutation(purchaseOwner, `checkout:${created.order.id}`); forgetSentPayment();
           setPayment(null); showProblem(paymentNotStartedMessage);
         } else if (result.ecocash && result.state === 'failed') {
           showProblem('EcoCash declined this payment.');
@@ -1136,16 +1145,16 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // A card is only sent from its form, so a reopened card order is not a payment
   // yet. Every other method sends its request as soon as checkout is prepared.
   const paymentSent = watchKind === 'submitted' || (watchKind === 'restored' && !!payment?.attempts.length && !!savedPurchase && !['STRIPE_CARD', 'ECOCASH_MANUAL'].includes(savedPurchase.methodCode));
-  const paymentText = awaitingPayment && failedReads >= paymentReadsBeforeNotice ? 'PasoFi can’t check this payment right now and will keep trying. If you have paid, do not pay again.'
-    : paymentSent && awaitingPayment ? 'Confirming your payment. This page updates by itself; do not pay again.'
-    : watchKind === 'uncertain' && awaitingPayment ? 'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.'
-    : watchKind === 'restored' && awaitingPayment ? payment ? 'We have not received a payment for this order. If you have just paid, wait here; this page updates by itself.' : 'Checking whether this order was paid.'
-    : payment || watchKind ? 'We have not received this payment yet.' : '';
-  const paymentLabel = payment?.safeToRequote === true ? 'Checkout closed' : paymentVerified ? 'Ready to connect' : payment?.fulfillmentState === 'reversed' ? 'Payment reversed' : payment?.fulfillmentState === 'pending_review' ? 'Being reviewed' : paymentBelowMinimum ? 'Payment not started' : paymentFailed ? 'Payment failed' : paymentSent ? 'Confirming payment' : watchKind === 'uncertain' || (watchKind === 'restored' && awaitingPayment && !payment) ? 'Checking payment' : 'Not paid yet';
-  const paymentSettled = !!payment && paymentIsSettled(payment);
   const confirming = awaitingPayment && !!paymentWatch && (watchKind === 'submitted' || watchKind === 'uncertain') && now - paymentWatch.sentAt < sentDecidesMs[watchKind]
     // Here the customer still has to approve the payment somewhere else, and may not want to any more.
     && !redirectUrl && ecocashPayment?.awaitingApproval !== true;
+  const paymentText = awaitingPayment && failedReads >= paymentReadsBeforeNotice ? 'PasoFi can’t check this payment right now and will keep trying. If you have paid, do not pay again.'
+    : paymentSent && awaitingPayment ? 'Confirming your payment. This page updates by itself; do not pay again.'
+    : watchKind === 'uncertain' && confirming ? 'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.'
+    : watchKind === 'restored' && awaitingPayment ? payment ? 'We have not received a payment for this order. If you have just paid, wait here; this page updates by itself.' : 'Checking whether this order was paid.'
+    : payment || watchKind ? 'We have not received this payment yet.' : '';
+  const paymentLabel = payment?.safeToRequote === true ? 'Checkout closed' : paymentVerified ? 'Ready to connect' : payment?.fulfillmentState === 'reversed' ? 'Payment reversed' : payment?.fulfillmentState === 'pending_review' ? 'Being reviewed' : paymentBelowMinimum ? 'Payment not started' : paymentFailed ? 'Payment failed' : paymentSent ? 'Confirming payment' : watchKind === 'uncertain' && confirming || (watchKind === 'restored' && awaitingPayment && !payment) ? 'Checking payment' : 'Not paid yet';
+  const paymentSettled = !!payment && paymentIsSettled(payment);
   const showContinue = !checkoutBlockedBy(payment) && !confirming;
   // A final result clears the saved idempotency keys. A retry would start a new
   // order without a fresh review. Keep an unresolved review read-only as well.

@@ -156,7 +156,10 @@ test('a payment that turned out unpaid can be tried again or cancelled', async (
   await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
   await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible(); await expect(cancel(page)).toHaveCount(0);
-  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible(); await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
+  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible();
+  // Nothing tells the customer to wait beside a button that tries again.
+  await expect(page.getByText('wait for it before you try again', { exact: false })).toHaveCount(0); await expect(page.getByText('We have not received this payment yet.', { exact: true })).toBeVisible(); await expect(page.getByText('Checking payment', { exact: true })).toHaveCount(0);
+  await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
   expect(phone.posts.filter(path => path === '/api/orders')).toHaveLength(1);
 });
 
@@ -170,6 +173,41 @@ test('an old warning about cancelling goes as soon as the payment is there', asy
   const text = (await warning.textContent())!;
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); phone.order = 'paid';
   await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+});
+
+for (const late of [false, true]) test(`a checkout that cannot be cancelled because it is paid ${late ? 'a moment later' : 'already'} leads to the Wi-Fi by itself`, async ({ page }) => {
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (!path.endsWith('/expire-unused')) return false;
+    if (!late) phone.order = 'paid';
+    void route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'payment_in_progress' }) }); return true;
+  } });
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#checkout?bundle=flex');
+  await page.getByRole('button', { name: /^Continue to pay/ }).click(); await cancel(page).click();
+  if (late) {
+    // The service says that money is on its way, so nothing here offers to pay or cancel it once more.
+    await expect(page.getByText('This payment has already started, so it cannot be cancelled.', { exact: false })).toBeVisible(); await confirming(page);
+    await expect(cancel(page)).toHaveCount(0); await expect(again(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Pay $5.00', exact: true })).toHaveCount(0);
+    phone.order = 'paid';
+  }
+  await online(page); expect(phone.credentials).toEqual([farm.nasId]); expect(phone.posts.filter(path => path.endsWith('/checkout'))).toHaveLength(1);
+});
+
+test('a payment that never began is not taken for one that was sent when the page opens again', async ({ page }) => {
+  let began = true, down = false;
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (!path.endsWith('/status') || !path.startsWith('/api/orders/') || began && !down) return false;
+    void (down ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }) : route.fulfill({ contentType: 'application/json', body: JSON.stringify({ order: { id: path.split('/')[3], bundle_id: flex.id, price_minor: flex.price_minor, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 86400_000).toISOString(), purchase_mode: 'checkout' },
+      attempts: [{ id: 'abababab-abab-4bab-8bab-abababababab', state: 'failed', failureCode: null }], entitlementId: null, entitlementRevokedAt: null, fulfillmentState: 'unconfirmed', simulation: false }) }));
+    return true;
+  } });
+  await page.goto('/#checkout?bundle=flex'); await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible();
+  // The attempt was given up, and the service knows of none that reached the bank.
+  await page.evaluate(() => { for (const key of Object.keys(sessionStorage)) if (key.includes(':checkout:')) sessionStorage.removeItem(key); }); began = false;
+  await expect(page.getByText('The payment did not go through. Nothing was charged.', { exact: false })).toBeVisible({ timeout: 15_000 });
+  down = true; await page.reload(); await expect(cancel(page)).toBeVisible();
+  await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toHaveCount(0); expect(phone.order).toBe('open');
 });
 
 const noBalance = 'We can’t confirm your balance right now';
