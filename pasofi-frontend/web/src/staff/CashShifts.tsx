@@ -41,7 +41,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const [activeOnly, setActiveOnly] = useState(false), [nextCursor, setNextCursor] = useState<string | null>(null), [canFilter, setCanFilter] = useState(false);
   // The very first read got no answer, so nothing here is known yet.
   const everRead = useRef(false), [unread, setUnread] = useState(false);
-  const live = useRef(false), readRevision = useRef(0), writing = useRef(false), formHeading = useRef<HTMLHeadingElement>(null);
+  const live = useRef(false), readRevision = useRef(0), writing = useRef(false), refusal = useRef(''), formHeading = useRef<HTMLHeadingElement>(null);
   const owner = `staff:${staff.staffId}`, agentView = staff.role === 'agent';
   const whereabouts = [sites, sharedSiteId ?? ownSiteId, undefined, undefined, agentView ? lastSellingSite(staff.staffId) : ''] as const;
   const siteId = sellingSiteId(...whereabouts), pausedSite = everRead.current ? pausedSiteId(...whereabouts) : '';
@@ -99,8 +99,8 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
     const previous = shown.current; shown.current = { active, salesVersion };
     if ((active && !previous.active) || salesVersion !== previous.salesVersion) {
       if (writing.current) return;
-      // What was said about the shifts before, such as a refund that had to come first, may be settled by now.
-      setMessage(''); void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
+      // Why the service refused a step, such as a refund that had to come first, may be settled by now. What was not sent is still not sent.
+      setMessage(text => text === refusal.current ? '' : text); void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
     }
   }, [active, salesVersion]);
   useEffect(() => { if (openRequest) { setShowOpening(true); setClosing(null); setRefund(null); setConfirmed(false); } }, [openRequest]);
@@ -151,8 +151,10 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
       if (rejected) { finishMutation(owner, 'cash-shift'); reset(); await refresh().catch(() => undefined); }
       // From here on only the same request may be sent again.
       else if (sent && !stopped) setDraft(request);
-      if (live.current) setMessage(stopped ? signInCheckMessage : !sent && !draft && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then confirm again.'
-        : messageFor(error, rejected ? 'This shift change was not saved. Review the details, then try again.' : 'No answer yet. Send it again to see the result.'));
+      const answer = stopped ? signInCheckMessage : !sent && !draft && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then confirm again.'
+        : messageFor(error, rejected ? 'This shift change was not saved. Review the details, then try again.' : 'No answer yet. Send it again to see the result.');
+      if (rejected) refusal.current = answer;
+      if (live.current) setMessage(answer);
     } finally { writing.current = false; if (live.current) setBusy(false); }
   }
   const hasOpenShift = shifts.some(shift => !shift.closedAt);
