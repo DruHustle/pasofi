@@ -46,6 +46,8 @@ function invalidDelivery(payload: SalePayload): string | null {
   if (smsDelivery(payload.delivery) && !/^263[0-9]{9}$/.test(normalizedPhone(payload.phone ?? ''))) return 'Enter a valid Zimbabwe number, for example +263 77 123 4567 or 077 123 4567.';
   return null;
 }
+const noneLeft = 'You have none of this bundle left.', noneToSell = `${noneLeft} Don’t take cash. Ask an administrator for stock.`;
+const outOfStock = (error: unknown) => error instanceof ApiError && error.code === 'out_of_stock';
 const agentTabLabels = {
   sell: 'Sell',
   digital: 'Payment links',
@@ -236,6 +238,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   function onlyBundle() { return ready && products.length === 1 ? products[0].id : ''; }
   const product = products.find(item => item.id === bundleId), available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
   async function readStock() { const result = await api<{ inventory: Stock[] }>('/api/staff/inventory'); if (live.current) showStock(result.inventory); }
+  /** The service says there is less than this page shows, so its numbers are read again. */
+  function recountStock() { void readStock().catch(() => { if (live.current) setStockLost(true); }); }
   function checkStock() { setMessage(''); void readStock().catch(error => { if (live.current) setMessage(messageFor(error)); }); }
   useKeepAsking(stockLost && !ended, readStock);
   /** An administrator may have published this bundle or given stock since the page loaded. */
@@ -259,7 +263,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       // The server decides whether a code is open; this phone's clock may be wrong.
       setCashReference({ ...result, code, openUntil: performance.now() + cashReferenceLifetimeMs }); setBundleId(result.quote.bundleId);
       checked.current = true;
-    } catch (error) { if (live.current) (refused(error) ? refuseCode : setCodeMessage)(messageFor(error)); }
+    } catch (error) {
+      if (!live.current) return;
+      (refused(error) ? refuseCode : setCodeMessage)(outOfStock(error) ? noneToSell : messageFor(error));
+      if (outOfStock(error)) recountStock();
+    }
     finally { if (live.current) setBusy(false); }
   }
   function startCashSale(code: string) {
@@ -406,12 +414,13 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
           if (payload.pairingCode) setCardCode(payload.pairingCode);
           // Neither turns into the sale of a new voucher for the same bundle.
           if (payload.delivery !== 'paper' && payload.delivery !== 'sms') { setBundleId(onlyBundle()); usualDelivery(); }
+          if (outOfStock(error)) recountStock();
           if (error instanceof ApiError && error.code === 'shift_required') setSalesVersion(value => value + 1);
           const smsRefused = smsUnavailable || (error instanceof ApiError && error.code === 'sms_delivery_disabled');
           if (smsDelivery(payload.delivery) && (!smsAvailable || smsRefused)) {
             setDelivery(withoutSms(payload.delivery)); setPhone('');
           }
-          notRecorded(`${invalidSavedRequest ? invalid : messageFor(error)} No sale was recorded.`);
+          notRecorded(`${invalidSavedRequest ? invalid : outOfStock(error) ? `${noneLeft} Give the cash back and ask an administrator for stock.` : messageFor(error)} No sale was recorded.`);
         } else if (smsUnavailable) setMessage('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing. Check it again in a minute; don’t take cash again.');
         // The panel for an unconfirmed sale already says what to do; only a sign-in adds to it.
         else setMessage(messageFor(error instanceof ApiError && error.status >= 500 ? null : error, 'PasoFi could not confirm this sale yet. Wait a moment, then check it again.'));
@@ -555,6 +564,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const shiftAtSite = openShifts?.find(shift => shift.siteId === siteId && (!product || shift.currency === product.currency));
   // Nothing may be collected for a bundle this agent cannot hand over.
   const noStock = chosen && !pending && !!product && available < 1;
+  // Without a tick and a button the answer to the last sale stands at the top, so the screen follows it there.
+  useEffect(() => { if (noStock && message && message === saleFailed) saleResult.current?.scrollIntoView({ block: 'center' }); }, [noStock]);
   // Nor at a place that takes no cash. The notice beside the place says so.
   const takesCash = chosen && !noStock && (pending || !cashPaused);
   const siteName = sites.find(site => site.id === siteId)?.name ?? '';
@@ -624,7 +635,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
             : pairedDelivery(delivery) ? <span>Customer’s code {pairingCode}{cashReference && ` · valid until ${staffDate(cashReference.expiresAt)}`}</span>
               : <span>{available} in stock</span>}
         </div>}</div>
-        {noStock && <div className="notice shift-state"><p>You have none of this bundle left. Don’t take cash. Ask an administrator for stock.</p><button type="button" className="secondary" disabled={busy} onClick={checkStock}>Check again</button></div>}
+        {noStock && <div className="notice shift-state"><p>{noneToSell}</p><button type="button" className="secondary" disabled={busy} onClick={checkStock}>Check again</button></div>}
         {stockLost && !noStock && <NotLoaded busy={busy} again={checkStock}>Your stock could not be updated.</NotLoaded>}
         {/* 2. Where: remembered from the last sale. Agents may sell at any active site; the one shown here is recorded. */}
         {codeWaiting && <p className="notice">The customer’s code is ready. Choose where you’re selling to check it.</p>}

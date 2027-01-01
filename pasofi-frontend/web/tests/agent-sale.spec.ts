@@ -26,10 +26,12 @@ const sale = (delivery: string, bundleId = 'flex') => ({ id: saleId, agentId: ag
 type State = {
   sites: typeof kuwadzana[]; stock: number; shifts: string[]; shiftsDown: boolean; signedIn: boolean; offline: boolean; refunds: unknown[];
   /** What the next sale request meets: an answer, no answer, or a refusal. */
-  answer: 'ok' | 'lost' | string; status: number; sms: boolean; products: typeof flex[]; sales: { key: string; body: Record<string, unknown> }[]; opened: unknown[]; lookups: unknown[];
+  answer: 'ok' | 'lost' | string; status: number; sms: boolean;
+  /** Refuses a customer's code with this error. */
+  lookupError: string; products: typeof flex[]; sales: { key: string; body: Record<string, unknown> }[]; opened: unknown[]; lookups: unknown[];
 };
 async function agentPhone(page: Page, start: Partial<State> = {}, hash = '') {
-  const state: State = { sites: [kuwadzana], stock: 3, shifts: [kuwadzana.id], shiftsDown: false, signedIn: true, offline: false, refunds: [], answer: 'ok', status: 409, sms: false, products: [mini, flex], sales: [], opened: [], lookups: [], ...start };
+  const state: State = { sites: [kuwadzana], stock: 3, shifts: [kuwadzana.id], shiftsDown: false, signedIn: true, offline: false, refunds: [], answer: 'ok', status: 409, sms: false, lookupError: '', products: [mini, flex], sales: [], opened: [], lookups: [], ...start };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, post = request.method() === 'POST';
@@ -46,6 +48,7 @@ async function agentPhone(page: Page, start: Partial<State> = {}, hash = '') {
     if (path === '/api/staff/voucher-cards/lookup') { state.lookups.push(request.postDataJSON()); return json(route, { serial: '7K3Q-001', state: 'printed', bundleId: 'flex', priceMinor: 100, ...terms, published: true, assignedAgentId: agent.staffId }); }
     if (path === '/api/staff/cash-references/lookup') {
       const body = request.postDataJSON(); state.lookups.push(body);
+      if (state.lookupError) return json(route, { error: state.lookupError }, 409);
       if (!state.shifts.includes(body.siteId)) return json(route, { error: 'shift_required' }, 409);
       return json(route, { status: 'pending', expiresAt: soon(), quote: { bundleId: 'flex', siteId: body.siteId, siteName: 'Kuwadzana', priceMinor: 100, ...terms } });
     }
@@ -79,6 +82,30 @@ test('with none of the bundle left, the agent is told not to take cash and is of
   state.stock = 5; await button(page, 'Check again').click();
   await expect(tile(page)).toContainText('Take exactly$1.00'); await expect(cashTick(page)).not.toBeChecked();
   expect(state.lookups).toHaveLength(1);
+});
+
+test('a customer’s code for a bundle the agent has none of speaks to the agent', async ({ page }) => {
+  // The service refuses the code before the page knows which bundle it is for.
+  const state = await agentPhone(page, { stock: 0, lookupError: 'out_of_stock' }); await enterCode(page, customerCode);
+  await expect(page.getByText('You have none of this bundle left. Don’t take cash. Ask an administrator for stock.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This agent has no stock', { exact: false })).toHaveCount(0); await expect(page.locator('.sale-card').getByRole('checkbox')).toHaveCount(0);
+  state.lookupError = ''; state.stock = 2; await enterCode(page, customerCode); await expect(tile(page)).toContainText(`Customer’s code ${customerCode}`);
+});
+
+test('the last one sold on another phone is refused in the agent’s own words, after the cash was taken', async ({ page }) => {
+  const state = await agentPhone(page); await enterCode(page, cardCode); await cashTick(page).check();
+  state.answer = 'out_of_stock'; state.stock = 0; await button(page, 'Confirm cash and activate card').click();
+  await say(page, 'You have none of this bundle left. Give the cash back and ask an administrator for stock. No sale was recorded.');
+  await expect(page.getByText('This agent has no stock', { exact: false })).toHaveCount(0); expect(await keptSales(page)).toBe(0);
+  // The number on the page follows, so the same bundle is not offered for cash again.
+  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await expect(tile(page)).toContainText('Not in your stock'); await expect(tile(page)).not.toContainText('Take exactly'); await expect(cashTick(page)).toHaveCount(0);
+});
+
+test('a new voucher the agent has none left of says to give the cash back, in view', async ({ page }) => {
+  const state = await agentPhone(page); await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await cashTick(page).check(); state.answer = 'out_of_stock'; state.stock = 0; await button(page, 'Confirm cash and issue voucher').click();
+  await expect(tile(page)).toContainText('Not in your stock'); await expect(cashTick(page)).toHaveCount(0);
+  await expect(page.getByText('You have none of this bundle left. Give the cash back and ask an administrator for stock. No sale was recorded.', { exact: true })).toBeInViewport({ ratio: 1 });
 });
 
 test('stock given after the page opened is found when a card is scanned', async ({ page }) => {
