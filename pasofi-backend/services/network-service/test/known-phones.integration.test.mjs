@@ -12,7 +12,8 @@ const ends=/^PF:ends=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 test('only an address, alone or behind again- and start-, is a question',()=>{
  const address='02:00:00:00:01:B5';
  for(const [name,tap] of [[address,false],[address.toLowerCase(),false],['02-00-00-00-01-B5',false],[`again-${address}`,false],[`start-${address}`,true]])assert.deepEqual(addressQuestion(name),{address,tap});
- for(const name of ['',`T-${address}`,`again-again-${address}`,`START-${address}`,` ${address}`,`${address}0`,'02:00:00:00:01','020000000 1B5','a'.repeat(32),`start-${'a'.repeat(32)}`])assert.equal(addressQuestion(name),null);
+ assert.deepEqual(addressQuestion(`take-${address}`),{address,tap:true,take:true});
+ for(const name of ['',`T-${address}`,`again-again-${address}`,`START-${address}`,`take-start-${address}`,` ${address}`,`${address}0`,'02:00:00:00:01','020000000 1B5','a'.repeat(32),`start-${'a'.repeat(32)}`])assert.equal(addressQuestion(name),null);
  for(const raw of [null,undefined,7,[address],'0x0200'])assert.equal(wifiAddress(raw),null);
  for(const [value,mode] of [[undefined,'off'],['','off'],['off','off'],['learn','learn'],['on','on']])assert.equal(knownPhonesMode(value),mode);
  for(const wrong of ['true','ON','yes'])assert.throws(()=>knownPhonesMode(wrong),/invalid_known_phones_setting/);
@@ -187,21 +188,21 @@ at('every reason of the ledger reaches the router, and nothing else does',async 
  await s.flush();assert.match(s.lines.at(-1),/unavailable 2, not supported by the ledger 1, refused 4$/);
 });
 
-at('a router has 600 questions a minute, and beyond that a known phone asks again; one phone is let in ten times',async s=>{
+at('a router has 1,500 questions a minute, and beyond that a known phone asks again; one phone is let in ten times',async s=>{
  const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
  for(let i=0;i<70;i++)assert.equal(await s.phone().back(),'PF:none');
  for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
- assert.equal(await phone.back(),'PF:wait');
+ for(let i=0;i<10;i++)assert.equal(await phone.back(),'PF:wait');
  // An ordinary sign-in is not limited, and other phones have the rest of the minute.
- const others=Array.from({length:19},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
- for(let i=0;i<31;i++)for(const answer of await Promise.all(others.map(other=>other.back())))assert.equal(answer,'PF:wait');
- // The 601st question. The ledger would now say "none", so it was not asked.
+ const others=Array.from({length:20},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
+ for(let i=0;i<74;i++)for(const answer of await Promise.all(others.map(other=>other.back())))assert.equal(answer,'PF:wait');
+ // The 1,501st question. The ledger would now say "none", so it was not asked.
  s.identity.open=false;
  for(const word of ['','again-','start-'])assert.equal(await next.back(word),'PF:wait');
  assert.equal(await s.phone().back(),'PF:none','a phone nobody knows is still told so');
  s.identity.open=true;
  await s.round();assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited either');
- await s.flush();assert.match(s.lines.at(-1),/unknown phone 71, accepted 10, too many 4, wait 589$/);
+ await s.flush();assert.match(s.lines.at(-1),/unknown phone 71, accepted 10, too many 13, wait 1480$/);
 });
 
 at('a phone that was let in ten times is told to wait, never that it has no bundle',async s=>{
@@ -367,7 +368,7 @@ at('phones are forgotten after 30 days without a connection',async s=>{
 
 test('the limits count per router and per phone and pass with time',t=>{
  t.mock.timers.enable({apis:['Date'],now:1000000});const limits=addressLimits();
- for(let i=0;i<600;i++)assert.equal(limits.question('r1'),true);
+ for(let i=0;i<1500;i++)assert.equal(limits.question('r1'),true);
  assert.equal(limits.question('r1'),false);assert.equal(limits.question('r2'),true);
  t.mock.timers.tick(60001);assert.equal(limits.question('r1'),true);
  for(let i=0;i<10;i++){assert.equal(limits.mayAccept('p1'),true);limits.accepted('p1');}

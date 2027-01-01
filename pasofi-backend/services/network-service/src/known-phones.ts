@@ -19,52 +19,102 @@ export function wifiAddress(raw:unknown):string|null {
  const text=typeof raw==='string'?raw.toUpperCase().replaceAll('-',':'):'';
  return address.test(text)?text:null;
 }
+export type AddressQuestion={address:string;tap:boolean;take?:true};
 /**
  * The user names that carry an address: the address itself and `again-<address>`
  * when the phone or the page asks by itself, `start-<address>` when a person
- * pressed a button. Null for every other name.
+ * pressed a button, `take-<address>` when that person wants the place of another
+ * phone. Null for every other name.
  */
-export function addressQuestion(name:string):{address:string;tap:boolean}|null {
- const [,word,rest]=/^(again-|start-)?(.*)$/.exec(name)??[];
+export function addressQuestion(name:string):AddressQuestion|null {
+ const [,word,rest]=/^(again-|start-|take-)?(.*)$/.exec(name)??[];
  const found=wifiAddress(rest);
- return found?{address:found,tap:word==='start-'}:null;
+ return found?{address:found,tap:word==='start-'||word==='take-',...(word==='take-'?{take:true as const}:{})}:null;
 }
 
 export type PhoneHash=(siteId:string,address:string)=>Buffer;
 // Derived from a secret that both containers have. Changing it forgets all phones.
-export function phoneHasher(secret:string):PhoneHash {
- const key=Buffer.from(hkdfSync('sha256',secret,'','pasofi-known-phones',32));
- return (siteId,found)=>createHmac('sha256',key).update(`${siteId.toLowerCase()}|${found}`).digest();
+const hasher=(secret:string,label:string)=>{
+ const key=Buffer.from(hkdfSync('sha256',secret,'',label,32));
+ return (owner:string,found:string)=>createHmac('sha256',key).update(`${owner.toLowerCase()}|${found}`).digest();
+};
+export const phoneHasher=(secret:string):PhoneHash=>hasher(secret,'pasofi-known-phones');
+/** How the ledger tells a customer's phones apart: the same at every site, and different for another customer. */
+export function phoneKeyMaker(secret:string):(customerId:string,address:string)=>string {
+ const hash=hasher(secret,'pasofi-ledger-phones');
+ return (customerId,found)=>hash(customerId,found).toString('hex');
 }
 
 const keepFor="interval '30 days'";
-/** After an ordinary sign-in was accepted: the customer's latest phone, and the phone's latest customer. */
-export async function rememberPhone(pool:Pool,phone:Buffer,credential:{id:string;customerId:string;siteId:string;version:AccessContractVersion}) {
+// A phone may change its address, so this is more than any bundle allows at once.
+const phonesPerSite=10;
+type SignedIn={customerId:string;siteId:string;version:AccessContractVersion;windowKey:Buffer|null};
+async function changePhones(pool:Pool,work:(client:Pick<Pool,'query'>)=>Promise<void>) {
  const client=await pool.connect();
  try {
   await client.query('BEGIN');
   // Two phones and two customers can change places at the same moment.
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('known-phones',0))");
-  await client.query('UPDATE radius_credentials SET phone_hash=$2 WHERE id=$1',[credential.id,phone]);
-  await forgetOtherPhones(client,phone,credential.customerId);
-  await client.query(`INSERT INTO known_phones(phone_hash,customer_id,site_id,access_contract_version) VALUES($1,$2,$3,$4)
-   ON CONFLICT(phone_hash) DO UPDATE SET customer_id=EXCLUDED.customer_id,site_id=EXCLUDED.site_id,access_contract_version=EXCLUDED.access_contract_version,connected_at=now()`,
-   [phone,credential.customerId,credential.siteId,credential.version]);
+  await work(client);
   await client.query('COMMIT');
  } catch(error) { await client.query('ROLLBACK').catch(()=>{});throw error; }
  finally { client.release(); }
 }
-/** Where phones are not remembered a sign-in still ends this for the customer's other phones, at every site. */
-export async function forgetOtherPhones(pool:Pick<Pool,'query'>,phone:Buffer,customerId:string) {
- await pool.query('DELETE FROM known_phones WHERE customer_id=$1 AND phone_hash<>$2',[customerId,phone]);
+async function knowPhone(client:Pick<Pool,'query'>,phone:Buffer,by:SignedIn) {
+ await client.query(`INSERT INTO known_phones(phone_hash,customer_id,site_id,access_contract_version,window_key) VALUES($1,$2,$3,$4,$5)
+  ON CONFLICT(phone_hash) DO UPDATE SET customer_id=EXCLUDED.customer_id,site_id=EXCLUDED.site_id,access_contract_version=EXCLUDED.access_contract_version,window_key=EXCLUDED.window_key,connected_at=now()`,
+  [phone,by.customerId,by.siteId,by.version,by.windowKey]);
 }
-export async function findPhone(pool:Pool,phone:Buffer):Promise<{customerId:string;version:AccessContractVersion}|null> {
- const row=(await pool.query(`SELECT customer_id,access_contract_version FROM known_phones WHERE phone_hash=$1 AND connected_at>now()-${keepFor}`,[phone])).rows[0];
- return row?{customerId:row.customer_id,version:row.access_contract_version}:null;
+/**
+ * After an ordinary sign-in was accepted: the phone's latest customer, and the
+ * customer's latest phone, or the latest ten of this site for a bundle that
+ * several phones may use at once.
+ */
+export async function rememberPhone(pool:Pool,phone:Buffer,credential:SignedIn&{id:string},bundle:BundlePhones=oneOrUnknown) {
+ await changePhones(pool,async client=>{
+  await client.query('UPDATE radius_credentials SET phone_hash=$2 WHERE id=$1',[credential.id,phone]);
+  await forgetPhones(client,phone,credential.customerId,bundle);
+  await knowPhone(client,phone,credential);
+  if(bundle.several)await client.query(`DELETE FROM known_phones WHERE customer_id=$1 AND site_id=$2 AND phone_hash NOT IN
+   (SELECT phone_hash FROM known_phones WHERE customer_id=$1 AND site_id=$2 ORDER BY phone_hash=$3 DESC,connected_at DESC LIMIT ${phonesPerSite})`,[credential.customerId,credential.siteId,phone]);
+ });
+}
+/**
+ * After an ordinary sign-in was refused because the bundle is in use. The phone
+ * showed valid details, and only when it is known can the router's page go on
+ * with its address. Nothing is forgotten: nobody has come online.
+ */
+export async function rememberRefusedPhone(pool:Pool,phone:Buffer,by:SignedIn) {
+ await changePhones(pool,client=>knowPhone(client,phone,by));
+}
+/**
+ * What the ledger's answer says about the bundle. `several`: more than one phone
+ * may use it at once. `everywhere`: this phone's hash at every site, when the
+ * ledger names a number at all.
+ */
+export type BundlePhones={several:boolean;everywhere:Buffer[]};
+const oneOrUnknown:BundlePhones={several:false,everywhere:[]};
+export async function bundlePhones(pool:Pick<Pool,'query'>,phones:number|null,hashAt:(siteId:string)=>Buffer):Promise<BundlePhones> {
+ if(phones===null)return oneOrUnknown;
+ return {several:phones>1,everywhere:(await pool.query('SELECT DISTINCT site_id FROM radius_nas')).rows.map(row=>hashAt(row.site_id))};
+}
+/**
+ * A sign-in ends this for the customer's other phones at every site, unless the
+ * bundle is for several. And a phone that was sold or lent no longer comes back
+ * with its former owner's bundle, at the other site either. Also done where
+ * phones are not remembered.
+ */
+export async function forgetPhones(pool:Pick<Pool,'query'>,phone:Buffer,customerId:string,bundle:BundlePhones=oneOrUnknown) {
+ if(!bundle.several)await pool.query('DELETE FROM known_phones WHERE customer_id=$1 AND phone_hash<>$2',[customerId,phone]);
+ if(bundle.everywhere.length)await pool.query('DELETE FROM known_phones WHERE customer_id<>$1 AND phone_hash=ANY($2::bytea[])',[customerId,bundle.everywhere]);
+}
+export async function findPhone(pool:Pool,phone:Buffer):Promise<{customerId:string;version:AccessContractVersion;windowKey:string|null}|null> {
+ const row=(await pool.query(`SELECT customer_id,access_contract_version,encode(window_key,'hex') AS window_key FROM known_phones WHERE phone_hash=$1 AND connected_at>now()-${keepFor}`,[phone])).rows[0];
+ return row?{customerId:row.customer_id,version:row.access_contract_version,windowKey:row.window_key}:null;
 }
 export async function forgetOldPhones(pool:Pick<Pool,'query'>) {
  await pool.query(`DELETE FROM known_phones WHERE connected_at<now()-${keepFor}`);
- await pool.query(`UPDATE radius_credentials SET phone_hash=NULL WHERE phone_hash IS NOT NULL AND created_at<now()-${keepFor}`);
+ await pool.query(`UPDATE radius_credentials SET phone_hash=NULL,window_key=NULL WHERE (phone_hash IS NOT NULL OR window_key IS NOT NULL) AND created_at<now()-${keepFor}`);
 }
 
 export type AddressSignIn={id:string;repeated:boolean;priorKeys:string[]};
@@ -122,10 +172,10 @@ export function addressLimits() {
  const questions=recently(60_000),accepted=recently(600_000);
  return {
   /**
-   * 600 questions a minute per router get a full answer. After a power cut every
-   * waiting phone asks about eight times a minute, so this is room for 70 of them.
+   * 1,500 questions a minute per router get a full answer. After a power cut every
+   * waiting phone asks about eight times a minute, so this is room for 180 of them.
    */
-  question(nasId:string){const free=questions.count(nasId)<600;if(free)questions.add(nasId);return free;},
+  question(nasId:string){const free=questions.count(nasId)<1500;if(free)questions.add(nasId);return free;},
   /** A phone is let in at most ten times in ten minutes. */
   mayAccept:(phone:string)=>accepted.count(phone)<10,
   accepted:accepted.add,

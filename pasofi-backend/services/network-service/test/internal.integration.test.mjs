@@ -23,6 +23,11 @@ test('customer credential boundary scopes tokens, rejects unregistered sites and
   const send=payload=>app.inject({method:'POST',url:'/internal/v1/network/credentials',headers,payload});
   assert.equal((await send({customerId,siteId:randomUUID(),requestKey})).statusCode,409);
   const first=await send({customerId,siteId:site,requestKey});assert.equal(first.statusCode,200);assert.match(first.json().password,/^[A-Za-z0-9_-]{43}$/);
+  // The key of the browser window is stored with the details and told to nobody.
+  const windowKey=randomBytes(32).toString('hex'),withWindow=await send({customerId,siteId:site,requestKey:randomUUID(),windowKey});
+  assert.equal(withWindow.statusCode,200);assert.deepEqual(Object.keys(withWindow.json()),Object.keys(first.json()));assert.ok(!withWindow.body.includes(windowKey));
+  assert.deepEqual((await pool.query("SELECT encode(window_key,'hex') AS key FROM radius_credentials WHERE customer_id=$1 ORDER BY created_at",[customerId])).rows.map(row=>row.key),[null,windowKey]);
+  for(const odd of ['short',windowKey.toUpperCase(),windowKey+'0',null])assert.equal((await send({customerId,siteId:site,requestKey:randomUUID(),windowKey:odd})).statusCode,400);
   process.env.RADIUS_CREDENTIAL_KEY_VERSION='2';process.env.RADIUS_CREDENTIAL_KEYS=JSON.stringify({'1':key,'2':randomBytes(32).toString('hex')});
   const retry=await send({customerId,siteId:site,requestKey});assert.equal(retry.statusCode,200);assert.deepEqual(retry.json(),first.json());
   process.env.RADIUS_CREDENTIAL_KEYS=JSON.stringify({'2':randomBytes(32).toString('hex')});

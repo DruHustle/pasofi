@@ -34,7 +34,8 @@ function certificates(dir){
  chmodSync(file('ca.crt'),0o444);
  return Object.fromEntries(['ca.crt','server.crt','server.key','radius.crt','radius.key'].map(name=>[name,readFileSync(file(name))]));
 }
-export async function site({switchedTo='on'}={}){
+/** `ledger` puts another prepaid service in the place of the real one: a function that adds its routes. */
+export async function site({switchedTo='on',ledger:standIn}={}){
  const env={APP_ENV:'demo',NODE_ENV:'development',INTERNAL_RADIUS_ENABLED:'true',PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_NETWORK_SECRET:secret,
   INTERNAL_IDENTITY_SECRET:identitySecret,PASOFI_KNOWN_PHONES:switchedTo,PASOFI_PAID_RADIUS_RATE_LIMIT:'5M/15M'};
  const saved=Object.fromEntries([...Object.keys(env),'IDENTITY_URL'].map(key=>[key,process.env[key]]));Object.assign(process.env,env);
@@ -44,7 +45,7 @@ export async function site({switchedTo='on'}={}){
  const identity={open:true,up:true};
  const identityServer=createServer((_request,reply)=>{reply.writeHead(identity.up?200:503,{'content-type':'application/json'}).end(JSON.stringify({open:identity.open}));});
  await new Promise(resolve=>identityServer.listen(0,'127.0.0.1',resolve));process.env.IDENTITY_URL=`http://127.0.0.1:${identityServer.address().port}`;
- const ledgerApp=Fastify();registerRadiusInternal(ledgerApp,prepaid,true);
+ const ledgerApp=Fastify();if(standIn)standIn(ledgerApp);else registerRadiusInternal(ledgerApp,prepaid,true);
  const ledgerUrl=await ledgerApp.listen({host:'127.0.0.1',port:0});
  await network.query('INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)',[nasId,siteId,clientName]);
  const tls={ca:c['ca.crt'],cert:c['server.crt'],key:c['server.key']},listeners=[];
@@ -90,7 +91,7 @@ export async function site({switchedTo='on'}={}){
   };
   await buy();
   return {id,buy,
-   credential:()=>issueRadiusCredential(network,{customerId:id,nasId,requestKey:randomUUID()},{version:1,key:randomBytes(32)}),
+   credential:(windowKey,accessContractVersion)=>issueRadiusCredential(network,{customerId:id,nasId,requestKey:randomUUID(),windowKey,accessContractVersion},{version:1,key:randomBytes(32)}),
    used:async()=>Number((await prepaid.query('SELECT sum(consumed_bytes)::text AS used FROM purchase_entitlements WHERE customer_id=$1',[id])).rows[0].used),
    grants:async()=>(await prepaid.query('SELECT * FROM access_grants WHERE customer_id=$1 ORDER BY issued_at',[id])).rows,
    open:async()=>(await prepaid.query("SELECT count(*)::int AS n FROM access_grants WHERE customer_id=$1 AND state<>'closed'",[id])).rows[0].n,
@@ -112,14 +113,18 @@ export async function site({switchedTo='on'}={}){
   return session;
  }
  function phone(address=madeUpAddress()){
+  const page=async(person,windowKey,version)=>{
+   const details=await person.credential(windowKey,version),asked={details,address,user:details.username,sessionId:sessionNumber()};
+   return {...asked,reply:await post('/radius/authorize',access(address,details.username,details.password,asked.sessionId))};
+  };
   const ask=async(word='',sessionId=sessionNumber())=>({sessionId,address,user:word+address,reply:await post('/radius/authorize',access(address,word+address,undefined,sessionId))});
   return {address,ask,
    /** The refusal's text, or the session. */
    back:async(word='',options)=>{const asked=await ask(word);return asked.reply.status===200?online(asked.reply,asked,options):asked.reply.body['reply:Reply-Message']??asked.reply.status;},
+   /** A page sign-in that is not expected to work: the refusal's text. */
+   tryIn:async(person,windowKey)=>{const {reply}=await page(person,windowKey);if(reply.status===200)throw Error('accepted');return reply.body['reply:Reply-Message']??reply.status;},
    signIn:async(person,options)=>{
-    const details=await person.credential(),asked={address,user:details.username,sessionId:sessionNumber()};
-    asked.reply=await post('/radius/authorize',access(address,details.username,details.password,asked.sessionId));
-    const session=await online(asked.reply,asked,options);
+    const {details,...asked}=await page(person,options?.windowKey,options?.version),session=await online(asked.reply,asked,options);
     // Remembering the phone runs beside the answer.
     if(process.env.PASOFI_KNOWN_PHONES!=='off')for(let i=0;i<100&&!(await network.query('SELECT 1 FROM radius_credentials WHERE username=$1 AND phone_hash IS NOT NULL',[details.username])).rowCount;i++)await new Promise(resolve=>setTimeout(resolve,10));
     return session;
