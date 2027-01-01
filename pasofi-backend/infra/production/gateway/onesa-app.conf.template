@@ -1,0 +1,155 @@
+# https://pasofi.mobile.onesa.eu for phones without a bundle. Pages come from Vercel;
+# /api/ goes straight to the private web service, like /portal-api/ on the hotspot page.
+# Every upstream name, Host and TLS name here is a constant: a request cannot choose one.
+# Render only with vercel-entrypoint.sh.
+upstream onesa_app {
+  zone onesa_app 64k;
+  resolver 127.0.0.11 valid=30s ipv6=off;
+  resolver_timeout 5s;
+  # Vercel's own name, never ours. Without max_fails=0, a few refused connections would
+  # switch the address off for everybody.
+  server cname.vercel-dns.com:443 resolve max_fails=0;
+  # Few and short: waiting connections use the gateway's memory too.
+  keepalive 8;
+  keepalive_timeout 20s;
+}
+# Same rule as the Vercel relay (web/server/oracle-proxy.mjs): only this site's own pages
+# and the app may change anything. The app marks itself and then always names its origin.
+map "$request_method|$http_x_pasofi_native_customer|$http_origin" $onesa_app_origin {
+  default 0;
+  "~^[A-Z]+\|1?\|https://pasofi\.mobile\.onesa\.eu$" 1;
+  "~^(?:GET|HEAD)\|\|$" 1;
+}
+# The two printing protocols name no origin; the service refuses a request that does.
+map "$onesa_app_origin|$uri" $onesa_app_refused {
+  default 0;
+  "~^0\|/api/(?:print-worker|native/receipt-print)/" 0;
+  "~^0\|/api/" 1;
+}
+# Only the print worker sends a credential in this header.
+map $uri $onesa_app_authorization {
+  default "";
+  "~^/api/print-worker/" $http_authorization;
+}
+# The installed app works only with a server that vouches for its private cookie. The Vercel
+# relay does that for its route and this block for this one. preflight-vercel.mjs checks that
+# the service still answers with exactly the text that is replaced below.
+map $http_x_pasofi_native_customer $onesa_app_capability {
+  default '"mobileCookies":false';
+  1 '"mobileCookies":true,"nativeCustomerApiVersion":1';
+}
+server {
+  listen 80;
+  server_name pasofi.mobile.onesa.eu;
+  access_log off;
+  return 308 https://pasofi.mobile.onesa.eu$request_uri;
+}
+server {
+  __PASOFI_HTTPS_LISTEN__
+  http2 on;
+  # A phone asks for the rest of a page a moment later instead of taking all places at once.
+  http2_max_concurrent_streams 8;
+  server_name pasofi.mobile.onesa.eu;
+  port_in_redirect off;
+  ssl_certificate /run/secrets/onesa-sites/app.crt;
+  ssl_certificate_key /run/secrets/onesa-sites/app.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_session_tickets off;
+  server_tokens off;
+  access_log off;
+  # Lower levels write the customer's address and the page into the log.
+  error_log /dev/stderr crit;
+  client_max_body_size 32k;
+  default_type application/json;
+  # Only this gateway sends this header. Seeing it here means that the upstream name leads
+  # back to this gateway; the request ends instead of going round again.
+  if ($http_x_pasofi_gateway) { return 508; }
+  if ($onesa_connection != app) { return 421; }
+  if ($onesa_app_refused) { return 403 '{"error":"origin_not_allowed"}'; }
+  resolver 127.0.0.11 valid=5s ipv6=off;
+  set $web web;
+  location /api/ {
+    # The web service keeps its own list of routes and methods.
+    proxy_pass http://$web:80;
+    proxy_http_version 1.1;
+    proxy_set_header Host pasofi.mobile.onesa.eu;
+    # The original socket address; a caller cannot nominate one.
+    proxy_set_header X-Forwarded-For $realip_remote_addr;
+    proxy_set_header X-Real-IP $realip_remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Vercel-Forwarded-For "";
+    proxy_set_header X-PamoFi-Proxy-Token "";
+    proxy_set_header X-PamoFi-Client-IP "";
+    proxy_set_header Authorization $onesa_app_authorization;
+    # Uncompressed, for the replacement below and because compressed answers can leak secrets.
+    proxy_set_header Accept-Encoding "";
+    proxy_set_header Connection "";
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    proxy_send_timeout 15s;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header Content-Security-Policy;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
+    add_header Cache-Control "private, no-store, max-age=0" always;
+    add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Strict-Transport-Security "max-age=63072000" always;
+    location = /api/capabilities {
+      proxy_pass http://$web:80;
+      sub_filter_types application/json;
+      sub_filter '"mobileCookies":false' $onesa_app_capability;
+    }
+    # Only this exact inference route receives the longer deadline.
+    location = /api/help/chat {
+      proxy_pass http://$web:80;
+      proxy_read_timeout 25s;
+      proxy_send_timeout 25s;
+    }
+  }
+  location / {
+    if ($request_method !~ ^(?:GET|HEAD)$) { return 405; }
+    # Measured in onesa-sites.test.mjs together with every other limit: a waiting phone takes
+    # up to 0.6 MB of the gateway's 1 GB.
+    limit_conn onesa_app_address 240;
+    limit_conn onesa_app_total 360;
+    limit_conn_status 429;
+    limit_conn_log_level info;
+    proxy_pass https://onesa_app;
+    proxy_http_version 1.1;
+    proxy_ssl_server_name on;
+    proxy_ssl_name pasofi.mobile.onesa.eu;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 3;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_ssl_protocols TLSv1.2 TLSv1.3;
+    # Public files only: no cookie, credential, address or body leaves this gateway.
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Host pasofi.mobile.onesa.eu;
+    proxy_set_header X-PasoFi-Gateway 1;
+    proxy_set_header Connection "";
+    proxy_set_header Content-Length "";
+    proxy_set_header Accept $http_accept;
+    proxy_set_header Accept-Encoding $http_accept_encoding;
+    proxy_set_header Accept-Language $http_accept_language;
+    proxy_set_header User-Agent $http_user_agent;
+    proxy_set_header If-None-Match $http_if_none_match;
+    proxy_set_header If-Modified-Since $http_if_modified_since;
+    proxy_set_header Range $http_range;
+    proxy_set_header If-Range $http_if_range;
+    proxy_redirect off;
+    # A slow phone slows the upstream down; nothing is collected in the gateway.
+    proxy_buffering off;
+    proxy_buffer_size 16k;
+    proxy_buffers 4 16k;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Buffering X-Accel-Charset;
+    proxy_hide_header Set-Cookie;
+    proxy_hide_header Alt-Svc;
+  }
+}

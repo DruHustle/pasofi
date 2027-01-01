@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectRouterControl } from './router-control-config.mjs';
 import { inspectRouterFleet } from './router-fleet-config.mjs';
+import { onesaAppSite, onesaOtherSites } from './vercel-config.mjs';
 import { issuer, clientId, callback, agentSubject } from './lab-portal.mjs';
 import { prepare as prepareRadius } from '../radius-production/prepare.mjs';
 
@@ -254,6 +255,8 @@ gosu postgres pgbackrest version
         assert.notEqual(missingPortal.status, 0, 'Portal activation must reject an invalid flag or missing qualified build');
         const passthrough = await compose(['run', '--rm', '--no-deps', '-e', `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=${flag}`, 'gateway'], { timeout: 15000, failureAllowed: true });
         assert.notEqual(passthrough.status, 0, 'Sign-in pass-through must reject an invalid flag and a gateway without the portal');
+        const onesaSites = await compose(['run', '--rm', '--no-deps', '-e', `PASOFI_HOTSPOT_ONESA_SITES=${flag}`, 'gateway'], { timeout: 15000, failureAllowed: true });
+        assert.notEqual(onesaSites.status, 0, 'Onesa sites must reject an invalid flag and a gateway without the portal');
       }
       console.log('Split gateway startup rejects malformed credentials and non-DNS hostnames without logging credentials.');
     }
@@ -299,32 +302,52 @@ gosu postgres pgbackrest version
       });
       const portalEnv = { ...env, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: portalAssets };
       await run(process.execPath, [join(here, 'preflight-vercel.mjs')], { env: portalEnv });
+      // The Onesa sites that the gateway answers itself have certificates of their own.
+      const onesaSites = join(directory, 'onesa-sites'), onesaAliases = `["https://api.pamofi.test","https://${onesaAppSite}"]`;
+      await mkdir(onesaSites, { mode: 0o700 });
+      for (const [group, names] of [['app', [onesaAppSite]], ['others', onesaOtherSites]]) {
+        await run('openssl', ['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(onesaSites, `${group}.key`), '-out', join(directory, `${group}.csr`), '-subj', '/CN=onesa-sites.test']);
+        await writeFile(join(directory, `${group}.ext`), `subjectAltName=${names.map(name => `DNS:${name}`).join(',')}\nextendedKeyUsage=serverAuth\n`);
+        await run('openssl', ['x509', '-req', '-in', join(directory, `${group}.csr`), '-CA', join(directory, 'ca.crt'), '-CAkey', join(directory, 'ca.key'), '-CAcreateserial', '-out', join(onesaSites, `${group}.crt`), '-days', '1', '-extfile', join(directory, `${group}.ext`)]);
+        for (const file of [`${group}.key`, `${group}.crt`]) await chmod(join(onesaSites, file), 0o444);
+      }
+      const onesaPrepared = JSON.parse((await run(process.execPath, [join(here, 'preflight-vercel.mjs')], { env: { ...portalEnv, PASOFI_PUBLIC_ORIGIN_ALIASES: onesaAliases, PASOFI_HOTSPOT_ONESA_SITES: 'true', PASOFI_ONESA_SITES_TLS_DIR: onesaSites } })).stdout);
+      assert.equal(onesaPrepared.hotspotPortal.onesaSites.others.names, onesaOtherSites.length);
       const portalConfig = JSON.parse((await docker([...configArgs, '-f', join(here, 'hotspot-portal.compose.yaml'), 'config', '--format', 'json'], { env: portalEnv })).stdout);
       noUnexpectedPorts(portalConfig);
       assert.equal(portalConfig.services.gateway.environment.PASOFI_HOTSPOT_PORTAL, 'true');
       assert.equal(portalConfig.services.gateway.volumes.find(item => item.target === '/opt/pasofi/hotspot-web').read_only, true);
       assert.equal(portalConfig.services.gateway.environment.PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH, 'false');
+      assert.equal(portalConfig.services.gateway.environment.PASOFI_HOTSPOT_ONESA_SITES, 'false');
       for (const limit of ['mem_limit', 'sysctls']) config.services.gateway[limit] = portalConfig.services.gateway[limit];
       config.services.gateway.environment.PASOFI_HOTSPOT_PORTAL = 'true';
       config.services.gateway.environment.PASOFI_HOTSPOT_PUBLIC_HOST = portalConfig.services.gateway.environment.PASOFI_HOTSPOT_PUBLIC_HOST;
       config.services.gateway.volumes.push(
         { type: 'bind', source: join(here, 'gateway/hotspot-portal.conf'), target: '/opt/pasofi/hotspot-portal.conf', read_only: true },
         { type: 'bind', source: portalAssets, target: '/opt/pasofi/hotspot-web', read_only: true },
+        ...['onesa-app.conf.template', 'onesa-site.conf.template'].map(name => ({ type: 'bind', source: join(here, 'gateway', name), target: `/opt/pasofi/${name}`, read_only: true })),
+        { type: 'bind', source: onesaSites, target: '/run/secrets/onesa-sites', read_only: true },
       );
-      for (const service of ['identity', 'prepaid-access']) config.services[service].environment.PUBLIC_ORIGIN_ALIASES = '["https://api.pamofi.test"]';
-      // The whole portal must behave the same with the sign-in pass-through in
-      // front of it. New containers give the second round its own request limits.
-      for (const passthrough of ['false', 'true']) {
-        config.services.gateway.environment.PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH = passthrough;
+      // Nothing here may reach a real site: this address never answers a name lookup.
+      config.services.gateway.dns = ['192.0.2.1'];
+      // The whole portal must behave the same with the sign-in pass-through in front of it and
+      // with the Onesa sites next to it. New containers give each round its own request limits.
+      for (const [passthrough, sites] of [['false', 'false'], ['true', 'false'], ['true', 'true'], ['true', 'direct']]) {
+        const on = sites !== 'false';
+        for (const service of ['identity', 'prepaid-access']) config.services[service].environment.PUBLIC_ORIGIN_ALIASES = on ? onesaAliases : '["https://api.pamofi.test"]';
+        Object.assign(config.services.gateway.environment, { PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: passthrough, PASOFI_HOTSPOT_ONESA_SITES: String(on) });
         await writeFile(rendered, JSON.stringify(config), { mode: 0o600 });
         await compose(['up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '120', 'identity', 'prepaid-access', 'gateway'], { timeout: 150000 });
         const portalAddress = (await compose(['port', 'gateway', '443'])).stdout.trim();
-        const portalResult = await run(process.execPath, [join(here, 'lab-hotspot-portal.mjs'), portalAddress.split(':')[1], secrets], { timeout: 60000 });
-        console.log(`Sign-in pass-through ${passthrough}: ${portalResult.stdout.trim()}`);
+        const portalResult = await run(process.execPath, [join(here, 'lab-hotspot-portal.mjs'), portalAddress.split(':')[1], secrets, ...(sites === 'direct' ? ['onesa-sites'] : [])], { timeout: 60000 });
+        console.log(`Sign-in pass-through ${passthrough}, Onesa sites ${on}: ${portalResult.stdout.trim()}`);
+        if (on) assert.doesNotMatch((await compose(['logs', '--no-color', 'gateway'])).stdout, /Onesa sites group/);
       }
       // Local stand-ins only; the real sign-in hosts are never contacted here.
       await run(process.execPath, ['--test', join(here, 'signin-passthrough.test.mjs')], { env: { ...dockerEnvironment, PASOFI_TEST_OFFLINE: '1' }, timeout: 300000 });
       console.log('Sign-in pass-through and app downloads passed with local stand-ins: fixed names only, own certificates, limits, loop and DNS failure.');
+      await run(process.execPath, ['--test', join(here, 'onesa-sites.test.mjs')], { env: { ...dockerEnvironment, PASOFI_TEST_OFFLINE: '1' }, timeout: 600000 });
+      console.log('Onesa sites passed with local stand-ins: fixed names only, direct API, own certificates, limits, uploads, loop and outage.');
     }
     const internalScript = await readFile(join(here, 'lab-internal.mjs'), 'utf8');
     for (const service of serviceNames) { const result = await compose(['exec', '-T', service, 'node', '--input-type=module'], { input: internalScript, timeout: 30000 }); console.log(result.stdout.trim()); }

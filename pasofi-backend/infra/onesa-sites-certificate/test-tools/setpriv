@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for setpriv: only runs the command. lab-issue.sh uses the real one.
+while [ "$1" != --no-new-privs ]; do shift; done
+shift
+exec "$@"

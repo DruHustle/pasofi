@@ -42,7 +42,7 @@ Approved MFA-verified administrators can prepare sales locations, inspect/create
 | --- | --- |
 | `GET /v1/capabilities` | Explicit feature booleans, payment mode and demo flag; `deliverySms` checks the notification capability/mode, `networkAccess` shares the network route gate, `mobileCookies` remains false. |
 | `GET /v1/sites`, `GET /v1/staff/sites` | Active commercial locations; administrators' staff list also includes paused locations. The staff list returns enabled/version and is scope-filtered. Creating a location does not configure a router. |
-| `POST /v1/admin/sites` | Idempotent creation by body UUID or UUID `Idempotency-Key`. |
+| `POST /v1/admin/sites` | Idempotent creation by body UUID or UUID `Idempotency-Key`. A new site with the name of another one is refused with `site_name_taken`. |
 | `PATCH /v1/admin/sites/:id` | Approved-admin enable/pause of an existing sales location with `{enabled,expectedVersion,reason}` and UUID `Idempotency-Key`. Requires `salesLocationStatus:true` for new UI controls. |
 | `GET/POST /v1/admin/bundles` | Inspect all versions or create immutable terms with a reason. |
 | `PATCH /v1/admin/bundles/:id` | Publication and reason only. Change price/data/validity by creating a new version ID. |

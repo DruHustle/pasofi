@@ -710,7 +710,7 @@ test('a staff email at the customer sign-in is refused there, and the footer Sta
   await expect(page.getByRole('alert')).toHaveText('Wrong email or password.');
   expect((await session(page)).status).toBe(401);
   await page.goto('/#home');
-  await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await page.waitForURL(url => url.pathname === '/admin');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL(url => url.href.startsWith(issuer + 'authorize'));

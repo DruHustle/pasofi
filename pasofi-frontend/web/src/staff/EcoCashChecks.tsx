@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { planName } from '../planName';
 import { api, ApiError } from '../api';
-import { type Staff, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
+import { type Staff, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import { spacedNumber } from '../ecocash-manual';
-import { verifyStaff } from './staff-session';
+import { boughtTerms } from './labels';
+import { useSignInText, verifyStaff } from './staff-session';
 import './ecocash-checks.css';
 
 type State = 'awaiting_code' | 'to_check' | 'not_found' | 'confirmed' | 'cancelled' | 'reversed';
 type Payment = {
   id: string; orderId: string; state: State; code: string | null; submission: number; submittedAt: string | null; amountMinor: number; currency: string; number: string; name: string;
-  bundleId: string; siteName: string | null; codeUsed: boolean; sameCodeWaiting: number; reason: 'code_not_found' | 'wrong_amount' | 'code_used' | null; receivedMinor: number | null;
+  bundleId: string; allowanceType: string; byteLimit: string | null; validitySeconds: number; siteName: string | null; codeUsed: boolean; sameCodeWaiting: number; reason: 'code_not_found' | 'wrong_amount' | 'code_used' | null; receivedMinor: number | null;
   checkedAt: string | null; checkedByYou: boolean | null; checkedBy: string | null; reversalKind: 'money_returned' | 'confirmed_by_mistake' | null; reversalNote: string | null; reversedAt: string | null; bundleAdded: boolean;
 };
 type Day = { day: string; payments: number; receivedMinor: string; returnedMinor: string };
@@ -36,7 +37,7 @@ function waited(since: string, now: number) {
 /** Codes customers sent after paying the EcoCash number. A named person compares each with the account's own history. */
 export default function EcoCashChecks({ staff, users = [], bundleName = planName }: { staff: Staff; users?: Staff[]; bundleName?: (bundleId: string) => string }) {
   const [view, setView] = useState<View>('waiting'), [search, setSearch] = useState(''), [page, setPage] = useState<Page | null>(null), [payments, setPayments] = useState<Payment[]>([]);
-  const [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [now, setNow] = useState(Date.now);
+  const [failed, setFailed] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), shownMessage = useSignInText(message), [now, setNow] = useState(Date.now);
   const [choice, setChoice] = useState<{ payment: Payment; action: Action } | null>(null), [draft, setDraft] = useState<Draft | null>(null);
   const [received, setReceived] = useState(''), [reason, setReason] = useState<keyof typeof reasons | ''>(''), [kind, setKind] = useState<'money_returned' | 'confirmed_by_mistake' | ''>(''), [note, setNote] = useState('');
   const live = useRef(false), revision = useRef(0), firstField = useRef<HTMLInputElement>(null), owner = `staff:${staff.staffId}`;
@@ -139,13 +140,13 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
     </>}
   </fieldset></form>;
   const card = (payment: Payment) => <li key={payment.id} className="ecocash-check">
-    <div className="ecocash-check-main"><div><strong className="ecocash-check-code">{payment.code ?? 'No approval code'}</strong><span>{money(payment.amountMinor, payment.currency)} · {bundleName(payment.bundleId)}</span></div>
+    <div className="ecocash-check-main"><div><strong className="ecocash-check-code">{payment.code ?? 'No approval code'}</strong><span>{money(payment.amountMinor, payment.currency)} · {boughtTerms({ bundle: payment }) || bundleName(payment.bundleId)}</span></div>
       {view !== 'waiting' && <span className={`status-pill ${payment.state === 'confirmed' ? 'status-approved' : payment.state === 'to_check' ? 'status-pending' : ''}`}>{stateNames[payment.state]}</span>}</div>
-    <small>{payment.submittedAt && <>Sent {localDate(payment.submittedAt)}{payment.state === 'to_check' && ` (${waited(payment.submittedAt, now)})`} · </>}Paid to {spacedNumber(payment.number)}{payment.submission > 1 && ` · Code ${payment.submission} for this order`}</small>
+    <small>{payment.submittedAt && <>Sent {staffDate(payment.submittedAt)}{payment.state === 'to_check' && ` (${waited(payment.submittedAt, now)})`} · </>}Paid to {spacedNumber(payment.number)}{payment.submission > 1 && ` · Code ${payment.submission} for this order`}</small>
     {payment.state === 'to_check' && payment.codeUsed && <p className="notice">This code has already paid for another bundle. Do not confirm it.</p>}
     {payment.state === 'to_check' && !payment.codeUsed && payment.sameCodeWaiting > 0 && <p className="notice">Another order was sent with the same code. Only one can be confirmed.</p>}
-    {payment.checkedAt && !['to_check', 'awaiting_code'].includes(payment.state) && <small>{payment.state === 'not_found' && payment.reason ? `${reasons[payment.reason]} · ` : payment.receivedMinor !== null ? `${money(payment.receivedMinor, payment.currency)} received · ` : ''}Checked by {checker(payment)} on {localDate(payment.checkedAt)}</small>}
-    {payment.state === 'reversed' && payment.reversedAt && <small>{payment.reversalKind === 'money_returned' ? 'Money sent back' : 'Confirmed by mistake'} on {localDate(payment.reversedAt)}: {payment.reversalNote}</small>}
+    {payment.checkedAt && !['to_check', 'awaiting_code'].includes(payment.state) && <small>{payment.state === 'not_found' && payment.reason ? `${reasons[payment.reason]} · ` : payment.receivedMinor !== null ? `${money(payment.receivedMinor, payment.currency)} received · ` : ''}Checked by {checker(payment)} on {staffDate(payment.checkedAt)}</small>}
+    {payment.state === 'reversed' && payment.reversedAt && <small>{payment.reversalKind === 'money_returned' ? 'Money sent back' : 'Confirmed by mistake'} on {staffDate(payment.reversedAt)}: {payment.reversalNote}</small>}
     {payment.state === 'confirmed' && !payment.bundleAdded && <small>The bundle is being added.</small>}
     {choice?.payment.id === payment.id ? form : !draft && <div className="button-row">
       {(payment.state === 'to_check' || payment.state === 'not_found') && !payment.codeUsed && <button className={payment.state === 'to_check' ? 'primary' : 'secondary'} disabled={busy} onClick={() => choose(payment, 'confirm')}>{payment.state === 'to_check' ? 'Found it' : 'Found it after all'}</button>}
@@ -165,7 +166,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       <form onSubmit={event => { event.preventDefault(); if (search.trim()) void show('search', search.trim()); }}><input type="search" aria-label="Approval code" placeholder="Approval code" minLength={4} maxLength={64} autoComplete="off" spellCheck={false} value={search} onChange={event => setSearch(event.target.value)} /><button className="secondary" disabled={busy || !search.trim()}>Find</button></form>
     </div>
     {draft && !busy && <div className="notice"><p>PasoFi has not confirmed your decision on {draft.code} yet. Send it again; it is only counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
-    {message && <p className="feedback" role="status">{message}</p>}
+    {message && <p className="feedback" role="status">{shownMessage}</p>}
     {failed && page && <p className="notice" role="status">This list could not be refreshed. It may be out of date.</p>}
     {!page && !failed && <p role="status">Loading EcoCash payments…</p>}
     {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals to compare with the EcoCash account</summary>

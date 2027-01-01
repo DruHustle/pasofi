@@ -64,6 +64,34 @@
     {
       "source": "/admin",
       "destination": "/index.html"
+    },
+    {
+      "source": "/admin/",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/staff",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/staff/",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/agent",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/agent/",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/agents",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/agents/",
+      "destination": "/index.html"
     }
   ],
   "redirects": [

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError } from './api';
+import { ApiError, apiRead } from './api';
 import { localDate, messageFor } from './business';
 import { accountKnown } from './session';
 import { dataAmount } from './LiveUsage';
@@ -48,11 +48,11 @@ function validActivity(value: unknown, offset: number): value is Activity {
  * Recorded usage by date, shown under Usage to signed-in customers. With `gate`, the Purchases screen uses the
  * same check only to decide whether this session may see the account's history.
  */
-export default function CustomerActivity({ gate = false, connection = null, owner, verify, invalid, children, onUpgradeRequired }: { gate?: boolean; connection?: string | null; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onUpgradeRequired?: () => void }) {
+export default function CustomerActivity({ gate = false, connection = null, owner, verify, invalid, children, onLoaded, onUpgradeRequired }: { gate?: boolean; connection?: string | null; owner: string | null; verify: () => Promise<string>; invalid: (owner: string) => void; children?: ReactNode; onLoaded?: () => void; onUpgradeRequired?: () => void }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null), [loading, setLoading] = useState(false), [failed, setFailed] = useState(false);
   const sequence = useRef(0), controller = useRef<AbortController | null>(null);
-  const current = useRef({ owner, verify, invalid, onUpgradeRequired }); current.current = { owner, verify, invalid, onUpgradeRequired };
+  const current = useRef({ owner, verify, invalid, onLoaded, onUpgradeRequired }); current.current = { owner, verify, invalid, onLoaded, onUpgradeRequired };
   async function load(offset = 0) {
     const expectedOwner = current.current.owner;
     if (!expectedOwner) return;
@@ -65,7 +65,7 @@ export default function CustomerActivity({ gate = false, connection = null, owne
     try {
       if (await current.current.verify() !== expectedOwner) throw new ApiError(401, 'session_changed');
       if (!accepts()) return;
-      const result = await api<unknown>(`/api/usage?view=activity${offset ? `&offset=${offset}` : ''}`, { signal: abort.signal });
+      const result = await apiRead<unknown>(`/api/usage?view=activity${offset ? `&offset=${offset}` : ''}`, abort.signal);
       if (!accepts()) return;
       if (record(result) && typeof result.customerId === 'string' && result.customerId !== expectedOwner) throw new ApiError(401, 'session_changed');
       if (!validActivity(result, offset)) throw Error('invalid_activity');
@@ -74,6 +74,7 @@ export default function CustomerActivity({ gate = false, connection = null, owne
       setActivity(result.scope === 'account' && previous
         ? { ...result, sessions: [...new Map([...previous.sessions, ...result.sessions].map(session => [session.grantId, session])).values()] }
         : result);
+      current.current.onLoaded?.();
     } catch (error) {
       if (!accepts()) return;
       setActivity(null); setFailed(true);

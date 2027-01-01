@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily renewal check of the certificates for the Onesa sites
+
+[Timer]
+OnCalendar=*-*-* 05:10:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+Unit=pasofi-onesa-sites-cert.service
+
+[Install]
+WantedBy=timers.target

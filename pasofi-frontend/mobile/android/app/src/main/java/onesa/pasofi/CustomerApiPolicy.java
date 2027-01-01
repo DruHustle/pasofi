@@ -101,7 +101,7 @@ final class CustomerApiPolicy {
         }
 
         if (path.equals("/api/session")) return true;
-        if (method.equals("GET")) return path.equals("/api/help/chat/availability") || path.equals("/api/onesa/availability") || path.matches("^/api/(bundles|capabilities|sites|access|usage|help|payments/methods|orders|recovery/status|network/sites|network/session)$") ||
+        if (method.equals("GET")) return path.equals("/api/help/chat/availability") || path.equals("/api/onesa/availability") || path.matches("^/api/(bundles|capabilities|sites|access|usage|ended-bundle|help|payments/methods|orders|recovery/status|network/sites|network/session)$") ||
             path.matches("^/api/orders/" + UUID + "/status$") || path.matches("^/api/customer/invoices(?:/" + UUID + "(?:/pdf)?)?$") ||
             path.matches("^/api/receipt-pairings/" + UUID + "$" );
         if (!method.equals("POST")) return false;

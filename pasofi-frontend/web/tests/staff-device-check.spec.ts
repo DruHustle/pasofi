@@ -121,6 +121,7 @@ const deviceBar = 'Confirm it’s you with Face ID, your fingerprint or your scr
 const codeBar = 'Verify with your authenticator before making this change. You’ll come back to this page.';
 const confirmed = 'Confirmed. If your step isn’t done yet, press its button again.';
 const notYet = 'Not confirmed yet. Press Confirm to try again. If nothing happens, check your connection.';
+const confirmFirst = 'Confirm it’s you at the top of this page, then press the button again.', pressAgain = 'Press the button again.';
 const cannotSignIn = 'Sign-in can’t be reached right now. Try again in a moment.';
 const listNeedsCode = 'Confirm with your password and code to see access requests';
 const usePassword = (page: Page) => page.getByRole('button', { name: 'Use password and code', exact: true });
@@ -178,6 +179,8 @@ test('the bar stays behind with its step when another section opens', async ({ p
   await openAgentSection(page, 'Sell'); await expect(page.locator('.reauth-bar')).toHaveCount(0);
   await page.getByRole('checkbox', { name: /^I have received/ }).check(); await page.getByRole('button', { name: 'Confirm cash and issue voucher', exact: true }).click();
   await expect.poll(() => state.saleKeys.length).toBe(1); await expect(page.locator('.reauth-bar')).toHaveCount(0);
+  // The form waited with its answer, which no longer names a button that is gone.
+  await openAgentSection(page, 'Cash shifts'); await expect(page.getByText('Nothing was sent yet.', { exact: false })).toHaveText(`Nothing was sent yet. ${pressAgain}`);
   await fillShift(page); await openShift(page).click(); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
   await page.goBack(); await expect(page.locator('.reauth-bar')).toHaveCount(0);
 });
@@ -401,7 +404,7 @@ test('an administrator can end their own lost phone, and nothing else on their o
   await turnOn(page); state.recent = false; await openAdminPage(page, 'Team');
   await page.getByRole('row').filter({ hasText: 'Tendai' }).getByRole('button', { name: 'Review access' }).click();
   const decision = page.getByRole('combobox', { name: 'Decision' });
-  await expect(decision.getByRole('option')).toHaveText(['Approve or update access', 'Reject application', 'Disable access', 'Sign out on all devices (lost phone)', 'Recover a lost authenticator']);
+  await expect(decision.getByRole('option')).toHaveText(['Approve or update access', 'Reject application', 'Disable access', 'Sign out on all devices (lost phone)']);
   await page.getByRole('row').filter({ hasText: 'Owner' }).getByRole('button', { name: 'Your account' }).click();
   await expect(decision.getByRole('option')).toHaveText(['Sign out on all devices']); await expect(decision).toHaveValue('revoke_sessions');
   await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Phone lost on the bus'); await page.getByRole('button', { name: 'Save staff decision' }).click();
@@ -433,4 +436,72 @@ for (const width of [320, 390, 820, 1280]) test(`the hint for access requests an
   const hint = page.getByText(`${listNeedsCode}.`, { exact: true }); await hint.scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`requests-${width}.png`));
   await page.getByRole('row').filter({ hasText: 'Owner' }).getByRole('button', { name: 'Your account' }).click();
   await page.getByRole('button', { name: 'Save staff decision' }).scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`own-row-${width}.png`));
+});
+
+test('after confirming, the form no longer sends anybody to a button that is gone', async ({ page }) => {
+  const phone = await device(page), state = await open(page);
+  await turnOn(page); state.recent = false; await phone.may(false);
+  await fillShift(page); await openShift(page).click();
+  const answered = page.getByText('Nothing was sent yet.', { exact: false });
+  await expect(answered).toHaveText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.');
+  await phone.may(true); await page.getByRole('button', { name: 'Confirm', exact: true }).click(); await expect(page.getByText(confirmed, { exact: true })).toBeVisible();
+  await expect(answered).toHaveText('Nothing was sent yet. Press the button again.');
+  // A later stop asks for the whole way again.
+  state.recent = false; await phone.may(false); await openShift(page).click();
+  await expect(answered).toHaveText('Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.');
+});
+
+const batch = { id: '22222222-2222-4222-8222-222222222222', label: '7K3Q', bundleId: product.id, agentId: null, quantity: 10, reason: 'Cards for the market', createdAt: now, createdBy: admin.staffId, priceMinor: 100, currency: 'USD',
+  validitySeconds: 604800, byteLimit: product.byte_limit, allowanceType: 'metered', published: true, counts: { printed: 10, sold: 0, void: 0 } };
+const printer = { id: '33333333-3333-4333-8333-333333333333', siteId: site.id, name: 'Counter printer', transport: 'epson_epos', address: '192.0.2.20', paperWidth: 58, copies: 1, autoPrint: false, isDefault: true, enabled: true, lastSeenAt: null, deviceStatus: null, deviceStatusAt: null };
+const payment = { id: '44444444-4444-4444-8444-444444444444', orderId: '55555555-5555-4555-8555-555555555555', state: 'confirmed', code: 'PP261226.1327.P50037', submission: 1, submittedAt: now, amountMinor: 100, currency: 'USD', number: '0770000000', name: 'PasoFi Example', bundleId: product.id,
+  byteLimit: product.byte_limit, validitySeconds: 604800, allowanceType: 'metered', siteName: site.name, codeUsed: false, sameCodeWaiting: 0, reason: null, receivedMinor: 100, checkedAt: now, checkedByYou: true, checkedBy: admin.staffId, reversalKind: null, reversalNote: null, reversedAt: null, bundleAdded: true };
+const why = 'Agreed with the owner', press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const reasonIn = (page: Page, form: string) => page.locator('form').filter({ has: page.getByRole('button', { name: form, exact: true }) }).getByRole('textbox', { name: 'Reason', exact: true }).fill(why);
+/** The administrator’s steps behind the sign-in check: where they are, what they need, and their button. */
+const stopped: { step: string; section: string; button: string; fill?: (page: Page) => Promise<unknown>; saved?: boolean }[] = [
+  { step: 'a decision about a person', section: 'Team', button: 'Save staff decision', fill: async page => { await page.getByRole('row').filter({ hasText: 'Tendai' }).getByRole('button', { name: 'Review access' }).click(); await reasonIn(page, 'Save staff decision'); } },
+  { step: 'a new site', section: 'Sites', button: 'Create site', fill: page => page.getByLabel('Site name').fill('Goromonzi') },
+  { step: 'a draft bundle', section: 'Bundles', button: 'Save draft bundle', fill: async page => {
+    await page.getByLabel('Unique version ID').fill('week-v3'); await page.getByLabel('Price', { exact: true }).fill('1.00'); await page.getByLabel('Data allowance in GB').fill('5'); await page.getByLabel('Validity in days').fill('7'); await reasonIn(page, 'Save draft bundle'); } },
+  { step: 'a bundle going off sale', section: 'Bundles', button: 'Unpublish bundle', fill: async page => { await press(page, `Unpublish ${product.id}`); await page.getByLabel('Publication reason').fill(why); } },
+  { step: 'printing the unsold cards', section: 'Voucher cards', button: 'Print unsold cards' },
+  { step: 'cancelling the unsold cards', section: 'Voucher cards', button: 'Cancel 10 unsold cards', fill: async page => { await press(page, 'Cancel unsold cards'); await reasonIn(page, 'Cancel 10 unsold cards'); } },
+  // These two say only the next step: an earlier try may still be without an answer.
+  { step: 'a print worker', section: 'Printers', button: 'Create worker credential', saved: true, fill: async page => { await press(page, 'Set up print worker'); } },
+  { step: 'a reversed EcoCash payment', section: 'EcoCash payments', button: 'Reverse payment', saved: true, fill: async page => {
+    await press(page, 'Checked'); await press(page, 'Reverse'); await page.getByRole('radio', { name: /^It was confirmed by mistake/ }).check(); await page.getByLabel(/^Note/).fill(why); } },
+];
+for (const { step, section, button, fill, saved } of stopped) test(`the answer beside ${step} names Confirm only while it is there`, async ({ page }) => {
+  let stops = 0, done = 0;
+  const phone = await device(page), state = await open(page, { as: admin, handle: (route, path, method) => {
+    if (path === '/api/capabilities') return answer(route, { ...capabilities, voucherCardPrinting: true, receiptPrinting: true, ecocashManualReview: true });
+    if (path === '/api/admin/voucher-cards/batches') return answer(route, { batches: [batch], nextCursor: null });
+    if (method === 'GET' && path === '/api/staff/printers') return answer(route, { printers: [printer] });
+    if (method === 'GET' && path === '/api/staff/ecocash-payments') return answer(route, { open: true, simulation: false, hours: null, waitingCount: 0, payments: [payment], nextCursor: null });
+    if (path.startsWith('/api/staff/passkey') || (method === 'GET' && !path.endsWith('/sheet'))) return false;
+    if (!state.recent) { stops++; return answer(route, { error: 'staff_mfa_required' }, 428); }
+    done++; return answer(route, {});
+  } });
+  await turnOn(page); state.recent = false; await phone.may(false);
+  await openAdminPage(page, section); await fill?.(page);
+  const send = page.getByRole('button', { name: button, exact: true }), told = page.locator('.admin-panel').getByText(/(?:^|[.] )(?:Confirm it’s you at the top|Press the button again)/), lead = saved ? '' : 'Nothing was sent yet. ';
+  await send.click(); await expect(told).toHaveText(lead + confirmFirst); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
+  // Checking the own access puts the question away as well, and the next press brings it back.
+  await press(page, 'Refresh staff access'); await expect(page.locator('.reauth-bar')).toHaveCount(0); await expect(told).toHaveText(lead + pressAgain);
+  if (section === 'Printers') await press(page, 'Set up print worker');
+  await send.click(); await expect(told).toHaveText(lead + confirmFirst); await expect(page.getByText(deviceBar, { exact: true })).toBeVisible();
+  await phone.may(true); await press(page, 'Confirm'); await expect(page.getByText(confirmed, { exact: true })).toBeVisible(); await expect(told).toHaveText(lead + pressAgain);
+  expect({ stops, done }).toEqual({ stops: 2, done: 0 });
+  if (section === 'Printers') await press(page, 'Set up print worker');
+  await send.click(); await expect.poll(() => done).toBe(1); expect(stops).toBe(2);
+});
+
+test('a repeated step without an answer also names Confirm only while it is there', async ({ page }) => {
+  let tries = 0; const phone = await device(page), state = await open(page, { handle: async (route, path, method) => { if (path !== '/api/staff/cash-shifts' || method !== 'POST' || ++tries > 1) return false; await route.abort('connectionreset'); return true; } });
+  await turnOn(page); await fillShift(page); await openShift(page).click(); const again = page.getByRole('button', { name: 'Send it again', exact: true }); await expect(again).toBeVisible();
+  // Whether the first try was written is not known, so nothing is said about it.
+  state.recent = false; await phone.may(false); await again.click(); await expect(page.getByText(confirmFirst, { exact: true })).toBeVisible();
+  await phone.may(true); await press(page, 'Confirm'); await expect(page.getByText(pressAgain, { exact: true })).toBeVisible(); await expect(page.getByText(confirmFirst)).toHaveCount(0);
+  await again.click(); await expect(page.getByText('Shift opened at Kuwadzana.', { exact: true })).toBeVisible(); expect(new Set(state.shiftPosts.map(post => post.key)).size).toBe(1);
 });

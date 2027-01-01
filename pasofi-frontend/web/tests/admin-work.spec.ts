@@ -11,6 +11,8 @@ const admin: Staff = { ...agent, staffId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const newcomer: Staff = { ...agent, staffId: '12121212-1212-4212-8212-121212121212', email: 'new@staff.invalid', displayName: 'Chipo', status: 'pending', role: null, siteIds: [] };
 const product = { id: 'week-5gb-v2', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
 const now = new Date().toISOString(), daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+/** Staff pages use the day in Zimbabwe, wherever the page is opened. */
+const shortDay = (value: string) => new Date(value).toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone: 'Africa/Harare' });
 const saleId = '99999999-9999-4999-8999-999999999999', otherSaleId = '99999999-8888-4999-8999-999999999999';
 const refundId = '66666666-6666-4666-8666-666666666666', shiftId = '77777777-7777-4777-8777-777777777777';
 const capabilities: Capabilities = {
@@ -72,7 +74,7 @@ test('Overview names every person who waits and opens the right page for each', 
     if (path === '/api/admin/network/reviews') return answer(route, { reviews: [{ id: 'a', customerId: 'one' }, { id: 'b', customerId: 'one' }], hasMore: false, nextOffset: null });
     return false;
   });
-  const list = page.locator('.attention-list'), since = new Date(daysAgo(3)).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+  const list = page.locator('.attention-list'), since = shortDay(daysAgo(3));
   await expect(list.getByRole('listitem')).toHaveText([
     /^1 customer cannot connect/, /^1 refund to decide/, /^1 person asks for access/, /^Chipo waits for approval/,
     new RegExp(`^Tendai’s cash shift is open since ${since}`), /^1 approved refund: the agent still returns the cash/,
@@ -179,12 +181,14 @@ test('a receipt and an SMS status open under the sale that was tapped, for an ad
     return false;
   });
   await page.getByRole('button', { name: 'Menu · Overview' }).click(); await go(page, 'Sales');
-  const first = page.getByRole('row').filter({ hasText: saleId }), second = page.getByRole('row').filter({ hasText: otherSaleId }), detail = page.locator('tr.sale-detail');
-  await expect(first).toContainText('5 GB · 7 days'); await expect(first).toContainText('New voucher');
+  const first = page.getByRole('row').filter({ hasText: 'New voucher' }), second = page.getByRole('row').filter({ has: page.getByRole('button', { name: 'SMS status' }) }), detail = page.locator('tr.sale-detail');
+  await expect(first).toContainText('5 GB · 7 days'); await expect(second).toHaveCount(1);
   await expect(first.getByRole('button', { name: 'SMS status' })).toHaveCount(0);
   await first.getByRole('button', { name: 'View receipt' }).click();
   const receipt = detail.getByRole('heading', { name: 'Customer’s receipt', exact: true });
   await expect(receipt).toBeFocused(); await expect(receipt).toBeInViewport();
+  // The long reference is not needed to tell sales apart, so it waits here.
+  await expect(detail.getByText(`Sale reference: ${saleId}`, { exact: true })).toBeVisible(); await expect(second).not.toContainText(otherSaleId);
   // Plain words, and no code field when there is no code to give.
   await expect(detail.getByText('Cancelled for a refund. The cash has not been returned yet.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0); await expect(page.getByText('voided_refund_due')).toHaveCount(0);
@@ -224,7 +228,7 @@ test('cash shifts mark a wrong count and a shift that was never closed', async (
   await open(page, (route, path) => path === '/api/staff/cash-shifts' ? answer(route, { currencies: ['USD'], nextCursor: null, shifts: [
     shift({ openedAt: daysAgo(2) }), closed('77777777-1111-4777-8777-777777777777', '-300'), closed('77777777-2222-4777-8777-777777777777', '300'), closed('77777777-3333-4777-8777-777777777777', '0')] }) : false);
   await go(page, 'Cash and refunds');
-  const rows = page.getByRole('row').filter({ hasText: 'Agent: Tendai' }), since = new Date(daysAgo(2)).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
+  const rows = page.getByRole('row').filter({ hasText: 'Agent: Tendai' }), since = shortDay(daysAgo(2));
   await expect(rows.nth(0).locator('.status-pill')).toHaveText(`Not closed since ${since}`); await expect(rows.nth(0)).toContainText('$15.00');
   await expect(rows.nth(1).locator('.status-pill')).toHaveText('Short $3.00');
   await expect(rows.nth(2).locator('.status-pill')).toHaveText('Over $3.00');
@@ -346,4 +350,122 @@ test('long names never push a button out of its card on a small phone', async ({
   await expect(decline).toBeVisible(); expect(await cutOff()).toEqual([]);
   await decline.click(); await expect(page.getByText(`Decline ${long.displayName}’s request?`, { exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Keep', exact: true }).click(); await expect(decline).toBeFocused();
+});
+
+test('a decision keeps what the page knew about the sign-in of a person', async ({ page }) => {
+  // The answer to a decision does not repeat that this person signs in with the shared sign-in.
+  const managed = { ...agent, mfaEnrolled: false, managedSignIn: true }; let version = 1;
+  await open(page, (route, path) => {
+    if (path === '/api/staff/users') return answer(route, { users: [admin, managed], nextCursor: null });
+    if (path === `/api/staff/users/${agent.staffId}/decision`) { const { managedSignIn: _known, ...record } = managed; return answer(route, { ...record, status: route.request().postDataJSON().status, version: ++version }); }
+    return false;
+  });
+  await go(page, 'Team');
+  const row = page.getByRole('row').filter({ hasText: agent.email }), save = page.getByRole('button', { name: 'Save staff decision' });
+  await expect(row).toContainText('Verified sign-in'); await row.getByRole('button', { name: 'Review access' }).click();
+  // Their second factor is not kept here, so this page cannot recover it.
+  await expect(page.getByRole('combobox', { name: 'Decision' }).getByRole('option')).toHaveText(['Approve or update access', 'Reject application', 'Disable access', 'Sign out on all devices (lost phone)']);
+  await reason(page).fill('Away until January'); await save.click();
+  await expect(page.getByText('Saved. Tendai cannot use PasoFi Staff.', { exact: true })).toBeVisible(); await expect(row).toContainText('disabled'); await expect(row).toContainText('Verified sign-in');
+  await row.getByRole('button', { name: 'Review access' }).click(); await reason(page).fill('Back at work');
+  await expect(page.getByText('This person must complete authenticator setup before approval.')).toHaveCount(0); await expect(save).toBeEnabled(); await save.click();
+  await expect(page.getByText('Saved. Tendai can work as an agent after signing in again.', { exact: true })).toBeVisible(); expect(version).toBe(3);
+});
+
+test('access history says who decided what, and what changed', async ({ page }) => {
+  const approved = { status: 'approved', role: 'agent', siteIds: [site.id] }, stranger = '34343434-3434-4434-8434-343434343434';
+  const entry = (number: number, changes: Record<string, unknown>) => ({ id: `56565656-5656-4656-8656-56565656565${number}`, actorStaffId: admin.staffId, targetStaffId: agent.staffId, action: 'decision', reason: `Reason ${number}`, createdAt: now, newVersion: 9 - number, before: null, after: null, ...changes });
+  await open(page, (route, path) => {
+    if (path === '/api/staff/users') return answer(route, { users: [admin, agent, newcomer], nextCursor: null });
+    return path === '/api/staff/audit' && answer(route, { events: [
+      entry(1, { before: approved, after: { ...approved, status: 'disabled' } }),
+      entry(2, { before: approved, after: { status: 'approved', role: 'support', siteIds: [site.id, online.id] } }),
+      entry(3, { before: approved, after: approved }),
+      entry(4, { targetStaffId: newcomer.staffId, before: { status: 'pending', role: null, siteIds: [] }, after: approved }),
+      entry(5, { targetStaffId: newcomer.staffId, action: 'revoke_sessions', before: approved, after: approved }),
+      entry(6, { actorStaffId: stranger, targetStaffId: newcomer.staffId, action: 'mfa_recovery', before: approved, after: { status: 'pending', role: null, siteIds: [] } }),
+      entry(7, { targetStaffId: admin.staffId, actorStaffId: null, action: 'bootstrap', after: { status: 'approved', role: 'admin', siteIds: [] } }),
+    ], nextCursor: null });
+  });
+  await go(page, 'Team'); await page.getByRole('button', { name: 'Show access history' }).click();
+  const entries = page.locator('.audit-list li');
+  await expect(entries.locator('strong')).toHaveText([/^Owner disabled Tendai · /, /^Owner updated the access of Tendai · /, /^Owner updated the access of Tendai · /, /^Owner approved Chipo · /,
+    /^Owner signed out Chipo on all devices · /, new RegExp(`^${stranger} started authenticator recovery for Chipo · `), /^Owner was set up as the first administrator · /]);
+  // Only what changed is named.
+  await expect(entries.nth(1)).toContainText('Role: Support, before: Agent · Sites: Kuwadzana, Online'); await expect(entries.nth(3)).toContainText('Role: Agent');
+  for (const quiet of [0, 2, 4, 5]) await expect(entries.nth(quiet)).not.toContainText('Role:');
+  await expect(entries.nth(0)).toContainText('Reason 1'); await expect(entries.nth(0)).toContainText('Account: agent@staff.invalid · Version 8');
+});
+
+/** A team of three pages. Only the last page has the agent who sold. */
+const longTeam = (last: (route: Route) => Promise<unknown> | unknown): Handler => (route, path) => {
+  if (path === '/api/staff/sales') return answer(route, { sales: [sale()], hasMore: false, nextOffset: null });
+  if (path !== '/api/staff/users') return false;
+  const after = new URL(route.request().url()).searchParams.get('after');
+  return after === null ? answer(route, { users: [admin], nextCursor: admin.staffId }) : after === admin.staffId ? answer(route, { users: [newcomer], nextCursor: newcomer.staffId }) : last(route);
+};
+test('every page knows the whole team, however long it is', async ({ page }) => {
+  await open(page, longTeam(route => answer(route, { users: [agent], nextCursor: null })));
+  await go(page, 'Voucher cards'); await expect(page.getByRole('combobox', { name: 'Agent' }).getByRole('option', { name: /^Tendai/ })).toBeAttached();
+  await go(page, 'Sales'); await expect(page.getByRole('row').filter({ hasText: 'New voucher' })).toContainText('Tendai');
+  await go(page, 'Team'); await expect(page.getByRole('row').filter({ hasText: agent.email })).toBeVisible(); await expect(page.getByRole('button', { name: 'Load more staff' })).toHaveCount(0);
+});
+test('a team page that is slow or fails leaves the people who were read, and offers the rest', async ({ page }) => {
+  let broken = true, release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
+  await open(page, longTeam(async route => { await held; return broken ? answer(route, { error: 'unavailable' }, 503) : answer(route, { users: [agent], nextCursor: null }); }));
+  await go(page, 'Team');
+  const row = (person: Staff) => page.getByRole('row').filter({ hasText: person.email }), more = page.getByRole('button', { name: 'Load more staff' });
+  await expect(row(admin)).toBeVisible(); await expect(row(newcomer)).toBeVisible(); await expect(more).toHaveCount(0);
+  release(); await expect(more).toBeEnabled(); await expect(row(newcomer)).toBeVisible(); await expect(page.locator('.admin-panel > .feedback')).toHaveCount(0);
+  broken = false; await more.click(); await expect(row(agent)).toBeVisible(); await expect(more).toHaveCount(0);
+});
+test('a team without an end is read up to a limit, and the button goes on from there', async ({ page }) => {
+  const person = (number: number): Staff => ({ ...agent, staffId: `bbbbbbbb-bbbb-4bbb-8bbb-${String(number).padStart(12, '0')}`, email: `agent-${number}@staff.invalid`, displayName: `Agent ${number}` });
+  await open(page, (route, path) => {
+    if (path !== '/api/staff/users') return false;
+    const next = person(Number(new URL(route.request().url()).searchParams.get('after')?.slice(-12) ?? 0) + 1); return answer(route, { users: [next], nextCursor: next.staffId });
+  });
+  await go(page, 'Team'); const more = page.getByRole('button', { name: 'Load more staff' });
+  const row = (number: number) => page.getByRole('row').filter({ hasText: person(number).email });
+  await expect(more).toBeVisible(); await expect(row(20)).toBeVisible(); await expect(row(21)).toHaveCount(0);
+  await more.click(); await expect(row(21)).toBeVisible(); await expect(row(22)).toHaveCount(0);
+});
+
+test('a bundle code or a site name that is taken says what to change', async ({ page }) => {
+  await open(page, (route, path, method) => {
+    if (method === 'POST' && path === '/api/admin/bundles') return answer(route, { error: 'bundle_version_immutable' }, 409);
+    if (method === 'POST' && path === '/api/admin/sites') return answer(route, { error: 'site_name_taken' }, 409);
+    return false;
+  });
+  await go(page, 'Bundles'); await page.getByLabel('Unique version ID').fill(product.id); await page.getByLabel('Price', { exact: true }).fill('2.00'); await page.getByLabel('Data allowance in GB').fill('5'); await page.getByLabel('Validity in days').fill('7');
+  await reason(page).fill('A new price for the week'); await page.getByRole('button', { name: 'Save draft bundle' }).click();
+  await expect(page.getByText('This version ID is already used. Choose another one.', { exact: true })).toBeVisible();
+  await go(page, 'Sites'); await page.getByLabel('Site name').fill('Kuwadzana'); await page.getByRole('button', { name: 'Create site' }).click();
+  await expect(page.getByText('There is already a site with this name. Choose another name.', { exact: true })).toBeVisible();
+});
+
+test.describe('on a device far from Zimbabwe', () => {
+  test.use({ timezoneId: 'Pacific/Auckland' });
+  test('every time an administrator sees is the time in Zimbabwe', async ({ page }) => {
+    // 29 December at half past midnight in Harare, almost noon in Auckland, still the 28th in London.
+    const night = '2026-12-28T22:30:00Z', closing = '2026-12-29T15:14:00Z', shown = 'Dec 29, 2026, 12:30 AM', shownClosing = 'Dec 29, 2026, 5:14 PM';
+    const sold = { ...sale(), soldAt: night, startBy: closing, payment: { ...sale().payment, confirmedAt: night } };
+    await open(page, (route, path) => {
+      if (path === '/api/capabilities') return answer(route, { ...capabilities, receiptPrinting: true });
+      if (path === '/api/staff/sales') return answer(route, { sales: [sold], hasMore: false, nextOffset: null });
+      if (path === `/api/staff/sales/${saleId}/receipt`) return answer(route, { receipt: { sale: sold, voucher: { id: saleId, code: 'ABCD-EFGH-JKLM-NPQR', state: 'valid' } } });
+      if (path === '/api/staff/cash-shifts') return answer(route, { shifts: [shift({ openedAt: night, closedAt: closing, countedMinor: '1500', differenceMinor: '0', closeNote: 'All counted' })], currencies: ['USD'], nextCursor: null });
+      if (path === '/api/staff/cash-refunds') return answer(route, { refunds: [{ ...refund(), requestedAt: night }], nextCursor: null });
+      if (path === '/api/staff/printers') return answer(route, { printers: [{ id: shiftId, siteId: site.id, name: 'Shop printer', transport: 'system', address: null, paperWidth: 58, copies: 1, autoPrint: false, isDefault: true, enabled: true, lastSeenAt: night, deviceStatus: null, deviceStatusAt: null }] });
+      if (path === '/api/staff/print-jobs') return answer(route, { jobs: [{ id: refundId, siteId: site.id, printerId: shiftId, saleId: null, voucherId: null, requestedBy: agent.staffId, kind: 'test', status: 'confirmed', reprint: false, paperWidth: 58, copies: 1, transport: 'system', createdAt: night, startedAt: night, completedAt: closing, errorCode: null }], hasMore: false, nextOffset: null });
+      return false;
+    });
+    await go(page, 'Sales'); const row = page.getByRole('row').filter({ hasText: 'New voucher' }); await expect(row).toContainText(shown);
+    await go(page, 'Cash and refunds'); await expect(page.getByRole('row').filter({ hasText: 'Agent: Tendai' })).toContainText(`Closed · ${shown} to ${shownClosing}`);
+    await expect(page.locator('.audit-list li').filter({ hasText: 'Wrong bundle' })).toContainText(shown);
+    await go(page, 'Printers'); const job = page.getByRole('row').filter({ hasText: 'Test receipt' }); await expect(job).toContainText(`${shown}Started ${shown}Updated ${shownClosing}`);
+    // The person by name, not by a long number.
+    await expect(job.getByRole('cell', { name: 'Tendai', exact: true })).toBeVisible(); await expect(job).not.toContainText(agent.staffId);
+    expect(await page.evaluate(() => new Date('2026-12-28T22:30:00Z').getHours())).toBe(11);
+  });
 });

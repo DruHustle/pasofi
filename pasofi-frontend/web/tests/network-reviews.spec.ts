@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { answer, expectPhoneLayout, goromonzi, kuwadzana, openAdmin, openAdminPage, week, type Handler } from './admin-fixture';
 
 // Customers who cannot connect: which row belongs to whom, and what the form says first.
-const now = new Date().toISOString(), bought = '2026-12-27T12:10:00Z', time = new Date(bought).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const now = new Date().toISOString(), bought = '2026-12-27T12:10:00Z', time = new Date(bought).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Africa/Harare' });
 const first = '11111111-1111-4111-8111-111111111111', second = '11111111-2222-4111-8111-111111111111', third = '11111111-3333-4111-8111-111111111111';
 const plain = { customerId: 'one', siteId: kuwadzana.id, nasId: 'x', state: 'uncertain', version: '3', uploadHigh: '86000000', downloadHigh: '700000000', chargedBytes: '0', reservedBytes: '5000000000', absentVerifiedAt: now, credentialFencedAt: now, reason: 'usage_requires_reconciliation', accountingAnomaly: false };
 const invoice = { ...plain, id: first, bundleId: week.id, purchasedAt: bought, invoiceNumber: 'PFI-0000000123', cardSerial: null }, card = { ...invoice, id: second, siteId: goromonzi.id, uploadHigh: '0', downloadHigh: '1240000000', cardSerial: '7K3Q-014' };

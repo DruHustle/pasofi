@@ -1,8 +1,14 @@
 # Captive welcome handoff
 
-For the proposed Onesa access after welcome expiry, see the
-[exact-host inventory and site validation plan](free-access/README.md).
-It is review-only and applies no router configuration.
+A phone without a bundle reaches the PasoFi portal and, through the gateway:
+
+- the sign-in pages, with the [sign-in access](sign-in-access/README.md) scripts,
+  installed at K0 and G0 since 28 December 2026;
+- PasoFi itself and the other Onesa sites, with the
+  [Onesa access](onesa-access/README.md) scripts, prepared and not installed.
+
+The [exact-host inventory](free-access/README.md) lists every name and its state. It
+applies no router configuration.
 
 `rlogin.html` gives unauthenticated HotSpot visitors a choice between the
 dedicated PasoFi welcome page and voucher redemption. Both links are visible

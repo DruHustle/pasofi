@@ -77,9 +77,9 @@ phone** and never disconnects automatically.
 The phone's captive sign-in window can drop its cookies when it closes. Buying
 and redeeming start without a warning; once a guest there has a bundle, the
 portal shows **Keep your bundle if this window closes.** with **Sign up** under
-the balance. That needs internet, or the prepared
-[sign-in access](portal/sign-in-access/README.md) after the free time, so without it
-the phone connects first. The welcome trial still uses
+the balance. That needs internet, or the
+[sign-in access](portal/sign-in-access/README.md) after the free time, installed at both
+sites since 28 December 2026. The welcome trial still uses
 `T-$(mac)`; a rotated address can receive another ten-minute trial, which is
 the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
 for the phone. **I already have a bundle** on the welcome status page opens the

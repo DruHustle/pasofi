@@ -2,6 +2,8 @@ import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
 // This module is server-only. Vite never imports it into the customer bundle.
+// The hotspot gateway repeats its Origin, address and capability rules for phones without a
+// bundle: pasofi-backend/infra/production/gateway/onesa-app.conf.template. Change both together.
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const localStaffCredentials = /^\/api\/staff\/(?:register|login|mfa\/(?:setup|confirm|verify)|password-reset\/(?:request|confirm))$/;
 const resetAvailability = '/api/staff/password-reset/availability';
@@ -38,7 +40,7 @@ const rules = [
   ...v2CustomerRules, ...v2StaffRules,
   [/^\/api\/help\/chat\/availability$/, ['GET']],
   [/^\/api\/help\/chat$/, ['POST']],
-  [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
+  [/^\/api\/(bundles|capabilities|sites|access|usage|ended-bundle|help|payments\/methods)$/, ['GET']],
   [/^\/api\/orders$/, ['GET', 'POST']],
   [/^\/api\/agent-checkouts\/preview$/, ['POST']],
   [new RegExp(`^/api/orders/${UUID}/status$`), ['GET']],
@@ -113,7 +115,7 @@ const nativeCustomerRules = [
   [/^\/api\/help\/chat$/, ['POST']],
   [/^\/api\/onesa\/availability$/, ['GET']],
   [/^\/api\/onesa\/(native-session|close-account|verification-email)$/, ['POST']],
-  [/^\/api\/(bundles|capabilities|sites|access|usage|help|payments\/methods)$/, ['GET']],
+  [/^\/api\/(bundles|capabilities|sites|access|usage|ended-bundle|help|payments\/methods)$/, ['GET']],
   [/^\/api\/orders$/, ['GET', 'POST']],
   [/^\/api\/agent-checkouts\/preview$/, ['POST']],
   [new RegExp(`^/api/orders/${UUID}/status$`), ['GET']],

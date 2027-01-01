@@ -135,7 +135,7 @@ for (const width of [320, 390]) {
     await expect(page.getByRole('heading', { name: 'Here to help.', exact: true })).toBeVisible();
     await test.step('Production footer has no account tools and its policies lead back to the public page', async () => {
       const publicUrl = page.url(), tools = page.locator('footer .pf-footer-tools');
-      await expect(tools.locator('button, a')).toHaveText(['Staff', 'Service terms', 'Privacy']);
+      await expect(tools.locator('button, a')).toHaveText(['Staff sign-in', 'Service terms', 'Privacy']);
       await expect(page.locator('footer').getByText(/demo access|recovery key|account reference/i)).toHaveCount(0);
       await tools.getByRole('link', { name: 'Service terms', exact: true }).click();
       await expect(page).toHaveURL(/\/#terms$/);

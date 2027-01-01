@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { type Site, type Staff, finishMutation, localDate, messageFor, mutationIntent } from '../business';
+import { type Site, type Staff, finishMutation, messageFor, mutationIntent, staffDate, staffTimeZone } from '../business';
 import { planName } from '../planName';
-import { verifyStaff } from './staff-session';
+import { useSignInText, verifyStaff } from './staff-session';
 import './network-reviews.css';
 
 type Review = { id: string; customerId: string; siteId: string; nasId: string; state: string; version: string; uploadHigh: string; downloadHigh: string; chargedBytes: string; reservedBytes: string | null; absentVerifiedAt: string | null; credentialFencedAt: string | null; reason: string; accountingAnomaly: boolean;
@@ -29,12 +29,12 @@ function used(bytes: bigint) {
   const tenths = bytes / 100_000_000n;
   return bytes >= 1_000_000_000n ? `${new Intl.NumberFormat().format(tenths / 10n)}${tenths % 10n ? `.${tenths % 10n}` : ''} GB` : bytes > 0n && bytes < 1_000_000n ? 'less than 1 MB' : `${bytes / 1_000_000n} MB`;
 }
-const shortTime = (value: string) => new Date(value).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const shortTime = (value: string) => new Date(value).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: staffTimeZone });
 const both = (bytes: string) => `${megabytes(bytes)} (${bytes} bytes)`;
 export default function NetworkReviews({ staff, sites = [], bundleName = planName }: { staff: Staff; sites?: Site[]; bundleName?: (bundleId: string) => string }) {
   const [reviews, setReviews] = useState<Review[]>([]), [offset, setOffset] = useState<number | null>(null), [selected, setSelected] = useState<Review | null>(null);
   const [upload, setUpload] = useState(''), [download, setDownload] = useState(''), [reason, setReason] = useState(''), [evidence, setEvidence] = useState(''), [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [loaded, setLoaded] = useState(false), shownMessage = useSignInText(message);
   const live = useRef(false), heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (selected) heading.current?.focus(); }, [selected?.id]);
   const verify = () => verifyStaff(staff), owner = `staff:${staff.staffId}`;
@@ -91,7 +91,7 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
       if (!stopped) setConfirmed(false);
       if (error instanceof ApiError && error.code === 'idempotency_conflict') { restore(selected); return; }
       if (refused && ['stale_review', 'review_not_required', 'not_found'].includes((error as ApiError).code)) await reload().catch(() => undefined);
-      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : stopped ? 'Confirm it’s you at the top of this page, then press the button again.' : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
+      if (live.current) setMessage(refused ? refusals[(error as ApiError).code] : messageFor(error, 'PasoFi couldn’t confirm the result. Submit the same values again; the session stays blocked until then.'));
     }
     finally { if (live.current) setBusy(false); }
   }
@@ -100,7 +100,7 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
     {!loaded ? !message && <p role="status">Loading sessions…</p> : reviews.length === 0 ? <p>No sessions need a review.</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>{reviews.some(review => review.bundleId) ? 'Customer' : 'Site'}</th><th>Recorded usage</th><th>Router check</th><th>Review</th></tr></thead><tbody>{reviews.map(review => <tr key={review.id}>
       <td data-label={purchase(review) ? 'Customer' : 'Site'}><strong>{purchase(review) || siteName(review.siteId)}</strong>{purchase(review) && <small>{siteName(review.siteId)}</small>}<details className="session-details"><summary>Session details</summary><small>{references(review)}</small></details></td>
       <td data-label="Recorded usage">Upload {both(review.uploadHigh)}<small>Download {both(review.downloadHigh)}</small><small>{review.reservedBytes === null ? 'Unlimited bundle' : `Held for this session: ${both(review.reservedBytes)}`}</small></td>
-      <td data-label="Router check">{review.absentVerifiedAt ? `Off the router since ${localDate(review.absentVerifiedAt)}` : 'Not confirmed off the router yet'}<small>{review.credentialFencedAt ? 'Old sign-in blocked' : 'Old sign-in not blocked yet'}</small></td>
+      <td data-label="Router check">{review.absentVerifiedAt ? `Off the router since ${staffDate(review.absentVerifiedAt)}` : 'Not confirmed off the router yet'}<small>{review.credentialFencedAt ? 'Old sign-in blocked' : 'Old sign-in not blocked yet'}</small></td>
       <td data-label="Review"><button className="secondary" disabled={busy} onClick={() => select(review)}>Review final accounting</button></td></tr>)}</tbody></table></div>}
     {offset !== null && <button className="secondary" disabled={busy} onClick={() => load(true)}>Load more network reviews</button>}
     {selected && <form className="form-grid network-review-form" onSubmit={resolve}><h4 ref={heading} tabIndex={-1}>Confirm final usage at {siteName(selected.siteId)}</h4>
@@ -116,7 +116,7 @@ export default function NetworkReviews({ staff, sites = [], bundleName = planNam
         <label>Resolution reason<textarea required minLength={10} maxLength={500} rows={3} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <label className="check-label"><input type="checkbox" required checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />These are verified final cumulative router counts, not estimates. I have checked the evidence reference.</label></fieldset>
       {(!selected.absentVerifiedAt || !selected.credentialFencedAt) && <p className="notice">PasoFi hasn’t yet confirmed that this session is off the router with its old sign-in blocked. Refresh in a minute.</p>}
-      {message && <p className="feedback" role="status">{message}</p>}
+      {message && <p className="feedback" role="status">{shownMessage}</p>}
       <button className="primary" disabled={busy || !confirmed || !selected.absentVerifiedAt || !selected.credentialFencedAt}>Resolve using verified final counts</button></form>}
   </section>;
 }

@@ -173,10 +173,10 @@ test('one button opens sign-up for a newcomer, and sign-in where an account has 
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(state.starts).toEqual([{ returnTo: '/#bundles', leaveGuest: false, signup: true }]);
 
-  // The Account screen has the same single button. Only a new password sits beside it.
+  // The Account screen has the same single button. A new password sits beside it, and the way in for staff below.
   await page.goto('/#account');
   const account = page.getByRole('main').locator('.customer-workspace');
-  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await enter(account).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
@@ -324,6 +324,38 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(menu.getByRole('menuitem', { name: 'Sign out' })).toHaveCount(0);
 });
 
+for (const from of ['Account', 'the person menu'] as const) test(`signing out from ${from} waits for a voucher sale that is not confirmed yet`, async ({ page }) => {
+  const state = await fixture(page, 'member'), staffId = '20000000-0000-4000-8000-000000000001', saved = `pamofi.operation:staff:${staffId}:sale`;
+  let staffSignOuts = 0, staffDown = false;
+  await page.route('**/api/staff/session', route => {
+    if (route.request().method() === 'DELETE') { staffSignOuts++; return route.fulfill({ status: 204 }); }
+    if (staffDown) return json(route, { error: 'unavailable' }, 503);
+    return json(route, { staffId, email: 'agent@example.invalid', displayName: 'Agent One', role: 'agent', status: 'approved', siteIds: [], mfaVerified: true, version: 1 });
+  });
+  await page.goto('/#account');
+  await page.evaluate(key => sessionStorage.setItem(key, JSON.stringify({ key: 'synthetic-sale-key-0001', payload: '{"bundleId":"daily"}' })), saved);
+  const profile = page.locator('.customer-profile-card'); await expect(profile.getByText(memberEmail).first()).toBeVisible();
+  const menu = page.getByRole('menu', { name: 'Your account' });
+  const button = from === 'Account' ? page.getByRole('button', { name: 'Sign out', exact: true }) : menu.getByRole('menuitem', { name: 'Sign out' });
+  const signOut = async () => { if (from !== 'Account' && !await menu.isVisible()) await accountButton(page).click(); await button.click(); };
+  const asked = page.getByText('A voucher sale is not confirmed yet. Open the staff workspace and finish it, then sign out.', { exact: true });
+  await signOut(); await expect(asked).toBeVisible();
+  // Nothing has ended: both sign-ins, the request and the name on the page are as before.
+  await expect(profile.getByText(memberEmail).first()).toBeVisible();
+  if (from !== 'Account') await expect(menu.getByText(memberEmail, { exact: true })).toBeVisible();
+  expect([staffSignOuts, state.deletes]).toEqual([0, 0]);
+  expect(await page.evaluate(key => sessionStorage.getItem(key), saved)).toContain('synthetic-sale-key-0001');
+  // The same when nobody can say who works here: the saved request is enough.
+  staffDown = true; const checked = page.waitForResponse(response => response.status() === 503 && response.url().endsWith('/api/staff/session'));
+  await signOut(); await checked; await expect(button).toBeEnabled(); await expect(asked).toBeVisible();
+  expect([staffSignOuts, state.deletes]).toEqual([0, 0]);
+  // Once the sale has its answer, the same button signs out.
+  staffDown = false;
+  await page.evaluate(key => sessionStorage.removeItem(key), saved);
+  await signOut(); await expect(page).toHaveURL(/#home$/);
+  expect([staffSignOuts, state.deletes]).toEqual([1, 1]);
+});
+
 test('Sign out leaves Account and ends the provider session, even while a session check is under way', async ({ page }) => {
   const state = await fixture(page, 'member'); state.closure = 'in-app';
   let reading = 0, providerLogouts = 0;
@@ -364,9 +396,9 @@ test('a guest finds only one way in on Account, and it keeps the purchases', asy
   await expect(enter(page.getByRole('main'))).toBeVisible();
   await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
-  // Nothing else: the shortcuts, like the profile, are for a signed-in customer.
+  // Besides these only the way in for staff: the shortcuts, like the profile, are for a signed-in customer.
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
-  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
+  await expect(page.getByRole('main').locator('.customer-workspace').getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(page.getByRole('main').locator('.customer-workspace').getByRole('link')).toHaveCount(0);
   await expect(page.getByText(/recover|account reference|keep these purchases|remove purchases/i)).toHaveCount(0);
   // Signing out and deleting an account belong to a signed-in customer.

@@ -72,7 +72,7 @@ async function mock(page: Page, handler?: Handler) {
   return state;
 }
 async function open(page: Page) {
-  await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.goto('/admin');
   await expect(page.locator('#admin-nav')).toBeAttached();
   const menu = page.getByRole('button', { name: /^Menu · / });
   if (await menu.isVisible()) await menu.click();
@@ -122,6 +122,15 @@ test('one admin session previews, confirms and verifies a revision-bound change 
   await expect(page.getByLabel('Router name', { exact: false })).toHaveValue('PasoFi College');
   await expect(page.getByRole('button', { name: 'Review change', exact: true })).toBeDisabled();
   await expect(page.locator('.router-fleet')).not.toContainText('password');
+});
+
+test('a change stopped by the sign-in check names the top of the page only while it asks there', async ({ page }) => {
+  await mock(page, async (route, path, method) => { if (path !== `/api/admin/routers/${routerId}/changes` || method !== 'POST') return false; await json(route, { error: 'staff_mfa_required' }, 428); return true; });
+  await open(page); await selectMarket(page); await page.getByLabel('Router name', { exact: false }).fill('PasoFi Market East'); await page.getByLabel('Change reason', { exact: true }).fill('Make the site name easier to identify.');
+  await page.getByRole('button', { name: 'Review change', exact: true }).click();
+  const top = page.locator('.reauth-bar'), told = page.locator('.router-detail p.feedback');
+  await expect(told).toHaveText('Confirm it’s you at the top of this page, then press the button again.'); await expect(top).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh staff access' }).click(); await expect(top).toHaveCount(0); await expect(told).toHaveText('Press the button again.');
 });
 
 test('a whitelist addition is reviewed for the selected hotspot and uses a MAC only', async ({ page }) => {
@@ -243,6 +252,17 @@ test('a lost apply response survives refresh and only checks the same recorded o
   expect(state.posts.find(post => post.path.endsWith('/reconcile'))?.body).toEqual({});
 });
 
+test('the warning about a lost answer goes away once the change is verified', async ({ page }) => {
+  const state: Awaited<ReturnType<typeof mock>> = await mock(page, async (route, path) => {
+    if (!path.endsWith('/apply')) return false;
+    // The router made the change, only the answer was lost.
+    Object.assign(state.changes[0], { status: 'applied', appliedAt: date(), updatedAt: date() }); await route.abort('failed'); return true;
+  });
+  await open(page); await selectMarket(page); await preview(page); await apply(page);
+  await expect(page.getByTestId('router-change-review')).toContainText('Applied and verified');
+  await expect(page.getByText('The apply response was interrupted.', { exact: false })).toHaveCount(0);
+});
+
 test('rollback prepares a new inverse change and still requires explicit review and apply', async ({ page }) => {
   const state = await mock(page); await open(page); await selectMarket(page); await preview(page); await apply(page);
   await page.getByRole('button', { name: 'Prepare rollback' }).click();
@@ -288,7 +308,7 @@ test('a stale revision requires a fresh inspection before a new preview', async 
 
 test('agents and support do not receive a router administration surface', async ({ page }) => {
   const state = await mock(page); state.session.role = 'support';
-  await page.goto('/'); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.goto('/'); await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Administration', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Routers', exact: true })).toHaveCount(0);
   expect(state.posts).toHaveLength(0);

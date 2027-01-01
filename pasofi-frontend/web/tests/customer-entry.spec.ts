@@ -680,7 +680,8 @@ test('customer entry and staff access remain fail-closed when Identity is unavai
     if (hash.startsWith('#staff')) await expect(scope.getByRole('link',{name:'Request administrator access'})).toHaveAttribute('href','https://account.onesa.eu/access?product=pasofi&role=administrator');
     else await expect(scope.locator('a[href*="account.onesa.eu/register"]')).toHaveCount(0);
     if (hash.startsWith('#staff')) {
-      await expect(scope.getByText('Staff sign-in is temporarily unavailable.')).toBeVisible();
+      await scope.getByRole('button',{name:'Sign in',exact:true}).click();
+      await expect(scope.getByText('Staff sign-in is unavailable right now. Please try again in a moment.')).toBeVisible();
       await expect(scope.getByRole('link',{name:'Sign in to Company Portal'})).toHaveCount(0);
     } else {
       await expect(scope.getByRole('button',{name:'Retry sign-in'})).toBeVisible();
@@ -703,7 +704,9 @@ test('a gateway outage keeps customer and staff Identity access fail-closed', as
     await page.goto('/'+hash);
     const scope = hash.startsWith('#staff') ? page.getByRole('region',{name:'Staff workspace'}) : page.getByRole('main');
     if (hash.startsWith('#staff')) {
-      await expect(scope.getByText('Staff sign-in is temporarily unavailable.')).toBeVisible();
+      await scope.getByRole('button',{name:'Sign in',exact:true}).click();
+      await expect(scope.getByRole('status').filter({hasText:/unavailable/})).toBeVisible();
+      await expect(scope.getByRole('button',{name:'Sign in',exact:true})).toBeEnabled();
       await expect(scope.getByRole('link',{name:'Sign in to Company Portal',exact:true})).toHaveCount(0);
     } else {
       await expect(scope.getByRole('button',{name:'Retry sign-in',exact:true})).toBeVisible();
@@ -891,6 +894,6 @@ test('the footer Staff entry opens PasoFi Staff and the account menu stays custo
   await expect(page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /staff/i })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
 });

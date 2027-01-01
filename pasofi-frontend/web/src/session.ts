@@ -1,5 +1,6 @@
 import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError } from './api';
+import { forgetBundleEnd } from './bundle-end';
 import { clearNetworkRequest } from './network-request';
 import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 
@@ -160,7 +161,7 @@ const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? 
 export function clearSessionSecrets() {
   ++sessionRevision; clearCustomerProfile(); creating = null; cancelRenewal();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
-  clearAgentCheckout();
+  clearAgentCheckout(); forgetBundleEnd();
   browserSessionCheck = null;
   clearNetworkRequest();
   try {
@@ -169,6 +170,8 @@ export function clearSessionSecrets() {
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
+/** Whether this phone may hold a customer: an account it knows, or a session it renews. */
+export function customerHere(): boolean { try { return accountKnown() || localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export function announceSessionChange(change: SessionChange) { channel?.postMessage(change); }
 // Revoke this browser's customer session, clear its private retry records and
 // tell other tabs. The caller follows the returned provider logout, if any.

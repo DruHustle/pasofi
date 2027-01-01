@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "status": "review_inventory_only",
-  "routerConfigurationApplied": false,
-  "inventoryDate": "2026-12-27",
+  "routerConfigurationApplied": "Not by this file. See the status of signInAfterFreeTime and sitesWithoutBundle.",
+  "inventoryDate": "2026-12-29",
   "scope": "Owner-published and repository-documented Onesa product websites, plus existing PasoFi customer entry points. This is not a complete runtime dependency list or proof of access before hotspot login.",
   "preserve": {
     "trialLimitSeconds": 600,
@@ -15,17 +15,52 @@
     "paidAccessAccounting": true
   },
   "signInAfterFreeTime": {
-    "status": "prepared_not_installed",
+    "status": "installed",
+    "installedSince": { "K0": "2026-12-28", "G0": "2026-12-28" },
     "names": ["auth.onesa.eu", "cdn.auth0.com"],
+    "gatewayHandling": "handed on, still encrypted, to the real host",
     "routerAnswer": "alias of hotspot.pasofi.mobile.onesa.eu",
     "routerScripts": "pasofi-backend/pasofi-routeros/portal/sign-in-access",
     "gateway": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md",
-    "evidence": "Virtual router with RouterOS 7.25.1 only, 2026-12-27",
+    "evidence": "Virtual router with RouterOS 7.25.1, 2026-12-27; no recorded result with a real phone",
+    "neverAdd": ["pasofi.mobile.onesa.eu and every other name that Vercel serves: Vercel answers for every site it hosts on one connection, which would be free internet"]
+  },
+  "sitesWithoutBundle": {
+    "status": "prepared_not_installed",
+    "gatewayHandling": "answered by the PasoFi gateway with its own certificates and fetched from the real site of the same name",
+    "gatewaySwitch": "PASOFI_HOTSPOT_ONESA_SITES",
+    "sourceOfNames": "pasofi-backend/infra/production/vercel-config.mjs",
+    "routerAnswer": "alias of hotspot.pasofi.mobile.onesa.eu",
+    "routerScripts": "pasofi-backend/pasofi-routeros/portal/onesa-access",
+    "steps": [
+      {
+        "routerScript": "onesa-access-add.rsc",
+        "certificate": "onesa-app",
+        "names": ["pasofi.mobile.onesa.eu"]
+      },
+      {
+        "routerScript": "onesa-access-add-others.rsc",
+        "certificate": "onesa-others",
+        "names": [
+          "onesa.eu", "www.onesa.eu", "portal.onesa.eu", "account.onesa.eu", "docs.onesa.eu", "mobile.onesa.eu",
+          "farmer.onesa.eu", "factory.onesa.eu", "drone.onesa.eu", "robot.onesa.eu", "logistics.onesa.eu", "platform.onesa.eu",
+          "security.onesa.eu", "mobile-api.onesa.eu", "farmer-api.onesa.eu", "factory-api.onesa.eu", "drone-api.onesa.eu",
+          "robot-api.onesa.eu", "logistics-api.onesa.eu", "platform-api.onesa.eu", "portal-api.onesa.eu", "security-api.onesa.eu"
+        ]
+      }
+    ],
+    "evidence": "Virtual router with RouterOS 7.25.1 and a local copy of the gateway with test certificates, 2026-12-29; no real router, no real phone",
     "otherNames": "blocked",
-    "neverAdd": ["pasofi.mobile.onesa.eu: Vercel answers for every site it hosts on one connection, which would be free internet"]
+    "neverAdd": [
+      "A wildcard, a pattern or a staging name",
+      "portainer.onesa.eu, it-infrastructure.onesa.eu, security-collector.onesa.eu: internal pages",
+      "cloudflare-ech.com: it stands for every site behind Cloudflare"
+    ]
   },
   "publicWebsiteHosts": [
     { "host": "onesa.eu", "purpose": "Company website and published product directory", "evidence": "https://onesa.eu/en/products" },
+    { "host": "www.onesa.eu", "purpose": "Other address of the company website", "evidence": "pasofi-backend/infra/production/vercel-config.mjs" },
+    { "host": "portal.onesa.eu", "purpose": "Onesa Portal", "evidence": "pasofi-backend/infra/production/vercel-config.mjs" },
     { "host": "docs.onesa.eu", "purpose": "Published product documentation", "evidence": "https://onesa.eu/en/products" },
     { "host": "drone.onesa.eu", "purpose": "Published Onesa Drone site", "evidence": "https://onesa.eu/en/products" },
     { "host": "factory.onesa.eu", "purpose": "Smart Factory public UI origin documented in the canonical release runbook", "evidence": "https://github.com/DruHustle/smart-factory/blob/main/docs/consolidated-release.md" },
@@ -34,12 +69,21 @@
     { "host": "mobile.onesa.eu", "purpose": "Published Onesa Mobile site", "evidence": "https://onesa.eu/en/products" },
     { "host": "pasofi.mobile.onesa.eu", "purpose": "Canonical PasoFi web and compiled native customer origin", "evidence": "https://onesa.eu/en/products" },
     { "host": "platform.onesa.eu", "purpose": "Published Onesa platform site", "evidence": "https://onesa.eu/en/products" },
-    { "host": "robot.onesa.eu", "purpose": "Published Onesa Robot site", "evidence": "https://onesa.eu/en/products" }
+    { "host": "robot.onesa.eu", "purpose": "Published Onesa Robot site", "evidence": "https://onesa.eu/en/products" },
+    { "host": "security.onesa.eu", "purpose": "Onesa Security site, private: it sends visitors to vercel.com to sign in", "evidence": "pasofi-backend/infra/production/vercel-config.mjs" }
   ],
+  "productServiceHosts": {
+    "purpose": "Addresses the product websites and apps call. Each service keeps its own sign-in",
+    "evidence": "pasofi-backend/infra/production/vercel-config.mjs",
+    "hosts": [
+      "mobile-api.onesa.eu", "farmer-api.onesa.eu", "factory-api.onesa.eu", "drone-api.onesa.eu", "robot-api.onesa.eu",
+      "logistics-api.onesa.eu", "platform-api.onesa.eu", "portal-api.onesa.eu", "security-api.onesa.eu"
+    ]
+  },
   "existingCustomerServiceHosts": [
     { "host": "hotspot.pasofi.mobile.onesa.eu", "purpose": "Dedicated hosted captive browser portal and same-origin portal API", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" },
     { "host": "account.onesa.eu", "purpose": "Onesa registration and account service", "evidence": "pasofi-frontend/web/src/registration.ts" },
-    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer. Its sign-in and sign-up pages load only from this host and cdn.auth0.com, and their tab icon from onesa.eu, which stays blocked after the free time", "evidence": "AGENTS.md" }
+    { "host": "auth.onesa.eu", "purpose": "Configured Onesa identity issuer. Its sign-in and sign-up pages load only from this host and cdn.auth0.com, and their tab icon from onesa.eu", "evidence": "AGENTS.md" }
   ],
   "thirdPartyHosts": [
     { "host": "cdn.auth0.com", "purpose": "Stylesheet and script of the sign-in and sign-up pages", "evidence": "pasofi-backend/infra/production/HOTSPOT_PORTAL.md" }

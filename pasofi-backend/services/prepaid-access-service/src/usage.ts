@@ -1,6 +1,8 @@
 import {AllowanceError,allowanceFailure,type AllowanceContractVersion} from './allowances.js';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
+import {boundedRead} from './bounded-read.js';
+import {readBundleEnd} from './ended-bundle.js';
 import {readUsageActivity,type UsageIdentity} from './usage-activity.js';
 import {cardSerialSql} from './voucher-cards.js';
 
@@ -11,13 +13,7 @@ const uuidPattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-
 // In particular, a committed accounting debit and its grant counters cannot be
 // read from different moments. Summing bigint as numeric preserves exact totals.
 export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementIds:string[]=[],version:AllowanceContractVersion=1){
- const client=await pool.connect();let discard=false;
- try{
- await client.query('BEGIN READ ONLY');
- // Aborting a browser fetch does not cancel a PostgreSQL statement. Bound this
- // polling read on the server and reset the local timeout on commit/rollback.
- await client.query("SET LOCAL statement_timeout='2s'");
- const result=await client.query(`WITH
+ const result=await boundedRead(pool,client=>client.query(`WITH
   snapshot_clock AS MATERIALIZED (SELECT statement_timestamp() AS as_of),
   owned AS MATERIALIZED (
    SELECT e.id,e.bundle_id,e.allowance_type,e.byte_limit,e.consumed_bytes,e.validity_seconds,e.purchased_at,e.start_by,e.activated_at,e.revoked_at,
@@ -112,7 +108,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
     'revoked_at',e.revoked_at,'start_by',e.start_by,
     'expires_at',CASE WHEN e.activated_at IS NULL THEN NULL ELSE e.activated_at+make_interval(secs=>e.validity_seconds) END
    ) ORDER BY e.purchased_at,e.id) FROM owned e WHERE e.id=ANY($2::uuid[]) OR e.id IN(SELECT entitlement_id FROM live)),'[]'::jsonb)
-  ) AS snapshot FROM snapshot_clock c CROSS JOIN totals t`,[customerId,entitlementIds]);
+  ) AS snapshot FROM snapshot_clock c CROSS JOIN totals t`,[customerId,entitlementIds]));
  const snapshot=result.rows[0].snapshot;
  if(version===1&&snapshot.hasTimeOnly)throw new AllowanceError('upgrade_required',426);
  delete snapshot.hasTimeOnly;
@@ -123,10 +119,7 @@ export async function readUsageSnapshot(pool:Pool,customerId:string,entitlementI
   for(const session of snapshot.sessions)delete session.allowanceType;
   for(const entitlement of snapshot.entitlementUpdates)delete entitlement.allowance_type;
  }else snapshot.contractVersion=2;
- await client.query('COMMIT');
  return snapshot;
- }catch(error){try{await client.query('ROLLBACK');}catch{discard=true;}throw error;}
- finally{client.release(discard);}
 }
 
 export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Customer,activityIdentity:(request:FastifyRequest)=>Promise<UsageIdentity|null>){
@@ -170,5 +163,18 @@ export function registerUsage(app:FastifyInstance,pool:Pool|null,customer:Custom
    return await readUsageSnapshot(pool,owner.id,request.query.entitlementIds?.split(',')??[],version);
   }
   catch(error){return allowanceFailure(reply,error)??reply.code(503).send({error:'usage_unavailable'});}
+ });
+ // Asked by every screen that is open while a bundle runs, so it stays one small read.
+ app.get('/v1/ended-bundle',{config:{rateLimit:{max:30,timeWindow:'1 minute',keyGenerator:async(request:FastifyRequest)=>{
+  let resolution:Resolution;
+  try{resolution={id:await customer(request),unavailable:false};}catch{resolution={id:null,unavailable:true};}
+  resolved.set(request,resolution);
+  return resolution.id?`ended-bundle:customer:${resolution.id}`:`ended-bundle:ip:${request.ip}`;
+ }}}},async(request,reply)=>{
+  const owner=resolved.get(request);
+  if(!owner||owner.unavailable)return reply.code(503).send({error:'identity_unavailable'});
+  if(!owner.id)return reply.code(401).send({error:'not_authenticated'});
+  if(!pool)return reply.code(503).send({error:'usage_unavailable'});
+  try{return await readBundleEnd(pool,owner.id);}catch{return reply.code(503).send({error:'usage_unavailable'});}
  });
 }

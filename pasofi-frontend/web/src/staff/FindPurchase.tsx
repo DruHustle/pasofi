@@ -1,6 +1,6 @@
 import { type ReactNode, useContext, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { type Staff, askAgainMessage, bundleTerms, localDate, messageFor, money } from '../business';
+import { type Staff, askAgainMessage, bundleTerms, messageFor, money, staffDate } from '../business';
 import { InvoiceDownload } from '../InvoiceActions';
 import { type Invoice, parseInvoicePage } from '../invoice-delivery';
 import type { Sale } from './AgentWorkspace';
@@ -81,7 +81,7 @@ export default function FindPurchase({ staff, users = [], children }: { staff: S
   return <><section className="workspace-card"><PurchaseField hint="Card number, invoice number or the buyer’s email" byEmail find={find} onClear={() => { sale.hide(); setMoreProblem(''); setBusy(false); setFound(null); }} />
     {list.length > 0 && <ul className="sale-list purchase-hits" aria-label="Purchases found">{list.map(hit => <li key={hit.id}>
       <div><strong>{[hit.sale ? bundleTerms(hit.sale, hit.sale.validitySeconds) : boughtTerms(hit.invoice), hit.sale ? money(hit.sale.priceMinor, hit.sale.currency) : money(hit.invoice!.totalMinor, hit.invoice!.currency)].filter(Boolean).join(' · ')}</strong>
-        <small>{paid(hit)}</small><small>{localDate(hit.at)}{(hit.sale ?? hit.invoice)!.simulation ? ' · Demo' : ''}</small>
+        <small>{paid(hit)}</small><small>{staffDate(hit.at)}{(hit.sale ?? hit.invoice)!.simulation ? ' · Demo' : ''}</small>
         <small>{[hit.sale?.cardSerial && `Card ${hit.sale.cardSerial}`, hit.invoice?.number].filter(Boolean).join(' · ')}</small></div>
       <div className="purchase-actions">{(hit.sale || hit.invoice?.saleId) && <button type="button" className="secondary" disabled={sale.busy} onClick={event => void sale.openReceipt(hit.id, event.currentTarget)}>View receipt</button>}
         {hit.sale && sentBySms(hit.sale.delivery) && <button type="button" className="secondary" disabled={sale.busy} onClick={event => sale.openSms(hit.id, event.currentTarget)}>SMS status</button>}

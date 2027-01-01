@@ -1,0 +1,84 @@
+# __SITE__ for phones without a bundle. vercel-entrypoint.sh renders this once per name and
+# fills in the constants: a request cannot choose an upstream name, a Host or a TLS name.
+upstream onesa___KEY__ {
+  # One group per name. A shared one could reuse a connection opened for another name.
+  zone onesa___KEY__ 64k;
+  resolver 127.0.0.11 valid=30s ipv6=off;
+  resolver_timeout 5s;
+  # Without max_fails=0, a few refused connections would switch the address off for everybody.
+  server __UPSTREAM__:443 resolve max_fails=0;
+  # Few and short: waiting connections use the gateway's memory too.
+  keepalive 8;
+  keepalive_timeout 20s;
+}
+server {
+  listen 80;
+  server_name __SITE__;
+  access_log off;
+  return 308 https://__SITE__$request_uri;
+}
+server {
+  __PASOFI_HTTPS_LISTEN__
+  http2 on;
+  # A phone asks for the rest of a page a moment later instead of taking all places at once.
+  http2_max_concurrent_streams 8;
+  server_name __SITE__;
+  port_in_redirect off;
+  ssl_certificate /run/secrets/onesa-sites/others.crt;
+  ssl_certificate_key /run/secrets/onesa-sites/others.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_session_tickets off;
+  server_tokens off;
+  access_log off;
+  # Lower levels write the customer's address and the page into the log.
+  error_log /dev/stderr crit;
+  # Photos sent from the product apps.
+  client_max_body_size 25m;
+  # Some sign-in cookies are longer than the 8k that nginx allows by default.
+  large_client_header_buffers 4 16k;
+  # Only this gateway sends this header. Seeing it here means that the upstream name leads
+  # back to this gateway; the request ends instead of going round again.
+  if ($http_x_pasofi_gateway) { return 508; }
+  if ($onesa_connection != others) { return 421; }
+  location / {
+    if ($request_method !~ ^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$) { return 405; }
+    # Measured in onesa-sites.test.mjs together with every other limit: a waiting phone takes
+    # up to 0.6 MB of the gateway's 1 GB.
+    limit_conn onesa_sites_address 160;
+    limit_conn onesa_sites_total 240;
+    limit_conn_status 429;
+    limit_conn_log_level info;
+    proxy_pass https://onesa___KEY__;
+    proxy_http_version 1.1;
+    proxy_ssl_server_name on;
+    proxy_ssl_name __SITE__;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 3;
+    proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    proxy_ssl_protocols TLSv1.2 TLSv1.3;
+    proxy_set_header Host __SITE__;
+    proxy_set_header X-PasoFi-Gateway 1;
+    proxy_set_header Connection "";
+    proxy_set_header Upgrade "";
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Port "";
+    proxy_set_header X-Forwarded-Proto "";
+    proxy_set_header X-Real-IP "";
+    proxy_set_header X-Vercel-Forwarded-For "";
+    proxy_set_header X-PamoFi-Proxy-Token "";
+    proxy_set_header X-PamoFi-Client-IP "";
+    proxy_redirect off;
+    # Answers and uploads flow through; nothing is stored in the gateway's memory disk.
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_buffer_size 16k;
+    proxy_buffers 4 16k;
+    proxy_connect_timeout 3s;
+    # A chat answer may pause this long between two parts.
+    proxy_read_timeout 60s;
+    proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Buffering X-Accel-Charset;
+    proxy_hide_header Alt-Svc;
+  }
+}

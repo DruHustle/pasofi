@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, mobileApiConfigured, usesNativeCustomerApi } from './api';
+import { apiRead, mobileApiConfigured, usesNativeCustomerApi } from './api';
 import { messageFor, type Capabilities } from './business';
+import { useKeepAsking } from './keep-asking';
 import { guestSessionHere, onSessionChange } from './session';
 
 // Share only the public deployment check across app screens. Customer sessions,
@@ -21,7 +22,7 @@ export function useMobileService(accountOpen: boolean): MobileService {
   const [snapshot, setSnapshot] = useState<ServiceSnapshot>({ capabilities: null, loading: mobileApiConfigured, message: '', receivedAt: 0 });
   const current = useRef(snapshot), request = useRef<AbortController | null>(null), mounted = useRef(false);
   const activeAccount = useRef(accountOpen); activeAccount.current = accountOpen;
-  const load = useCallback((force = false) => {
+  const load = useCallback((force = false, quiet = false) => {
     if (!mobileApiConfigured) return;
     const age = Date.now() - current.current.receivedAt;
     if (!force && (request.current || (current.current.capabilities && age >= 0 && age < reuseForMs))) return;
@@ -32,14 +33,16 @@ export function useMobileService(accountOpen: boolean): MobileService {
     // Moving between screens of an open, qualified account rechecks behind the
     // last screen, which MobileCustomer keeps visible but inactive. Every other
     // check, and any failed recheck, removes the account until it is confirmed.
-    if (!force && activeAccount.current && qualifiedCapabilities(current.current.capabilities)) publish({ ...current.current, receivedAt: 0, rechecking: true });
+    // A repeat after a failure leaves the explanation in place until there is an answer.
+    if (quiet) { /* nothing to show yet */ }
+    else if (!force && activeAccount.current && qualifiedCapabilities(current.current.capabilities)) publish({ ...current.current, receivedAt: 0, rechecking: true });
     else publish({ capabilities: null, loading: true, message: '', receivedAt: 0 });
     const timeout = setTimeout(() => {
       if (!active()) return;
       controller.abort(); request.current = null;
       publish({ capabilities: null, loading: false, message: unreachable('PasoFi did not respond in time.'), receivedAt: 0 });
     }, 12000);
-    void api<Capabilities>('/api/capabilities', { signal: controller.signal }).then(value => {
+    void apiRead<Capabilities>('/api/capabilities', controller.signal).then(value => {
       if (!value || typeof value !== 'object') throw Error('invalid_capabilities');
       if (active()) publish({ capabilities: value, loading: false, message: '', receivedAt: Date.now() });
     }).catch(error => {
@@ -72,6 +75,8 @@ export function useMobileService(accountOpen: boolean): MobileService {
       stopSession(); document.removeEventListener('visibilitychange', foreground); window.removeEventListener('online', returned);
     };
   }, [ensureFresh, refresh]);
+  // An open account must not wait for a tap once the line is back.
+  useKeepAsking(accountOpen && !snapshot.loading && !snapshot.capabilities && !!snapshot.message, async () => load(false, true));
   const qualified = qualifiedCapabilities(snapshot.capabilities);
   return { ...snapshot, qualified, ensureFresh, refresh };
 }

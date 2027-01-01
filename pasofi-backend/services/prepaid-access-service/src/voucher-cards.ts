@@ -71,11 +71,14 @@ export async function createCardBatch(pool:Pool,actorId:string,requestKey:string
  });
 }
 
-export async function listCardBatches(pool:Pool,version:AllowanceContractVersion,limit=100){
+export async function listCardBatches(pool:Pool,version:AllowanceContractVersion,before:string|null=null,limit=100){
  const rows=(await pool.query(`SELECT ${batchColumns} FROM voucher_card_batches b JOIN bundle_versions v ON v.id=b.bundle_id
-   LEFT JOIN voucher_cards c ON c.batch_id=b.id GROUP BY b.id,v.id ORDER BY b.created_at DESC,b.id DESC LIMIT $1`,[limit])).rows;
+   LEFT JOIN voucher_cards c ON c.batch_id=b.id
+   WHERE $2::uuid IS NULL OR (b.created_at,b.id)<(SELECT created_at,id FROM voucher_card_batches WHERE id=$2)
+   GROUP BY b.id,v.id ORDER BY b.created_at DESC,b.id DESC LIMIT $1`,[limit+1,before])).rows,page=rows.slice(0,limit);
  // A batch printed under the other allowance contract is hidden from older clients, as bundles are.
- return rows.filter(row=>{try{assertAllowanceContract(row,version);return true;}catch{return false;}}).map(row=>batchDto(row,version));
+ return {batches:page.filter(row=>{try{assertAllowanceContract(row,version);return true;}catch{return false;}}).map(row=>batchDto(row,version)),
+  nextCursor:rows.length>limit?page[limit-1].id as string:null};
 }
 
 // Codes are returned only for cards that are still unsold, so a reprint cannot

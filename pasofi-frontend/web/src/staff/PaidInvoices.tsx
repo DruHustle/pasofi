@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { type Staff, localDate, messageFor, money } from '../business';
+import { type Staff, messageFor, money, staffDate } from '../business';
 import { InvoiceDownload } from '../InvoiceActions';
 import { type Invoice, parseInvoicePage } from '../invoice-delivery';
 import { boughtTerms } from './labels';
@@ -27,7 +27,7 @@ export default function PaidInvoices({ staff }: { staff: Staff }) {
     {message && <p className="feedback" role="status">{message}</p>}
     {!loaded && !message && <p role="status">Loading invoices…</p>}{loaded && invoices.length === 0 && <p>Nothing has been paid yet.</p>}
     {invoices.length > 0 && <ul className="sale-list" aria-label="Paid invoices">{invoices.map(item => <li key={item.id}>
-      <div><strong>{[boughtTerms(item), money(item.totalMinor, item.currency)].filter(Boolean).join(' · ')} · {item.sourceType === 'cash' ? 'Cash with an agent' : 'Paid online'}</strong><small>{item.number} · {localDate(item.paidAt)}{item.simulation ? ' · Demo' : ''}</small></div>
+      <div><strong>{[boughtTerms(item), money(item.totalMinor, item.currency)].filter(Boolean).join(' · ')} · {item.sourceType === 'cash' ? 'Cash with an agent' : 'Paid online'}</strong><small>{item.number} · {staffDate(item.paidAt)}{item.simulation ? ' · Demo' : ''}</small></div>
       <InvoiceDownload scope="staff" ownerKey={`${staff.staffId}:${staff.version}`} verify={verify} invoice={item} disabled={busy} /></li>)}</ul>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => load(nextOffset)}>Load more invoices</button>}
   </section>;

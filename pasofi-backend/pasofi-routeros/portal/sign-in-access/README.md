@@ -11,9 +11,10 @@ sign in as well. The router then leads two names to that gateway:
 
 The gateway hands these two on, still encrypted, to the real hosts. See
 [Sign-in after the free time](../../../infra/production/HOTSPOT_PORTAL.md#sign-in-after-the-free-time).
-`pasofi.mobile.onesa.eu`, which the installed app needs, is left out on purpose: it
-would open every site that Vercel hosts. The app works again once the phone is online.
-`onesa.eu` is left out too: the pages take only their tab icon from it.
+Only these two names are handed on like this. `pasofi.mobile.onesa.eu` must never be
+one of them: Vercel would then open every site it hosts. The gateway answers that name
+and the other Onesa sites itself, with its own certificates; they have
+[separate scripts](../onesa-access/README.md).
 The scripts change only `/ip dns static`. They add no firewall or walled garden
 rule, write no files and do not restart anything. The entries stay after a restart.
 
@@ -64,8 +65,8 @@ Upload `sign-in-access-remove.rsc`, then:
 /import file-name=sign-in-access-remove.rsc
 ```
 
-It removes only the two entries. Wait five minutes before switching the gateway
-pass-through off, because phones keep the answers that long.
+It removes only the two entries; those of `onesa-access` stay. Wait five minutes
+before switching the gateway pass-through off, because phones keep the answers that long.
 
 ## Why the entries are aliases, not addresses
 
@@ -95,5 +96,6 @@ On 27 December 2026 on a virtual router with RouterOS 7.25.1, with K0's and G0's
 kinds of rules, before login, during and after the free time and with a bundle. The
 sign-up, sign-in and password reset pages then also opened, equally fast, without an
 entry for `onesa.eu`, which is therefore no longer in the script.
-Not yet on K0 or G0, and not with a real phone.
+Installed on K0 and G0 since 28 December 2026. A sign-in with a real phone after its
+free time is not recorded here yet.
 `node --test sign-in-access.test.mjs` checks the scripts themselves.

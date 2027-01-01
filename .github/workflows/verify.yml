@@ -14,10 +14,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # The required check `verify` at the end passes only when every job here has passed.
+  application:
+    name: Services, website and app (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 50
-    services:
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [services-and-app, web-1, web-2]
+    services: &disposable-postgres
       postgres:
         image: postgres:17.11-alpine3.23
         env:
@@ -31,7 +37,7 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 20
-    env:
+    env: &disposable-databases
       PAMOFI_TEST_CONFIRM_ISOLATED: '1'
       PAMOFI_TEST_BOOTSTRAP_DATABASE_URL: postgresql://pamofi_test_bootstrap:disposable_ci_only@127.0.0.1:5432/postgres
       PAMOFI_TEST_IDENTITY_DATABASE_URL: postgresql://pamofi_identity:demo_only_change_me@127.0.0.1:5432/pamofi_identity
@@ -40,13 +46,13 @@ jobs:
       PAMOFI_TEST_NOTIFICATION_DATABASE_URL: postgresql://pamofi_notification:demo_only_change_me@127.0.0.1:5432/pamofi_notification
       PAMOFI_TEST_ASSISTANT_DATABASE_URL: postgresql://pamofi_assistant:demo_only_change_me@127.0.0.1:5432/pamofi_assistant
     steps:
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify encrypted physical backup and restore
-        run: bash pasofi-backend/infra/backup-lab/run-lab.sh
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24.22.1
@@ -57,14 +63,17 @@ jobs:
             pasofi-frontend/mobile/package-lock.json
       - name: Verify qualification runner contract
         run: node --test pasofi-backend/local-tools/qualification-runners.test.mjs
-      - name: Initialize the five disposable databases
+      - &databases
+        name: Initialize the five disposable databases
         run: docker exec -i '${{ job.services.postgres.id }}' psql -v ON_ERROR_STOP=1 -U pamofi_test_bootstrap -d postgres < pasofi-backend/infra/postgres/init.sql
-      - name: Install independent locked dependencies
+      - &dependencies
+        name: Install independent locked dependencies
         run: |
           for project in pasofi-backend/services/*-service pasofi-frontend/web pasofi-frontend/mobile; do
             (cd "$project" && npm ci --no-audit --no-fund)
           done
-      - name: Recover the hosted browser runner's Ubuntu mirror when archive DNS is unavailable
+      - &ubuntu-mirror
+        name: Recover the hosted browser runner's Ubuntu mirror when archive DNS is unavailable
         if: runner.environment == 'github-hosted'
         shell: bash
         run: |
@@ -90,8 +99,40 @@ jobs:
       - name: Install Chromium and its runtime dependencies
         working-directory: pasofi-frontend/web
         run: npx --no-install playwright install --with-deps chromium
-      - name: Build and verify all services, web, and mobile
-        run: node pasofi-backend/local-tools/verify.mjs --integration --browser
+      - name: Build everything and verify this part
+        run: node pasofi-backend/local-tools/verify.mjs --integration --browser --part=${{ matrix.part }}
+      - name: Retain isolated UI review evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pasofi-ui-evidence-${{ matrix.part }}-${{ github.sha }}
+          path: |
+            pasofi-frontend/web/test-results/
+            pasofi-frontend/mobile/test-results/
+          if-no-files-found: warn
+          retention-days: 3
+
+  infrastructure:
+    name: Server, routers and RADIUS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services: *disposable-postgres
+    env: *disposable-databases
+    steps:
+      - *checkout
+      - name: Verify encrypted physical backup and restore
+        run: bash pasofi-backend/infra/backup-lab/run-lab.sh
+      - *node
+      - *databases
+      - *dependencies
+      - name: Build the services and the website that the production labs start
+        env:
+          NODE_ENV: production
+        run: |
+          for project in pasofi-backend/services/*-service pasofi-frontend/web; do
+            (cd "$project" && npm run build)
+          done
+      - *ubuntu-mirror
       - name: Verify the Vercel server proxy with real HTTP and TLS
         run: npm --prefix pasofi-frontend/web run test:proxy
       - name: Verify the outlet receipt print worker
@@ -118,7 +159,8 @@ jobs:
             pasofi-backend/pasofi-routeros/site-02/*.test.mjs \
             pasofi-backend/pasofi-routeros/commissioning/*.test.mjs \
             pasofi-backend/pasofi-routeros/portal/welcome/*.test.mjs \
-            pasofi-backend/pasofi-routeros/portal/sign-in-access/*.test.mjs
+            pasofi-backend/pasofi-routeros/portal/sign-in-access/*.test.mjs \
+            pasofi-backend/pasofi-routeros/portal/onesa-access/*.test.mjs
           sh -n pasofi-backend/infra/backup-production/render-config.sh
           sh -n pasofi-backend/infra/backup-production/entrypoint.sh
           bash -n pasofi-backend/infra/backup-production/backup.sh
@@ -132,6 +174,10 @@ jobs:
           python3 -m unittest discover -s 'pasofi-backend/local-tools/manual deployment' -p 'test_*.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_invoice_egress.py' -v
           python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_notification_startup.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/production -p 'test_acme_dns.py' -v
+          python3 -m unittest discover -s pasofi-backend/infra/onesa-sites-certificate -p 'test_*.py' -v
+          for script in names.sh issue.sh check.sh install.sh; do bash -n "pasofi-backend/infra/onesa-sites-certificate/$script"; done
+          sh -n pasofi-backend/infra/onesa-sites-certificate/dns-hook.sh
           python3 -m unittest discover -s pasofi-backend/infra/operations -p 'test_health_alert_name.py' -v
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/install-alerts.sh'
           bash -n 'pasofi-backend/local-tools/manual deployment/onesa/service-health-check.sh'
@@ -186,16 +232,21 @@ jobs:
         run: node pasofi-backend/infra/production/run-lab.mjs
       - name: Verify the split Vercel and Oracle production path
         run: node pasofi-backend/infra/production/run-vercel-lab.mjs
-      - name: Retain isolated UI review evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pasofi-ui-evidence-${{ github.sha }}
-          path: |
-            pasofi-frontend/web/test-results/
-            pasofi-frontend/mobile/test-results/
-          if-no-files-found: warn
-          retention-days: 3
+
+  verify:
+    needs: [application, infrastructure]
+    # A skipped required check counts as passed, so this job always runs and looks at the results itself.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every part
+        env:
+          APPLICATION: ${{ needs.application.result }}
+          INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+        run: |
+          echo "application: $APPLICATION, infrastructure: $INFRASTRUCTURE"
+          [[ "$APPLICATION" == success && "$INFRASTRUCTURE" == success ]]
 
   mac-deployment:
     name: Verify Mac deployment launcher

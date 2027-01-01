@@ -6,6 +6,8 @@ For Vercel hosting the frontend, use [the explicit split-host overlay](../VERCEL
 
 With the dedicated hotspot portal, `PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH=true` also hands connections for two fixed names on to their real hosts, without decrypting them. [HOTSPOT_PORTAL.md](../HOTSPOT_PORTAL.md#sign-in-after-the-free-time) explains when to use it and how to switch it on and off. It is off by default, and the rendered configuration is then unchanged.
 
+`PASOFI_HOTSPOT_ONESA_SITES=true` makes the same gateway answer PasoFi's own website and the other Onesa sites for phones without a bundle, with its own certificates and `onesa-app.conf.template` and `onesa-site.conf.template`. [HOTSPOT_PORTAL.md](../HOTSPOT_PORTAL.md#onesa-sites-without-a-bundle) explains the names, the certificates and the order for switching it on and off. It is off by default as well.
+
 Mount `public.conf.template` at `/etc/nginx/templates/default.conf.template`; use `NGINX_ENVSUBST_FILTER=^PAMOFI_PUBLIC_HOST$` so nginx variables remain intact. Mount `internal.conf` at `/etc/nginx/conf.d/default.conf` and `internal-common.conf` at `/etc/nginx/pamofi/internal-common.conf` in a separate private nginx container. Give the latter service network aliases `identity.internal`, `prepaid.internal`, `network.internal`, and `notification.internal`. No internal port is published.
 
 The private certificate must have those four DNS names in its SAN extension. Mount its CA certificate in each calling service as `/run/secrets/internal_ca`, set `NODE_EXTRA_CA_CERTS` to that path, and use the HTTPS aliases as service URLs. Never turn off certificate verification. Internal requests still require scoped, short-lived service tokens. TLS termination does not grant application authority.

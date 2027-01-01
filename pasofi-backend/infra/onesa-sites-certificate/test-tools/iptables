@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stand-in for iptables: one line for each rule. Expects "-w 10 -C|-I|-D <chain> <rule>".
+set -eu
+action=$3
+shift 3
+rules=$LAB/rules
+touch "$rules"
+echo "$action $*" >> "$LAB/iptables.log"
+case "$action" in
+  -C) grep -qxF -- "$*" "$rules";;
+  -I) echo "$*" >> "$rules";;
+  -D) grep -vxF -- "$*" "$rules" > "$rules.new" || true; mv "$rules.new" "$rules";;
+  *) exit 2;;
+esac

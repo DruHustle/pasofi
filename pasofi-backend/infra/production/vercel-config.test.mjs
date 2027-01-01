@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { splitOrigins, protectedDirectory, protectedFile, inspectVercelConfiguration, signinPassthroughNames } from './vercel-config.mjs';
+import { splitOrigins, protectedDirectory, protectedFile, inspectVercelConfiguration, inspectAppCapability, signinPassthroughNames, onesaAppSite, onesaOtherSites } from './vercel-config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const origins = { PAMOFI_PUBLIC_HOST: 'api.pamofi.test', PAMOFI_PUBLIC_ORIGIN: 'https://pamofi.test' };
@@ -142,6 +142,59 @@ test('sign-in pass-through refuses a gateway certificate that covers a passed na
     await inspectVercelConfiguration(env);
     await assert.rejects(inspectVercelConfiguration({ ...env, PASOFI_HOTSPOT_SIGNIN_PASSTHROUGH: 'true' }), /must not cover a name/);
   }
+}));
+
+test('Onesa sites need exactly their own certificates, and a missing group is reported as off', async () => temporary(async directory => {
+  const secrets = join(directory, 'secrets'), assets = join(directory, 'hotspot-web'), folder = join(directory, 'onesa-sites');
+  await mkdir(secrets, { mode: 0o700 }); await mkdir(assets); await mkdir(folder, { mode: 0o700 });
+  const issue = async (certificate, key, names, days = 1) => {
+    const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-keyout', key, '-out', certificate, '-days', String(days), '-subj', '/CN=onesa-sites.test', '-addext', `subjectAltName=${names.map(name => `DNS:${name}`).join(',')}`], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(made.status, 0, made.stderr); await chmod(key, 0o600); await chmod(certificate, 0o644);
+  };
+  const group = (name, names) => issue(join(folder, `${name}.crt`), join(folder, `${name}.key`), names);
+  await issue(join(secrets, 'public_tls_cert'), join(secrets, 'public_tls_key'), ['api.pamofi.test']);
+  await writeFile(join(secrets, 'vercel_proxy_token'), randomBytes(32).toString('hex') + '\n', { mode: 0o400 });
+  await writeFile(join(assets, 'index.html'), '<script type="module" src="/assets/index.js"></script>');
+  await writeFile(join(assets, 'hotspot-build.json'), '{"apiPrefix":"/portal-api"}\n');
+  const env = { ...origins, PAMOFI_PUBLIC_ORIGIN: `https://${onesaAppSite}`, PAMOFI_SECRETS_DIR: secrets, PASOFI_HOTSPOT_PORTAL: 'true', PASOFI_HOTSPOT_PUBLIC_HOST: 'api.pamofi.test', PASOFI_HOTSPOT_PUBLIC_ORIGIN: 'https://api.pamofi.test',
+    PASOFI_PUBLIC_ORIGIN_ALIASES: '["https://api.pamofi.test"]', PASOFI_HOTSPOT_WEB_DIR: assets, PASOFI_HOTSPOT_ONESA_SITES: 'true', PASOFI_ONESA_SITES_TLS_DIR: folder };
+  const inspect = async (changes = {}) => (await inspectVercelConfiguration({ ...env, ...changes })).hotspotPortal.onesaSites;
+  assert.equal(await inspect({ PASOFI_HOTSPOT_ONESA_SITES: 'false' }), undefined);
+  assert.equal(await inspect({ PASOFI_HOTSPOT_ONESA_SITES: undefined }), undefined);
+  await assert.rejects(inspect(), /at least one group/);
+  await group('app', [onesaAppSite]);
+  let report = await inspect();
+  assert.equal(report.app.names, 1); assert.match(report.app.certificateExpires, /^\d{4}-/); assert.equal(report.others, 'off: no certificate');
+  await group('others', onesaOtherSites);
+  report = await inspect(); assert.equal(report.others.names, 22);
+  await assert.rejects(inspect({ PASOFI_HOTSPOT_ONESA_SITES: 'yes' }), /Onesa sites flag/);
+  await assert.rejects(inspect({ PASOFI_HOTSPOT_PORTAL: 'false' }), /require the hotspot portal/);
+  await assert.rejects(inspect({ PASOFI_ONESA_SITES_TLS_DIR: undefined }), /protected secret directory/);
+  await assert.rejects(inspect({ PAMOFI_PUBLIC_ORIGIN: 'https://pamofi.test' }), /PasoFi website/);
+  assert.ok(await inspect({ PAMOFI_PUBLIC_ORIGIN: 'https://pamofi.test', PASOFI_PUBLIC_ORIGIN_ALIASES: `["https://api.pamofi.test","https://${onesaAppSite}"]` }));
+  await chmod(folder, 0o755); await assert.rejects(inspect(), /private/); await chmod(folder, 0o700);
+  // Never a wildcard, a passed name, a name of the other group or a missing name.
+  for (const names of [['*.mobile.onesa.eu'], [onesaAppSite, 'auth.onesa.eu'], [onesaAppSite, 'onesa.eu'], ['onesa.eu']]) {
+    await group('app', names); await assert.rejects(inspect(), /group app/, names.join());
+  }
+  await group('app', [onesaAppSite]);
+  for (const names of [['onesa.eu', '*.onesa.eu'], onesaOtherSites.slice(1), [...onesaOtherSites, onesaAppSite]]) { await group('others', names); await assert.rejects(inspect(), /group others/); }
+  await group('others', onesaOtherSites); assert.ok(await inspect());
+  await writeFile(join(folder, 'others.key'), await readFile(join(folder, 'app.key'))); await assert.rejects(inspect(), /group others/);
+  await unlink(join(folder, 'others.key')); await assert.rejects(inspect());
+}));
+
+test('the capabilities answer still has the one word that the gateway completes for the app', async () => temporary(async directory => {
+  await inspectAppCapability();
+  const source = await readFile(join(here, '../../services/prepaid-access-service/src/commerce.ts'), 'utf8');
+  const check = async (text, more = '') => { await writeFile(join(directory, 'commerce.ts'), text); await writeFile(join(directory, 'other.ts'), more); return inspectAppCapability(directory); };
+  await check(source);
+  for (const changed of ['mobileCookies:true', 'mobileCookies: false', 'mobilecookies:false', 'cookies:false', 'mobileCookies:false,mobileCookies:false', 'mobileCookies:false,nativeCustomerApiVersion:1', 'mobileCookies:enabled']) {
+    await assert.rejects(check(source.replace('mobileCookies:false', changed)), /capabilities answer changed/, changed);
+  }
+  // Other files add further words to the same answer.
+  await assert.rejects(check(source, 'export const more = { mobileCookies: false };'), /capabilities answer changed/);
+  await assert.rejects(check(source.replace("app.get('/v1/capabilities'", "app.get('/v1/other'")), /capabilities answer changed/);
 }));
 
 test('only the captive portal static files are cached and compressed; every API response stays private', async () => {

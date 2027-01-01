@@ -176,7 +176,7 @@ test.describe('agent receipts access', () => {
     await afterLaunchReads(calls, callPath);
     await page.getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => calls.some(call => callPath(call) === '/api/help/chat/availability')).toBe(true);
-    const link = page.getByRole('button', { name: /Agent sales and receipts/ });
+    const link = page.getByRole('button', { name: /Staff sign-in/ });
     await link.click();
     // The app's own browser page opens, so the staff sign-in is the one Account leads back to.
     await expect.poll(() => opened).toEqual([workspace]);
@@ -200,13 +200,25 @@ test.describe('agent receipts access', () => {
       }
     }
   });
+
+  test('Help says so when the staff page could not be opened', async ({ page, staffBaseURL }) => {
+    let fails = true; const opened: string[] = [];
+    await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : request.path === '/api/help/chat/availability' ? reply({ version: 1, available: false }) : reply({ products: [] }),
+      { platform: 'android', availability: { origin: staffOrigin }, openDirections: async url => { if (fails) throw new Error('unavailable'); opened.push(url); } });
+    await page.goto(staffBaseURL);
+    await page.getByRole('button', { name: 'Help', exact: true }).click();
+    const link = page.getByRole('button', { name: /Staff sign-in/ }), problem = page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Please try again.' });
+    await link.click(); await expect(problem).toBeVisible();
+    expect((await problem.boundingBox())!.y).toBeGreaterThan((await link.boundingBox())!.y);
+    fails = false; await link.click(); await expect.poll(() => opened).toEqual([`${staffOrigin}/admin`]); await expect(problem).toHaveCount(0);
+  });
 });
 
 test('agent receipts access does not send an alternate native build to production', async ({ page, configuredBaseURL }) => {
   await nativeBridge(page, request => request.path === '/api/capabilities' ? reply(capabilities) : reply({ products: [] }));
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Help', exact: true }).click();
-  await expect(page.getByRole('button', { name: /Agent sales and receipts/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Staff sign-in/ })).toHaveCount(0);
 });
 
 test('failed Android launch inspection removes its partially initialized return listener', async ({ page, configuredBaseURL }) => {
@@ -1774,7 +1786,10 @@ test('mobile catalogue offers a deliberate availability retry and stays disabled
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
   await expect(page.locator('.pf-card-button')).toBeDisabled();
-  expect(requests.filter(record => record.phase === 'failed-retry').map(record => record.request.path).sort()).toEqual(['/api/bundles', '/api/capabilities']);
+  // A lost answer is asked for again twice, quickly, before the button comes back.
+  const retried = (path: string) => requests.filter(record => record.phase === 'failed-retry' && record.request.path === path).length;
+  await expect.poll(() => [retried('/api/bundles'), retried('/api/capabilities')]).toEqual([1, 3]);
+  await expect(page.getByRole('button', { name: 'Retry availability', exact: true })).toBeVisible();
 
   phase = 'recovered';
   await page.getByRole('button', { name: 'Retry availability', exact: true }).click();
@@ -2105,7 +2120,8 @@ test('unresponsive native capabilities request returns to offline preview withou
   await expect(page.getByRole('navigation', { name: 'Account navigation' })).toBeVisible();
   await expect(page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Redeem a voucher' })).toHaveCount(0);
-  expect(calls.filter(call => callPath(call) === '/api/capabilities')).toHaveLength(serviceReads);
+  // The check repeats a read that got no answer, but opening the account starts no second check.
+  expect(calls.filter(call => callPath(call) === '/api/capabilities').length - serviceReads).toBeLessThanOrEqual(1);
   expect(calls.filter(call => call.method === 'request').every(call => call.options.method === 'GET' && ['/api/capabilities', '/api/bundles'].includes(String(call.options.path)))).toBe(true);
   await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
   await expect(page.getByRole('button', { name: 'My PasoFi', exact: true })).toBeVisible();
@@ -2904,7 +2920,8 @@ test('a finished registration takes over an open sign-up screen and goes on to s
     (window as any).__deliverIdentityReturn('com.onesa.pasofi.identity://login/registered');
   });
   await expect(page.getByRole('region', { name: 'Sign in', exact: true }).getByRole('button', { name: 'Opening sign-in…', exact: true })).toBeVisible();
-  expect(app.opened).toHaveLength(2); expect(app.opened[1].get('screen_hint')).toBeNull();
+  // The button changes just before the sign-in page is asked for.
+  await expect.poll(() => app.opened.length).toBe(2); expect(app.opened[1].get('screen_hint')).toBeNull();
 });
 
 for (const platform of ['ios', 'android'] as const) {
@@ -3142,3 +3159,146 @@ for (const [platform, wallet] of [['ios', 'Apple Pay'], ['android', 'Google Pay'
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }
+
+test.describe('a used-up bundle', () => {
+  const ended = (over: Record<string, unknown> = {}) => ({ id: usageEntitlementId, reason: 'data', allowance_type: 'metered', byte_limit: '5000000000', validity_seconds: 604800, endedAt: new Date().toISOString(), nextReady: false, ...over });
+  type End = { running: boolean; ended: ReturnType<typeof ended> | null };
+  /** What the service answers can change during a test, also to a refusal; `asked` counts how often it was asked. */
+  async function customer(page: Page, baseURL: string, end: End | number, { platform = 'ios' as 'ios' | 'android', known = true } = {}) {
+    const state = { end: typeof end === 'number' ? { running: true, ended: null } as End : end, refused: typeof end === 'number' ? end : 0, asked: 0 }, now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString();
+    // The balance and the pop-up come from one ledger, so they agree.
+    const balance = () => state.end.running ? { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId: usageEntitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }
+      : state.end.ended?.nextReady ? usageSnapshot('0', { queuedBytes: '5000000000' }) : usageSnapshot('5000000000');
+    if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
+    await nativeBridge(page, request => {
+      const path = request.path.split('?')[0].replace('/api/v2/', '/api/');
+      if (path === '/api/ended-bundle') { state.asked++; return state.refused ? reply({ error: 'refused' }, state.refused) : reply({ customerId, ...state.end }); }
+      if (path === '/api/capabilities') return reply({ ...capabilities, networkAccess: true });
+      if (path === '/api/bundles') return reply({ products: [{ id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 }] });
+      if (path === '/api/session') return reply({ customerId, guest: false });
+      if (path === '/api/sites') return reply({ sites: [], purchaseContext: purchaseContext([]) });
+      if (path === '/api/usage') return reply(request.path.includes('view=activity') ? accountActivity(customerId) : balance());
+      if (path === '/api/access') return reply({ customerId, entitlements: [], hasMore: false, nextOffset: null });
+      if (path === '/api/orders') return reply({ customerId, orders: [] });
+      if (path === '/api/network/sites') return reply({ accessPoints: [] });
+      if (path === '/api/network/session') return reply({ customerId, session: null, purchaseContext: purchaseContext([]) });
+      if (path === '/api/vouchers/redeem') return reply({ entitlementId: '99999999-9999-4999-8999-999999999999', replayed: false });
+      return reply({ error: 'unexpected_request' }, 404);
+    }, { platform, authenticate: async () => ({ opened: true }) });
+    await page.goto(baseURL);
+    return state;
+  }
+  const popUp = (page: Page) => page.getByRole('dialog', { name: 'Your bundle is used up' });
+  const settled = async (page: Page, state: { asked: number }, times = 1) => { await expect.poll(() => state.asked).toBeGreaterThanOrEqual(times); await page.waitForTimeout(150); };
+
+  for (const platform of ['ios', 'android'] as const) test(`${platform} is told once, with the way back online`, async ({ page, configuredBaseURL }, info) => {
+    const state = await customer(page, configuredBaseURL, { running: false, ended: ended() }, { platform });
+    await expect(popUp(page)).toContainText('You have used all the data of 5 GB · 7 days.');
+    await expect(popUp(page).getByRole('heading')).toBeFocused();
+    for (const [width, height] of [[320, 568], [390, 844], [768, 1024]]) {
+      await page.setViewportSize({ width, height });
+      const box = (await popUp(page).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width); expect(box.y).toBeGreaterThanOrEqual(0); expect(box.y + box.height).toBeLessThanOrEqual(height);
+      await page.screenshot({ path: info.outputPath(`used-up-${platform}-${width}x${height}.png`) });
+    }
+    await popUp(page).getByRole('button', { name: 'Buy another bundle' }).click();
+    await expect(popUp(page)).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' })).toHaveAttribute('aria-current', 'page');
+    await page.reload(); await settled(page, state, 2); await expect(popUp(page)).toBeHidden();
+  });
+
+  test('Android Back closes only the pop-up', async ({ page, configuredBaseURL }) => {
+    await page.clock.install();
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform: 'android' });
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' }).click(); await settled(page, state);
+    state.end = { running: false, ended: ended() };
+    await page.clock.runFor(31_000); await expect(popUp(page)).toBeVisible();
+    await page.evaluate(() => (window as any).__pressBack());
+    await expect(popUp(page)).toBeHidden();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Bundles' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('its voucher and Connect buttons open those screens, which it never covers', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: false, ended: ended({ reason: 'time', allowance_type: 'time_only', byte_limit: null, validity_seconds: 86400 }) });
+    await expect(popUp(page)).toContainText('The time is over for Unlimited data · 1 day.');
+    await popUp(page).getByRole('button', { name: 'Redeem voucher' }).click();
+    await expect(page.getByRole('heading', { name: 'Redeem a voucher' })).toBeVisible(); await expect(popUp(page)).toBeHidden();
+    state.end = { running: false, ended: ended({ id: orderId, nextReady: true }) };
+    await page.reload(); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+    await expect(page.getByRole('heading', { name: /Connect to Wi-Fi|Hotspot connection/ }).first()).toBeVisible(); await expect(popUp(page)).toBeHidden();
+  });
+
+  test('an end held back while the customer connects is not told once the next bundle runs', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
+    state.end = { running: false, ended: ended({ nextReady: true }) }; const before = state.asked;
+    await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden();
+    state.end = { running: true, ended: null };
+    await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+    await page.getByRole('button', { name: 'PasoFi home' }).click(); await expect(page.locator('.connection-state')).toHaveCount(0); await expect(popUp(page)).toBeHidden();
+  });
+
+  for (const platform of ['ios', 'android'] as const) test(`${platform} on the Connect screen is told of a bundle that ran out there, though the next one is ready`, async ({ page, configuredBaseURL }) => {
+    await page.clock.install();
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform }); await settled(page, state);
+    await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+    await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(popUp(page)).toBeHidden();
+    state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.clock.runFor(31_000); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+    await expect(popUp(page)).toBeHidden(); await expect(page.locator('.connection-state')).not.toHaveText('Connected');
+  });
+
+  test('looking at vouchers changes nothing; a guest who redeems one is not told about the last bundle', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
+    const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }), home = page.getByRole('button', { name: 'PasoFi home' });
+    await redeem.click(); await expect(page.getByRole('heading', { name: 'Redeem a voucher' })).toBeVisible();
+    state.end = { running: false, ended: ended({ nextReady: true }) }; await home.click(); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await page.reload(); await expect(popUp(page)).toBeVisible();
+    // Redeemed: the customer knows, on this and every later visit, also when the service gave no answer at first.
+    state.refused = 503; await page.reload(); await redeem.click();
+    let before = state.asked; await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await redeem.click();
+    await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await settled(page, state, before + 1);
+    state.refused = 0;
+    for (const _ of [1, 2]) { before = state.asked; await page.reload(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden(); }
+    // The end of the redeemed bundle is news again.
+    state.end = { running: false, ended: ended({ id: orderId, nextReady: true }) };
+    await page.reload(); await expect(popUp(page)).toBeVisible();
+  });
+
+  test('a voucher redeemed while a bundle runs is for later: the end of the running one is still told', async ({ page, configuredBaseURL }) => {
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
+    // The balance shows the running bundle, and the app is closed before the check has an answer.
+    const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
+    await redeem.click(); state.refused = 503; await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await redeem.click();
+    await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+    await page.goto('about:blank'); state.refused = 0; state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.goto(configuredBaseURL); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+  });
+
+  /** Enlarges every text, as a phone set to large text does, and names what is then cut or lies over its neighbour. */
+  const spoiltAt = (page: Page, scale: number) => popUp(page).evaluate((dialog, scale) => {
+    const parts = [dialog, ...dialog.querySelectorAll<HTMLElement>('*')], sizes = parts.map(part => parseFloat(getComputedStyle(part).fontSize));
+    parts.forEach((part, index) => { part.style.fontSize = `${sizes[index] * scale}px`; });
+    const blocks = [...dialog.children] as HTMLElement[], boxes = blocks.map(block => block.getBoundingClientRect());
+    return [...[dialog, ...blocks].filter(block => block.scrollWidth > block.clientWidth), ...blocks.filter((block, index) => block.scrollHeight > block.clientHeight || index > 0 && boxes[index].top < boxes[index - 1].bottom)].map(block => block.textContent);
+  }, scale);
+  for (const [width, height, scale] of [[360, 640, 1.5], [360, 640, 2], [320, 568, 2]]) test(`text at ${scale * 100} percent on a ${width} pixel wide phone is neither cut nor covered`, async ({ page, configuredBaseURL }, info) => {
+    await customer(page, configuredBaseURL, { running: false, ended: ended({ reason: 'time', allowance_type: 'time_only', byte_limit: null, validity_seconds: 1800 }) });
+    await page.setViewportSize({ width, height });
+    await expect(popUp(page)).toContainText('The time is over for Unlimited data · 30 minutes.');
+    expect(await spoiltAt(page, scale)).toEqual([]);
+    await page.screenshot({ path: info.outputPath(`used-up-${width}-${scale}.png`) });
+    const box = (await popUp(page).boundingBox())!; expect(box.y).toBeGreaterThanOrEqual(0); expect(box.y + box.height).toBeLessThanOrEqual(height);
+    const close = popUp(page).getByRole('button', { name: 'Close' }); await close.scrollIntoViewIfNeeded(); await expect(close).toBeInViewport({ ratio: 1 });
+  });
+
+  test('a phone without a customer is never asked about, and a refusal stays silent', async ({ page, browser, configuredBaseURL }) => {
+    const visitor = await customer(page, configuredBaseURL, { running: false, ended: ended() }, { known: false });
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); await page.waitForTimeout(400); expect(visitor.asked).toBe(0);
+    for (const status of [401, 404, 503]) {
+      const other = await browser.newPage(), state = await customer(other, configuredBaseURL, status);
+      await settled(other, state); await expect(popUp(other)).toBeHidden(); await expect(other.getByRole('heading', { level: 1 })).toBeVisible(); await other.close();
+    }
+  });
+});

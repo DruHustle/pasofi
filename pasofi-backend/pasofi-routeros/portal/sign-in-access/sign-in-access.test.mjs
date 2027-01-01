@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { onesaAppSite, onesaOtherSites, signinPassthroughNames } from '../../../infra/production/vercel-config.mjs';
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 const [add, remove, readme, gateway, inventory] = await Promise.all(['sign-in-access-add.rsc', 'sign-in-access-remove.rsc', 'README.md',
@@ -14,8 +15,11 @@ test('the routers lead exactly the names that the gateway passes on', () => {
   const passed = [...gateway.matchAll(/^ {4}(\S+) \1:443;$/gm)].map(match => match[1]);
   assert.deepEqual(names, ['auth.onesa.eu', 'cdn.auth0.com']);
   assert.deepEqual(names, passed);
+  assert.deepEqual(names, signinPassthroughNames);
   assert.deepEqual(JSON.parse(inventory).signInAfterFreeTime.names, names);
   for (const name of names) assert.ok(readme.includes(`| \`${name}\` |`), name);
+  // The sites that the gateway answers itself have their own scripts and are never handed on.
+  for (const name of [onesaAppSite, ...onesaOtherSites]) assert.ok(!names.includes(name), name);
 });
 
 test('every check comes before the first change', () => {

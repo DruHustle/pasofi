@@ -33,7 +33,7 @@ export function useOpenedSale({ staff, verify, deliveryEnabled = false, invoices
       {receipt && <section className="private-receipt"><div className="workspace-section-head"><h3 ref={heading} tabIndex={-1}>Customer’s receipt</h3><button className="secondary" onClick={close}>Hide receipt</button></div>
         {receipt.voucher.code && <label>Voucher code<input readOnly value={receipt.voucher.code} autoComplete="off" /></label>}
         <strong>{bundleTerms(receipt.sale, receipt.sale.validitySeconds)} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</strong>
-        <p>{voucherState(receipt.voucher)}</p><small className="cash-evidence">{receipt.sale.cardSerial && `Card ${receipt.sale.cardSerial} · `}{receipt.sale.siteName} · {cashDescription(receipt.sale.payment, receipt.sale.simulation)}</small>
+        <p>{voucherState(receipt.voucher)}</p><small className="cash-evidence">{receipt.sale.cardSerial && `Card ${receipt.sale.cardSerial} · `}{receipt.sale.siteName} · {cashDescription(receipt.sale.payment, receipt.sale.simulation)}</small><small className="cash-evidence">Sale reference: {receipt.sale.id}</small>
         {invoicesEnabled && <InvoiceDownload scope="staff" ownerKey={`${staff.staffId}:${staff.version}`} verify={verify} saleId={receipt.sale.id} disabled={busy} />}</section>}</>;
   }
   return { saleId: opened?.saleId ?? null, busy, openReceipt, openSms, hide: () => show(null), detail };

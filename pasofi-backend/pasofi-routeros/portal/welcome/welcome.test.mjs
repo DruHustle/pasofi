@@ -40,6 +40,27 @@ test('the legacy captive fallback keeps voucher redemption visible on the dedica
   assert.match(page, /href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#voucher"[^>]*>Redeem voucher<\/a>/);
   assert.doesNotMatch(page, /http-equiv="refresh"|<script/);
 });
+// Runs the script of the router's first page; `paid` is the note a paid connection left.
+function firstPage(page, paid) {
+  const notes = new Map(paid ? [['paid', paid]] : []), done = { submitted: 0, left: [] };
+  const forms = [...page.matchAll(/<form([^>]*)>/g)].map(([, attributes]) => ({ id: /id="([^"]+)"/.exec(attributes)?.[1] ?? '', submit: () => done.submitted++ }));
+  const link = /<a id="bundle"[^>]* href="([^"]+)"/.exec(page)[1].replaceAll('&amp;', '&');
+  vm.runInNewContext(/<script>([\s\S]*?)<\/script><\/body>/.exec(page)[1], {
+    document: { forms, links: { bundle: { href: link } } }, set location(url) { done.left.push(url); },
+    localStorage: new Proxy({}, { get: (_, key) => notes.get(key), deleteProperty: (_, key) => notes.delete(key) || true }) });
+  assert.equal(notes.size, 0, 'the note is used once');
+  return done;
+}
+test('after a paid connection the first page leads once to PasoFi, which names the reason', async () => {
+  const pages = await buildPages({ nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' });
+  const portal = 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c';
+  // Also while free minutes are left: they must not hide that the bundle has ended.
+  for (const trial of ['yes', 'no']) assert.deepEqual(firstPage(render(pages['login.html'], { trial, mac: 'AA:BB:CC:DD:EE:FF' }), '1'), { submitted: 0, left: [portal] });
+  // A sign-in window without storage behaves as if there were no note.
+  const page = render(pages['login.html'], { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), sent = [];
+  vm.runInNewContext(/<script>([\s\S]*?)<\/script><\/body>/.exec(page)[1], { document: { forms: [{ id: 'welcome', submit: () => sent.push(1) }], links: {} }, location: {} });
+  assert.deepEqual(sent, [1]);
+});
 test('welcome auto-connects only when trial is eligible, with manual fallback and no error loop', async () => {
   const source = await read('login.html');
   const eligible = render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' });
@@ -49,10 +70,9 @@ test('welcome auto-connects only when trial is eligible, with manual fallback an
   assert.match(eligible, /10 minutes per device every 24 hours/);
   assert.doesNotMatch(render(source, { trial: 'no' }), /Start my free 10 minutes/);
   assert.match(eligible, /id="welcome" action="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/login" method="post"/);
-  assert.match(eligible, /getElementById\('welcome'\).submit/);
-  for (const vars of [{ trial: 'no' }, { trial: 'yes', error: 'failed' }]) {
-    assert.doesNotMatch(render(source, vars), /<script>/);
-  }
+  assert.deepEqual(firstPage(eligible), { submitted: 1, left: [] });
+  assert.deepEqual(firstPage(render(source, { trial: 'no' })), { submitted: 0, left: [] });
+  for (const trial of ['yes', 'no']) assert.doesNotMatch(render(source, { trial, error: 'failed' }), /<script>/);
   assert.doesNotMatch(render(source, { trial: 'no' }), /id="welcome"/);
   for (const label of ['View bundles', 'Redeem a voucher']) assert.match(render(source, { trial: 'no' }), new RegExp(label));
   assert.doesNotMatch(source, /\$\((?:link-orig|error|username)\)/);
@@ -74,29 +94,30 @@ test('one first button signs in, signs up or reconnects, and carries no device a
   const source = await read('login.html');
   for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
     const page = render(source, vars);
-    const actions = [...page.matchAll(/<a class="button[^"]*" href="([^"]+)">([^<]+)<\/a>/g)];
+    const actions = [...page.matchAll(/<a (?:id="bundle" )?class="button[^"]*" href="([^"]+)">([^<]+)<\/a>/g)];
     assert.deepEqual(actions.map(match => match[2]), ['Sign in or sign up', 'View bundles', 'Redeem a voucher']);
     const link = actions[0];
-    assert.match(link[0], /^<a class="button" /, 'only the first action is the main one');
+    assert.match(link[0], /^<a id="bundle" class="button" /, 'only the first action is the main one');
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
     // Under the button: one bundle works on every device. Below: the same button reconnects,
     // also for a customer who bought without an account and so has nothing to sign in with.
     assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. One device can be online at a time\.<\/p>/);
-    assert.match(page, /Have a bundle\? Tap Sign in or sign up to reconnect\. A bundle bought on this phone needs no account\. To buy a voucher, ask your local PasoFi agent\./);
+    assert.match(page, /Had a bundle\? Tap Sign in or sign up to see what is left\. A bundle bought on this phone needs no account\. To buy a voucher, ask your local PasoFi agent\./);
     assert.doesNotMatch(page, /Reconnect my bundle/);
-    // The customer app makes at most one automatic attempt; the router page never redirects itself.
-    assert.doesNotMatch(page, /<script>|http-equiv="refresh"/);
+    // The customer app makes at most one automatic attempt; the router page leaves by itself
+    // only on the note of a paid connection, never after a refused sign-in.
+    assert.doesNotMatch(page, /http-equiv="refresh"/); if (vars.error) assert.doesNotMatch(page, /<script>/); else assert.deepEqual(firstPage(page).left, []);
   }
   assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign in or sign up|Buy once/);
 });
 // Runs the static status.js against the rendered page, as the router serves both.
-function statusPage(template, vars, supportsModal = true) {
+function statusPage(template, vars, supportsModal = true, notes = new Map()) {
   const source = render(template, vars);
   assert.match(source, /<script src="\/status\.js"><\/script><\/body>/);
   assert.doesNotMatch(source, /<script>/);
   const text = id => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(source)[1];
-  const page = { now: 0, opened: 0, events: {}, elements: { 'connection-title': {}, 'connection-message': {},
+  const page = { now: 0, opened: 0, events: {}, notes, left: [], asked: 0, router: { captive: false }, elements: { 'connection-title': {}, 'connection-message': {},
     expiry: { dataset: { left: /<dialog id="expiry"[^>]*data-left="([^"]*)"/.exec(source)[1] } },
     'expiry-title': { textContent: text('expiry-title') }, 'expiry-text': { textContent: text('expiry-text') } } };
   const { elements } = page;
@@ -104,13 +125,17 @@ function statusPage(template, vars, supportsModal = true) {
     elements.remaining = {};
     elements['trial-clock'] = {};
   }
-  if (supportsModal) elements.expiry.showModal = () => page.opened++;
+  if (supportsModal) elements.expiry.showModal = () => { page.opened++; elements.expiry.open = true; };
   page.document = { getElementById: id => elements[id] ?? null,
-    addEventListener: (event, callback) => { page.events[event] = callback; } };
+    addEventListener: (event, callback) => { const before = page.events[event]; page.events[event] = before ? () => { before(); callback(); } : callback; } };
   vm.runInNewContext(statusScript, {
     Date: { now: () => page.now },
     document: page.document,
     window: { addEventListener: (event, callback) => { page.events[event] = callback; } },
+    localStorage: { setItem: (key, value) => notes.set(key, value), removeItem: key => notes.delete(key) },
+    location: { replace: url => page.left.push(url) },
+    fetch: async (url, options) => { assert.equal(url, '/api'); assert.equal(options.cache, 'no-store'); page.asked++; if (!page.router) throw Error('offline'); return { json: async () => page.router }; },
+    setTimeout: (callback, wait) => { page.later = { callback, wait }; },
     setInterval: callback => { page.tick = callback; return 42; },
     clearInterval: timer => { page.cancelled = timer; },
   });
@@ -158,13 +183,44 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   assert.doesNotMatch(paidDialog, /welcome time/);
   const trialDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(render(template, { 'login-by': 'trial', 'session-time-left-secs': '5' }))[1];
   assert.doesNotMatch(trialDialog, /Reconnect/);
+  // The router stops half a minute before the bundle ends for PasoFi; then the first page leads on to the reason.
+  assert.equal(timed.later.wait, 35_000);
+  timed.elements.expiry.open = false; timed.later.callback(); assert.deepEqual(timed.left, [], 'a dismissed dialog stays dismissed');
+  timed.elements.expiry.open = true; timed.later.callback(); assert.deepEqual(timed.left, ['/login']);
   const fallback = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '0' }, false);
+  assert.equal(fallback.later, undefined);
   assert.equal(fallback.elements['connection-message'].textContent, 'Wait for tomorrow or buy a bundle to continue.');
   for (const duration of ['', '0', 'invalid']) {
     const untimed = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': duration });
     assert.equal(untimed.tick, undefined);
     assert.equal(untimed.opened, 0);
   }
+});
+test('a paid connection leaves a note, and coming back without one leads on to the reason', async () => {
+  const template = await read('status.html'), settled = () => new Promise(resolve => setImmediate(resolve));
+  // Unlimited time on this router and a running countdown alike: data can run out in both.
+  for (const left of ['', '7200']) {
+    const paid = statusPage(template, { 'login-by': 'https', 'session-time-left-secs': left });
+    assert.equal(paid.notes.get('paid'), '1');
+    paid.document.hidden = true; paid.events.visibilitychange(); await settled(); assert.equal(paid.asked, 0);
+    paid.document.hidden = false; paid.events.visibilitychange(); await settled(); assert.equal(paid.asked, 1); assert.deepEqual(paid.left, []);
+    paid.router = null; paid.events.visibilitychange(); await settled(); assert.deepEqual(paid.left, []);
+    paid.router = { captive: true }; paid.events.visibilitychange(); await settled(); assert.deepEqual(paid.left, ['/login']);
+  }
+  const trial = statusPage(template, { 'login-by': 'trial', 'session-time-left-secs': '300' }, true, new Map([['paid', '1']]));
+  assert.equal(trial.notes.size, 0);
+  trial.router = { captive: true }; trial.events.visibilitychange(); await settled();
+  assert.equal(trial.asked, 0); assert.deepEqual(trial.left, []);
+});
+test('Disconnect takes the note away, so the first page never leads that customer back online', async () => {
+  const pages = await buildPages({}), notes = new Map([['paid', '1']]), localStorage = { removeItem: key => notes.delete(key) };
+  const scripts = vars => [...render(pages['logout.html'], vars).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+  // Ending the free time for a bundle passes this page as well, and that connection goes on.
+  assert.doesNotMatch(scripts({ var: 'synthetic-user', 'session-id': 'synthetic-pass', 'login-by': 'trial' }).join(), /paid/);
+  const [script, ...more] = scripts({ 'login-by': 'https' }); assert.deepEqual(more, []);
+  vm.runInNewContext(script, { localStorage }); assert.equal(notes.size, 0);
+  // A sign-in window without storage still shows the page.
+  vm.runInNewContext(script, {});
 });
 test('installer escapes templates, preserves the original folder, and changes no access controls', async () => {
   assert.equal(routerString('$x"\\\n'), '"\\$x\\"\\\\\\n"');
@@ -362,7 +418,7 @@ test('a bundle sign-in during welcome time ends the welcome and signs in once mo
     assert.doesNotMatch(page, /<form|<script|synthetic/);
   }
   const plain = render(pages['logout.html'], { 'login-by': 'https' });
-  assert.match(plain, /Reconnect my bundle/); assert.doesNotMatch(plain, /<form|<script/);
+  assert.match(plain, /Reconnect my bundle/); assert.doesNotMatch(plain, /<form|synthetic/);
   for (const name of ['alogin.html', 'logout.html']) {
     const response = {}; render(pages[name], bundle, response);
     assert.equal(response.headers['Cache-Control'], 'no-store', name + ' can hold sign-in details');

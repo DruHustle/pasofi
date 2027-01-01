@@ -40,6 +40,18 @@ __PASOFI_APP_DOWNLOADS_ONLY__# A whole site shares one public address. nginx cou
 __PASOFI_APP_DOWNLOADS_ONLY__map $pasofi_content_disposition $pasofi_app_download_address { default ""; attachment $realip_remote_addr; }
 __PASOFI_APP_DOWNLOADS_ONLY__limit_conn_zone $pasofi_app_download_address zone=pasofi_app_download_address:1m;
 __PASOFI_APP_DOWNLOADS_ONLY__limit_conn_zone $pasofi_content_disposition zone=pasofi_app_download_total:32k;
+__PASOFI_ONESA_SITES_ONLY__# Which certificate group a connection was opened for. Each server below refuses a
+__PASOFI_ONESA_SITES_ONLY__# request whose Host belongs to another group, or to nobody, with 421.
+__PASOFI_ONESA_SITES_ONLY__map $ssl_server_name $onesa_connection {
+__PASOFI_ONESA_SITES_ONLY__  default "";
+__PASOFI_ONESA_SITES_ONLY____PASOFI_ONESA_SITES_MAP__
+__PASOFI_ONESA_SITES_ONLY__}
+__PASOFI_ONESA_SITES_ONLY__# A whole site shares one public address. PasoFi pages have places of their own, so that
+__PASOFI_ONESA_SITES_ONLY__# visitors of the other sites cannot take them.
+__PASOFI_ONESA_SITES_ONLY__limit_conn_zone $binary_remote_addr zone=onesa_app_address:1m;
+__PASOFI_ONESA_SITES_ONLY__limit_conn_zone all zone=onesa_app_total:32k;
+__PASOFI_ONESA_SITES_ONLY__limit_conn_zone $binary_remote_addr zone=onesa_sites_address:1m;
+__PASOFI_ONESA_SITES_ONLY__limit_conn_zone all zone=onesa_sites_total:32k;
 server {
   listen 80;
   server_name __PAMOFI_PUBLIC_HOST__ __PASOFI_HOTSPOT_PUBLIC_HOST__;
@@ -77,6 +89,7 @@ __PASOFI_APP_DOWNLOADS_ONLY__  limit_conn_status 429;
 __PASOFI_APP_DOWNLOADS_ONLY__  limit_conn_log_level info;
   add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; script-src 'self' https://js.stripe.com https://*.js.stripe.com; connect-src 'self' https://api.stripe.com https://login.pasofi.mobile.onesa.eu https://auth.onesa.eu; frame-src https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://login.pasofi.mobile.onesa.eu https://wifi.pasofi.mobile.onesa.eu" always;
   default_type application/json;
+__PASOFI_ONESA_SITES_ONLY__  if ($onesa_connection) { return 421; }
   __PASOFI_HOTSPOT_PORTAL_INCLUDE__
   location = /health/live { return 200 '{"status":"ok","service":"gateway"}'; }
   # Webhooks authenticate with Stripe's raw-body signature, never customer cookies

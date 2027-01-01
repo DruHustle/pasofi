@@ -1,4 +1,4 @@
-import { type Product, type Site, bundleTerms, money, validCamelAllowanceTerms } from '../business';
+import { type Product, type Site, bundleTerms, money, staffTimeZone, validCamelAllowanceTerms } from '../business';
 import type { Invoice } from '../invoice-delivery';
 import { planName } from '../planName';
 
@@ -14,7 +14,7 @@ export function pricedBundle(products: Product[], id: string) {
   return bundleLabel(products, id) + (product ? ` · ${money(product.price_minor, product.currency)}` : '');
 }
 
-/** What an invoice is for. Empty when the service does not say. */
+/** What an invoice or a payment is for. Empty when the service does not say. */
 export function boughtTerms(invoice?: Pick<Invoice, 'bundle'>) {
   const bundle = invoice?.bundle;
   return bundle && validCamelAllowanceTerms(bundle) && Number.isSafeInteger(bundle.validitySeconds) && bundle.validitySeconds > 0 ? bundleTerms(bundle, bundle.validitySeconds) : '';
@@ -46,4 +46,4 @@ export function siteStatus(site: Site, demo = false): { text: string; tone: 'sta
 const longShift = 24 * 60 * 60 * 1000;
 /** A shift is closed at the end of each day, so one that is open for longer was forgotten. */
 export const forgottenShift = (shift: { openedAt: string; closedAt: string | null }) => !shift.closedAt && Date.now() - Date.parse(shift.openedAt) > longShift;
-export const shortDay = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+export const shortDay = (value: string) => new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: staffTimeZone });

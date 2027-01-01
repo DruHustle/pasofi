@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, apiPdf, ApiError } from './api';
-import { localDate, messageFor, money } from './business';
+import { localDate, messageFor, money, staffDate } from './business';
 import { type Invoice, type InvoiceDelivery, invoiceDeliveryLabel, invoiceFilename, invoiceIdPattern, invoiceStatusText, parseInvoicePage } from './invoice-delivery';
 import { cleanupInvoiceExports, exportInvoicePdf, invoiceExportAction } from './invoice-download';
 import './invoices.css';
@@ -85,7 +85,7 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
         setCanResend(delivery?.resendAvailable === true);
         const confirmedAt = found.requestedChannel !== 'download' && delivery?.state === 'delivered' && typeof delivery.deliveredAt === 'string' && Number.isFinite(Date.parse(delivery.deliveredAt))
           && (!delivery.channel || delivery.channel === found.requestedChannel) ? delivery.deliveredAt : null;
-        setMessage(`${found.simulation ? 'Demo · ' : ''}${text}${confirmedAt ? ` Confirmed at ${localDate(confirmedAt)}.` : ''}`);
+        setMessage(`${found.simulation ? 'Demo · ' : ''}${text}${confirmedAt ? ` Confirmed at ${(forStaff ? staffDate : localDate)(confirmedAt)}.` : ''}`);
         return;
       }
       const blob = await apiPdf(`/api/${scope}/invoices/${found.id}/pdf`, { signal: controller.signal });

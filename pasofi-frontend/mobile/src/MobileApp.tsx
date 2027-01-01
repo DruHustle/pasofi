@@ -21,7 +21,10 @@ import { policyHelpArticles } from './PolicyHelp';
 import { onAccountHandoffReturn } from './native-api';
 import { useMobileService } from './mobile-service';
 import { closeScanner } from './CodeScanner';
-import { openStaffWorkspace } from './staff-here';
+import BundleEnded, { closeBundleEnded } from './BundleEnded';
+import { useBundleEnd } from './bundle-end';
+import { customerHere } from './session';
+import { StaffHelpEntry } from './StaffEntry';
 import StaffHereBar from './StaffHereBar';
 import '@fontsource-variable/plus-jakarta-sans';
 import './mobile.css';
@@ -78,8 +81,10 @@ export default function MobileApp() {
   const [wifiEntry] = useState(() => location.hash === '#wifi');
   useEffect(() => { if (wifiEntry) history.replaceState(null, '', location.pathname); }, [wifiEntry]);
   const [accountOpen, setAccountOpen] = useState(Boolean(pending) || checkoutEntry || wifiEntry), [accountTab, setAccountTab] = useState<CustomerTab>(checkoutEntry ? 'purchase' : pending ?? (wifiEntry ? 'wifi' : 'access'));
-  const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut; recovering?: boolean }>({});
+  const [accountEntry, setAccountEntry] = useState<{ bundleId?: string; shortcut?: CustomerShortcut; recovering?: boolean; connect?: boolean }>({});
   const [accountNavigationVersion, setAccountNavigationVersion] = useState(0);
+  // Which account screen is open; null while the customer signs in there.
+  const [accountScreen, setAccountScreen] = useState<CustomerTab | null>(null);
   // The address the open account still has to confirm; empty for everyone else.
   const [unconfirmedEmail, setUnconfirmedEmail] = useState('');
   const service = useMobileService(accountOpen);
@@ -166,11 +171,15 @@ export default function MobileApp() {
   const go = (next: MainTab) => next === 'history' && mobileApiConfigured ? openAccount('history') : next === 'account' && mobileApiConfigured ? openAccount('recovery') : choose(next);
   const chooseBundle = (bundle: Product) => { clearAgentCheckout(); if (purchasable) openAccount(capabilities!.staffSales && capabilities!.receiptPairing ? 'receipt' : 'purchase', { bundleId: bundle.id }); };
   const leaveAccount = (next: Tab) => { refreshCatalogue(false); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
+  // Not while they already buy, pay, redeem or sign in.
+  const buying = accountOpen && !!accountScreen && ['voucher', 'purchase', 'receipt'].includes(accountScreen);
+  const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere, accountOpen && accountScreen === 'wifi');
+  const usedUp = bundleEnd.ended;
   // Screens here are React state, not browser history, so Android's Back button
   // needs its own route: open camera → account screen → the tab beneath → Home → leave the app.
   const accountBack = useRef<() => boolean>(() => false);
   const back = useRef(() => {}); back.current = () => {
-    if (closeScanner()) return;
+    if (closeScanner() || closeBundleEnded()) return;
     if (accountOpen) { if (!accountBack.current()) leaveAccount(tab); }
     else if (tab !== 'home') choose('home');
     else void App.minimizeApp().catch(() => {});
@@ -189,7 +198,7 @@ export default function MobileApp() {
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount('recovery') : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     <StaffHereBar />
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} />}</AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
       {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
 
@@ -247,11 +256,7 @@ export default function MobileApp() {
         <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
         {Capacitor.isNativePlatform() && mobileApiOrigin === staffOrigin &&
-          <button type="button" className="mobile-help-link" onClick={() => void openStaffWorkspace().catch(() => {})}>
-            <span className="mobile-help-icon"><Icon name="voucher" /></span>
-            <span><strong>Agent sales and receipts</strong><small>Opens the staff workspace</small></span>
-            <Icon name="arrow" />
-          </button>}
+          <StaffHelpEntry />}
         <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a voucher code or password.</small></div>
         <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p>{'id' in item && item.id === 'recovery-key' && mobileApiConfigured && <button className="secondary" onClick={() => openAccount('recovery', { recovering: true })}>Use a recovery key</button>}</details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
       </section>}
@@ -259,5 +264,6 @@ export default function MobileApp() {
     </main>
     <nav className="mobile-nav" aria-label="Main navigation">{navigation.map(item => <button key={item.id} aria-current={tab === item.id ? 'page' : undefined} onClick={() => go(item.id)}><span className="mobile-nav-icon"><Icon name={item.icon} /></span>{item.label}</button>)}</nav>
     </>}
+    {usedUp && <BundleEnded key={usedUp.id} bundle={usedUp} close={bundleEnd.close} buy={() => accountOpen ? leaveAccount('bundles') : choose('bundles')} redeem={capabilities?.vouchers ? () => accountFeature('voucher') : undefined} connect={() => openAccount('wifi', { shortcut: 'wifi', connect: true })} />}
   </div>;
 }

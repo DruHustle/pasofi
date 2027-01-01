@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import { askAgainMessage, bundleTerms, finishMutation, localDate, messageFor, money, mutationIntent, type Product, type Staff } from '../business';
+import { askAgainMessage, bundleTerms, finishMutation, messageFor, money, mutationIntent, staffDate, type Product, type Staff } from '../business';
 import { formatVoucherCode, normalizePrintedVoucher, voucherCharacters } from '../printed-voucher';
 import ActionResult from './ActionResult';
 import CardScanner from './CardScanner';
@@ -8,7 +8,7 @@ import CodeEntry, { lookUpCard } from './CodeEntry';
 import { bundleLabel, shortDay } from './labels';
 import { useOpenedSale } from './OpenedSale';
 import { StaffCapabilities } from './staff-capabilities';
-import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
+import { failedMessage, isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm } from './staff-session';
 import { CARDS_PER_SHEET, clearVoucherCardPrint, printVoucherCards, type CardBatch, type SheetCard } from './VoucherCardSheet';
 
 type Draft = { bundleId: string; agentId: string | null; quantity: number; reason: string };
@@ -18,7 +18,7 @@ const operation = 'voucher-cards';
 const rejected = ['invalid_card_batch', 'card_agent_not_eligible', 'bundle_unavailable', 'time_only_unavailable'];
 
 /** What became of one printed card, in a sentence. */
-function CheckCard({ staff, agents, verify }: { staff: Staff; agents: Staff[]; verify: () => Promise<void> }) {
+function CheckCard({ staff, users, verify }: { staff: Staff; users: Staff[]; verify: () => Promise<void> }) {
   const invoicesEnabled = useContext(StaffCapabilities)?.invoices === true, sale = useOpenedSale({ staff, verify, invoicesEnabled });
   const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [scanning, setScanning] = useState(false), [answer, setAnswer] = useState<{ text: string; saleId?: string }>({ text: '' }), live = useRef(false), scanOpener = useRef<HTMLElement | null>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
@@ -33,9 +33,8 @@ function CheckCard({ staff, agents, verify }: { staff: Staff; agents: Staff[]; v
     }
     setCode(formatVoucherCode(wanted)); setBusy(true);
     try {
-      await verify(); const card = await lookUpCard(wanted), seller = (team: Staff[]) => team.find(person => person.staffId === card.sale?.agentId)?.displayName;
-      // The list for printing names only today's agents; one who has left still sold this card.
-      const name = card.sale && (seller(agents) ?? seller((await api<{ users: Staff[] }>('/api/staff/users').catch(() => ({ users: [] }))).users) ?? 'an agent'); if (!live.current) return;
+      await verify(); const card = await lookUpCard(wanted); if (!live.current) return;
+      const name = users.find(person => person.staffId === card.sale?.agentId)?.displayName ?? 'an agent';
       const sold = card.sale && ` by ${name} at ${card.sale.siteName} on ${shortDay(card.sale.soldAt)}`;
       setAnswer({ text: `Card ${card.serial}: ${card.state === 'printed' ? 'Not activated yet' : card.state === 'void' ? 'Cancelled' : `Sold${sold ?? ''}`}.`, saleId: card.sale?.id });
     } catch (error) { if (live.current) setAnswer({ text: askAgainMessage(error, 'check the card again') }); }
@@ -52,12 +51,12 @@ function CheckCard({ staff, agents, verify }: { staff: Staff; agents: Staff[]; v
   </section>;
 }
 
-export default function VoucherCards({ staff, products, agents, verify }: {
-  staff: Staff; products: (Product & { published: boolean })[]; agents: Staff[]; verify: () => Promise<void>;
+export default function VoucherCards({ staff, products, users, verify }: {
+  staff: Staff; products: (Product & { published: boolean })[]; users: Staff[]; verify: () => Promise<void>;
 }) {
   const owner = `staff:${staff.staffId}`, live = useRef(false);
-  const published = products.filter(product => product.published);
-  const [batches, setBatches] = useState<CardBatch[]>([]), [loaded, setLoaded] = useState(false);
+  const published = products.filter(product => product.published), agents = users.filter(user => user.role === 'agent' && user.status === 'approved');
+  const [batches, setBatches] = useState<CardBatch[]>([]), [nextCursor, setNextCursor] = useState<string | null>(null), [loaded, setLoaded] = useState(false);
   // `at` is the batch an answer belongs to; the form's own answers have none.
   const [busy, setBusy] = useState(false), [message, setMessage] = useState({ at: '', text: '' }), [pending, setPending] = useState(false);
   const say = (text: string, at = '') => setMessage({ at, text });
@@ -68,11 +67,11 @@ export default function VoucherCards({ staff, products, agents, verify }: {
   const [voidingId, setVoidingId] = useState(returned?.voidingId ?? ''), [voidReason, setVoidReason] = useState(returned?.voidReason ?? '');
   const agentName = (id: string | null) => id ? agents.find(agent => agent.staffId === id)?.displayName ?? 'Assigned agent' : 'Any agent';
 
-  async function load() {
+  async function load(before: string | null = null) {
     setBusy(true);
     try {
-      const result = await api<{ batches: CardBatch[] }>('/api/admin/voucher-cards/batches');
-      if (live.current) { setBatches(result.batches); setLoaded(true); setMessage(current => current.at === 'list' ? { at: '', text: '' } : current); }
+      const result = await api<{ batches: CardBatch[]; nextCursor?: string | null }>(`/api/admin/voucher-cards/batches${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+      if (live.current) { setBatches(previous => before ? [...new Map([...previous, ...result.batches].map(batch => [batch.id, batch])).values()] : result.batches); setNextCursor(result.nextCursor ?? null); setLoaded(true); setMessage(current => current.at === 'list' ? { at: '', text: '' } : current); }
     } catch (error) { if (live.current) say(messageFor(error), 'list'); }
     finally { if (live.current) setBusy(false); }
   }
@@ -133,7 +132,7 @@ export default function VoucherCards({ staff, products, agents, verify }: {
   async function reprint(batch: CardBatch) {
     if (busy) return; setBusy(true); say('');
     try { await verify(); await print(batch); }
-    catch (error) { if (live.current) say(messageFor(error), batch.id); }
+    catch (error) { if (live.current) say(failedMessage(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 
@@ -147,13 +146,13 @@ export default function VoucherCards({ staff, products, agents, verify }: {
       if (!live.current) return;
       setBatches(previous => previous.map(item => item.id === batch.id ? result.batch : item)); setVoidingId(''); setVoidReason('');
       say(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards are unaffected; refunds go through Cash and refunds.` : `Batch ${batch.label} had no unsold cards to cancel.`, batch.id);
-    } catch (error) { if (live.current) say(messageFor(error), batch.id); }
+    } catch (error) { if (live.current) say(failedMessage(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
 
   const selected = published.find(product => product.id === bundleId), canCheck = useContext(StaffCapabilities)?.salesSearch === true;
   return <div className="workspace-columns voucher-cards-admin"><div className="admin-stack">
-    {canCheck && <CheckCard staff={staff} agents={agents} verify={verify} />}
+    {canCheck && <CheckCard staff={staff} users={users} verify={verify} />}
     <section className="workspace-card">
       <h3>Print voucher cards</h3>
       <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one voucher from that agent’s stock, so give stock as usual.</p>
@@ -179,10 +178,10 @@ export default function VoucherCards({ staff, products, agents, verify }: {
     <section className="workspace-card">
       <div className="workspace-section-head"><h3>Card batches</h3><button className="secondary" disabled={busy} onClick={() => void load()}>Refresh</button></div>
       {message.at === 'list' && <p className="feedback" role="status">{message.text}</p>}
-      {!loaded ? message.at !== 'list' && <p role="status">Loading card batches…</p> : batches.length === 0 ? <p>No cards printed yet.</p> : <div className="table-scroll"><table className="stack-table">
+      {!loaded ? message.at !== 'list' && <p role="status">Loading card batches…</p> : batches.length === 0 ? <p>No cards printed yet.</p> : <div className="table-scroll"><table className="stack-table stack-early">
         <thead><tr><th>Batch</th><th>Bundle</th><th>Cards</th><th>Actions</th></tr></thead>
         <tbody>{batches.map(batch => <tr key={batch.id}>
-          <td data-label="Batch"><strong>{batch.label}</strong><small>{localDate(batch.createdAt)}</small><small>{agentName(batch.agentId)}</small></td>
+          <td data-label="Batch"><strong>{batch.label}</strong><small>{staffDate(batch.createdAt)}</small><small>{agentName(batch.agentId)}</small></td>
           <td data-label="Bundle"><strong>{bundleTerms(batch, batch.validitySeconds)}</strong><small>{money(batch.priceMinor, batch.currency)}{batch.published ? '' : ' · no longer on sale'}</small></td>
           <td data-label="Cards">{batch.counts.printed} unsold<small>{batch.counts.sold} sold · {batch.counts.void} cancelled</small></td>
           <td data-label="Actions">
@@ -196,6 +195,7 @@ export default function VoucherCards({ staff, products, agents, verify }: {
           </td>
         </tr>)}</tbody>
       </table></div>}
+      {nextCursor && <button type="button" className="secondary" disabled={busy} onClick={() => void load(nextCursor)}>Load more batches</button>}
     </section>
   </div>;
 }

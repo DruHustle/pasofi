@@ -6,7 +6,7 @@ import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
 import { readCustomerSession } from './session';
 import RegistrationLink from './RegistrationLink';
-import { openStaffWorkspace, staffAvailable } from './staff-here';
+import StaffEntry from './StaffEntry';
 import { androidSignInReturnVerified, authenticateWithAppleBrowser } from './native-api';
 
 export default function OnesaSignIn({ close, destination, managedReturnReady = true, resumeRegistration=false, usedRegistration, signUp = false, openNow = false, signingIn = false, opened, staffOpened }: { destination: CustomerTab; close: () => void; managedReturnReady?: boolean; resumeRegistration?:boolean; usedRegistration:()=>void; signUp?: boolean; openNow?: boolean; signingIn?: boolean; opened: () => void; staffOpened: () => void }) {
@@ -114,7 +114,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
           {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p className="onesa-switch">New to PasoFi? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
           </>}
     {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. Behind that page waits Account, with the way back to it. */}
-    {!loading && available && direct && staffAvailable() && <p>PasoFi staff? <button type="button" className="text-button" onClick={() => { stopWaiting.current(); void openStaffWorkspace().then(staffOpened, () => setMessage('PasoFi Staff could not be opened.')); }}>Open staff sign-in</button></p>}
+    <StaffEntry opened={() => { stopWaiting.current(); staffOpened(); }} />
     {signingIn ? <p role="status">Signing you in…</p> : message && <p role="status">{message}</p>}
     {!loading && !busy && direct && available && browserRetry && canUseSystemBrowser && <button type="button" className="secondary" onClick={() => openBrowser(true, 'system')}>Try in your browser</button>}
     {!loading && (!available || !direct || browserFailed) && <p><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">Open PasoFi on the web</a></p>}

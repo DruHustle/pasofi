@@ -14,7 +14,7 @@ const capabilities = { demo: true, paymentMode: 'disabled', paymentCheckout: fal
 type Session = 'none' | 'active' | 'releasing';
 
 async function setup(page: Page, initial: Session = 'none') {
-  const state = { session: initial, credentials: [] as unknown[], disconnects: [] as unknown[], routerPosts: [] as string[] };
+  const state = { customerId, session: initial, credentials: [] as unknown[], disconnects: [] as unknown[], routerPosts: [] as string[] };
   await page.route(routerLogin, route => {
     state.routerPosts.push(`${route.request().method()} ${route.request().postData()}`);
     return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Router</title><h1>Router sign-in</h1>' });
@@ -22,14 +22,14 @@ async function setup(page: Page, initial: Session = 'none') {
   await page.route('**/api/**', route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (path === '/api/capabilities') return json(route, capabilities);
-    if (path === '/api/session') return json(route, { customerId, guest: true });
+    if (path === '/api/session') return json(route, { customerId: state.customerId, guest: true });
     if (path === '/api/bundles') return json(route, { products: [] });
     if (path === '/api/help') return json(route, { articles: [] });
     if (path === '/api/sites') return json(route, { sites: [] });
-    if (path === '/api/access') return json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: future() }], hasMore: false, nextOffset: null });
+    if (path === '/api/access') return json(route, { customerId: state.customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: future() }], hasMore: false, nextOffset: null });
     if (path === '/api/network/sites') return json(route, { accessPoints: [accessPoint] });
     if (path === '/api/usage') {
-      const snapshot = usageSnapshot('1000000000');
+      const snapshot = usageSnapshot('1000000000', { customerId: state.customerId });
       if (state.session !== 'none') {
         const now = new Date().toISOString();
         snapshot.connectivity = 'recent_accounting';
@@ -66,6 +66,35 @@ test('the router welcome link reconnects a returning customer once, without a de
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toBeEnabled();
   expect(state.credentials).toHaveLength(1);
   expect(state.routerPosts).toHaveLength(1);
+});
+
+// The router's first page leads back here by itself after a connection ends. The customer who
+// ended it on purpose is not put online again by that; the next person on the same phone is.
+for (const [link, waits] of [['the first one', true], ['the second one', false], ['one more than an hour later', false], ['one after connecting again', false], ['one for another account', false]] as const) test(`after Disconnect a router link ${waits ? 'waits for a tap' : 'connects as usual'}: ${link}`, async ({ page }) => {
+  const state = await setup(page, 'active'), again = '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu', online = page.getByRole('heading', { name: 'Router sign-in' });
+  const paused = page.getByText('You chose Disconnect earlier. Choose Connect to Wi-Fi to go online again.'), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await page.goto('/connect#wifi'); await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(connect).toBeEnabled({ timeout: 20_000 }); expect(state.disconnects).toEqual([{ grantId }]);
+  if (link === 'one after connecting again') { await connect.click(); await expect(online).toBeVisible(); }
+  if (link === 'one more than an hour later') await page.evaluate(at => localStorage.setItem('pasofi.disconnected.v1', localStorage.getItem('pasofi.disconnected.v1')!.replace(/\d+$/, String(at))), Date.now() - 61 * 60_000);
+  if (link === 'one for another account') state.customerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const before = state.credentials.length;
+  await page.goto(routerLogin); await page.goto(again);
+  if (link === 'the second one') { await expect(paused).toBeVisible({ timeout: 15_000 }); await page.goto(routerLogin); await page.goto(again); }
+  if (!waits) { await expect(online).toBeVisible({ timeout: 15_000 }); expect(state.credentials).toHaveLength(before + 1); return; }
+  await expect(paused).toBeVisible({ timeout: 15_000 }); expect(state.credentials).toEqual([]);
+  await connect.click(); await expect(online).toBeVisible(); expect(state.credentials).toHaveLength(1);
+});
+
+for (const how of ['a tap', 'a connection made elsewhere'] as const) test(`the sentence that asks for a tap after Disconnect is over with ${how}`, async ({ page }) => {
+  const state = await setup(page, 'active'), shown = page.locator('.connection-state'), check = page.getByRole('button', { name: 'Check connection' });
+  const paused = page.getByText('You chose Disconnect earlier.', { exact: false }), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  await page.goto('/connect#wifi'); await page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await expect(connect).toBeEnabled({ timeout: 20_000 });
+  await page.goto(routerLogin); await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu'); await expect(paused).toBeVisible({ timeout: 15_000 });
+  // A manual sign-in leaves this page open.
+  if (how === 'a tap') { await page.getByRole('button', { name: 'Sign in manually instead' }).click(); await expect(page.getByRole('heading', { name: 'Finish hotspot sign-in' })).toBeVisible(); }
+  state.session = 'active'; await check.click(); await expect(shown).toHaveText('Connected'); await expect(paused).toHaveCount(0);
+  if (how === 'a tap') { state.session = 'none'; await check.click(); await expect(shown).toHaveText('Not connected'); await expect(paused).toHaveCount(0); }
 });
 
 test('automatic reconnect can be cancelled before it signs in', async ({ page }) => {

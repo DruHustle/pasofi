@@ -1,0 +1,10 @@
+#!/bin/sh
+# make-certificate <folder> <days> <name>...: a certificate of the test authority.
+set -eu
+folder=$1 days=$2
+shift 2
+mkdir -p "$folder"
+names=$(printf ',DNS:%s' "$@")
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$folder/privkey.pem" -subj "/CN=$1" -addext "subjectAltName=${names#,}" -out "$folder/request.pem" 2>/dev/null
+openssl x509 -req -in "$folder/request.pem" -CA "$LAB/ca.pem" -CAkey "$LAB/ca.key" -CAcreateserial -days "$days" -copy_extensions copy -out "$folder/fullchain.pem" 2>/dev/null
+rm "$folder/request.pem"

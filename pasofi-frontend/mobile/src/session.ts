@@ -1,6 +1,7 @@
 import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError, usesNativeCustomerApi } from './api';
 import { forgetCashReference } from './cash-reference';
+import { forgetBundleEnd } from './bundle-end';
 import { clearNetworkRequest } from './network-request';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
@@ -44,10 +45,18 @@ function retryKey(): string {
 }
 function clearCreationKey() { try { sessionStorage.removeItem(storageKey); } catch { /* An existing cookie still works without storage. */ } }
 
+// Whether the last answer about this phone named a signed-in customer. Kept in memory only, and gone with the account.
+let member = false, accountRevision = 0;
+export const memberHere = () => member;
 export async function readCustomerSession(): Promise<CustomerSession> {
-  try { return validSession(await api<CustomerSession>('/api/session')); }
-  // Only an account can have a sign-in that has run out.
-  catch (error) { if (error instanceof ApiError && error.code === 'onesa_sign_in_required') noteAccount(); throw error; }
+  const revision = accountRevision, note = (answer: boolean) => { if (revision === accountRevision) member = answer; };
+  try { const session = validSession(await api<CustomerSession>('/api/session')); note(session.guest === false); return session; }
+  catch (error) {
+    if (error instanceof ApiError && error.status === 401) note(false);
+    // Only an account can have a sign-in that has run out.
+    if (error instanceof ApiError && error.code === 'onesa_sign_in_required') noteAccount();
+    throw error;
+  }
 }
 
 // A guest's purchases are reachable only through this app's private session, so
@@ -101,7 +110,8 @@ export async function ensureSession(): Promise<string> { return (await ensureCus
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {
-  clearAgentCheckout();
+  ++accountRevision; member = false;
+  clearAgentCheckout(); forgetBundleEnd();
   clearNetworkRequest();
   forgetCashReference();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
@@ -111,6 +121,8 @@ export function clearSessionSecrets() {
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
+/** Whether this phone may hold a customer: an account it knows, or a session it renews. */
+export function customerHere(): boolean { try { return accountKnown() || localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export function announceSessionChange(change: SessionChange) { channel?.postMessage(change); }
 export function onSessionChange(listener: (change: SessionChange) => void): () => void {
   const receive = (event: MessageEvent) => {

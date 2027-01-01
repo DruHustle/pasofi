@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
-import type { Staff } from '../business';
+import { confirmFirst, messageFor, type Staff } from '../business';
 
 export const staffSessionEnded = 'pasofi:staff-session-ended';
 /** The device has just confirmed who is here, so nothing at the top of the page asks for it any more. */
@@ -24,7 +24,15 @@ export async function verifyStaff(staff: Staff) {
 export const isFirstTry = (owner: string, operation: string) => sessionStorage.getItem(`pamofi.operation:${owner}:${operation}`) === null;
 /** The five-minute sign-in check refuses before anything is written, so a first try is certainly not recorded. */
 export const stoppedBySignInCheck = (error: unknown, firstTry: boolean) => firstTry && error instanceof ApiError && error.status === 428;
-export const signInCheckMessage = 'Nothing was sent yet. Confirm it’s you at the top of this page, then press the button again.';
+export const signInCheckMessage = `Nothing was sent yet. ${confirmFirst}`;
+/** The answer of a form that keeps no saved request, so it has no earlier try to wait for. */
+export const failedMessage = (error: unknown, fallback?: string) => stoppedBySignInCheck(error, true) ? signInCheckMessage : messageFor(error, fallback);
+/** Whether the top of the staff page asks for a proof right now. */
+export const AskedAtTop = createContext(false);
+/** A message as it stands now: with nothing at the top to confirm, only the button is left to press. */
+export function useSignInText(text: string) {
+  return useContext(AskedAtTop) ? text : text.replace(confirmFirst, 'Press the button again.');
+}
 
 // Verifying again leaves this page. Keep the open section and any unsaved forms
 // for this tab, so staff come back to the task they were doing.
@@ -88,4 +96,16 @@ export function unconfirmedRequests(staffId: string) {
   return Object.keys(moneyRequests).filter(operation => {
     try { return sessionStorage.getItem(`pamofi.operation:staff:${staffId}:${operation}`) !== null; } catch { return false; }
   }).map(operation => moneyRequests[operation]);
+}
+/**
+ * Another tab signed out without knowing of a request that is still open in this one. It stays saved
+ * under its staff member, who finds it after signing in again, and everything else is dropped.
+ */
+export function keepOnlyUnconfirmedRequests() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      const operation = /^pamofi\.operation:staff:[^:]+:(.+)$/.exec(key)?.[1];
+      if (operation && !Object.hasOwn(moneyRequests, operation)) sessionStorage.removeItem(key);
+    }
+  } catch { /* Nothing was stored. */ }
 }

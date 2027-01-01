@@ -151,7 +151,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
     return false;
   });
   await page.setViewportSize({ width: 320, height: 844 }); await page.goto('/');
-  await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await enterCode(page, 'ABCD234567');
   // Nobody has to deal with an invoice; it opens for the customer who wants one.
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toBeHidden();
@@ -171,7 +171,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
   await page.getByRole('button', { name: 'Confirm demo sale' }).click();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   await expect(page.getByLabel('Invoice email', { exact: true })).toBeDisabled();
-  await page.reload(); await page.getByRole('button', { name: 'Staff', exact: true }).click();
+  await page.reload();
   await expect(page.getByLabel('Invoice email', { exact: true })).toHaveValue('buyer@example.com');
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toBeDisabled();
   await page.getByRole('checkbox', { name: /not take cash again/ }).check();

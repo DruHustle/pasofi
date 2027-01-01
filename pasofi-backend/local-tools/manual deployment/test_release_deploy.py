@@ -450,6 +450,30 @@ class ReleaseSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(DEPLOY.Refusal, "existing dedicated captive portal"):
                 DEPLOY.plan_overlay(self.model, source, services, COMMIT, self.containers, enable_hotspot_onesa=True)
 
+    def test_onesa_site_templates_move_to_the_pinned_source_and_the_certificates_stay(self):
+        templates = {"/opt/pasofi/" + name: "gateway/" + name for name in ("onesa-app.conf.template", "onesa-site.conf.template")}
+        self.source_files += templates.values()
+        self.write_archive()
+        source = DEPLOY.extract_source(self.archive, self.root / "source", COMMIT)
+        gateway = self.model["services"]["gateway"]
+        gateway["environment"]["PASOFI_HOTSPOT_ONESA_SITES"] = "true"
+        gateway["volumes"] += [{"type": "bind", "source": str(self.root / "old" / relative), "target": target, "read_only": True}
+                               for target, relative in templates.items()]
+        gateway["volumes"].append({"type": "bind", "source": str(self.root / "onesa-sites"),
+                                   "target": "/run/secrets/onesa-sites", "read_only": True})
+        overlay, _ = DEPLOY.plan_overlay(self.model, source, self.manifest["services"], COMMIT, self.containers)
+        moved = {volume["target"]: volume["source"] for volume in overlay["services"]["gateway"]["volumes"]}
+        for target, relative in templates.items():
+            self.assertEqual(moved[target], str(source / "pasofi-backend/infra/production" / relative))
+        # Certificates and the switch belong to the installation, not to a release.
+        self.assertNotIn("/run/secrets/onesa-sites", moved)
+        self.assertNotIn("environment", overlay["services"]["gateway"])
+
+    def test_every_managed_configuration_file_exists_in_the_repository(self):
+        production = Path(__file__).resolve().parents[2] / "infra/production"
+        for relative in DEPLOY.CONFIG_BINDS.values():
+            self.assertTrue((production / relative).is_file(), relative)
+
     def test_hosted_onesa_requires_a_captured_baseline(self):
         self.args.enable_hotspot_onesa = True
         with self.assertRaisesRegex(DEPLOY.Refusal, "requires a verified per-service baseline"):

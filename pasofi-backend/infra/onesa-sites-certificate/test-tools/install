@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in for install: the test has no user "ubuntu" and is not root.
+set -eu
+if [ "$1" = -d ]; then
+  shift
+  [ "$1" != -o ] || shift 4
+  exec /usr/bin/install -d "$@"
+fi
+[ "$1" != -o ] || shift 4
+exec /usr/bin/install "$@"

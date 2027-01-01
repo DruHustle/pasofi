@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { planName } from '../planName';
 import { api, ApiError } from '../api';
-import { type Staff, cashListUrl, finishMutation, localDate, messageFor, money, mutationIntent } from '../business';
+import { type Staff, cashListUrl, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import ActionResult from './ActionResult';
-import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, verifyStaff } from './staff-session';
+import { isFirstTry, signInCheckMessage, stoppedBySignInCheck, useReturnedForm, useSignInText, verifyStaff } from './staff-session';
 
 type Refund = { id: string; saleId: string; agentId?: string; siteName: string; bundleId: string; amountMinor: number; currency: string; reason: string; state: 'requested' | 'approved' | 'rejected' | 'paying' | 'paid'; requestedAt: string; decisionNote: string | null; auditHead: string; events: { sequence: number; state: string; actorId: string; recordedAt: string; hash: string }[] };
 // `about` says in words what was asked, so a request without an answer is never a riddle later.
@@ -154,6 +154,7 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
     const step: Action = request.path.endsWith('/prepare-payout') ? 'prepare' : request.path.endsWith('/payout') ? 'payout' : request.body.decision === 'rejected' ? 'rejected' : 'approved';
     return typeof request.body.saleId === 'string' ? `Ask for a refund of sale ${request.body.saleId}` : `${actionNames[step]} the refund${refund ? ` of ${terms(refund)} from ${refund.siteName}` : ''}`;
   }
+  const shownMessage = useSignInText(message);
   // Reason, confirmation and button follow once a sale is named.
   const started = !!draft || !!selected || !!saleId.trim();
   const showForm = staff.role === 'agent' || !!selected || !!draft;
@@ -170,7 +171,7 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
         {selected && action === 'prepare' && <p className="notice">Prepare only when the customer is present and you can return this amount. Preparation reserves the cash and prevents this shift from closing until the return is recorded.</p>}
       </fieldset>}
       {started && <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I will not return the cash a second time.' : selected && action === 'payout' ? `I have returned ${money(selected.amountMinor, selected.currency)} in cash to this customer.` : selected && action === 'prepare' ? 'The customer is present and I am ready to return the approved amount.' : 'I have checked this sale and confirm the recorded reason.'}</label>}
-      {message && <p className="feedback" role="status">{message}</p>}
+      {message && <p className="feedback" role="status">{shownMessage}</p>}
       {started && <button className="primary" disabled={busy || !confirmed}>{draft ? 'Send it again' : selected ? action === 'prepare' ? 'Reserve cash for refund' : action === 'payout' ? 'Confirm cash returned' : `${action === 'approved' ? 'Approve and withdraw unused access' : 'Reject refund'}` : 'Submit refund for approval'}</button>}
       {selected && !draft && <button type="button" className="secondary" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setReason(''); }}>Cancel review</button>}
     </form>}
@@ -178,9 +179,9 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
     {canFilter && (staff.role === 'admin' || activeOnly || refunds.length > 0) && <label className="check-label"><input type="checkbox" checked={activeOnly} disabled={busy} onChange={event => void showPage(event.target.checked)} />Pending refunds only</label>}
     {readState === 'loading' && refunds.length === 0 && <p role="status">Loading refunds…</p>}
     {readState === 'failed' && <p className="notice" role="status">{refunds.length ? 'Refunds could not be refreshed. These are the last confirmed records.' : 'Refunds could not be loaded. Choose Refresh refunds to try again.'}</p>}
-    {!refunds.length ? readState === 'ready' && <p>{activeOnly ? 'No pending refunds.' : 'No refund requests recorded.'}</p> : <ul className="audit-list">{ordered.map(refund => <li key={refund.id}><strong>{terms(refund)} · {(staff.role === 'admin' ? adminStates : refundStates)[refund.state] ?? refund.state}</strong><p>{agentName(refund) && staff.role === 'admin' ? `Asked by ${agentName(refund)}: ` : ''}{refund.reason}</p>{refund.decisionNote && <p>Administrator: {refund.decisionNote}</p>}<small>{refund.siteName} · {localDate(refund.requestedAt)} · Sale: {refund.saleId}</small>
+    {!refunds.length ? readState === 'ready' && <p>{activeOnly ? 'No pending refunds.' : 'No refund requests recorded.'}</p> : <ul className="audit-list">{ordered.map(refund => <li key={refund.id}><strong>{terms(refund)} · {(staff.role === 'admin' ? adminStates : refundStates)[refund.state] ?? refund.state}</strong><p>{agentName(refund) && staff.role === 'admin' ? `Asked by ${agentName(refund)}: ` : ''}{refund.reason}</p>{refund.decisionNote && <p>Administrator: {refund.decisionNote}</p>}<small>{refund.siteName} · {staffDate(refund.requestedAt)} · Sale: {refund.saleId}</small>
       <div className="purchase-actions">{staff.role === 'admin' && refund.state === 'requested' && <><button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'approved')}>Review approval</button><button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'rejected')}>Review rejection</button></>}{staff.role === 'agent' && refund.state === 'approved' && <button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'prepare')}>Prepare cash return</button>}{staff.role === 'agent' && refund.state === 'paying' && <button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'payout')}>Record returned cash</button>}</div>
-      {staff.role === 'admin' && <details><summary>Refund audit trail</summary><ol>{refund.events.map(entry => <li key={entry.sequence}>{entry.state} · {localDate(entry.recordedAt)}<small>Actor: {entry.actorId}</small><small>Record hash: {entry.hash}</small></li>)}</ol><small>Audit head: {refund.auditHead}</small></details>}
+      {staff.role === 'admin' && <details><summary>Refund audit trail</summary><ol>{refund.events.map(entry => <li key={entry.sequence}>{entry.state} · {staffDate(entry.recordedAt)}<small>Actor: {entry.actorId}</small><small>Record hash: {entry.hash}</small></li>)}</ol><small>Audit head: {refund.auditHead}</small></details>}
     </li>)}</ul>}
     {nextCursor && <button type="button" className="secondary" disabled={busy} onClick={() => void showPage(activeOnly, nextCursor)}>Load more refunds</button>}
   </section>;

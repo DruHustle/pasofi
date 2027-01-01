@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { signinPassthroughNames as names } from './vercel-config.mjs';
+import { onesaAppSite, onesaOtherSites, signinPassthroughNames as names } from './vercel-config.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const available = spawnSync('docker', ['compose', 'version', '--short']).status === 0;
@@ -23,8 +23,9 @@ const skip = !available && process.env.CI !== 'true';
 const image = 'nginx:1.30.6-alpine3.24';
 const project = `pasofi-signin-test-${randomBytes(4).toString('hex')}`;
 const apiHost = 'api.pasofi.test', hotspotHost = 'hotspot.pasofi.test';
-// The PasoFi website is among them: Vercel would answer there for every site it hosts.
-const refusedNames = ['example.com', 'cloudflare-ech.com', 'pasofi.mobile.onesa.eu', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'onesa.eu', 'www.onesa.eu', 'auth0.com'];
+// The Onesa sites are among them, because many are on Vercel, which would answer there for every
+// site it hosts. They must never be handed on raw, whatever onesa-sites.test.mjs switches on.
+const refusedNames = [onesaAppSite, ...onesaOtherSites, 'example.com', 'cloudflare-ech.com', 'sub.auth.onesa.eu', 'auth.onesa.eu.example.com', 'auth0.com'];
 const token = randomBytes(32).toString('hex');
 const apk = Buffer.concat([Buffer.from('PK\x03\x04'), randomBytes(5000)]);
 let directory, composeFile, ca, clientAddress;
@@ -184,7 +185,7 @@ after(async () => {
 test('switched off, the rendered configuration is the one from before the switch existed', { skip }, async () => {
   const read = (service, file) => shell(service, `cat /tmp/pamofi-gateway/${file}`).then(result => result.stdout);
   const [offMain, onMain, offSite, onSite] = await Promise.all([read('off', 'nginx.conf'), read('on', 'nginx.conf'), read('off', 'public.conf'), read('on', 'public.conf')]);
-  const template = await readFile(join(here, 'gateway/vercel.conf.template'), 'utf8');
+  const template = (await readFile(join(here, 'gateway/vercel.conf.template'), 'utf8')).replace(/^__PASOFI_ONESA_SITES_ONLY__.*\n/gm, '');
   const fill = text => text
     .replaceAll('__PAMOFI_PUBLIC_HOST__', apiHost).replaceAll('__PASOFI_HOTSPOT_PUBLIC_HOST__', hotspotHost)
     .replace('__PASOFI_HOTSPOT_REDIRECT_MAP__', `  ${hotspotHost} ${hotspotHost};`).replace('__PASOFI_HOTSPOT_REQUEST_MAP__', `  ${hotspotHost} 1;`)
@@ -290,9 +291,13 @@ test('one address can hold 200 passed connections, and PasoFi stays reachable be
 });
 
 // Everyone at a site can open the sign-in page or download the app while the link is
-// weak. The gateway runs with the memory and socket limits from the Compose files.
+// weak. The gateway runs with the socket limits from the Compose files.
 test('phones that stop reading cannot use up the gateway, from two sites at their limits', { skip }, async () => {
   const gateway = (await compose(['ps', '-q', 'on'])).stdout.trim(), inspect = async () => JSON.parse((await run('docker', ['inspect', gateway])).stdout)[0];
+  // The Compose limit is meant for the Onesa sites, which onesa-sites.test.mjs measures. Without
+  // them the gateway must still manage with the 512 MB that a running server may have kept.
+  assert.equal((await inspect()).HostConfig.Memory, 1024 * 1024 * 1024);
+  await run('docker', ['update', '--memory', '512m', '--memory-swap', '1g', gateway]);
   assert.equal((await inspect()).HostConfig.Memory, 512 * 1024 * 1024);
   assert.equal((await shell('on', 'cat /proc/sys/net/ipv4/tcp_wmem')).stdout.trim().split(/\s+/).join(), '4096,16384,524288');
   await compose(['up', '-d', 'second'], { timeout: 60000 });
@@ -326,7 +331,7 @@ test('phones that stop reading cannot use up the gateway, from two sites at thei
     assert.deepEqual([state.Running, state.OOMKilled, restarts], [true, false, 0]);
     assert.match((await shell('on', 'cat /sys/fs/cgroup/memory.events')).stdout, /^oom_kill 0$/m);
     const used = Number((await shell('on', 'cat /sys/fs/cgroup/memory.current')).stdout);
-    assert.ok(used < 400 * 1024 * 1024, `the gateway used ${Math.round(used / 1048576)} of 512 MB`);
+    assert.ok(used < 400 * 1024 * 1024, `the gateway used ${Math.round(used / 1048576)} MB`);
     if (process.env.PASOFI_TEST_SHOW_MEMORY === '1') console.log(`gateway memory with ${sockets.length} stalled connections: ${Math.round(used / 1048576)} MB`);
   } finally { for (const socket of sockets) socket.destroy(); }
   await compose(['rm', '--stop', '--force', 'second']);

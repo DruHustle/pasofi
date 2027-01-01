@@ -460,7 +460,7 @@ test('public web staff credentials stay closed when Oracle still serves legacy l
 test('cash and digital sale workflows, recovery, staff and network routes are available through original and rewritten URL forms', async () => {
   const paths = [
     ['GET','/api/onesa/availability'], ['POST','/api/onesa/start'], ['POST','/api/onesa/complete'], ['POST','/api/onesa/verification-email'],
-    ['GET', '/api/capabilities'], ['GET', '/api/usage?entitlementIds=a%2Cb'], ['POST', '/api/session'], ['DELETE', '/api/session'],
+    ['GET', '/api/capabilities'], ['GET', '/api/ended-bundle'], ['GET', '/api/usage?entitlementIds=a%2Cb'], ['POST', '/api/session'], ['DELETE', '/api/session'],
     ['GET', '/api/staff/onesa/availability'], ['POST', '/api/staff/onesa/start'], ['POST', '/api/staff/onesa/complete'], ['POST', `/api/staff/users/${id}/decision`], ['POST', `/api/staff/users/${id}/recover-mfa`],
     ['GET', '/api/staff/administration'], ['POST', '/api/staff/administration'], ['POST', '/api/staff/passkey'], ['POST', '/api/staff/passkey/options'],
     ['POST', '/api/admin/inventory/allocations'], ['PATCH', `/api/admin/sites/${id}`], ['POST', '/api/staff/sales'], ['GET', `/api/staff/sales/${id}/receipt`],

@@ -241,11 +241,16 @@ test('an answer that arrived on another page is shown when Agent stock is opened
   await expect(result(page)).toHaveText('Tendai now has only 8 of 5 GB · 7 days. Nothing was taken back. Change the number, then try again.'); await expect(number(page, week)).toHaveValue('20');
 });
 
-test('taking back waits for the rest of a long team before it says that nobody has stock', async ({ page }) => {
+test('taking back reads the rest of a long team by itself before it says that nobody has stock', async ({ page }) => {
   const stock = ledger([{ agentId: tendai.staffId, bundleId: week.id, quantity: 30 }]), handle = stock.handle();
-  await openAdmin(page, (route, path, method) => path !== '/api/staff/users' ? handle(route, path, method) : answer(route, new URL(route.request().url()).searchParams.has('after') ? { users: [tendai], nextCursor: null } : { users: [admin, chipo], nextCursor: chipo.staffId }));
+  let release!: () => void; const held = new Promise<void>(resolve => { release = resolve; });
+  await openAdmin(page, async (route, path, method) => {
+    if (path !== '/api/staff/users') return handle(route, path, method);
+    if (!new URL(route.request().url()).searchParams.has('after')) return answer(route, { users: [admin, chipo], nextCursor: chipo.staffId });
+    await held; return answer(route, { users: [tendai], nextCursor: null });
+  });
   await openAdminPage(page, 'Agent stock'); await takeBack(page); await expect(agent(page)).toBeVisible(); await expect(page.getByText('No agent has stock to take back.')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Load more agents' }).click(); await agent(page).selectOption(tendai.staffId); expect(await rowNames(page)).toEqual(['5 GB · 7 days $1.00 · Has 30']);
+  release(); await expect(agent(page).getByRole('option', { name: /^Tendai/ })).toBeAttached(); await agent(page).selectOption(tendai.staffId); expect(await rowNames(page)).toEqual(['5 GB · 7 days $1.00 · Has 30']);
 });
 
 test('unlimited bundles come back through the newer contract', async ({ page }) => {
