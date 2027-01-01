@@ -75,7 +75,7 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   const reportOpen = (list: Shift[]) => onShifts?.(list.filter(shift => !shift.closedAt && !shift.refundOnly && shift.agentId === staff.staffId));
   async function showPage(openOnly: boolean, before: string | null = null) {
     const previousFilter = activeOnly;
-    setActiveOnly(openOnly); setBusy(true);
+    setActiveOnly(openOnly); setBusy(true); setMessage('');
     try { await refresh(openOnly, before); }
     catch (error) { if (live.current) { setActiveOnly(previousFilter); setMessage(messageFor(error)); } }
     finally { if (live.current) setBusy(false); }
@@ -97,7 +97,9 @@ export default function CashShifts({ staff, selling, users = [], active = true, 
   useEffect(() => {
     const previous = shown.current; shown.current = { active, salesVersion };
     if ((active && !previous.active) || salesVersion !== previous.salesVersion) {
-      if (!writing.current) void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
+      if (writing.current) return;
+      // What was said about the shifts before, such as a refund that had to come first, may be settled by now.
+      setMessage(''); void (unread ? load() : refresh().catch(() => { /* The read status below reports it. */ }));
     }
   }, [active, salesVersion]);
   useEffect(() => { if (openRequest) { setShowOpening(true); setClosing(null); setRefund(null); setConfirmed(false); } }, [openRequest]);
