@@ -3234,7 +3234,7 @@ test.describe('a used-up bundle', () => {
     state.end = { running: false, ended: ended({ nextReady: true }) }; const before = state.asked;
     await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click(); await settled(page, state, before + 1); await expect(popUp(page)).toBeHidden();
     state.end = { running: true, ended: null };
-    await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+    await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
     await page.getByRole('button', { name: 'PasoFi home' }).click(); await expect(page.locator('.connection-state')).toHaveCount(0); await expect(popUp(page)).toBeHidden();
   });
 
@@ -3242,11 +3242,11 @@ test.describe('a used-up bundle', () => {
     await page.clock.install();
     const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform }); await settled(page, state);
     await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
-    await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(popUp(page)).toBeHidden();
+    await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use'); await expect(popUp(page)).toBeHidden();
     state.end = { running: false, ended: ended({ nextReady: true }) };
     await page.clock.runFor(31_000); await expect(popUp(page)).toContainText('Your next bundle is ready.');
     await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
-    await expect(popUp(page)).toBeHidden(); await expect(page.locator('.connection-state')).not.toHaveText('Connected');
+    await expect(popUp(page)).toBeHidden(); await expect(page.locator('.connection-state')).not.toHaveText('Your bundle is in use');
   });
 
   test('looking at vouchers changes nothing; a guest who redeems one is not told about the last bundle', async ({ page, configuredBaseURL }) => {
@@ -3271,7 +3271,7 @@ test.describe('a used-up bundle', () => {
     // The balance shows the running bundle, and the app is closed before the check has an answer.
     const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
     await redeem.click(); state.refused = 503; await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR'); await redeem.click();
-    await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+    await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
     await page.goto('about:blank'); state.refused = 0; state.end = { running: false, ended: ended({ nextReady: true }) };
     await page.goto(configuredBaseURL); await expect(popUp(page)).toContainText('Your next bundle is ready.');
   });
